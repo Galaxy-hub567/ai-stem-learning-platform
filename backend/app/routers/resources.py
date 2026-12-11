@@ -1,0 +1,276 @@
+from typing import Optional
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlmodel import Session, select
+
+from app.config import PROJECT_ROOT
+from app.database import get_session
+from app.deps import get_current_user, require_teacher
+from app.models import ProvinceProfile, Resource, User
+from app.schemas import (
+    ResourceDetailOut,
+    ResourceLinkCreate,
+    ResourceSummaryOut,
+    ResourceTextCreate,
+    ResourceUpdate,
+)
+from app.services.file_parser import save_and_extract_upload
+
+router = APIRouter(prefix="/api/resources", tags=["Learning Resources"])
+
+VALID_SUBJECTS = {"math", "physics", "chemistry"}
+VALID_FILE_RESOURCE_TYPES = {"lecture", "exam_paper", "homework"}
+
+
+def _split_tags(raw: str) -> list[str]:
+    return [t.strip() for t in (raw or "").replace("，", ",").split(",") if t.strip()]
+
+
+def _join_tags(tags: list[str]) -> str:
+    seen: list[str] = []
+    for t in tags:
+        s = t.strip()
+        if s and s not in seen:
+            seen.append(s)
+    return ",".join(seen)
+
+
+def _to_summary(r: Resource) -> ResourceSummaryOut:
+    txt = r.extracted_text or ""
+    preview = txt[:160] + ("..." if len(txt) > 160 else "")
+    return ResourceSummaryOut(
+        id=r.id,  # type: ignore[arg-type]
+        teacher_id=r.teacher_id,
+        title=r.title,
+        resource_type=r.resource_type,
+        subject=r.subject,
+        province_code=r.province_code,
+        knowledge_tags=_split_tags(r.knowledge_tags),
+        description=r.description,
+        original_filename=r.original_filename,
+        source_url=r.source_url,
+        text_length=len(txt),
+        text_preview=preview,
+        created_at=r.created_at,
+    )
+
+
+def _to_detail(r: Resource) -> ResourceDetailOut:
+    base = _to_summary(r)
+    return ResourceDetailOut(**base.model_dump(), extracted_text=r.extracted_text)
+
+
+def _assert_province(session: Session, code: str) -> str:
+    upper = code.strip().upper()
+    if not session.get(ProvinceProfile, upper):
+        raise HTTPException(status_code=400, detail=f"无效的省份代码：{code}")
+    return upper
+
+
+@router.get("", response_model=list[ResourceSummaryOut], summary="按省份/学科/类型/知识点筛选学习资源")
+def list_resources(
+    subject: Optional[str] = Query(default=None, description="math | physics | chemistry"),
+    province_code: Optional[str] = Query(default=None, description="省份代码，匹配该省 + ALL 通用资源"),
+    resource_type: Optional[str] = Query(default=None, description="lecture | exam_paper | homework | blog | video"),
+    knowledge_tag: Optional[str] = Query(default=None, description="知识点关键词"),
+    q: Optional[str] = Query(default=None, description="标题或简介搜索"),
+    _user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    stmt = select(Resource).order_by(Resource.created_at.desc(), Resource.id.desc())
+    if subject:
+        stmt = stmt.where(Resource.subject == subject.strip().lower())
+    if resource_type:
+        stmt = stmt.where(Resource.resource_type == resource_type.strip().lower())
+    if province_code:
+        upper = province_code.strip().upper()
+        if upper != "ALL":
+            stmt = stmt.where(Resource.province_code.in_([upper, "ALL"]))
+
+    rows = session.exec(stmt).all()
+
+    if knowledge_tag and knowledge_tag.strip():
+        kw = knowledge_tag.strip().lower()
+        rows = [r for r in rows if kw in (r.knowledge_tags or "").lower()]
+    if q and q.strip():
+        kw = q.strip().lower()
+        rows = [
+            r
+            for r in rows
+            if kw in r.title.lower()
+            or kw in (r.description or "").lower()
+            or kw in (r.knowledge_tags or "").lower()
+        ]
+
+    return [_to_summary(r) for r in rows]
+
+
+@router.get("/{resource_id}", response_model=ResourceDetailOut, summary="查看单条学习资源详情与提取文本")
+def get_resource(
+    resource_id: int,
+    _user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    row = session.get(Resource, resource_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="学习资源不存在")
+    return _to_detail(row)
+
+
+@router.post(
+    "/upload",
+    response_model=ResourceDetailOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="教师上传文件型资源（历年卷/作业/讲义，支持 TXT/MD/PDF/DOCX）",
+)
+async def upload_file_resource(
+    file: UploadFile = File(...),
+    title: str = Form(..., min_length=1, max_length=200),
+    resource_type: str = Form(default="lecture"),
+    subject: str = Form(...),
+    province_code: str = Form(default="ALL"),
+    knowledge_tags: str = Form(default=""),
+    description: str = Form(default=""),
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    sub = subject.strip().lower()
+    if sub not in VALID_SUBJECTS:
+        raise HTTPException(status_code=400, detail=f"无效学科：{subject}（仅支持 math/physics/chemistry）")
+    rtype = resource_type.strip().lower()
+    if rtype not in VALID_FILE_RESOURCE_TYPES:
+        raise HTTPException(status_code=400, detail=f"文件上传仅支持类型：{sorted(VALID_FILE_RESOURCE_TYPES)}")
+    prov = _assert_province(session, province_code)
+
+    rel_path, orig_name, extracted = await save_and_extract_upload(file)
+    rec = Resource(
+        teacher_id=teacher.id,
+        title=title.strip(),
+        resource_type=rtype,
+        subject=sub,
+        province_code=prov,
+        knowledge_tags=_join_tags(_split_tags(knowledge_tags)),
+        description=description.strip(),
+        file_path=rel_path,
+        original_filename=orig_name,
+        extracted_text=extracted,
+    )
+    session.add(rec)
+    session.commit()
+    session.refresh(rec)
+    return _to_detail(rec)
+
+
+@router.post(
+    "/text",
+    response_model=ResourceDetailOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="教师直接录入文本资料或课程主题",
+)
+def create_text_resource(
+    body: ResourceTextCreate,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    prov = _assert_province(session, body.province_code)
+    rec = Resource(
+        teacher_id=teacher.id,
+        title=body.title.strip(),
+        resource_type=body.resource_type,
+        subject=body.subject,
+        province_code=prov,
+        knowledge_tags=_join_tags(body.knowledge_tags),
+        description=body.description.strip(),
+        extracted_text=body.content_text.strip(),
+    )
+    session.add(rec)
+    session.commit()
+    session.refresh(rec)
+    return _to_detail(rec)
+
+
+@router.post(
+    "/link",
+    response_model=ResourceSummaryOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="教师录入外链型拓展资源（知识点博客 / 讲解视频链接）",
+)
+def create_link_resource(
+    body: ResourceLinkCreate,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    prov = _assert_province(session, body.province_code)
+    rec = Resource(
+        teacher_id=teacher.id,
+        title=body.title.strip(),
+        resource_type=body.resource_type,
+        subject=body.subject,
+        province_code=prov,
+        knowledge_tags=_join_tags(body.knowledge_tags),
+        description=body.description.strip(),
+        source_url=body.source_url,
+    )
+    session.add(rec)
+    session.commit()
+    session.refresh(rec)
+    return _to_summary(rec)
+
+
+@router.put("/{resource_id}", response_model=ResourceSummaryOut, summary="教师编辑学习资源元数据")
+def update_resource(
+    resource_id: int,
+    body: ResourceUpdate,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    rec = session.get(Resource, resource_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="学习资源不存在")
+    if rec.teacher_id != teacher.id:
+        raise HTTPException(status_code=403, detail="仅资源创建者可修改该资源")
+
+    if body.title is not None:
+        rec.title = body.title.strip()
+    if body.subject is not None:
+        rec.subject = body.subject
+    if body.province_code is not None:
+        rec.province_code = _assert_province(session, body.province_code)
+    if body.knowledge_tags is not None:
+        rec.knowledge_tags = _join_tags(body.knowledge_tags)
+    if body.description is not None:
+        rec.description = body.description.strip()
+    if body.source_url is not None:
+        s = body.source_url.strip()
+        if s and not (s.startswith("http://") or s.startswith("https://")):
+            raise HTTPException(status_code=400, detail="链接必须以 http:// 或 https:// 开头")
+        rec.source_url = s or None
+
+    session.add(rec)
+    session.commit()
+    session.refresh(rec)
+    return _to_summary(rec)
+
+
+@router.delete("/{resource_id}", summary="教师删除学习资源及对应上传文件")
+def delete_resource(
+    resource_id: int,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    rec = session.get(Resource, resource_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="学习资源不存在")
+    if rec.teacher_id != teacher.id:
+        raise HTTPException(status_code=403, detail="仅资源创建者可删除该资源")
+
+    file_rel = rec.file_path
+    session.delete(rec)
+    session.commit()
+
+    if file_rel:
+        target = (PROJECT_ROOT / file_rel).resolve()
+        uploads_root = (PROJECT_ROOT / "uploads").resolve()
+        if uploads_root in target.parents and target.exists():
+            target.unlink(missing_ok=True)
+
+    return {"deleted": True, "resource_id": resource_id}

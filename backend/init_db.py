@@ -1,0 +1,278 @@
+"""
+Idempotent database initializer and seed data script.
+Run from project root or backend/:
+    backend/.venv/Scripts/python.exe backend/init_db.py
+"""
+import json
+import sys
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = BACKEND_DIR.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from sqlmodel import Session, select
+
+from app.config import settings
+from app.database import create_db_and_tables, engine
+from app.models import ProvinceProfile, Resource, User
+
+
+PROVINCES = [
+    {
+        "code": "ALL",
+        "name": "全国通用（标准课标）",
+        "exam_mode": "普通高中新课标通用",
+        "textbook_version": "人教版通用",
+        "math_style": "注重基础概念辨析、常规计算与综合应用均衡考查。",
+        "physics_style": "覆盖力学、电磁学核心规律与经典实验，强调规范受力与能量分析。",
+        "chemistry_style": "涵盖基本原理、元素化合物、反应速率平衡与实验探究。",
+        "high_freq_topics": {
+            "math": ["函数与导数", "数列", "立体几何", "圆锥曲线", "概率统计"],
+            "physics": ["牛顿运动定律", "动能定理与能量守恒", "电场与磁场", "电磁感应", "动量守恒"],
+            "chemistry": ["化学平衡", "电化学", "水溶液离子平衡", "有机合成", "化学实验"],
+        },
+    },
+    {
+        "code": "GD",
+        "name": "广东省",
+        "exam_mode": "新高考 I 卷（3+1+2，物理/化学自主命题）",
+        "textbook_version": "人教 A 版数学 / 人教版物理化学",
+        "math_style": "数学使用新高考 I 卷，多选题容错率低，压轴导数与新定义综合性强，重思维灵活性与计算量。",
+        "physics_style": "广东物理自主命题，情境贴近科技与生活实例，计算题重多过程运动与电磁复合场。",
+        "chemistry_style": "广东化学自主命题，工艺流程与反应原理（Kp、速率方程）结合紧密，实验探究题分值高。",
+        "high_freq_topics": {
+            "math": ["导数含参讨论", "新定义数列", "解析几何定值问题", "空间向量", "独立性检验与分布列"],
+            "physics": ["多过程动力学", "带电粒子在复合场运动", "电磁感应双杆模型", "力学创新实验"],
+            "chemistry": ["化工工艺流程", "压强平衡常数 Kp", "电化学膜电池", "滴定实验分析"],
+        },
+    },
+    {
+        "code": "ZJ",
+        "name": "浙江省",
+        "exam_mode": "新高考 I 卷数学 + 浙江选考（3+3，一年两考）",
+        "textbook_version": "人教 A 版数学 / 人教版物理 / 苏教版化学",
+        "math_style": "数学采用新高考 I 卷，注重结构化思维、导数放缩与圆锥曲线几何性质。",
+        "physics_style": "浙江物理选考题量大、节奏快，注重物理模型拆解、动量与能量综合以及传感器/光电实验。",
+        "chemistry_style": "浙江化学选考重物质结构与性质、有机推断链条和反应原理图像综合分析。",
+        "high_freq_topics": {
+            "math": ["函数极值与不等式证明", "圆锥曲线设而不求", "立体几何动态问题", "概率递推"],
+            "physics": ["板块与传送带模型", "电磁感应与动量综合", "带电粒子边界问题", "光学与近代物理"],
+            "chemistry": ["物质结构与杂化轨道", "反应原理多曲线图", "复杂有机推断", "定量实验误差分析"],
+        },
+    },
+    {
+        "code": "JS",
+        "name": "江苏省",
+        "exam_mode": "新高考 I 卷数学 + 江苏选择考（3+1+2）",
+        "textbook_version": "苏教版数学 / 人教版物理 / 苏教版化学",
+        "math_style": "数学采用新高考 I 卷，江苏考生重代数变形与压轴题深度推导，导数和解析几何要求高。",
+        "physics_style": "江苏物理自主命题，力学与电磁学综合难度较高，重图像法、微元思想与临界条件分析。",
+        "chemistry_style": "江苏化学自主命题，实验方案设计、物质制备流程和反应机理图题型特色鲜明。",
+        "high_freq_topics": {
+            "math": ["导数极值点偏移", "数列放缩", "圆锥曲线非对称韦达", "条件概率"],
+            "physics": ["临界极值动力学", "图像与微元分析", "电磁场组合轨迹", "电学测电阻创新实验"],
+            "chemistry": ["催化反应机理图", "多步制备实验流程", "溶度积 Ksp 计算", "有机合成路线设计"],
+        },
+    },
+    {
+        "code": "SD",
+        "name": "山东省",
+        "exam_mode": "新高考 I 卷数学 + 山东等级考（3+3）",
+        "textbook_version": "人教 A/B 版数学 / 鲁科版物理化学",
+        "math_style": "数学采用新高考 I 卷，基础题稳、中档题综合强、压轴题重逻辑推理与创新情境。",
+        "physics_style": "山东物理等级考情境新颖，计算量较大，常考圆周运动临界、天体、粒子磁场偏转与动量。",
+        "chemistry_style": "山东化学等级考极重反应机理、多重平衡定量计算（分布分数图像）与新型电化学装置。",
+        "high_freq_topics": {
+            "math": ["三角恒等变换与解三角形", "导数零点个数", "立体几何外接球", "正态分布与回归"],
+            "physics": ["圆周与平抛临界", "动量守恒碰撞模型", "磁场动态圆分析", "热学气体状态方程"],
+            "chemistry": ["分布分数与对数图像", "多重化学平衡计算", "双极膜电化学", "有机机理推断"],
+        },
+    },
+    {
+        "code": "BJ",
+        "name": "北京市",
+        "exam_mode": "北京自主命题（3+3）",
+        "textbook_version": "人教 A/B 版数学 / 人教版物理化学",
+        "math_style": "北京数学自主命题，重数学本质理解与开放性/结构不良题，第 21 题常考离散新定义证明。",
+        "physics_style": "北京物理自主命题，极重物理思想方法、量纲/估算、科学探究与论述说理题。",
+        "chemistry_style": "北京化学自主命题，极重“证据推理与实验探究”，强调用控制变量法解释实验异常现象。",
+        "high_freq_topics": {
+            "math": ["新定义集合与数列证明", "函数性质综合", "解析几何结构化表达", "统计与决策"],
+            "physics": ["物理模型建构与说理", "能量与动量守恒", "电磁感应微观解释", "探究性实验设计"],
+            "chemistry": ["异常实验现象探究", "氧化还原与电化学调控", "化学平衡影响因素实证", "工业绿色化学"],
+        },
+    },
+    {
+        "code": "SH",
+        "name": "上海市",
+        "exam_mode": "上海自主命题（3+3，春/秋考）",
+        "textbook_version": "沪教版数学物理化学",
+        "math_style": "上海数学自主命题，填空题占比高且重精准度，压轴题常结合新定义函数、数列与集合性质。",
+        "physics_style": "上海物理等级考重基础概念精准辨析、实验数据处理与规范公式推导。",
+        "chemistry_style": "上海化学等级考题型紧凑，重基本原理应用、化学计算与有机结构性质推断。",
+        "high_freq_topics": {
+            "math": ["函数与方程", "不等式与最值", "向量与解析几何", "数列极限与新定义"],
+            "physics": ["受力平衡与牛顿定律", "电路动态分析", "气体实验定律", "电磁感应基础综合"],
+            "chemistry": ["化学平衡移动与计算", "电解质溶液 pH", "常见元素及化合物", "有机官能团转化"],
+        },
+    },
+]
+
+
+SEED_USERS = [
+    {
+        "id": "teacher_1",
+        "username": "teacher_zhang",
+        "display_name": "张老师（高中数理化教研）",
+        "role": "teacher",
+        "province_code": "ALL",
+        "grade": "高三",
+    },
+    {
+        "id": "student_a",
+        "username": "lin_gd",
+        "display_name": "林同学（广东·高三）",
+        "role": "student",
+        "province_code": "GD",
+        "grade": "高三",
+    },
+    {
+        "id": "student_b",
+        "username": "chen_zj",
+        "display_name": "陈同学（浙江·高三）",
+        "role": "student",
+        "province_code": "ZJ",
+        "grade": "高三",
+    },
+    {
+        "id": "student_c",
+        "username": "wang_bj",
+        "display_name": "王同学（北京·高二）",
+        "role": "student",
+        "province_code": "BJ",
+        "grade": "高二",
+    },
+]
+
+
+def seed_all(target_engine=None) -> None:
+    settings.upload_path.mkdir(parents=True, exist_ok=True)
+    settings.export_path.mkdir(parents=True, exist_ok=True)
+    eng = target_engine or engine
+    create_db_and_tables(eng)
+
+    with Session(eng) as session:
+        # 1. Provinces
+        for p in PROVINCES:
+            if not session.get(ProvinceProfile, p["code"]):
+                session.add(
+                    ProvinceProfile(
+                        code=p["code"],
+                        name=p["name"],
+                        exam_mode=p["exam_mode"],
+                        textbook_version=p["textbook_version"],
+                        math_style=p["math_style"],
+                        physics_style=p["physics_style"],
+                        chemistry_style=p["chemistry_style"],
+                        high_freq_topics_json=json.dumps(p["high_freq_topics"], ensure_ascii=False),
+                    )
+                )
+        session.commit()
+
+        # 2. Users
+        for u in SEED_USERS:
+            if not session.get(User, u["id"]):
+                session.add(User(**u))
+        session.commit()
+
+        # 3. Sample study resources (only if resources table is empty)
+        existing_res = session.exec(select(Resource)).first()
+        if not existing_res:
+            sample_files = [
+                (
+                    "高中数学：导数在单调性与极值中的应用讲义",
+                    "lecture",
+                    "math",
+                    "GD",
+                    "导数,函数单调性,极值与最值,含参讨论",
+                    "新高考 I 卷核心高频专题讲义，含易错点与恒成立求解策略。",
+                    PROJECT_ROOT / "sample_data" / "math_derivatives.md",
+                ),
+                (
+                    "高中物理：牛顿运动定律与动能定理综合讲义",
+                    "lecture",
+                    "physics",
+                    "ZJ",
+                    "牛顿第二定律,板块模型,动能定理,机械能守恒",
+                    "覆盖动力学多过程与功能关系核心模型，附高考大题规范步骤。",
+                    PROJECT_ROOT / "sample_data" / "physics_mechanics.md",
+                ),
+                (
+                    "高中化学：化学反应速率与化学平衡专题笔记",
+                    "lecture",
+                    "chemistry",
+                    "SD",
+                    "化学反应速率,化学平衡,勒夏特列原理,平衡常数Kp",
+                    "聚焦速率影响因素、平衡判据与压强平衡常数 Kp 计算。",
+                    PROJECT_ROOT / "sample_data" / "chemistry_equilibrium.md",
+                ),
+            ]
+            for title, rtype, sub, prov, tags, desc, path in sample_files:
+                text = path.read_text(encoding="utf-8") if path.exists() else desc
+                session.add(
+                    Resource(
+                        teacher_id="teacher_1",
+                        title=title,
+                        resource_type=rtype,
+                        subject=sub,
+                        province_code=prov,
+                        knowledge_tags=tags,
+                        description=desc,
+                        original_filename=path.name,
+                        extracted_text=text,
+                    )
+                )
+
+            # External blog & video curated resources
+            curated_links = [
+                Resource(
+                    teacher_id="teacher_1",
+                    title="【拓展视频】高中数学导数含参单调性分类讨论通法精讲",
+                    resource_type="video",
+                    subject="math",
+                    province_code="ALL",
+                    knowledge_tags="导数,函数单调性,含参讨论",
+                    description="系统梳理一次/二次导函数零点分类讨论画图法，适合错题巩固后观看。",
+                    source_url="https://www.bilibili.com/v/knowledge/",
+                ),
+                Resource(
+                    teacher_id="teacher_1",
+                    title="【知识博客】物理板块与传送带临界条件全解",
+                    resource_type="blog",
+                    subject="physics",
+                    province_code="ZJ",
+                    knowledge_tags="牛顿第二定律,板块模型,动能定理",
+                    description="通过受力分析与 v-t 图像快速判定共速临界点与相对位移计算。",
+                    source_url="https://zhuanlan.zhihu.com/",
+                ),
+                Resource(
+                    teacher_id="teacher_1",
+                    title="【拓展视频】新高考化学压强平衡常数 Kp 三段式速算技巧",
+                    resource_type="video",
+                    subject="chemistry",
+                    province_code="GD",
+                    knowledge_tags="化学平衡,平衡常数Kp",
+                    description="结合广东与山东近年真题拆解分压计算与等效平衡易错坑。",
+                    source_url="https://www.bilibili.com/v/knowledge/",
+                ),
+            ]
+            for link_res in curated_links:
+                session.add(link_res)
+            session.commit()
+
+
+if __name__ == "__main__":
+    seed_all()
+    print(f"Database initialized successfully: {settings.database_url}")
