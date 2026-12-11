@@ -161,9 +161,11 @@ def test_prompt_export_and_external_json_import(env):
 def test_submission_short_grading_override_wrong_remediation_and_reports(env):
     client, eng = env
 
-    # Fetch seeded published math demo quiz
+    # Fetch seeded published math demo quiz (and verify all 3 STEM subjects seeded!)
     quizzes = client.get("/api/quizzes", headers={"X-User-Id": "student_a"}).json()
-    demo_quiz = quizzes[0]
+    subjects = {q["subject"] for q in quizzes}
+    assert {"math", "physics", "chemistry"}.issubset(subjects)
+    demo_quiz = next(q for q in quizzes if q["subject"] == "math")
     qz_detail = client.get(f"/api/quizzes/{demo_quiz['id']}", headers={"X-User-Id": "student_a"}).json()
     qs = qz_detail["questions"]
     mcq_qs = [q for q in qs if q["q_type"] == "mcq"]
@@ -329,7 +331,7 @@ def test_worker_crash_recovery_and_three_user_concurrency(env):
 
     # 2. Three-student concurrent quiz submission & strict isolation test
     quizzes = client.get("/api/quizzes", headers={"X-User-Id": "student_a"}).json()
-    demo_quiz = quizzes[0]
+    demo_quiz = next(q for q in quizzes if q["subject"] == "math")
     qs = client.get(f"/api/quizzes/{demo_quiz['id']}", headers={"X-User-Id": "student_a"}).json()["questions"]
     mcqs = [q for q in qs if q["q_type"] == "mcq"]
 

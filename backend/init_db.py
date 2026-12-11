@@ -272,83 +272,242 @@ def seed_all(target_engine=None) -> None:
                 session.add(link_res)
             session.commit()
 
-        # 4. Seed 1 published high-school math demo quiz (with Level 1/2/3 MCQ + 1 rubric short answer)
-        existing_quiz = session.exec(select(Quiz)).first()
-        if not existing_quiz:
-            math_res = session.exec(select(Resource).where(Resource.subject == "math", Resource.resource_type == "lecture")).first()
-            demo_quiz = Quiz(
+        # 4. Seed 3 published high-school STEM demo quizzes (Math/GD, Physics/ZJ, Chemistry/SD)
+        # Idempotent per subject so all 3 subjects work out-of-the-box for quiz & adaptive modes.
+        demo_specs = [
+            {
+                "subject": "math",
+                "province_code": "GD",
+                "title": "广东新高考 I 卷 · 高中数学导数与单调性示范测验",
+                "questions": [
+                    dict(
+                        q_type="mcq",
+                        stem="已知函数 $f(x) = e^x - 2x$，则 $f'(x)$ 等于（  ）",
+                        options=["$e^x - 2$", "$e^x + 2$", "$xe^{x-1} - 2$", "$e^x - 2x$"],
+                        answer="A",
+                        rubric=[],
+                        explanation="根据基本初等函数求导公式，$(e^x)' = e^x$，$(2x)' = 2$，故 $f'(x) = e^x - 2$。",
+                        knowledge_point="导数",
+                        difficulty=1,
+                        max_score=5.0,
+                    ),
+                    dict(
+                        q_type="mcq",
+                        stem="关于可导函数 $f(x)$ 在 $x_0$ 处取得极值的条件，下列说法正确的是（  ）",
+                        options=[
+                            "$f'(x_0)=0$ 是 $f(x)$ 在 $x_0$ 处取极值的充要条件",
+                            "$f'(x_0)=0$ 是 $f(x)$ 在 $x_0$ 处取极值的必要不充分条件",
+                            "若 $f(x)$ 在 $(a,b)$ 上单调递增，则必有 $f'(x)>0$ 恒成立",
+                            "$f(x)=x^3$ 在 $x=0$ 处取得极小值",
+                        ],
+                        answer="B",
+                        rubric=[],
+                        explanation="例如 $f(x)=x^3$ 满足 $f'(0)=0$ 但 $x=0$ 处两侧导数同正无极值，故 $f'(x_0)=0$ 仅为必要不充分条件。",
+                        knowledge_point="极值与最值",
+                        difficulty=2,
+                        max_score=5.0,
+                    ),
+                    dict(
+                        q_type="mcq",
+                        stem="若函数 $f(x) = x^3 - 3ax + 1$ 在区间 $(1, +\\infty)$ 上单调递增，则实数 $a$ 的取值范围是（  ）",
+                        options=["$a < 1$", "$a \\le 1$", "$a \\ge 1$", "$a > 1$"],
+                        answer="B",
+                        rubric=[],
+                        explanation="求导得 $f'(x)=3x^2-3a$。在 $(1,+\\infty)$ 单调递增需 $f'(x) \\ge 0$ 恒成立，即 $a \\le x^2$ 在 $(1,+\\infty)$ 恒成立，故 $a \\le 1$。",
+                        knowledge_point="含参讨论",
+                        difficulty=3,
+                        max_score=5.0,
+                    ),
+                    dict(
+                        q_type="short",
+                        stem="已知函数 $f(x) = \\ln x - ax$（$x > 0$），试按实数 $a$ 的取值分类讨论 $f(x)$ 的单调区间。",
+                        options=[],
+                        answer="当 $a \\le 0$ 时，$f(x)$ 在 $(0,+\\infty)$ 上单调递增；当 $a > 0$ 时，$f(x)$ 在 $(0, \\frac{1}{a})$ 上单调递增，在 $(\\frac{1}{a}, +\\infty)$ 上单调递减。",
+                        rubric=[
+                            {"step": "正确写出定义域 $x>0$ 并求导得 $f'(x)=\\frac{1}{x}-a=\\frac{1-ax}{x}$", "points": 3},
+                            {"step": "讨论 $a \\le 0$ 情况：恒有 $f'(x)>0$，得出 $(0,+\\infty)$ 单调递增", "points": 3},
+                            {"step": "讨论 $a > 0$ 情况：求出零点 $x=\\frac{1}{a}$ 并准确写出增区间与减区间", "points": 4},
+                        ],
+                        explanation="含参单调性讨论核心在于明确定义域，通分后比较分子零点与定义域端点的位置关系。",
+                        knowledge_point="含参讨论",
+                        difficulty=3,
+                        max_score=10.0,
+                    ),
+                ],
+            },
+            {
+                "subject": "physics",
+                "province_code": "ZJ",
+                "title": "浙江选考 · 高中物理牛顿运动定律与动能定理示范测验",
+                "questions": [
+                    dict(
+                        q_type="mcq",
+                        stem="关于惯性与牛顿运动定律，下列说法正确的是（  ）",
+                        options=[
+                            "物体速度越大，其惯性越大",
+                            "质量是物体惯性大小的唯一量度",
+                            "作用力与反作用力作用在同一物体上可以相互抵消",
+                            "物体加速度向上时一定处于失重状态",
+                        ],
+                        answer="B",
+                        rubric=[],
+                        explanation="惯性仅由质量决定，与速度无关；作用力与反作用力作用在两个物体上；加速度向上为超重。",
+                        knowledge_point="牛顿第二定律",
+                        difficulty=1,
+                        max_score=5.0,
+                    ),
+                    dict(
+                        q_type="mcq",
+                        stem="轻弹簧上端固定、下端挂一质量为 $m$ 的小球处于静止。若在某一瞬间剪断连接小球与下方另一等质量小球的细绳，剪断瞬间上方小球的加速度大小为（  ）",
+                        options=["$0$", "$\\frac{1}{2}g$", "$g$", "$2g$"],
+                        answer="C",
+                        rubric=[],
+                        explanation="剪断前弹簧弹力 $F=2mg$；剪断细绳瞬间弹簧弹力不能突变仍为 $2mg$，上方小球合力 $F-mg=mg$，故 $a=g$。",
+                        knowledge_point="牛顿第二定律",
+                        difficulty=2,
+                        max_score=5.0,
+                    ),
+                    dict(
+                        q_type="mcq",
+                        stem="质量为 $m$ 的物块以初速度 $v_0$ 冲上倾角为 $\\theta$ 的粗糙斜面，最大滑行距离为 $L$，动摩擦因数为 $\\mu$。此过程中克服摩擦力产生的内能为（  ）",
+                        options=[
+                            "$\\mu mg L$",
+                            "$\\mu mg L \\cos\\theta$",
+                            "$mg L \\sin\\theta$",
+                            "$\\frac{1}{2}mv_0^2$",
+                        ],
+                        answer="B",
+                        rubric=[],
+                        explanation="斜面上滑动摩擦力 $f = \\mu N = \\mu mg \\cos\\theta$，相对位移为 $L$，故生热 $Q = fL = \\mu mg L \\cos\\theta$。",
+                        knowledge_point="动能定理",
+                        difficulty=3,
+                        max_score=5.0,
+                    ),
+                    dict(
+                        q_type="short",
+                        stem="质量 $m = 2\\,\\text{kg}$ 的物块静止在动摩擦因数 $\\mu = 0.2$ 的水平面上，现施加水平恒力 $F = 10\\,\\text{N}$ 作用距离 $s = 5\\,\\text{m}$ 后撤去（$g = 10\\,\\text{m/s}^2$）。求撤去 $F$ 瞬间物块的速度大小，以及撤去后物块还能滑行的距离。",
+                        options=[],
+                        answer="撤去 $F$ 瞬间速度 $v = \\sqrt{30}\\,\\text{m/s} \\approx 5.48\\,\\text{m/s}$；撤去后还能滑行 $s_2 = 7.5\\,\\text{m}$。",
+                        rubric=[
+                            {"step": "求出滑动摩擦力 $f = \\mu mg = 4\\,\\text{N}$", "points": 2},
+                            {"step": "对前 $5\\,\\text{m}$ 列动能定理 $(F-f)s = \\frac{1}{2}mv^2$ 求得 $v=\\sqrt{30}\\,\\text{m/s}$", "points": 4},
+                            {"step": "对全过程或后半程列动能定理 $Fs - f(s+s_2)=0$ 解得 $s_2=7.5\\,\\text{m}$", "points": 4},
+                        ],
+                        explanation="利用动能定理分阶段或全程列式可避免繁琐的时间计算，注意核对摩擦力与单位。",
+                        knowledge_point="动能定理",
+                        difficulty=2,
+                        max_score=10.0,
+                    ),
+                ],
+            },
+            {
+                "subject": "chemistry",
+                "province_code": "SD",
+                "title": "山东等级考 · 高中化学反应速率与化学平衡示范测验",
+                "questions": [
+                    dict(
+                        q_type="mcq",
+                        stem="对于可逆反应 $\\text{N}_2(g) + 3\\text{H}_2(g) \\rightleftharpoons 2\\text{NH}_3(g)\\ \\Delta H < 0$，加入铁触媒催化剂后，下列说法正确的是（  ）",
+                        options=[
+                            "只加快正反应速率，不改变逆反应速率",
+                            "平衡正向移动，提高 $\\text{N}_2$ 平衡转化率",
+                            "降低反应活化能，同等程度加快正逆反应速率，平衡不移动",
+                            "化学平衡常数 $K$ 增大",
+                        ],
+                        answer="C",
+                        rubric=[],
+                        explanation="催化剂通过降低活化能同等程度加快正、逆反应速率，但不改变平衡状态、转化率及平衡常数 $K$。",
+                        knowledge_point="化学反应速率",
+                        difficulty=1,
+                        max_score=5.0,
+                    ),
+                    dict(
+                        q_type="mcq",
+                        stem="在恒温恒容密闭容器中发生反应 $2\\text{SO}_2(g) + \\text{O}_2(g) \\rightleftharpoons 2\\text{SO}_3(g)$，下列物理量不再变化时，不能作为反应达到化学平衡标志的是（  ）",
+                        options=[
+                            "容器内混合气体的总压强",
+                            "混合气体的平均相对分子质量 $\\bar{M}$",
+                            "混合气体的密度 $\\rho$",
+                            "$\\text{SO}_3$ 的体积分数",
+                        ],
+                        answer="C",
+                        rubric=[],
+                        explanation="该反应均为气体且恒容，气体总质量 $m$ 与容器体积 $V$ 均恒定，密度 $\\rho = m/V$ 始终不变，不能作为平衡标志。",
+                        knowledge_point="化学平衡",
+                        difficulty=2,
+                        max_score=5.0,
+                    ),
+                    dict(
+                        q_type="mcq",
+                        stem="恒温恒压条件下向可逆反应 $2\\text{A}(g) \\rightleftharpoons \\text{B}(g) + \\text{C}(g)$ 的平衡体系中充入稀有气体 $\\text{He}$，下列说法正确的是（  ）",
+                        options=[
+                            "反应速率不变，平衡不移动",
+                            "正逆反应速率均减小，平衡不移动",
+                            "正逆反应速率均减小，平衡逆向移动",
+                            "平衡常数 $K$ 减小",
+                        ],
+                        answer="B",
+                        rubric=[],
+                        explanation="恒压充入稀有气体使体积增大、各反应物浓度减小，故速率减小；由于反应前后气体计量数相等（$2 = 1 + 1$），减压平衡不移动。",
+                        knowledge_point="勒夏特列原理",
+                        difficulty=3,
+                        max_score=5.0,
+                    ),
+                    dict(
+                        q_type="short",
+                        stem="某温度下，在恒容密闭容器中投入 $1\\,\\text{mol}\\ \\text{A}(g)$ 和 $1\\,\\text{mol}\\ \\text{B}(g)$ 发生反应 $\\text{A}(g) + \\text{B}(g) \\rightleftharpoons 2\\text{C}(g)$，达平衡时 $\\text{A}$ 的转化率为 $50\\%$，此时体系总压为 $p_0$。请列出三段式并计算该温度下的压强平衡常数 $K_p$。",
+                        options=[],
+                        answer="平衡时 $n(\\text{A})=0.5\\,\\text{mol},\\ n(\\text{B})=0.5\\,\\text{mol},\\ n(\\text{C})=1.0\\,\\text{mol}$，$K_p = 4$。",
+                        rubric=[
+                            {"step": "正确列出三段式，得到平衡物质的量 $n(\\text{A})=0.5,\\ n(\\text{B})=0.5,\\ n(\\text{C})=1.0\\,\\text{mol}$", "points": 4},
+                            {"step": "正确计算各组分分压 $p(\\text{A})=p(\\text{B})=0.25p_0,\\ p(\\text{C})=0.5p_0$", "points": 3},
+                            {"step": "代入 $K_p = \\frac{p^2(\\text{C})}{p(\\text{A})\\cdot p(\\text{B})}$ 准确算得 $K_p = 4$", "points": 3},
+                        ],
+                        explanation="反应前后气体总物质的量恒为 $2\\,\\text{mol}$，总压 $p_0$ 在表达式中恰好约去，$K_p = \\frac{(0.5)^2}{0.25 \\times 0.25} = 4$。",
+                        knowledge_point="平衡常数Kp",
+                        difficulty=3,
+                        max_score=10.0,
+                    ),
+                ],
+            },
+        ]
+
+        for spec in demo_specs:
+            exists = session.exec(
+                select(Quiz).where(Quiz.subject == spec["subject"], Quiz.title == spec["title"])
+            ).first()
+            if exists:
+                continue
+            res_row = session.exec(
+                select(Resource).where(Resource.subject == spec["subject"], Resource.resource_type == "lecture")
+            ).first()
+            qz = Quiz(
                 teacher_id="teacher_1",
-                resource_id=math_res.id if math_res else None,
-                title="广东新高考 I 卷 · 高中数学导数与单调性示范测验",
-                subject="math",
-                province_code="GD",
+                resource_id=res_row.id if res_row else None,
+                title=spec["title"],
+                subject=spec["subject"],
+                province_code=spec["province_code"],
                 status="published",
             )
-            session.add(demo_quiz)
+            session.add(qz)
             session.commit()
-            session.refresh(demo_quiz)
+            session.refresh(qz)
 
-            demo_questions = [
-                Question(
-                    quiz_id=demo_quiz.id,  # type: ignore[arg-type]
-                    q_type="mcq",
-                    stem="已知函数 $f(x) = e^x - 2x$，则 $f'(x)$ 等于（  ）",
-                    options_json=json.dumps(["$e^x - 2$", "$e^x + 2$", "$xe^{x-1} - 2$", "$e^x - 2x$"], ensure_ascii=False),
-                    answer="A",
-                    rubric_json="[]",
-                    explanation="根据基本初等函数求导公式，$(e^x)' = e^x$，$(2x)' = 2$，故 $f'(x) = e^x - 2$。",
-                    knowledge_point="导数",
-                    difficulty=1,
-                    max_score=5.0,
-                ),
-                Question(
-                    quiz_id=demo_quiz.id,  # type: ignore[arg-type]
-                    q_type="mcq",
-                    stem="关于可导函数 $f(x)$ 在 $x_0$ 处取得极值的条件，下列说法正确的是（  ）",
-                    options_json=json.dumps([
-                        "$f'(x_0)=0$ 是 $f(x)$ 在 $x_0$ 处取极值的充要条件",
-                        "$f'(x_0)=0$ 是 $f(x)$ 在 $x_0$ 处取极值的必要不充分条件",
-                        "若 $f(x)$ 在 $(a,b)$ 上单调递增，则必有 $f'(x)>0$ 恒成立",
-                        "$f(x)=x^3$ 在 $x=0$ 处取得极小值",
-                    ], ensure_ascii=False),
-                    answer="B",
-                    rubric_json="[]",
-                    explanation="例如 $f(x)=x^3$ 满足 $f'(0)=0$ 但 $x=0$ 处两侧导数同正无极值，故 $f'(x_0)=0$ 仅为必要不充分条件。",
-                    knowledge_point="极值与最值",
-                    difficulty=2,
-                    max_score=5.0,
-                ),
-                Question(
-                    quiz_id=demo_quiz.id,  # type: ignore[arg-type]
-                    q_type="mcq",
-                    stem="若函数 $f(x) = x^3 - 3ax + 1$ 在区间 $(1, +\\infty)$ 上单调递增，则实数 $a$ 的取值范围是（  ）",
-                    options_json=json.dumps(["$a < 1$", "$a \\le 1$", "$a \\ge 1$", "$a > 1$"], ensure_ascii=False),
-                    answer="B",
-                    rubric_json="[]",
-                    explanation="求导得 $f'(x)=3x^2-3a$。在 $(1,+\\infty)$ 单调递增需 $f'(x) \\ge 0$ 恒成立，即 $a \\le x^2$ 在 $(1,+\\infty)$ 恒成立，故 $a \\le 1$。",
-                    knowledge_point="含参讨论",
-                    difficulty=3,
-                    max_score=5.0,
-                ),
-                Question(
-                    quiz_id=demo_quiz.id,  # type: ignore[arg-type]
-                    q_type="short",
-                    stem="已知函数 $f(x) = \\ln x - ax$（$x > 0$），试按实数 $a$ 的取值分类讨论 $f(x)$ 的单调区间。",
-                    options_json="[]",
-                    answer="当 $a \\le 0$ 时，$f(x)$ 在 $(0,+\\infty)$ 上单调递增；当 $a > 0$ 时，$f(x)$ 在 $(0, \\frac{1}{a})$ 上单调递增，在 $(\\frac{1}{a}, +\\infty)$ 上单调递减。",
-                    rubric_json=json.dumps([
-                        {"step": "正确写出定义域 $x>0$ 并求导得 $f'(x)=\\frac{1}{x}-a=\\frac{1-ax}{x}$", "points": 3},
-                        {"step": "讨论 $a \\le 0$ 情况：恒有 $f'(x)>0$，得出 $(0,+\\infty)$ 单调递增", "points": 3},
-                        {"step": "讨论 $a > 0$ 情况：求出零点 $x=\\frac{1}{a}$ 并准确写出增区间与减区间", "points": 4},
-                    ], ensure_ascii=False),
-                    explanation="含参单调性讨论核心在于明确定义域，通分后比较分子零点与定义域端点的位置关系。",
-                    knowledge_point="含参讨论",
-                    difficulty=3,
-                    max_score=10.0,
-                ),
-            ]
-            for dq in demo_questions:
-                session.add(dq)
+            for dq in spec["questions"]:
+                session.add(
+                    Question(
+                        quiz_id=qz.id,  # type: ignore[arg-type]
+                        q_type=dq["q_type"],
+                        stem=dq["stem"],
+                        options_json=json.dumps(dq["options"], ensure_ascii=False),
+                        answer=dq["answer"],
+                        rubric_json=json.dumps(dq["rubric"], ensure_ascii=False),
+                        explanation=dq["explanation"],
+                        knowledge_point=dq["knowledge_point"],
+                        difficulty=dq["difficulty"],
+                        max_score=dq["max_score"],
+                    )
+                )
             session.commit()
 
 

@@ -1,0 +1,135 @@
+{
+  "timestamp": "2026-12-10T19:15:41",
+  "target": "http://127.0.0.1:8000",
+  "environment": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.9"
+  },
+  "overall_passed": true,
+  "concurrent_submissions": [
+    {
+      "round": 1,
+      "student_id": "student_a",
+      "label": "林同学(广东)",
+      "http_status": 201,
+      "submission_id": 2,
+      "expected_score": 15.0,
+      "actual_score": 15.0,
+      "elapsed_ms": 390.4,
+      "passed": true
+    },
+    {
+      "round": 1,
+      "student_id": "student_b",
+      "label": "陈同学(浙江)",
+      "http_status": 201,
+      "submission_id": 1,
+      "expected_score": 5.0,
+      "actual_score": 5.0,
+      "elapsed_ms": 380.6,
+      "passed": true
+    },
+    {
+      "round": 1,
+      "student_id": "student_c",
+      "label": "王同学(北京)",
+      "http_status": 201,
+      "submission_id": 3,
+      "expected_score": 0.0,
+      "actual_score": 0.0,
+      "elapsed_ms": 405.8,
+      "passed": true
+    },
+    {
+      "round": 2,
+      "student_id": "student_a",
+      "label": "林同学(广东)",
+      "http_status": 201,
+      "submission_id": 4,
+      "expected_score": 15.0,
+      "actual_score": 15.0,
+      "elapsed_ms": 374.3,
+      "passed": true
+    },
+    {
+      "round": 2,
+      "student_id": "student_b",
+      "label": "陈同学(浙江)",
+      "http_status": 201,
+      "submission_id": 6,
+      "expected_score": 5.0,
+      "actual_score": 5.0,
+      "elapsed_ms": 392.4,
+      "passed": true
+    },
+    {
+      "round": 2,
+      "student_id": "student_c",
+      "label": "王同学(北京)",
+      "http_status": 201,
+      "submission_id": 5,
+      "expected_score": 0.0,
+      "actual_score": 0.0,
+      "elapsed_ms": 384.8,
+      "passed": true
+    }
+  ],
+  "isolation_checks": [
+    {
+      "student_id": "student_a",
+      "history_count": 2,
+      "latest_score": 15.0,
+      "passed": true
+    },
+    {
+      "student_id": "student_b",
+      "history_count": 2,
+      "latest_score": 5.0,
+      "passed": true
+    },
+    {
+      "student_id": "student_c",
+      "history_count": 2,
+      "latest_score": 0.0,
+      "passed": true
+    }
+  ],
+  "cross_user_blocked_403": true,
+  "negative_checks": [
+    {
+      "case": "missing_user_header",
+      "http_status": 401,
+      "expected": 401,
+      "detail": "缺少请求头 X-User-Id，请先选择测试用户（如 teacher_1 / student_a）",
+      "passed": true
+    },
+    {
+      "case": "student_upload_forbidden",
+      "http_status": 403,
+      "expected": 403,
+      "detail": "仅教师/管理员角色可执行此操作",
+      "passed": true
+    },
+    {
+      "case": "invalid_file_extension",
+      "http_status": 400,
+      "expected": 400,
+      "detail": "不支持的文件格式 .exe，仅支持：.docx, .md, .pdf, .txt",
+      "passed": true
+    },
+    {
+      "case": "invalid_province_code",
+      "http_status": 400,
+      "expected": 400,
+      "detail": "无效的省份代码：MARS",
+      "passed": true
+    },
+    {
+      "case": "invalid_question_id_submit",
+      "http_status": 400,
+      "expected": 400,
+      "detail": "包含不属于该试卷的题目编号：[999999]",
+      "passed": true
+    }
+  ]
+}

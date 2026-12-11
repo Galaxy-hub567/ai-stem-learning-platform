@@ -53,10 +53,18 @@ uvicorn app.main:app --reload --port 8000
 python worker.py
 ```
 
-## 自动化测试运行
+## 自动化测试、并发压测与模型评估
 
 ```powershell
+# 1. 运行全量单元与接口自动化测试
 .\backend\.venv\Scripts\python.exe -m pytest -v tests/
+
+# 2. 针对运行中的后端执行 3 用户并发提交、越权隔离与非法输入验证（用于截图 6 / 7）
+.\backend\.venv\Scripts\python.exe tests/concurrency_stress.py --base-url http://127.0.0.1:8000 --rounds 2
+
+# 3. 批量生成 45 道数理化评估题并导出人工 Rubric CSV（详见 eval/rubric_guide.md）
+.\backend\.venv\Scripts\python.exe eval/run_eval.py generate --prompt-version v2 --mcq 12 --short 3
+.\backend\.venv\Scripts\python.exe eval/run_eval.py summarize eval/manual_rubric_v2.csv --out-md eval/eval_summary.md
 ```
 
 ## 开源组件与许可证登记（随开发持续补充）
