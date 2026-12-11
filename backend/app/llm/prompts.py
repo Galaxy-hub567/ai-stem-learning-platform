@@ -1,0 +1,189 @@
+import json
+from typing import Optional
+
+from app.models import ProvinceProfile
+
+
+SUBJECT_NAMES = {
+    "math": "高中数学",
+    "physics": "高中物理",
+    "chemistry": "高中化学",
+}
+
+DIFFICULTY_LABELS = {
+    1: "基础概念与直接应用（适合夯实基础）",
+    2: "高考中档综合题（需要多步推理或方法结合）",
+    3: "高考压轴/拔高题（强调分类讨论、临界极值或综合创新）",
+}
+
+
+def _province_context(province: Optional[ProvinceProfile], subject: str) -> str:
+    if not province:
+        return "考区：全国通用标准课标。"
+    style_map = {
+        "math": province.math_style,
+        "physics": province.physics_style,
+        "chemistry": province.chemistry_style,
+    }
+    subject_style = style_map.get(subject, "")
+    return (
+        f"目标省份/考区：{province.name}（{province.code}）\n"
+        f"高考模式：{province.exam_mode}\n"
+        f"教材版本：{province.textbook_version}\n"
+        f"该省{SUBJECT_NAMES.get(subject, subject)}命题特点：{subject_style}"
+    )
+
+
+def build_quiz_generation_prompts(
+    *,
+    subject: str,
+    material_text: str,
+    province: Optional[ProvinceProfile],
+    mcq_count: int = 3,
+    short_count: int = 1,
+    difficulty: int = 2,
+    knowledge_focus: str = "",
+    prompt_version: str = "v2",
+) -> tuple[str, str]:
+    """
+    Returns (system_prompt, user_prompt).
+    Supports prompt_version='v1' (baseline for ablation) and 'v2' (province-aware + strict STEM LaTeX + rubric).
+    """
+    sub_cn = SUBJECT_NAMES.get(subject, subject)
+    clipped = (material_text or "").strip()[:6000]
+
+    schema_example = json.dumps(
+        {
+            "questions": [
+                {
+                    "q_type": "mcq",
+                    "stem": "题干内容（公式用 $...$ 包裹，如 $f'(x) = 2x$）",
+                    "options": ["选项A内容（不要带A.前缀）", "选项B内容", "选项C内容", "选项D内容"],
+                    "answer": "B",
+                    "rubric": [],
+                    "explanation": "清晰分步解析，说明为何选 B 以及其他选项错因",
+                    "knowledge_point": "导数与函数单调性",
+                    "difficulty": difficulty,
+                    "max_score": 5,
+                },
+                {
+                    "q_type": "short",
+                    "stem": "解答/计算题题干（明确已知条件与所求物理量/表达式）",
+                    "options": [],
+                    "answer": "标准参考解答与最终结果",
+                    "rubric": [
+                        {"step": "列出核心公式或规律方程", "points": 4},
+                        {"step": "正确联立推导并代入计算", "points": 4},
+                        {"step": "写出最终数值、范围或单位", "points": 2},
+                    ],
+                    "explanation": "完整标准解析与易错步骤提示",
+                    "knowledge_point": "牛顿第二定律",
+                    "difficulty": difficulty,
+                    "max_score": 10,
+                },
+            ]
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+    if prompt_version == "v1":
+        sys_prompt = f"你是一位{sub_cn}老师，请根据提供的学习资料出题，并以 JSON 格式输出。"
+        user_prompt = (
+            f"请根据以下资料生成 {mcq_count} 道单选题和 {short_count} 道简答/计算题，难度等级为 {difficulty}。\n"
+            f"输出 JSON 格式如下：\n{schema_example}\n\n"
+            f"学习资料：\n{clipped}"
+        )
+        return sys_prompt, user_prompt
+
+    # V2: Province-aware, strict STEM correctness & JSON LaTeX escaping instructions
+    prov_ctx = _province_context(province, subject)
+    focus_line = f"重点考查知识点：{knowledge_focus}\n" if knowledge_focus.strip() else ""
+
+    sys_prompt = (
+        f"你是一位资深{sub_cn}高考命题教研专家。\n"
+        "请严格遵守以下命题与输出规范：\n"
+        "1. 紧扣给定教学资料与目标省份高考命题风格，禁止编造与资料或科学事实冲突的结论。\n"
+        "2. 数学/物理/化学公式必须使用标准 LaTeX（行内 `$...$`），在 JSON 字符串中反斜杠必须双写（如 `\\\\frac{1}{2}`、`\\\\Delta`）。\n"
+        "3. 每道单选题必须有且仅有 1 个唯一正确答案，4 个选项互斥且干扰项具有高中常见易错点迷惑性。\n"
+        "4. 每道解答/简答题（q_type='short'）必须给出 2~4 条高考阅卷式分步采分点（rubric），各步骤分值之和等于 max_score（默认 10 分）。\n"
+        "5. 只输出合法的单个 JSON 对象，不要输出任何额外说明文字。"
+    )
+
+    user_prompt = (
+        f"【考情背景】\n{prov_ctx}\n\n"
+        f"【出题要求】\n"
+        f"- 学科：{sub_cn}\n"
+        f"- 题量：单选题（mcq）{mcq_count} 道，解答/简答题（short）{short_count} 道\n"
+        f"- 目标难度：Level {difficulty} — {DIFFICULTY_LABELS.get(difficulty, '')}\n"
+        f"{focus_line}"
+        f"- 必须严格遵循以下 JSON 结构：\n{schema_example}\n\n"
+        f"【参考教学资料】\n{clipped}"
+    )
+    return sys_prompt, user_prompt
+
+
+def build_remediation_prompts(
+    *,
+    subject: str,
+    province: Optional[ProvinceProfile],
+    wrong_items: list[dict],
+    material_excerpt: str = "",
+) -> tuple[str, str]:
+    sub_cn = SUBJECT_NAMES.get(subject, subject)
+    prov_ctx = _province_context(province, subject)
+
+    wrong_desc_lines = []
+    for idx, item in enumerate(wrong_items, 1):
+        wrong_desc_lines.append(
+            f"{idx}. 知识点：{item['knowledge_point']}（原难度 Level {item['difficulty']}）\n"
+            f"   原题干：{item['stem']}\n"
+            f"   标准答案：{item['answer']}；学生曾错答：{item.get('student_answer') or '未记录'}"
+        )
+    wrong_block = "\n".join(wrong_desc_lines)
+    mat_block = f"\n【原教材参考片段】\n{material_excerpt[:2500]}" if material_excerpt.strip() else ""
+
+    sys_prompt = (
+        f"你是{sub_cn}个性化错题巩固命题专家。\n"
+        "你的任务是针对学生的历史错题，生成“同知识点、更换情景或数值、避免机械背答案”的全新变式巩固单选题。\n"
+        "公式使用 LaTeX（JSON 中反斜杠双写），每题必须有唯一正确答案与针对易错点的详细解析，仅输出单个合法 JSON 对象。"
+    )
+
+    user_prompt = (
+        f"【考情背景】\n{prov_ctx}\n\n"
+        f"【学生错题清单】\n{wrong_block}{mat_block}\n\n"
+        f"请为以上每道错题各生成 1 道全新变式单选题（共 {len(wrong_items)} 道），保持相同 knowledge_point 字段，"
+        f"返回格式：{{\"questions\": [{{\"q_type\": \"mcq\", \"stem\": \"...\", \"options\": [\"...\",\"...\",\"...\",\"...\"], "
+        f"\"answer\": \"A\", \"rubric\": [], \"explanation\": \"...\", \"knowledge_point\": \"...\", \"difficulty\": 2, \"max_score\": 5}}]}}"
+    )
+    return sys_prompt, user_prompt
+
+
+def build_short_grading_prompts(
+    *,
+    subject: str,
+    stem: str,
+    reference_answer: str,
+    rubric: list[dict],
+    max_score: float,
+    student_answer: str,
+) -> tuple[str, str]:
+    sub_cn = SUBJECT_NAMES.get(subject, subject)
+    rubric_text = json.dumps(rubric, ensure_ascii=False) if rubric else "按核心思路、关键公式与最终结论综合给分"
+
+    sys_prompt = (
+        f"你是严谨的{sub_cn}高考阅卷教师，请严格按照采分点（Rubric）对学生作答进行分步评分。\n"
+        "只要学生的等价数学/物理/化学推导或同义表述正确，应给予相应步骤分；不得因表述习惯不同而无理扣分。\n"
+        "仅输出单个合法 JSON 对象。"
+    )
+
+    user_prompt = (
+        f"【题目】\n{stem}\n\n"
+        f"【标准参考答案】\n{reference_answer}\n\n"
+        f"【采分点 Rubric（满分 {max_score} 分）】\n{rubric_text}\n\n"
+        f"【学生作答】\n{student_answer or '（未作答）'}\n\n"
+        f"请严格按以下 JSON 格式返回评分结果：\n"
+        f'{{"total_score": 0, "step_breakdown": [{{"step": "采分点说明", "awarded": 0, "max_points": 4, "comment": "得分或扣分依据"}}], '
+        f'"feedback": "总体评价与下一步改进建议"}}'
+    )
+    return sys_prompt, user_prompt

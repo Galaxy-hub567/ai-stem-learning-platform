@@ -4,7 +4,19 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import create_db_and_tables
-from app.routers import health, llm, provinces, resources, users
+from app.routers import (
+    adaptive,
+    health,
+    llm,
+    provinces,
+    quizzes,
+    resources,
+    stats_reports,
+    submissions,
+    tasks,
+    users,
+    wrong_questions,
+)
 
 
 @asynccontextmanager
@@ -38,3 +50,9 @@ app.include_router(provinces.router)
 app.include_router(users.router)
 app.include_router(llm.router)
 app.include_router(resources.router)
+app.include_router(tasks.router)
+app.include_router(quizzes.router)
+app.include_router(submissions.router)
+app.include_router(wrong_questions.router)
+app.include_router(adaptive.router)
+app.include_router(stats_reports.router)

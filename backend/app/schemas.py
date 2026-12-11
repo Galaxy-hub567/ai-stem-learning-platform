@@ -137,3 +137,159 @@ class ResourceSummaryOut(BaseModel):
 
 class ResourceDetailOut(ResourceSummaryOut):
     extracted_text: Optional[str]
+
+
+# ---------- Async Tasks ----------
+class AsyncTaskOut(BaseModel):
+    task_id: str
+    user_id: str
+    task_type: str
+    status: str
+    result: Optional[dict] = None
+    error_msg: Optional[str] = None
+    created_at: datetime
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+
+
+# ---------- Quizzes & Questions ----------
+class RubricStepSchema(BaseModel):
+    step: str = Field(min_length=1, max_length=300)
+    points: float = Field(gt=0)
+
+
+class QuestionCreate(BaseModel):
+    q_type: Literal["mcq", "short"] = "mcq"
+    stem: str = Field(min_length=4)
+    options: list[str] = Field(default_factory=list)
+    answer: str = Field(min_length=1)
+    rubric: list[RubricStepSchema] = Field(default_factory=list)
+    explanation: str = Field(default="")
+    knowledge_point: str = Field(default="综合", max_length=128)
+    difficulty: int = Field(default=2, ge=1, le=3)
+    max_score: float = Field(default=5.0, gt=0)
+
+
+class QuestionUpdate(BaseModel):
+    q_type: Optional[Literal["mcq", "short"]] = None
+    stem: Optional[str] = Field(default=None, min_length=4)
+    options: Optional[list[str]] = None
+    answer: Optional[str] = Field(default=None, min_length=1)
+    rubric: Optional[list[RubricStepSchema]] = None
+    explanation: Optional[str] = None
+    knowledge_point: Optional[str] = Field(default=None, max_length=128)
+    difficulty: Optional[int] = Field(default=None, ge=1, le=3)
+    max_score: Optional[float] = Field(default=None, gt=0)
+
+
+class QuestionStudentOut(BaseModel):
+    """Student-safe view: intentionally omits answer, rubric, and explanation."""
+    id: int
+    quiz_id: int
+    q_type: str
+    stem: str
+    options: list[str]
+    knowledge_point: str
+    difficulty: int
+    max_score: float
+
+
+class QuestionTeacherOut(QuestionStudentOut):
+    answer: str
+    rubric: list[dict]
+    explanation: str
+    source_wrong_id: Optional[int] = None
+
+
+class QuizCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    subject: SubjectType
+    province_code: str = Field(default="ALL", max_length=16)
+    resource_id: Optional[int] = None
+    status: Literal["draft", "published"] = "draft"
+    questions: list[QuestionCreate] = Field(default_factory=list)
+
+
+class QuizUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    subject: Optional[SubjectType] = None
+    province_code: Optional[str] = Field(default=None, max_length=16)
+    status: Optional[Literal["draft", "published"]] = None
+
+
+class QuizGenerateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=200)
+    subject: SubjectType
+    province_code: str = Field(default="ALL", max_length=16)
+    resource_id: Optional[int] = None
+    topic_text: str = Field(default="", max_length=20000)
+    mcq_count: int = Field(default=3, ge=0, le=20)
+    short_count: int = Field(default=1, ge=0, le=10)
+    difficulty: int = Field(default=2, ge=1, le=3)
+    knowledge_focus: str = Field(default="", max_length=200)
+    prompt_version: Literal["v1", "v2"] = "v2"
+
+
+class QuizImportJsonRequest(BaseModel):
+    """For web-subscription users (ChatGPT Plus / Gemini Web): paste generated JSON to import directly."""
+    title: str = Field(min_length=1, max_length=200)
+    subject: SubjectType
+    province_code: str = Field(default="ALL", max_length=16)
+    resource_id: Optional[int] = None
+    raw_json_text: str = Field(min_length=10)
+
+
+class QuizSummaryOut(BaseModel):
+    id: int
+    teacher_id: str
+    resource_id: Optional[int]
+    title: str
+    subject: str
+    province_code: str
+    status: str
+    question_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------- Submissions & Grading ----------
+class AnswerSubmitItem(BaseModel):
+    question_id: int
+    student_answer: str = ""
+
+
+class QuizSubmitRequest(BaseModel):
+    answers: list[AnswerSubmitItem] = Field(min_length=1)
+    mode: Literal["exam", "adaptive", "remediation"] = "exam"
+
+
+class AnswerOverrideRequest(BaseModel):
+    override_score: float = Field(ge=0)
+    teacher_comment: Optional[str] = Field(default=None, max_length=1000)
+
+
+# ---------- Wrong Questions & Remediation ----------
+class WrongMasteredToggle(BaseModel):
+    mastered: bool
+
+
+class RemediationRequest(BaseModel):
+    wrong_question_ids: list[int] = Field(min_length=1, max_length=10)
+    province_code: Optional[str] = Field(default=None, max_length=16)
+
+
+# ---------- Adaptive Mode ----------
+class AdaptiveStartRequest(BaseModel):
+    subject: SubjectType
+    province_code: Optional[str] = Field(default=None, max_length=16)
+    initial_difficulty: int = Field(default=2, ge=1, le=3)
+
+
+class AdaptiveAnswerRequest(BaseModel):
+    subject: SubjectType
+    province_code: Optional[str] = Field(default=None, max_length=16)
+    question_id: int
+    student_answer: str
+    current_difficulty: int = Field(ge=1, le=3)
+    answered_question_ids: list[int] = Field(default_factory=list)
+    trajectory: list[int] = Field(default_factory=list)

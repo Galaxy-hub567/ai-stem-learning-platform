@@ -88,3 +88,27 @@ def validate_generated_questions(raw_text: str) -> list[GeneratedQuestion]:
         data = {"questions": data}
     payload = GeneratedQuizPayload.model_validate(data)
     return payload.questions
+
+
+class StepScoreItem(BaseModel):
+    step: str
+    awarded: float = Field(ge=0)
+    max_points: float = Field(gt=0)
+    comment: str = ""
+
+
+class ShortAnswerGradeResult(BaseModel):
+    total_score: float = Field(ge=0)
+    step_breakdown: list[StepScoreItem] = Field(default_factory=list)
+    feedback: str = Field(min_length=2)
+
+
+def validate_short_grade(raw_text: str, max_score: float) -> ShortAnswerGradeResult:
+    data = extract_and_parse_json(raw_text)
+    res = ShortAnswerGradeResult.model_validate(data)
+    if res.step_breakdown:
+        summed = sum(min(item.awarded, item.max_points) for item in res.step_breakdown)
+        res.total_score = round(min(max_score, max(0.0, summed)), 1)
+    else:
+        res.total_score = round(min(max_score, max(0.0, res.total_score)), 1)
+    return res

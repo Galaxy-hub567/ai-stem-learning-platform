@@ -35,11 +35,28 @@ ai-course-project-F/
 
 ## 后端环境启动（Windows PowerShell）
 
+需要分别启动 **FastAPI 后端** 与 **独立异步 Worker** 两个终端：
+
 ```powershell
+# 首次初始化虚拟环境、依赖与数据库（含 6 省考情、4 个测试用户、示例资料与示范试卷）
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+python init_db.py
+
+# 终端 1：启动 HTTP 后端（Swagger 文档位于 http://127.0.0.1:8000/docs）
+uvicorn app.main:app --reload --port 8000
+
+# 终端 2：启动独立异步 Worker（处理 AI 出题、错题变式与简答题评分）
+.\.venv\Scripts\Activate.ps1
+python worker.py
+```
+
+## 自动化测试运行
+
+```powershell
+.\backend\.venv\Scripts\python.exe -m pytest -v tests/
 ```
 
 ## 开源组件与许可证登记（随开发持续补充）

@@ -16,7 +16,7 @@ from sqlmodel import Session, select
 
 from app.config import settings
 from app.database import create_db_and_tables, engine
-from app.models import ProvinceProfile, Resource, User
+from app.models import ProvinceProfile, Question, Quiz, Resource, User
 
 
 PROVINCES = [
@@ -270,6 +270,85 @@ def seed_all(target_engine=None) -> None:
             ]
             for link_res in curated_links:
                 session.add(link_res)
+            session.commit()
+
+        # 4. Seed 1 published high-school math demo quiz (with Level 1/2/3 MCQ + 1 rubric short answer)
+        existing_quiz = session.exec(select(Quiz)).first()
+        if not existing_quiz:
+            math_res = session.exec(select(Resource).where(Resource.subject == "math", Resource.resource_type == "lecture")).first()
+            demo_quiz = Quiz(
+                teacher_id="teacher_1",
+                resource_id=math_res.id if math_res else None,
+                title="广东新高考 I 卷 · 高中数学导数与单调性示范测验",
+                subject="math",
+                province_code="GD",
+                status="published",
+            )
+            session.add(demo_quiz)
+            session.commit()
+            session.refresh(demo_quiz)
+
+            demo_questions = [
+                Question(
+                    quiz_id=demo_quiz.id,  # type: ignore[arg-type]
+                    q_type="mcq",
+                    stem="已知函数 $f(x) = e^x - 2x$，则 $f'(x)$ 等于（  ）",
+                    options_json=json.dumps(["$e^x - 2$", "$e^x + 2$", "$xe^{x-1} - 2$", "$e^x - 2x$"], ensure_ascii=False),
+                    answer="A",
+                    rubric_json="[]",
+                    explanation="根据基本初等函数求导公式，$(e^x)' = e^x$，$(2x)' = 2$，故 $f'(x) = e^x - 2$。",
+                    knowledge_point="导数",
+                    difficulty=1,
+                    max_score=5.0,
+                ),
+                Question(
+                    quiz_id=demo_quiz.id,  # type: ignore[arg-type]
+                    q_type="mcq",
+                    stem="关于可导函数 $f(x)$ 在 $x_0$ 处取得极值的条件，下列说法正确的是（  ）",
+                    options_json=json.dumps([
+                        "$f'(x_0)=0$ 是 $f(x)$ 在 $x_0$ 处取极值的充要条件",
+                        "$f'(x_0)=0$ 是 $f(x)$ 在 $x_0$ 处取极值的必要不充分条件",
+                        "若 $f(x)$ 在 $(a,b)$ 上单调递增，则必有 $f'(x)>0$ 恒成立",
+                        "$f(x)=x^3$ 在 $x=0$ 处取得极小值",
+                    ], ensure_ascii=False),
+                    answer="B",
+                    rubric_json="[]",
+                    explanation="例如 $f(x)=x^3$ 满足 $f'(0)=0$ 但 $x=0$ 处两侧导数同正无极值，故 $f'(x_0)=0$ 仅为必要不充分条件。",
+                    knowledge_point="极值与最值",
+                    difficulty=2,
+                    max_score=5.0,
+                ),
+                Question(
+                    quiz_id=demo_quiz.id,  # type: ignore[arg-type]
+                    q_type="mcq",
+                    stem="若函数 $f(x) = x^3 - 3ax + 1$ 在区间 $(1, +\\infty)$ 上单调递增，则实数 $a$ 的取值范围是（  ）",
+                    options_json=json.dumps(["$a < 1$", "$a \\le 1$", "$a \\ge 1$", "$a > 1$"], ensure_ascii=False),
+                    answer="B",
+                    rubric_json="[]",
+                    explanation="求导得 $f'(x)=3x^2-3a$。在 $(1,+\\infty)$ 单调递增需 $f'(x) \\ge 0$ 恒成立，即 $a \\le x^2$ 在 $(1,+\\infty)$ 恒成立，故 $a \\le 1$。",
+                    knowledge_point="含参讨论",
+                    difficulty=3,
+                    max_score=5.0,
+                ),
+                Question(
+                    quiz_id=demo_quiz.id,  # type: ignore[arg-type]
+                    q_type="short",
+                    stem="已知函数 $f(x) = \\ln x - ax$（$x > 0$），试按实数 $a$ 的取值分类讨论 $f(x)$ 的单调区间。",
+                    options_json="[]",
+                    answer="当 $a \\le 0$ 时，$f(x)$ 在 $(0,+\\infty)$ 上单调递增；当 $a > 0$ 时，$f(x)$ 在 $(0, \\frac{1}{a})$ 上单调递增，在 $(\\frac{1}{a}, +\\infty)$ 上单调递减。",
+                    rubric_json=json.dumps([
+                        {"step": "正确写出定义域 $x>0$ 并求导得 $f'(x)=\\frac{1}{x}-a=\\frac{1-ax}{x}$", "points": 3},
+                        {"step": "讨论 $a \\le 0$ 情况：恒有 $f'(x)>0$，得出 $(0,+\\infty)$ 单调递增", "points": 3},
+                        {"step": "讨论 $a > 0$ 情况：求出零点 $x=\\frac{1}{a}$ 并准确写出增区间与减区间", "points": 4},
+                    ], ensure_ascii=False),
+                    explanation="含参单调性讨论核心在于明确定义域，通分后比较分子零点与定义域端点的位置关系。",
+                    knowledge_point="含参讨论",
+                    difficulty=3,
+                    max_score=10.0,
+                ),
+            ]
+            for dq in demo_questions:
+                session.add(dq)
             session.commit()
 
 
