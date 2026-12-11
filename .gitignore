@@ -1,0 +1,45 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment variables & secrets (NEVER commit real API keys)
+.env
+.env.local
+.env.*.local
+backend/.env
+
+# Local databases & runtime files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+uploads/*
+!uploads/.gitkeep
+exports/*
+!exports/.gitkeep
+logs/
+*.log
+
+# Frontend (React + Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+~$*.docx
+
+# Large course guide / local draft exports (keep Git repo lean & <100MB)
+人工智能-大作业-选题F精简版.docx
+选题F-技术架构与两人分工方案.docx
+选题F-技术架构与分工方案_正式版.docx

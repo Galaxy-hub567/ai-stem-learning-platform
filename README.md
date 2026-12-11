@@ -1,0 +1,53 @@
+# 高中数理化分省个性化学习 AI 平台（选题 F）
+
+《人工智能基础A》综合大作业项目仓库。系统面向高中数学、物理、化学学科，结合不同省份高考考情档案，支持资料上传、多模型自主接入（BYOK）、异步出题、在线测验、错题变式巩固、自适应刷题、解答题按步骤采分点评分及学习报告导出。
+
+## 目录结构
+
+```text
+ai-course-project-F/
+├── backend/          # FastAPI 后端 API + SQLModel + 独立异步 worker.py（成员 A）
+├── frontend/         # React + Vite + TypeScript + Tailwind + ECharts（成员 B）
+├── tests/            # pytest 接口/异常测试 + 3 用户并发提交验证脚本（成员 B）
+├── eval/             # 模型生成题目人工评估记录、指标统计与失败案例分析（成员 B）
+├── sample_data/      # 无隐私高中数理化示例讲义（TXT/MD）
+├── uploads/          # 运行时上传资料目录（不纳入 Git）
+├── exports/          # 运行时导出报告目录（不纳入 Git）
+├── docs/             # 架构图、方案文档与实验截图 1~7
+├── .env.example      # 环境变量与多模型接入模板
+└── README.md
+```
+
+## 多模型接入（BYOK）说明
+
+系统统一基于 OpenAI 兼容协议封装多模型适配层，支持使用者在**前端配置页**或**后端 `.env`** 自由选择并接入自己的 API：
+
+| 厂商类型 | 支持模型示例 | Base URL 示例 |
+|---|---|---|
+| OpenAI (GPT) | `gpt-4o-mini` / `gpt-4.1-mini` | `https://api.openai.com/v1` |
+| 国产大模型 - DeepSeek | `deepseek-chat` | `https://api.deepseek.com/v1` |
+| 国产大模型 - 通义千问 | `qwen-plus` / `qwen-max` | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| 国产大模型 - 智谱 | `glm-4-flash` / `glm-4-plus` | `https://open.bigmodel.cn/api/paas/v4` |
+| Google Gemini | `gemini-2.5-flash` | `https://generativelanguage.googleapis.com/v1beta/openai/` |
+| 本地离线 Ollama | `qwen2.5:7b` | `http://127.0.0.1:11434/v1` |
+
+> 安全约定：用户填写的 API Key 仅保存在后端受控配置/会话中，日志与接口响应均做脱敏处理，严禁将真实 `.env` 密钥提交至 Git 仓库。
+
+## 后端环境启动（Windows PowerShell）
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+## 开源组件与许可证登记（随开发持续补充）
+
+| 组件名称 | 用途 | 许可证 | 项目地址 |
+|---|---|---|---|
+| FastAPI | 独立 HTTP 后端框架 | MIT | https://github.com/fastapi/fastapi |
+| SQLModel | ORM 与 SQLite 映射 | MIT | https://github.com/fastapi/sqlmodel |
+| OpenAI Python SDK | 统一多模型 API 协议客户端 | Apache-2.0 | https://github.com/openai/openai-python |
+| pypdf | PDF 文本提取 | BSD-3-Clause | https://github.com/py-pdf/pypdf |
+| React / Vite | 前端界面框架（成员 B） | MIT | https://github.com/vitejs/vite |

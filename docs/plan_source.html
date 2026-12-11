@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>人工智能大作业（选题 F）架构与分工方案</title>
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 13mm 15mm 15mm 15mm;
+    @bottom-right {
+      content: counter(page) " / " counter(pages);
+      font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+      font-size: 8.5pt;
+      color: #6b7280;
+    }
+    @bottom-left {
+      content: "《人工智能基础A》综合大作业 · 选题 F 方案与分工";
+      font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+      font-size: 8.5pt;
+      color: #9ca3af;
+    }
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", "Source Han Sans SC", "Helvetica Neue", sans-serif;
+    font-size: 9.5pt;
+    line-height: 1.5;
+    color: #18181b;
+    background: #ffffff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Header block - clean editorial style */
+  .doc-header {
+    padding-bottom: 10px;
+    margin-bottom: 14px;
+    border-bottom: 1.8pt solid #18181b;
+  }
+
+  .doc-kicker {
+    font-size: 8.8pt;
+    color: #52525b;
+    letter-spacing: 0.3px;
+    margin-bottom: 3px;
+  }
+
+  .doc-title {
+    font-size: 18pt;
+    font-weight: 700;
+    color: #09090b;
+    line-height: 1.25;
+    margin-bottom: 6px;
+  }
+
+  .doc-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-size: 9pt;
+    color: #3f3f46;
+  }
+
+  .doc-meta span strong {
+    color: #09090b;
+    font-weight: 600;
+  }
+
+  /* Section Headings */
+  h2 {
+    font-size: 12pt;
+    font-weight: 700;
+    color: #09090b;
+    margin-top: 13px;
+    margin-bottom: 6px;
+    padding-bottom: 3px;
+    border-bottom: 0.8pt solid #d4d4d8;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  h2.first-on-page {
+    margin-top: 0;
+  }
+
+  h2 .sec-num {
+    display: inline-block;
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: 10.8pt;
+    color: #27272a;
+    margin-right: 6px;
+  }
+
+  h3 {
+    font-size: 10pt;
+    font-weight: 700;
+    color: #18181b;
+    margin-top: 10px;
+    margin-bottom: 4px;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  p {
+    margin-bottom: 6px;
+    color: #27272a;
+    text-align: justify;
+  }
+
+  ul.clean-list {
+    margin: 4px 0 6px 17px;
+    color: #27272a;
+  }
+
+  ul.clean-list li {
+    margin-bottom: 3.5px;
+    line-height: 1.46;
+  }
+
+  ul.clean-list li strong {
+    color: #09090b;
+  }
+
+  code {
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: 8.4pt;
+    background: #f4f4f5;
+    color: #18181b;
+    padding: 0.5px 3.5px;
+    border-radius: 2px;
+  }
+
+  /* Editorial three-line / minimal tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0 10px 0;
+    font-size: 9pt;
+    line-height: 1.42;
+  }
+
+  table.compact {
+    font-size: 8.7pt;
+    line-height: 1.38;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  table th {
+    background: #f4f4f5;
+    color: #09090b;
+    font-weight: 700;
+    text-align: left;
+    padding: 6.5px 9px;
+    border-top: 1.4pt solid #18181b;
+    border-bottom: 0.8pt solid #71717a;
+    vertical-align: middle;
+  }
+
+  table td {
+    padding: 6px 9px;
+    border-bottom: 0.5pt solid #e4e4e7;
+    vertical-align: top;
+    color: #27272a;
+  }
+
+  table.compact th {
+    padding: 5.5px 8px;
+  }
+
+  table.compact td {
+    padding: 4.5px 8px;
+  }
+
+  table tbody tr:last-child td {
+    border-bottom: 1.4pt solid #18181b;
+  }
+
+  table tbody tr:nth-child(even) td {
+    background: #fafafa;
+  }
+
+  td.col-key {
+    font-weight: 600;
+    color: #09090b;
+    white-space: nowrap;
+  }
+
+  td.col-code {
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: 8.3pt;
+    color: #09090b;
+    font-weight: 600;
+  }
+
+  /* Architecture Diagram Box */
+  .diagram-wrap {
+    margin: 7px 0 9px 0;
+    padding: 8px 8px 5px 8px;
+    border: 0.7pt solid #d4d4d8;
+    background: #ffffff;
+    break-inside: avoid;
+  }
+
+  .diagram-caption {
+    text-align: center;
+    font-size: 8.6pt;
+    color: #52525b;
+    margin-top: 4px;
+  }
+
+  /* Two-column spec grid */
+  .spec-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 16px;
+    margin: 5px 0 0 0;
+    break-inside: avoid;
+  }
+
+  .spec-item {
+    border-top: 0.6pt solid #d4d4d8;
+    padding-top: 5px;
+    font-size: 8.8pt;
+    line-height: 1.42;
+  }
+
+  .spec-item strong {
+    display: block;
+    color: #09090b;
+    margin-bottom: 1.5px;
+  }
+
+  .page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+</style>
+</head>
+<body>
+
+  <!-- ==================== PAGE 1 ==================== -->
+  <div class="doc-header">
+    <div class="doc-kicker">《人工智能基础A》综合大作业 · 选题 F 项目方案书</div>
+    <div class="doc-title">AI 个性化学习与测验系统：方向备选、技术架构与分工</div>
+    <div class="doc-meta">
+      <span><strong>团队人数：</strong>2 人</span>
+      <span><strong>技术路线：</strong>React + Vite / FastAPI / SQLite (WAL) / 独立 Worker</span>
+      <span><strong>覆盖范围：</strong>必做 8 项 + 选做 5 项</span>
+    </div>
+  </div>
+
+  <h2><span class="sec-num">01</span>具体落地方向备选（四选一）</h2>
+  <p>选题 F 的核心能力是“基于文本资料自动出题、在线测验、错题巩固与学习分析”。以下 4 个具体场景复用同一套前后端架构代码，仅在业务定位、示例资料集与评估样本上存在差异，可在编码前从中确定一个主题：</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 19%;">备选方向</th>
+        <th style="width: 31%;">场景定位与创新点</th>
+        <th style="width: 26%;">选做功能契合点</th>
+        <th style="width: 24%;">评估与答辩优势</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="col-key">方向 A<br>计算机核心课<br>智能刷题系统</td>
+        <td>面向《人工智能基础》《数据结构》等课程，教师上传讲义或章节笔记，自动生成概念辨析题与算法推导题。</td>
+        <td>知识点体系规范（搜索算法、贝叶斯、反向传播等），适合知识点掌握雷达图与 1~3 级自适应刷题。</td>
+        <td>教材资料现成，评委老师可直接验证题目与解析正误，人工评估标准清晰、拿分稳妥。</td>
+      </tr>
+      <tr>
+        <td class="col-key">方向 B<br>校园普法与案例<br>情境测验系统</td>
+        <td>上传租房、网购、兼职维权等法条原文，由模型将枯燥条文改写为贴近大学生的真实生活情境案例题。</td>
+        <td>错题本触发“同法条、换生活场景”的变式新题，简答题考察案例定性与维权步骤，交互体验新颖。</td>
+        <td>演示代入感强，区别于常规刷题工具；法条依据明确，便于核查模型幻觉并做失败分析。</td>
+      </tr>
+      <tr>
+        <td class="col-key">方向 C<br>学术论文精读与<br>理解训练系统</td>
+        <td>上传英文或双语论文摘要、实验方法章节，系统生成研究动机、实验设计与结论辨析题，辅助文献精读。</td>
+        <td>突出“简答题按采分点（Rubric）自动评分”与跨段落阅读推理难度分级，支持导出单篇文献诊断报告。</td>
+        <td>研究导向鲜明，跨语言与长文本理解中的失败案例（细节遗漏、术语偏差）分析更有深度。</td>
+      </tr>
+      <tr>
+        <td class="col-key">方向 D<br>实验室安全与<br>学术规范考核</td>
+        <td>将高校实验室安全手册、数据隐私与学术诚信规范转化为情境判断题及突发事故处置简答题。</td>
+        <td>角色划分贴合真实业务（教师出卷、学生通关测验），导出《个人安全与规范能力诊断报告》。</td>
+        <td>产品形态完整、落地感强，公开规章易作为无隐私示例数据，答辩演示流程直观。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="sec-num">02</span>功能范围（必做 8 项 + 选做 5 项）</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 14%;">类别</th>
+        <th style="width: 86%;">具体功能清单</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="col-key">必做功能<br>（8 项）</td>
+        <td>
+          <strong>1.</strong> 教师输入课程主题或上传 TXT / Markdown / 可提取文本的 PDF 资料；
+          <strong>2.</strong> 调用大模型自动生成选择题（含题干、四选项、答案与解析）；
+          <strong>3.</strong> 教师在线编辑、增删题目并保存发布试卷；
+          <strong>4.</strong> 学生通过图形界面完成在线测验（含答题卡与计时）；
+          <strong>5.</strong> 交卷后系统自动评分并逐题展示答案解析；
+          <strong>6.</strong> 持久化保存学生成绩、作答明细与个人错题本，重启服务后数据可完整查询；
+          <strong>7.</strong> 提供个人学习进度统计（历史得分趋势、完成量、错题占比）；
+          <strong>8.</strong> 支持至少 3 名学生并发答题与提交，数据严格按用户隔离不串台。
+        </td>
+      </tr>
+      <tr>
+        <td class="col-key">选做功能<br>（5 项全做）</td>
+        <td>
+          <strong>1. 按知识点分类：</strong>出题时强制标注知识点标签，支持按知识点筛选题库，学生端以雷达图展示各知识点掌握率；<br>
+          <strong>2. 错题自动生成新题：</strong>学生从错题本一键发起任务，基于错题与原资料片段生成同知识点的变式巩固题，答对后标记已掌握；<br>
+          <strong>3. 自适应题目难度：</strong>独立刷题模式，按上一题正误在 Level 1~3 间动态升降难度，题库不足时自动调用模型补题并绘制难度曲线；<br>
+          <strong>4. 生成简答题与评分：</strong>支持单选+简答混合组卷，出题同步生成标准答案与采分点（Rubric），后台按采分点评分，教师可人工微调分数；<br>
+          <strong>5. 学习报告导出：</strong>学生端导出个人学习诊断报告（Markdown / 可打印 PDF），教师端导出班级成绩单（CSV）。
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ==================== PAGE 2 ==================== -->
+  <h2 class="page-break first-on-page"><span class="sec-num">03</span>整体技术架构</h2>
+  <p>系统采用前后端分离与独立后台 Worker 架构：前端仅通过 HTTP API 与后端通信，不直接访问数据库或存放模型密钥；后端使用 FastAPI 处理业务校验与同步请求；数据采用 SQLModel + SQLite（WAL 模式）持久化，上传文件保存在本地 <code>uploads/</code> 目录。</p>
+
+  <div class="diagram-wrap">
+    <svg viewBox="0 0 920 518" width="100%" xmlns="http://www.w3.org/2000/svg" style="display:block; font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#27272a"/>
+        </marker>
+      </defs>
+
+      <!-- Layer 1: Frontend -->
+      <rect x="6" y="6" width="908" height="114" rx="5" fill="#fafafa" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="6" y="6" width="908" height="26" rx="5" fill="#eef2f6" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="6" y="24" width="908" height="8" fill="#eef2f6"/>
+      <line x1="6" y1="32" x2="914" y2="32" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="20" y="23" font-size="13.5" font-weight="700" fill="#0f172a">前端界面层  |  React 18 + Vite + TypeScript + Tailwind CSS + ECharts（端口 5173）</text>
+
+      <g transform="translate(20, 43)">
+        <rect width="208" height="66" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="104" y="23" text-anchor="middle" font-size="13.5" font-weight="700" fill="#09090b">用户角色切换</text>
+        <text x="104" y="42" text-anchor="middle" font-size="11.5" fill="#3f3f46">教师 / 学生 A / B / C</text>
+        <text x="104" y="58" text-anchor="middle" font-size="11.5" fill="#3f3f46">Header 携带 X-User-Id</text>
+      </g>
+      <g transform="translate(244, 43)">
+        <rect width="208" height="66" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="104" y="23" text-anchor="middle" font-size="13.5" font-weight="700" fill="#09090b">教师工作台</text>
+        <text x="104" y="42" text-anchor="middle" font-size="11.5" fill="#3f3f46">资料上传 · 异步出题轮询</text>
+        <text x="104" y="58" text-anchor="middle" font-size="11.5" fill="#3f3f46">题库编辑发布 · 简答改分</text>
+      </g>
+      <g transform="translate(468, 43)">
+        <rect width="208" height="66" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="104" y="23" text-anchor="middle" font-size="13.5" font-weight="700" fill="#09090b">学生测验中心</text>
+        <text x="104" y="42" text-anchor="middle" font-size="11.5" fill="#3f3f46">在线测验 · 自适应刷题</text>
+        <text x="104" y="58" text-anchor="middle" font-size="11.5" fill="#3f3f46">错题本 · 一键错题变式</text>
+      </g>
+      <g transform="translate(692, 43)">
+        <rect width="208" height="66" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="104" y="23" text-anchor="middle" font-size="13.5" font-weight="700" fill="#09090b">统计与报告导出</text>
+        <text x="104" y="42" text-anchor="middle" font-size="11.5" fill="#3f3f46">知识点雷达图 · 难度曲线</text>
+        <text x="104" y="58" text-anchor="middle" font-size="11.5" fill="#3f3f46">导出 MD / PDF 与 CSV</text>
+      </g>
+
+      <!-- Arrows: Frontend <-> Backend -->
+      <line x1="305" y1="120" x2="305" y2="160" stroke="#27272a" stroke-width="1.6" marker-end="url(#arrow)"/>
+      <rect x="148" y="129" width="146" height="21" rx="3" fill="#ffffff" stroke="#d4d4d8" stroke-width="0.9"/>
+      <text x="221" y="143" text-anchor="middle" font-size="11.5" font-weight="600" fill="#18181b">HTTP JSON / 上传文件</text>
+
+      <line x1="615" y1="160" x2="615" y2="120" stroke="#27272a" stroke-width="1.6" marker-end="url(#arrow)"/>
+      <rect x="626" y="129" width="174" height="21" rx="3" fill="#ffffff" stroke="#d4d4d8" stroke-width="0.9"/>
+      <text x="713" y="143" text-anchor="middle" font-size="11.5" font-weight="600" fill="#18181b">同步返回 / HTTP 202 轮询</text>
+
+      <!-- Layer 2: Backend API -->
+      <rect x="6" y="162" width="908" height="114" rx="5" fill="#fafafa" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="6" y="162" width="908" height="26" rx="5" fill="#eef2f6" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="6" y="180" width="908" height="8" fill="#eef2f6"/>
+      <line x1="6" y1="188" x2="914" y2="188" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="20" y="179" font-size="13.5" font-weight="700" fill="#0f172a">后端 HTTP API 层  |  FastAPI + Uvicorn + Pydantic v2（端口 8000，前端不直连数据库）</text>
+
+      <g transform="translate(20, 199)">
+        <rect width="208" height="66" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="104" y="23" text-anchor="middle" font-size="13.5" font-weight="700" fill="#09090b">路由与参数校验</text>
+        <text x="104" y="42" text-anchor="middle" font-size="11.5" fill="#3f3f46">自动生成 /docs 调试文档</text>
+        <text x="104" y="58" text-anchor="middle" font-size="11.5" fill="#3f3f46">文件格式 / 大小 / 权限拦截</text>
+      </g>
+      <g transform="translate(244, 199)">
+        <rect width="208" height="66" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="104" y="23" text-anchor="middle" font-size="13.5" font-weight="700" fill="#09090b">同步核心业务</text>
+        <text x="104" y="42" text-anchor="middle" font-size="11.5" fill="#3f3f46">试卷 CRUD · 选择题判分</text>
+        <text x="104" y="58" text-anchor="middle" font-size="11.5" fill="#3f3f46">错题记录 · 学习统计聚合</text>
+      </g>
+      <g transform="translate(468, 199)">
+        <rect width="208" height="66" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="104" y="23" text-anchor="middle" font-size="13.5" font-weight="700" fill="#09090b">自适应难度引擎</text>
+        <text x="104" y="42" text-anchor="middle" font-size="11.5" fill="#3f3f46">按对错调难（Level 1~3）</text>
+        <text x="104" y="58" text-anchor="middle" font-size="11.5" fill="#3f3f46">题库优先抽取 / 缺题补题</text>
+      </g>
+      <g transform="translate(692, 199)">
+        <rect width="208" height="66" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="104" y="23" text-anchor="middle" font-size="13.5" font-weight="700" fill="#09090b">异步任务派发</text>
+        <text x="104" y="42" text-anchor="middle" font-size="11.5" fill="#3f3f46">写入任务表 (queued)</text>
+        <text x="104" y="58" text-anchor="middle" font-size="11.5" fill="#3f3f46">立即返回 HTTP 202 + task_id</text>
+      </g>
+
+      <!-- Arrow: Backend -> Storage -->
+      <line x1="164" y1="276" x2="164" y2="316" stroke="#27272a" stroke-width="1.6" marker-end="url(#arrow)"/>
+      <rect x="176" y="285" width="202" height="21" rx="3" fill="#ffffff" stroke="#d4d4d8" stroke-width="0.9"/>
+      <text x="277" y="299" text-anchor="middle" font-size="11.5" font-weight="600" fill="#18181b">SQLModel 读写 / 写队列 / 存文件</text>
+
+      <!-- Bottom Row: Storage | Worker | LLM -->
+      <rect x="6" y="318" width="314" height="194" rx="5" fill="#fafafa" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="6" y="318" width="314" height="26" rx="5" fill="#eef2f6" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="6" y="336" width="314" height="8" fill="#eef2f6"/>
+      <line x1="6" y1="344" x2="320" y2="344" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="20" y="335" font-size="13" font-weight="700" fill="#0f172a">数据存储层（SQLModel + 文件）</text>
+
+      <g transform="translate(20, 356)">
+        <rect width="286" height="69" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="143" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="#09090b">SQLite（app.db，开启 WAL）</text>
+        <text x="143" y="41" text-anchor="middle" font-size="11.2" fill="#3f3f46">users · materials · quizzes · questions</text>
+        <text x="143" y="57" text-anchor="middle" font-size="11.2" fill="#3f3f46">submissions · answers · wrong · tasks</text>
+      </g>
+      <g transform="translate(20, 436)">
+        <rect width="286" height="64" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="143" y="23" text-anchor="middle" font-size="13" font-weight="700" fill="#09090b">本地安全文件目录</text>
+        <text x="143" y="44" text-anchor="middle" font-size="11.2" fill="#3f3f46">uploads/ 存资料 · 数据库仅存相对路径</text>
+      </g>
+
+      <line x1="320" y1="398" x2="374" y2="398" stroke="#27272a" stroke-width="1.6" marker-end="url(#arrow)"/>
+      <text x="347" y="390" text-anchor="middle" font-size="11" font-weight="600" fill="#18181b">领任务</text>
+
+      <line x1="374" y1="432" x2="320" y2="432" stroke="#27272a" stroke-width="1.6" marker-end="url(#arrow)"/>
+      <text x="347" y="448" text-anchor="middle" font-size="11" font-weight="600" fill="#18181b">写结果</text>
+
+      <rect x="376" y="318" width="238" height="194" rx="5" fill="#fafafa" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="376" y="318" width="238" height="26" rx="5" fill="#eef2f6" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="376" y="336" width="238" height="8" fill="#eef2f6"/>
+      <line x1="376" y1="344" x2="614" y2="344" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="390" y="335" font-size="13" font-weight="700" fill="#0f172a">后台进程（worker.py）</text>
+
+      <g transform="translate(390, 356)">
+        <rect width="210" height="69" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="105" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="#09090b">任务状态流转</text>
+        <text x="105" y="41" text-anchor="middle" font-size="11.2" fill="#3f3f46">queued → running →</text>
+        <text x="105" y="57" text-anchor="middle" font-size="11.2" fill="#3f3f46">succeeded / failed</text>
+      </g>
+      <g transform="translate(390, 436)">
+        <rect width="210" height="64" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="105" y="23" text-anchor="middle" font-size="13" font-weight="700" fill="#09090b">重启恢复与超时</text>
+        <text x="105" y="44" text-anchor="middle" font-size="11.2" fill="#3f3f46">续跑 queued · 中断标 failed</text>
+      </g>
+
+      <line x1="614" y1="398" x2="668" y2="398" stroke="#27272a" stroke-width="1.6" marker-end="url(#arrow)"/>
+      <text x="641" y="390" text-anchor="middle" font-size="11" font-weight="600" fill="#18181b">调模型</text>
+
+      <line x1="668" y1="432" x2="614" y2="432" stroke="#27272a" stroke-width="1.6" marker-end="url(#arrow)"/>
+      <text x="641" y="448" text-anchor="middle" font-size="11" font-weight="600" fill="#18181b">返 JSON</text>
+
+      <rect x="670" y="318" width="244" height="194" rx="5" fill="#fafafa" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="670" y="318" width="244" height="26" rx="5" fill="#eef2f6" stroke="#a1a1aa" stroke-width="1.2"/>
+      <rect x="670" y="336" width="244" height="8" fill="#eef2f6"/>
+      <line x1="670" y1="344" x2="914" y2="344" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="684" y="335" font-size="13" font-weight="700" fill="#0f172a">大模型层（OpenAI 兼容）</text>
+
+      <g transform="translate(684, 356)">
+        <rect width="216" height="69" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="108" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="#09090b">Prompt 与输出校验</text>
+        <text x="108" y="41" text-anchor="middle" font-size="11.2" fill="#3f3f46">强制 JSON Schema 输出</text>
+        <text x="108" y="57" text-anchor="middle" font-size="11.2" fill="#3f3f46">缺字段 / 选项重复自动重试</text>
+      </g>
+      <g transform="translate(684, 436)">
+        <rect width="216" height="64" rx="4" fill="#ffffff" stroke="#52525b" stroke-width="1.2"/>
+        <text x="108" y="23" text-anchor="middle" font-size="13" font-weight="700" fill="#09090b">可切换模型（.env）</text>
+        <text x="108" y="44" text-anchor="middle" font-size="11.2" fill="#3f3f46">DeepSeek / 智谱 / 百炼 / Ollama</text>
+      </g>
+    </svg>
+    <div class="diagram-caption">图 1  系统五层架构与异步任务执行数据流</div>
+  </div>
+
+  <table class="compact">
+    <thead>
+      <tr>
+        <th style="width: 17%;">架构层级</th>
+        <th style="width: 37%;">选定技术栈</th>
+        <th style="width: 46%;">核心职责</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="col-key">前端界面层</td>
+        <td>React 18 + Vite + TypeScript + Tailwind CSS + ECharts</td>
+        <td>教师端与学生端页面交互、统计图表可视化、异步任务状态轮询</td>
+      </tr>
+      <tr>
+        <td class="col-key">后端 API 层</td>
+        <td>FastAPI + Uvicorn + Pydantic v2</td>
+        <td>提供全部 HTTP 接口、参数与文件校验、自动生成 <code>/docs</code> 接口文档</td>
+      </tr>
+      <tr>
+        <td class="col-key">后台任务层</td>
+        <td>独立 <code>worker.py</code> + SQLite 任务队列</td>
+        <td>异步执行耗时的出题、错题变式与简答题评分，处理排队、超时与崩溃恢复</td>
+      </tr>
+      <tr>
+        <td class="col-key">数据存储层</td>
+        <td>SQLModel + SQLite（WAL 模式）+ <code>uploads/</code></td>
+        <td>管理用户、资料、试卷、题目、作答、错题本、任务表（8 张表）及上传原文件</td>
+      </tr>
+      <tr>
+        <td class="col-key">大模型接入层</td>
+        <td>OpenAI 兼容 Python SDK + <code>.env</code> 配置</td>
+        <td>通过 3 个环境变量切换云端 API 或本地 Ollama，强制 JSON 输出与格式校验重试</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>关键机制说明</h3>
+  <ul class="clean-list">
+    <li><strong>异步队列与重启恢复：</strong>出题、错题变式生成、简答题批改通常耗时 5~20 秒。接口写入 <code>async_tasks</code>（<code>queued</code>）后立即返回 <code>HTTP 202</code> 与 <code>task_id</code>，由独立 <code>worker.py</code> 消费更新状态。重启后自动续跑 <code>queued</code> 任务，中断的 <code>running</code> 任务标记为 <code>failed</code> 并记录原因。</li>
+    <li><strong>多用户并发与数据隔离：</strong>前端提供测试用户切换器（教师 / 学生 A / B / C），每次请求在 Header 中携带 <code>X-User-Id</code>。后端不使用全局变量存储用户状态，全部查询按 <code>user_id</code> 过滤，SQLite 开启 WAL 模式并配置 <code>busy_timeout</code> 防止并发锁库。</li>
+    <li><strong>模型配置与费用控制：</strong>开发调试可用智谱、阿里云百炼或硅基流动的免费额度；评估与答辩阶段可选 DeepSeek（<code>deepseek-chat</code>）或通义千问（<code>qwen-plus</code>），国内直连且全程消耗约 1~2 元。密钥仅存本地 <code>.env</code>，仓库只提交 <code>.env.example</code>。</li>
+  </ul>
+
+  <!-- ==================== PAGE 3 ==================== -->
+  <h2 class="page-break first-on-page"><span class="sec-num">04</span>核心接口与数据表约定</h2>
+  <p>前后端按以下 12 组 RESTful API 对接（请求头统一携带 <code>X-User-Id</code>），确定契约后双方可并行开发：</p>
+
+  <table class="compact">
+    <thead>
+      <tr>
+        <th style="width: 44%;">接口路径</th>
+        <th style="width: 56%;">功能说明</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="col-code">GET /api/users</td>
+        <td>获取预置测试用户列表（教师 / 学生 A / B / C）</td>
+      </tr>
+      <tr>
+        <td class="col-code">POST /api/materials/upload</td>
+        <td>教师上传 TXT/MD/PDF 文件或输入主题文本，校验后返回资料 ID</td>
+      </tr>
+      <tr>
+        <td class="col-code">POST /api/quizzes/generate</td>
+        <td>教师发起异步出题（选择题 + 简答题），立即返回 <code>HTTP 202</code> 与 <code>task_id</code></td>
+      </tr>
+      <tr>
+        <td class="col-code">GET /api/tasks/{task_id}</td>
+        <td>按用户权限轮询任务状态（<code>queued / running / succeeded / failed</code>）及结果</td>
+      </tr>
+      <tr>
+        <td class="col-code">GET / PUT / DELETE /api/quizzes/{id}</td>
+        <td>教师查看草稿、增删改题目内容与解析、发布试卷</td>
+      </tr>
+      <tr>
+        <td class="col-code">GET /api/quizzes?status=published</td>
+        <td>学生获取已发布试卷列表（响应中自动隐藏标准答案与解析）</td>
+      </tr>
+      <tr>
+        <td class="col-code">POST /api/quizzes/{id}/submit</td>
+        <td>学生交卷；选择题即时判分并入错题本，含简答题时自动派生批改任务</td>
+      </tr>
+      <tr>
+        <td class="col-code">GET /api/submissions/my &amp; /wrong-questions/my</td>
+        <td>学生按本人 ID 查询历史成绩、逐题解析与个人错题本</td>
+      </tr>
+      <tr>
+        <td class="col-code">POST /api/wrong-questions/remediate</td>
+        <td>根据选定错题创建异步任务，生成同知识点的变式巩固题</td>
+      </tr>
+      <tr>
+        <td class="col-code">POST /api/adaptive/start &amp; /next</td>
+        <td>自适应刷题接口：按上一题正误在 1~3 级间动态调整下一题难度</td>
+      </tr>
+      <tr>
+        <td class="col-code">PUT /api/answers/{id}/override</td>
+        <td>教师对大模型批改的简答题分数进行人工修正并重算总分</td>
+      </tr>
+      <tr>
+        <td class="col-code">GET /api/stats/... &amp; /api/reports/...</td>
+        <td>返回学习统计图表数据；导出学生学习诊断报告（MD/PDF）与班级成绩 CSV</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>核心数据库表设计（SQLModel / SQLite WAL，共 8 张表）</h3>
+  <table class="compact">
+    <thead>
+      <tr>
+        <th style="width: 19%;">表名</th>
+        <th style="width: 47%;">核心字段</th>
+        <th style="width: 34%;">用途与隔离约束</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="col-code">users</td>
+        <td><code>id</code>, <code>username</code>, <code>role</code> (teacher/student), <code>created_at</code></td>
+        <td>预置 1 名教师 + 3 名测试学生账号</td>
+      </tr>
+      <tr>
+        <td class="col-code">materials</td>
+        <td><code>id</code>, <code>teacher_id</code>, <code>title</code>, <code>file_path</code>, <code>extracted_text</code></td>
+        <td>课程文本与上传路径元数据</td>
+      </tr>
+      <tr>
+        <td class="col-code">quizzes</td>
+        <td><code>id</code>, <code>teacher_id</code>, <code>material_id</code>, <code>title</code>, <code>status</code></td>
+        <td>试卷草稿态与发布态管理</td>
+      </tr>
+      <tr>
+        <td class="col-code">questions</td>
+        <td><code>id</code>, <code>quiz_id</code>, <code>q_type</code>, <code>stem</code>, <code>options_json</code>, <code>answer</code>, <code>rubric_json</code>, <code>knowledge_point</code>, <code>difficulty</code></td>
+        <td>单选/简答题、采分点、知识点与 1~3 难度</td>
+      </tr>
+      <tr>
+        <td class="col-code">submissions</td>
+        <td><code>id</code>, <code>quiz_id</code>, <code>student_id</code>, <code>mode</code>, <code>total_score</code>, <code>status</code></td>
+        <td>测验提交记录，按 <code>student_id</code> 隔离</td>
+      </tr>
+      <tr>
+        <td class="col-code">answers</td>
+        <td><code>id</code>, <code>submission_id</code>, <code>question_id</code>, <code>student_answer</code>, <code>score</code>, <code>ai_feedback</code>, <code>teacher_override_score</code></td>
+        <td>逐题明细、LLM 评语与教师改分</td>
+      </tr>
+      <tr>
+        <td class="col-code">wrong_questions</td>
+        <td><code>id</code>, <code>student_id</code>, <code>question_id</code>, <code>wrong_count</code>, <code>mastered</code></td>
+        <td>个人错题本，支持变式巩固与消错</td>
+      </tr>
+      <tr>
+        <td class="col-code">async_tasks</td>
+        <td><code>task_id</code>, <code>user_id</code>, <code>task_type</code>, <code>status</code>, <code>payload_json</code>, <code>result_json</code>, <code>error_msg</code></td>
+        <td>持久化任务队列与重启恢复依据</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ==================== PAGE 4 ==================== -->
+  <h2 class="page-break first-on-page"><span class="sec-num">05</span>人员分工、开发节奏与交付规范</h2>
+
+  <table class="compact">
+    <thead>
+      <tr>
+        <th style="width: 14%;">分工维度</th>
+        <th style="width: 43%;">成员 A（后端架构 + 大模型）</th>
+        <th style="width: 43%;">成员 B（前端界面 + 测试评估 + 文档）</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="col-key">代码开发</td>
+        <td>
+          1. 搭建 FastAPI 工程、定义 8 张 SQLModel 数据表（WAL 模式）及 <code>init_db.py</code> 初始化脚本。<br>
+          2. 实现 TXT/MD/PDF 文件上传校验与文本提取。<br>
+          3. 封装 OpenAI 兼容模型调用层、Prompt 模板与 JSON 格式校验重试。<br>
+          4. 实现独立 <code>worker.py</code>（出题、错题变式、简答题评分、超时与重启恢复）。<br>
+          5. 完成全部业务 API、客观题判分、自适应抽题及统计接口。
+        </td>
+        <td>
+          1. 搭建 React + Vite + TypeScript + Tailwind 前端工程与 Axios 统一拦截器。<br>
+          2. 开发角色切换器与教师工作台（资料上传、任务轮询、题库编辑发布、简答复核）。<br>
+          3. 开发学生中心（在线测验、答案解析、自适应刷题、错题本与一键巩固）。<br>
+          4. 使用 ECharts 实现雷达图、得分趋势与难度曲线，完成报告导出（MD/PDF、CSV）。<br>
+          5. 编写 <code>pytest</code> 接口测试与 3 用户并发提交验证脚本。
+        </td>
+      </tr>
+      <tr>
+        <td class="col-key">模型评估</td>
+        <td>依据评估中暴露的题干、选项或评分缺陷迭代 Prompt 与校验规则，形成改前/改后对比数据。</td>
+        <td>准备 3 份无隐私课程文本，生成 45~60 道题按人工 Rubric 逐题核验，统计无效题比例，整理至少 3 个失败案例分析。</td>
+      </tr>
+      <tr>
+        <td class="col-key">文档与交付</td>
+        <td>撰写实验报告中的系统架构、数据库 ER、模型原理、Prompt 与并发恢复章节；整理后端开源依赖清单。</td>
+        <td>整理实验截图 1~7 及选做功能截图；汇总实验报告、README、开源许可证清单并完成干净环境复现与打包。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>开发阶段安排（14 天参考周期）</h3>
+  <table class="compact">
+    <thead>
+      <tr>
+        <th style="width: 14%;">时间</th>
+        <th style="width: 49%;">主要开发任务</th>
+        <th style="width: 37%;">对应报告产出（截图 1~7）</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="col-key">第 1~2 天</td>
+        <td>确定具体应用方向；搭建虚拟环境；成员 A 完成后端骨架与建表，成员 B 完成前端工程并跑通首个联调接口</td>
+        <td>截图 1（环境与依赖）、截图 2（<code>/docs</code> 调试）、截图 3（前后端连通与后端停止报错）</td>
+      </tr>
+      <tr>
+        <td class="col-key">第 3~6 天</td>
+        <td>完成 8 项必做功能、真实大模型接入、<code>worker.py</code> 异步队列及重启后数据持久化验证</td>
+        <td>截图 4（真实模型出题与历史查询）、截图 5（服务重启后历史记录仍完整可查）</td>
+      </tr>
+      <tr>
+        <td class="col-key">第 7~10 天</td>
+        <td>依次合入 5 项选做功能，完善表单边界校验、异常提示与图表展示</td>
+        <td>选做功能截图（知识点雷达图、错题变式、自适应轨迹、简答题评分、报告导出）</td>
+      </tr>
+      <tr>
+        <td class="col-key">第 11~14 天</td>
+        <td>执行 3 用户并发压测、完成 45~60 题人工评估与失败案例剖析、汇总文档并在新目录从零复现验证</td>
+        <td>截图 6（3 用户并发隔离结果）、截图 7（非法输入/模型异常提示）、完整提交压缩包</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>项目提交与复现规范</h3>
+  <div class="spec-grid">
+    <div class="spec-item">
+      <strong>1. 密钥与隐私隔离</strong>
+      本地 <code>.env</code> 加入 <code>.gitignore</code>，不上传代码仓库、不打入提交压缩包，截图中不包含密钥或个人信息。
+    </div>
+    <div class="spec-item">
+      <strong>2. 提交包体积控制（&lt; 100MB）</strong>
+      打包前清理 <code>.venv</code>、<code>node_modules</code>、<code>__pycache__</code> 与临时数据，仅保留源码、配置模板与示例数据。
+    </div>
+    <div class="spec-item">
+      <strong>3. 开源组件与模型声明</strong>
+      在 <code>README.md</code> 逐项列明开源框架、模型来源、链接、许可证、使用范围与自行开发内容。
+    </div>
+    <div class="spec-item">
+      <strong>4. 固定目录与一键初始化</strong>
+      按 <code>backend/</code>、<code>frontend/</code>、<code>tests/</code>、<code>eval/</code>、<code>sample_data/</code>、<code>docs/</code> 组织，提供 <code>init_db.py</code> 初始化库与测试账号。
+    </div>
+  </div>
+
+</body>
+</html>
