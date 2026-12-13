@@ -369,3 +369,100 @@ def test_worker_crash_recovery_and_three_user_concurrency(env):
         hist = client.get("/api/submissions/my", headers={"X-User-Id": sid}).json()
         assert len(hist) == 1
         assert hist[0]["total_score"] == exp_score
+
+
+def test_adaptive_topup_knowledge_bank_and_resource_download(env):
+    client, eng = env
+
+    # 1. Knowledge points aggregation & question search (teacher vs student view)
+    r_kp = client.get("/api/knowledge-points?subject=math", headers={"X-User-Id": "student_a"})
+    assert r_kp.status_code == 200
+    kp_names = {item["knowledge_point"] for item in r_kp.json()}
+    assert {"导数", "极值与最值", "含参讨论"}.issubset(kp_names)
+
+    r_q_teacher = client.get(
+        "/api/questions?subject=math&knowledge_point=导数",
+        headers={"X-User-Id": "teacher_1"},
+    )
+    assert r_q_teacher.status_code == 200
+    assert len(r_q_teacher.json()) >= 1
+    assert "answer" in r_q_teacher.json()[0]
+
+    r_q_student = client.get(
+        "/api/questions?subject=math&knowledge_point=导数",
+        headers={"X-User-Id": "student_a"},
+    )
+    assert r_q_student.status_code == 200
+    assert len(r_q_student.json()) >= 1
+    assert "answer" not in r_q_student.json()[0]
+    assert "explanation" not in r_q_student.json()[0]
+
+    # 2. Adaptive top-up async task -> publishes fresh Level 3 questions into adaptive pool
+    r_top = client.post(
+        "/api/adaptive/topup",
+        headers={"X-User-Id": "student_b"},
+        json={"subject": "physics", "province_code": "ZJ", "target_difficulty": 3, "count": 2},
+    )
+    assert r_top.status_code == 202
+    top_task_id = r_top.json()["task_id"]
+
+    mock_topup_qs = [
+        GeneratedQuestion(
+            q_type="mcq",
+            stem="浙江补题 1：斜面滑块临界问题求最小动摩擦因数。",
+            options=["0.2", "0.4", "0.5", "0.8"],
+            answer="C",
+            explanation="由受力平衡 $\\mu = \\tan\\theta$ 得 0.5。",
+            knowledge_point="板块模型",
+            difficulty=3,
+            max_score=5.0,
+        ),
+        GeneratedQuestion(
+            q_type="mcq",
+            stem="浙江补题 2：传送带加速与共速位移比计算。",
+            options=["1:1", "1:2", "2:1", "1:3"],
+            answer="B",
+            explanation="由 $v-t$ 图像面积可知相对位移等于滑块位移。",
+            knowledge_point="板块模型",
+            difficulty=3,
+            max_score=5.0,
+        ),
+    ]
+    with patch("app.worker_handlers.generate_questions_with_llm", return_value=mock_topup_qs):
+        with Session(eng) as s:
+            done = process_next_task(s)
+            assert done is not None and done.status == "succeeded"
+
+    r_poll = client.get(f"/api/tasks/{top_task_id}", headers={"X-User-Id": "student_b"})
+    assert r_poll.status_code == 200
+    assert r_poll.json()["result"]["added_count"] == 2
+
+    # 3. Resource original file upload + safe download (and 404 on link resource)
+    raw_content = "# 2026 高考化学电化学压轴真题汇编\n原电池正极发生还原反应，电解池阳极发生氧化反应。".encode("utf-8")
+    r_up = client.post(
+        "/api/resources/upload",
+        headers={"X-User-Id": "teacher_1"},
+        data={
+            "title": "2026 电化学压轴汇编",
+            "resource_type": "exam_paper",
+            "subject": "chemistry",
+            "province_code": "GD",
+            "knowledge_tags": "电化学",
+        },
+        files={"file": ("chem_electro_2026.md", raw_content, "text/markdown")},
+    )
+    assert r_up.status_code == 201
+    res_id = r_up.json()["id"]
+
+    r_dl = client.get(f"/api/resources/{res_id}/download", headers={"X-User-Id": "student_a"})
+    assert r_dl.status_code == 200
+    assert r_dl.content == raw_content
+
+    # Cleanup uploaded file
+    client.delete(f"/api/resources/{res_id}", headers={"X-User-Id": "teacher_1"})
+
+    # External video link has no physical file -> 404
+    links = client.get("/api/resources?resource_type=video", headers={"X-User-Id": "student_a"}).json()
+    assert len(links) >= 1
+    r_no_file = client.get(f"/api/resources/{links[0]['id']}/download", headers={"X-User-Id": "student_a"})
+    assert r_no_file.status_code == 404

@@ -1,5 +1,6 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 
 from app.config import PROJECT_ROOT
@@ -114,6 +115,30 @@ def get_resource(
     if not row:
         raise HTTPException(status_code=404, detail="学习资源不存在")
     return _to_detail(row)
+
+
+@router.get("/{resource_id}/download", summary="安全下载上传的原始教学文件（历年卷/作业/讲义）")
+def download_resource_file(
+    resource_id: int,
+    _user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    row = session.get(Resource, resource_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="学习资源不存在")
+    if not row.file_path:
+        raise HTTPException(status_code=404, detail="该资源为外链或纯文本录入，无可供下载的物理原文件")
+
+    target = (PROJECT_ROOT / row.file_path).resolve()
+    uploads_root = (PROJECT_ROOT / "uploads").resolve()
+    if uploads_root not in target.parents or not target.exists():
+        raise HTTPException(status_code=404, detail="原文件不存在或已被清理")
+
+    return FileResponse(
+        path=str(target),
+        filename=row.original_filename or target.name,
+        media_type="application/octet-stream",
+    )
 
 
 @router.post(

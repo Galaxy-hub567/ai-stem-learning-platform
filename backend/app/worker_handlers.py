@@ -273,6 +273,81 @@ def _handle_grade_short(session: Session, task: AsyncTask, payload: dict) -> dic
     }
 
 
+def _handle_adaptive_topup(session: Session, task: AsyncTask, payload: dict) -> dict:
+    """Generate fresh MCQs at target difficulty and publish directly into the adaptive pool."""
+    subject = payload["subject"]
+    province_code = payload.get("province_code", "ALL").upper()
+    target_difficulty = int(payload.get("target_difficulty", 2))
+    count = int(payload.get("count", 3))
+    knowledge_focus = payload.get("knowledge_focus", "")
+
+    cfg = get_effective_llm_config(session, task.user_id)
+    if cfg.source == "unconfigured":
+        cfg = get_effective_llm_config(session, "teacher_1")
+
+    province = session.get(ProvinceProfile, province_code)
+    # Pick matching subject text resource as reference material
+    res_row = session.exec(
+        select(Resource)
+        .where(Resource.subject == subject, Resource.extracted_text.is_not(None))  # type: ignore[union-attr]
+        .order_by(Resource.id.desc())
+    ).first()
+    material_text = (
+        res_row.extracted_text
+        if (res_row and res_row.extracted_text)
+        else f"高中{subject}课程核心知识点与{province.name if province else province_code}高考常见题型。"
+    )
+
+    sys_p, user_p = build_quiz_generation_prompts(
+        subject=subject,
+        material_text=material_text,
+        province=province,
+        mcq_count=count,
+        short_count=0,
+        difficulty=target_difficulty,
+        knowledge_focus=knowledge_focus,
+        prompt_version="v2",
+    )
+    generated = generate_questions_with_llm(cfg, sys_p, user_p)
+
+    quiz = Quiz(
+        teacher_id="teacher_1",
+        resource_id=res_row.id if res_row else None,
+        title=f"{province_code}·自适应补充题池（Level {target_difficulty}）",
+        subject=subject,
+        province_code=province_code,
+        status="published",
+    )
+    session.add(quiz)
+    session.commit()
+    session.refresh(quiz)
+
+    created_qids = []
+    for gq in generated:
+        q = Question(
+            quiz_id=quiz.id,  # type: ignore[arg-type]
+            q_type="mcq",
+            stem=gq.stem,
+            options_json=json.dumps(gq.options, ensure_ascii=False),
+            answer=gq.answer,
+            rubric_json="[]",
+            explanation=gq.explanation,
+            knowledge_point=gq.knowledge_point,
+            difficulty=target_difficulty,
+            max_score=gq.max_score,
+        )
+        session.add(q)
+        session.flush()
+        created_qids.append(q.id)
+    session.commit()
+    return {
+        "quiz_id": quiz.id,
+        "added_count": len(created_qids),
+        "question_ids": created_qids,
+        "target_difficulty": target_difficulty,
+    }
+
+
 def execute_task(session: Session, task: AsyncTask) -> AsyncTask:
     try:
         payload = json.loads(task.payload_json or "{}")
@@ -282,6 +357,8 @@ def execute_task(session: Session, task: AsyncTask) -> AsyncTask:
             result = _handle_remediate_wrong(session, task, payload)
         elif task.task_type == "grade_short":
             result = _handle_grade_short(session, task, payload)
+        elif task.task_type == "adaptive_topup":
+            result = _handle_adaptive_topup(session, task, payload)
         else:
             raise ValueError(f"未知的异步任务类型：{task.task_type}")
 

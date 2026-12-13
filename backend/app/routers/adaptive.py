@@ -1,11 +1,12 @@
 import json
-from fastapi import APIRouter, Depends, HTTPException
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
 from app.database import get_session
 from app.deps import require_student
-from app.models import Question, User
-from app.schemas import AdaptiveAnswerRequest, AdaptiveStartRequest, QuestionStudentOut
+from app.models import AsyncTask, ProvinceProfile, Question, User
+from app.schemas import AdaptiveAnswerRequest, AdaptiveStartRequest, AdaptiveTopupRequest, QuestionStudentOut
 from app.services.adaptive import compute_next_difficulty, pick_adaptive_question
 from app.services.grading import grade_mcq_answer, record_wrong_or_master
 
@@ -100,4 +101,43 @@ def answer_adaptive_and_next(
         "answered_question_ids": answered_ids,
         "pool_exhausted": next_q is None,
         "next_question": _q_student(next_q) if next_q else None,
+    }
+
+
+@router.post(
+    "/topup",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="自适应题库不足时异步调用大模型补充指定难度新题（HTTP 202 + task_id）",
+)
+def trigger_adaptive_topup(
+    body: AdaptiveTopupRequest,
+    student: User = Depends(require_student),
+    session: Session = Depends(get_session),
+):
+    prov = (body.province_code or student.province_code).upper()
+    if not session.get(ProvinceProfile, prov):
+        raise HTTPException(status_code=400, detail=f"无效省份代码：{prov}")
+
+    task_id = uuid.uuid4().hex
+    payload = {
+        "subject": body.subject,
+        "province_code": prov,
+        "target_difficulty": body.target_difficulty,
+        "count": body.count,
+        "knowledge_focus": body.knowledge_focus.strip(),
+    }
+    session.add(
+        AsyncTask(
+            id=task_id,
+            user_id=student.id,
+            task_type="adaptive_topup",
+            status="queued",
+            payload_json=json.dumps(payload, ensure_ascii=False),
+        )
+    )
+    session.commit()
+    return {
+        "task_id": task_id,
+        "status": "queued",
+        "message": f"已提交 Level {body.target_difficulty} 自适应补题任务，请轮询 /api/tasks/{{task_id}}",
     }

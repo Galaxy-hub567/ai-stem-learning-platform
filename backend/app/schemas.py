@@ -293,3 +293,11 @@ class AdaptiveAnswerRequest(BaseModel):
     current_difficulty: int = Field(ge=1, le=3)
     answered_question_ids: list[int] = Field(default_factory=list)
     trajectory: list[int] = Field(default_factory=list)
+
+
+class AdaptiveTopupRequest(BaseModel):
+    subject: SubjectType
+    province_code: Optional[str] = Field(default=None, max_length=16)
+    target_difficulty: int = Field(default=2, ge=1, le=3)
+    count: int = Field(default=3, ge=1, le=5)
+    knowledge_focus: str = Field(default="", max_length=200)

@@ -7,6 +7,7 @@ from app.database import create_db_and_tables
 from app.routers import (
     adaptive,
     health,
+    knowledge,
     llm,
     provinces,
     quizzes,
@@ -52,6 +53,7 @@ app.include_router(llm.router)
 app.include_router(resources.router)
 app.include_router(tasks.router)
 app.include_router(quizzes.router)
+app.include_router(knowledge.router)
 app.include_router(submissions.router)
 app.include_router(wrong_questions.router)
 app.include_router(adaptive.router)
