@@ -1,0 +1,355 @@
+.welcome {
+  position: relative;
+  overflow: hidden;
+  padding: 26px 32px 29px;
+  background: #fff;
+}
+.geometry {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  width: 46%;
+  object-fit: cover;
+  object-position: center;
+}
+.today {
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.welcome h1 {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.5px;
+}
+.exam-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 22px;
+  color: #676661;
+  text-align: left;
+  font-size: 13px;
+}
+.exam-context:hover {
+  color: var(--blue);
+}
+.quick .btn {
+  min-height: 40px;
+  padding-inline: 18px;
+}
+.summary-toolbar {
+  margin-top: 6px;
+  gap: 20px;
+}
+.summary-toolbar h2 {
+  font-size: 20px;
+}
+.subjects {
+  display: inline-flex;
+  padding: 3px;
+  background: #eeede9;
+  border-radius: 9px;
+  max-width: 100%;
+}
+.subjects button {
+  min-width: 58px;
+  font-size: 13px;
+  padding: 5px 13px;
+  line-height: 1.55;
+  border-radius: 6px;
+  color: #676661;
+}
+.subjects button:hover {
+  color: var(--blue);
+}
+.subjects button[aria-pressed='true'] {
+  background: white;
+  box-shadow: 0 1px 4px #37352f16;
+  color: var(--ink);
+  font-weight: 600;
+}
+.export {
+  margin-left: auto;
+  font-size: 13px;
+}
+.metrics,
+.data-grid {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.metric {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 22px clamp(15px, 1.8vw, 30px);
+}
+.metric-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.sky {
+  color: var(--blue);
+  background: #ebf5ff;
+}
+.green {
+  color: var(--teal);
+  background: #e6f5f0;
+}
+.ochre {
+  color: #b3741a;
+  background: #fff4df;
+}
+.red {
+  color: var(--rose);
+  background: #ffedf1;
+}
+.metric-label {
+  font-size: 13px;
+  color: #6d6b67;
+}
+.metric-no {
+  font-size: 29px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.6px;
+  margin-top: 4px;
+}
+.metric-no span {
+  font-size: 14px;
+  color: var(--muted);
+  margin-left: 5px;
+  font-weight: 400;
+}
+.data-grid {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+.data-grid .card {
+  padding: 21px 24px 16px;
+}
+.plot-title {
+  min-height: 32px;
+  margin-bottom: 12px;
+}
+.plot-range {
+  color: #63615b;
+  border: 1px solid var(--line);
+  padding: 4px 7px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.no-scores {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 212px;
+  text-align: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.no-scores svg {
+  color: #9bafc2;
+  margin-bottom: 8px;
+  stroke-width: 1.4;
+}
+.no-scores strong {
+  font-size: 15px;
+  color: #63615d;
+}
+.data-grid > div + div .no-scores svg {
+  color: #86ada7;
+}
+.diagnosis-print {
+  display: none;
+}
+.diagnosis :is(h1, h2, h3) {
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 20px 0 10px;
+}
+.diagnosis h1 {
+  margin-top: 0;
+  font-size: 23px;
+}
+.diagnosis h2 {
+  margin-top: 26px;
+  font-size: 19px;
+}
+.diagnosis h3 {
+  font-size: 16px;
+}
+.diagnosis p {
+  line-height: 1.85;
+  margin-top: 6px;
+}
+.diagnosis table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.diagnosis :is(td, th) {
+  padding: 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.diagnosis :is(td, th):first-child {
+  text-align: left;
+}
+.diagnosis th {
+  font-weight: 600;
+  background: var(--paper);
+}
+@media (max-width: 1150px) {
+  .metric {
+    gap: 10px;
+    padding: 19px 14px;
+  }
+  .metrics,
+  .data-grid {
+    gap: 12px;
+  }
+  .metric-icon {
+    width: 35px;
+    height: 35px;
+    border-radius: 10px;
+  }
+  .metric-no {
+    font-size: 25px;
+  }
+  .geometry {
+    width: 40%;
+  }
+  .welcome {
+    padding-inline: 24px;
+  }
+}
+@media (max-width: 780px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .data-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .geometry {
+    width: 35%;
+    object-position: 45% center;
+  }
+  .welcome h1 {
+    font-size: 24px;
+  }
+  .summary-toolbar {
+    gap: 12px;
+  }
+  .summary-toolbar h2 {
+    font-size: 18px;
+  }
+  .subjects button {
+    min-width: 50px;
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 630px) {
+  .geometry {
+    width: 42%;
+    height: 110px;
+    object-fit: cover;
+    object-position: 55% center;
+    opacity: 0.8;
+  }
+  .welcome {
+    padding: 19px 16px;
+  }
+  .welcome h1 {
+    font-size: 22px;
+  }
+  .today {
+    font-size: 12px;
+  }
+  .exam-context {
+    margin: 25px 0 16px;
+    font-size: 12px;
+  }
+  .quick {
+    gap: 6px;
+  }
+  .quick .btn {
+    flex: 1;
+    padding: 8px 2px;
+    gap: 4px;
+    min-height: 36px;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .quick .btn svg {
+    width: 14px;
+  }
+  .summary-toolbar .subjects {
+    order: 3;
+    width: 100%;
+  }
+  .subjects button {
+    flex: 1;
+  }
+  .metric {
+    padding: 14px 10px;
+  }
+  .metric-label {
+    font-size: 12px;
+  }
+  .metric-no {
+    font-size: 23px;
+  }
+  .metric-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .data-grid .card {
+    padding: 16px;
+  }
+  .no-scores {
+    min-height: 168px;
+  }
+}
+@media (max-width: 370px) {
+  .quick .btn svg {
+    display: none;
+  }
+  .metric {
+    gap: 6px;
+  }
+  .metric-icon {
+    width: 26px;
+    height: 26px;
+  }
+}
+@media print {
+  body:has(> .diagnosis-print) {
+    background: white;
+    overflow: visible !important;
+  }
+  body:has(> .diagnosis-print) > :not(.diagnosis-print),
+  body:has(> .diagnosis-print) dialog::backdrop {
+    display: none !important;
+  }
+  .diagnosis-print {
+    display: block;
+    overflow-wrap: anywhere;
+    orphans: 3;
+    widows: 3;
+  }
+  .diagnosis-print :is(h1, h2, h3) {
+    break-after: avoid;
+  }
+  .diagnosis-print tr {
+    break-inside: avoid;
+  }
+}

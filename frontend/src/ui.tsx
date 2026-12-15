@@ -1,0 +1,270 @@
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useRef,
+  useId,
+  useCallback,
+  type ReactNode,
+} from 'react'
+import { createPortal } from 'react-dom'
+import { CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import { api, errorMessage } from './api'
+import type { AsyncTaskOut, UserOut, ProvinceOut } from './types'
+import { MathText } from './MathText'
+export { MathText }
+
+export interface Workspace {
+  user: UserOut
+  provinces: ProvinceOut[]
+  navigate: (path: string) => void
+  notify: (message: string, tone?: 'ok' | 'error') => void
+  offline: boolean
+  settings: (kind: 'province' | 'model' | 'tasks') => void
+}
+export const WorkspaceContext = createContext<Workspace | null>(null)
+export function useWorkspace() {
+  const value = useContext(WorkspaceContext)
+  if (!value) throw new Error('工作区尚未加载')
+  return value
+}
+
+export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
+  const [revision, refresh] = useState(0)
+  const [state, set] = useState<{ data?: T; error: string; loading: boolean }>({ loading: true, error: '' })
+  const reload = useCallback(() => refresh((v) => v + 1), [])
+  const previous = useRef(deps)
+  const offline = useContext(WorkspaceContext)?.offline
+  const changed = deps.length !== previous.current.length || deps.some((d, i) => !Object.is(d, previous.current[i]))
+  const initial = { loading: true, error: '' }
+  useEffect(() => {
+    let current = true
+    previous.current = deps
+    set((s) => (changed ? initial : { ...s, ...initial }))
+    load()
+      .then((data) => {
+        if (current) set({ data, loading: false, error: '' })
+      })
+      .catch((e) => {
+        if (current) set((s) => ({ ...s, loading: false, error: errorMessage(e) }))
+      })
+    return () => {
+      current = false
+    }
+  }, [...deps, revision])
+  useEffect(() => {
+    if (!offline && state.error && !changed) reload()
+  }, [offline])
+  // A change of record must never expose the old result, even before the effect runs.
+  return { ...state, ...(changed && { ...initial, data: undefined }), reload }
+}
+
+export function PageTitle({
+  title,
+  description,
+  children,
+}: {
+  title: string
+  description?: string
+  children?: ReactNode
+}) {
+  return (
+    <div className="page-title row justify-between">
+      <div>
+        <h1>{title}</h1>
+        {description && <p className="muted mt-1.5">{description}</p>}
+      </div>
+      {children && <div className="row">{children}</div>}
+    </div>
+  )
+}
+
+export function Modal({
+  title,
+  onClose,
+  children,
+  wide,
+  drawer,
+}: {
+  title: string
+  onClose: () => void
+  children: ReactNode
+  wide?: boolean
+  drawer?: boolean
+}) {
+  const el = useRef<HTMLDialogElement>(null)
+  const label = useId()
+  useEffect(() => {
+    const dialog = el.current!
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    dialog.showModal()
+    return () => {
+      dialog.close()
+      document.body.style.overflow = previous
+    }
+  }, [])
+  return createPortal(
+    <dialog
+      ref={el}
+      aria-labelledby={label}
+      className={'modal' + (wide ? ' wide' : '') + (drawer ? ' drawer' : '')}
+      onCancel={(e) => {
+        e.preventDefault()
+        onClose()
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="modal-inner">
+        <header className="row justify-between">
+          <h2 id={label} className="section-title">
+            {title}
+          </h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+            <X size={19} />
+          </button>
+        </header>
+        <div className="modal-body">{children}</div>
+      </div>
+    </dialog>,
+    document.body,
+  )
+}
+
+export function Empty({ title, description }: { title: string; description?: string }) {
+  return (
+    <div className="empty-state">
+      <Inbox size={29} />
+      <strong>{title}</strong>
+      {description && <span>{description}</span>}
+    </div>
+  )
+}
+export function Loading() {
+  return (
+    <div role="status" className="muted flex items-center justify-center gap-2 py-12">
+      <LoaderCircle size={18} className="animate-spin" />
+      加载中…
+    </div>
+  )
+}
+export function DashboardSkeleton({ teacher = false }: { teacher?: boolean }) {
+  return (
+    <div className="stack" role="status">
+      <span className="sr-only">正在加载统计数据…</span>
+      <div className={teacher ? 'grid sm:grid-cols-3 gap-4' : 'metrics'} aria-hidden="true">
+        {Array.from({ length: teacher ? 3 : 4 }, (_, i) => (
+          <div key={i} className={teacher ? 'card' : 'card metric'}>
+            {!teacher && <div className="skeleton metric-icon" />}
+            <div className="flex-1">
+              <div className="skeleton h-3 w-2/3 max-w-24" />
+              <div className={teacher ? 'skeleton mt-5 h-10 w-16' : 'skeleton mt-3 h-8 w-3/4 max-w-20'} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className={teacher ? '' : 'data-grid'} aria-hidden="true">
+        {Array.from({ length: teacher ? 1 : 2 }, (_, i) => (
+          <div className="card" key={i}>
+            <div className="skeleton h-5 w-32 mb-5" />
+            <div className="skeleton h-52" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+export function ErrorNotice({ error, retry }: { error: unknown; retry?: () => void }) {
+  const offline = useContext(WorkspaceContext)?.offline
+  if (!error || (offline && retry)) return null
+  return (
+    <div className="error-notice" role="alert">
+      <CircleAlert size={17} />
+      <div className="flex-1 min-w-0 whitespace-pre-wrap">{errorMessage(error)}</div>
+      {retry && (
+        <button type="button" className="btn" onClick={retry}>
+          <RefreshCw />
+          重试
+        </button>
+      )}
+    </div>
+  )
+}
+
+type TaskProps = {
+  id: string
+  onSuccess?: (task: AsyncTaskOut) => void
+  onFailure?: (task: AsyncTaskOut) => void
+}
+export function TaskProgress(props: TaskProps) {
+  return <PollTask key={props.id} {...props} />
+}
+function PollTask({ id, onSuccess, onFailure }: TaskProps) {
+  const [task, setTask] = useState<AsyncTaskOut>()
+  const [error, setError] = useState('')
+  const [attempt, retry] = useState(0)
+  const [slow, setSlow] = useState(false)
+  const callbacks = useRef({ onSuccess, onFailure })
+  callbacks.current = { onSuccess, onFailure }
+  useEffect(() => {
+    if (!id) return
+    let alive = true
+    let timer: number
+    const wait = window.setTimeout(() => {
+      if (alive) setSlow(true)
+    }, 30000)
+    async function poll() {
+      try {
+        const { data } = await api.get<AsyncTaskOut>('/api/tasks/' + encodeURIComponent(id))
+        if (!alive) return
+        setTask(data)
+        if (data.status === 'succeeded' || data.status === 'failed') {
+          clearTimeout(wait)
+          if (data.status === 'succeeded') callbacks.current.onSuccess?.(data)
+          else callbacks.current.onFailure?.(data)
+        } else timer = window.setTimeout(poll, 1800)
+      } catch (e) {
+        if (alive) setError(errorMessage(e))
+      }
+    }
+    void poll()
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      clearTimeout(wait)
+    }
+  }, [id, attempt])
+  if (!id) return null
+  if (error)
+    return (
+      <ErrorNotice
+        error={error}
+        retry={() => {
+          setError('')
+          retry((a) => a + 1)
+        }}
+      />
+    )
+  if (task?.status === 'failed')
+    return <ErrorNotice error={'任务失败 · ' + (task.error_msg || '请检查模型配置后重试。')} />
+  if (task?.status === 'succeeded')
+    return (
+      <div className="row text-mastery" role="status">
+        <CheckCircle2 size={17} />
+        任务已完成
+      </div>
+    )
+  return (
+    <div role="status" className="task-progress">
+      <div className="row">
+        <LoaderCircle size={16} className="animate-spin" />
+        {task?.status === 'running' ? '正在处理' : '任务排队中'}
+      </div>
+      <progress aria-label="任务进度" />
+      {slow && <p className="muted">处理时间较长，请确认后台 Worker 已启动。可在任务中心查看进度。</p>}
+    </div>
+  )
+}

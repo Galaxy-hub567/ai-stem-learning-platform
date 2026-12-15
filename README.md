@@ -33,24 +33,27 @@ ai-course-project-F/
 
 > 安全约定：用户填写的 API Key 仅保存在后端受控配置/会话中，日志与接口响应均做脱敏处理，严禁将真实 `.env` 密钥提交至 Git 仓库。
 
-## 后端环境启动（Windows PowerShell）
-
-需要分别启动 **FastAPI 后端** 与 **独立异步 Worker** 两个终端：
+## 完整三终端启动指南（Windows PowerShell）
 
 ```powershell
-# 首次初始化虚拟环境、依赖与数据库（含 6 省考情、4 个测试用户、示例资料与示范试卷）
+# 首次初始化后端虚拟环境、依赖与数据库（含 6 省考情、4 个测试用户、示例资料与三科示范试卷）
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python init_db.py
 
-# 终端 1：启动 HTTP 后端（Swagger 文档位于 http://127.0.0.1:8000/docs）
+# 终端 1：启动 FastAPI HTTP 后端（Swagger 文档：http://127.0.0.1:8000/docs）
 uvicorn app.main:app --reload --port 8000
 
-# 终端 2：启动独立异步 Worker（处理 AI 出题、错题变式与简答题评分）
+# 终端 2：启动独立异步 Worker（处理 AI 出题、错题变式、自适应补题与简答题评分）
 .\.venv\Scripts\Activate.ps1
 python worker.py
+
+# 终端 3：启动 React + Vite 商业级前端（访问地址：http://localhost:5173）
+cd ..\frontend
+npm.cmd install
+npm.cmd run dev
 ```
 
 ## 自动化测试、并发压测与模型评估
@@ -75,4 +78,9 @@ python worker.py
 | SQLModel | ORM 与 SQLite 映射 | MIT | https://github.com/fastapi/sqlmodel |
 | OpenAI Python SDK | 统一多模型 API 协议客户端 | Apache-2.0 | https://github.com/openai/openai-python |
 | pypdf | PDF 文本提取 | BSD-3-Clause | https://github.com/py-pdf/pypdf |
-| React / Vite | 前端界面框架（成员 B） | MIT | https://github.com/vitejs/vite |
+| React / Vite / TypeScript | 前端应用框架与构建工具 | MIT | https://github.com/vitejs/vite |
+| Tailwind CSS | 原子化样式与护眼暖纸主题 | MIT | https://github.com/tailwindlabs/tailwindcss |
+| ECharts | 成绩趋势、知识点雷达图与难度轨迹图 | Apache-2.0 | https://github.com/apache/echarts |
+| KaTeX | 高中数理化 LaTeX 公式实时渲染 | MIT | https://github.com/KaTeX/KaTeX |
+| Lucide React | 线性图标库 | ISC | https://github.com/lucide-icons/lucide |
+| Axios | HTTP 请求与 `X-User-Id` 拦截器 | MIT | https://github.com/axios/axios |
