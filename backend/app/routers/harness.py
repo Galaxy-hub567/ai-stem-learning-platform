@@ -53,6 +53,7 @@ class SessionRespondRequest(BaseModel):
     answer: Optional[AnswerPayload] = None
     request_demo: bool = False
     request_video: bool = False
+    allow_offline_fallback: bool = False
 
 
 class ExtractTextRequest(BaseModel):
@@ -342,24 +343,36 @@ def respond_to_session(
                 mode=mode,
             )
         )
-        if demo_brief:
-            demo_w = materialize_demo_widget(
-                cfg,
-                subject=ls.subject,
-                title=demo_brief.get("title") or ls.title,
-                brief=demo_brief.get("brief") or ls.title,
-                explanation_md=lesson_md,
-            )
-            db.add(
-                LearningTurn(
-                    session_id=session_id,
-                    role="demo_artifact",
-                    phase="teaching",
-                    content_md=f"已调度技能 `interactive-sim-builder` 生成专属交互仿真：**{demo_w['title']}**",
-                    widget_json=json.dumps(demo_w, ensure_ascii=False),
-                    mode=demo_w["artifact"]["engine_mode"],
+        if demo_brief and (cfg.source != "unconfigured" or body.allow_offline_fallback):
+            try:
+                demo_w = materialize_demo_widget(
+                    cfg,
+                    subject=ls.subject,
+                    title=demo_brief.get("title") or ls.title,
+                    brief=demo_brief.get("brief") or ls.title,
+                    explanation_md=lesson_md,
+                    allow_offline_fallback=body.allow_offline_fallback,
                 )
-            )
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="demo_artifact",
+                        phase="teaching",
+                        content_md=f"已调度技能 `interactive-sim-builder` 生成专属交互仿真：**{demo_w['title']}**",
+                        widget_json=json.dumps(demo_w, ensure_ascii=False),
+                        mode=demo_w["artifact"]["engine_mode"],
+                    )
+                )
+            except ValueError as exc:
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="assistant",
+                        phase="teaching",
+                        content_md=f"动态交互仿真未生成：{exc}",
+                        mode="skill_notice",
+                    )
+                )
     else:
         plan = _safe_json(ls.plan_json, {"nodes": [], "edges": []})
         nodes = plan.get("nodes") or []
@@ -383,6 +396,7 @@ def respond_to_session(
             learner_input=learner_summary or "请为我动态演示这一步的运动/变化过程",
             recent_history=recent_hist,
             request_demo=body.request_demo,
+            allow_offline_fallback=body.allow_offline_fallback,
         )
 
         if advance and nodes:
@@ -409,46 +423,70 @@ def respond_to_session(
             )
         )
 
-        if demo_brief:
-            demo_w = materialize_demo_widget(
-                cfg,
-                subject=ls.subject,
-                title=demo_brief.get("title") or current_node["title"],
-                brief=demo_brief.get("brief") or f"{ls.title} {learner_summary}",
-                explanation_md=reply_md,
-            )
-            db.add(
-                LearningTurn(
-                    session_id=session_id,
-                    role="demo_artifact",
-                    phase=ls.phase,
-                    content_md=f"已调度技能 `interactive-sim-builder` 生成专属交互仿真：**{demo_w['title']}**",
-                    widget_json=json.dumps(demo_w, ensure_ascii=False),
-                    mode=demo_w["artifact"]["engine_mode"],
+        if demo_brief and (cfg.source != "unconfigured" or body.allow_offline_fallback):
+            try:
+                demo_w = materialize_demo_widget(
+                    cfg,
+                    subject=ls.subject,
+                    title=demo_brief.get("title") or current_node["title"],
+                    brief=demo_brief.get("brief") or f"{ls.title} {learner_summary}",
+                    explanation_md=reply_md,
+                    allow_offline_fallback=body.allow_offline_fallback,
                 )
-            )
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="demo_artifact",
+                        phase=ls.phase,
+                        content_md=f"已调度技能 `interactive-sim-builder` 生成专属交互仿真：**{demo_w['title']}**",
+                        widget_json=json.dumps(demo_w, ensure_ascii=False),
+                        mode=demo_w["artifact"]["engine_mode"],
+                    )
+                )
+            except ValueError as exc:
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="assistant",
+                        phase=ls.phase,
+                        content_md=f"动态交互仿真未生成：{exc}",
+                        mode="skill_notice",
+                    )
+                )
 
         if body.request_video:
-            vid_w = materialize_video_widget(
-                cfg,
-                subject=ls.subject,
-                problem_text=f"{ls.title}\n{learner_summary}".strip(),
-                solution_md=reply_md,
-            )
-            db.add(
-                LearningTurn(
-                    session_id=session_id,
-                    role="demo_artifact",
-                    phase=ls.phase,
-                    content_md=f"已调度技能 `explainer-video-director` 生成分镜讲解视频：**{vid_w['title']}**",
-                    widget_json=json.dumps(vid_w, ensure_ascii=False),
-                    mode=vid_w["artifact"]["engine_mode"],
+            try:
+                vid_w = materialize_video_widget(
+                    cfg,
+                    subject=ls.subject,
+                    problem_text=f"{ls.title}\n{learner_summary}".strip(),
+                    solution_md=reply_md,
+                    allow_offline_fallback=body.allow_offline_fallback,
                 )
-            )
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="demo_artifact",
+                        phase=ls.phase,
+                        content_md=f"已调度技能 `explainer-video-director` 生成分镜讲解视频：**{vid_w['title']}**",
+                        widget_json=json.dumps(vid_w, ensure_ascii=False),
+                        mode=vid_w["artifact"]["engine_mode"],
+                    )
+                )
+            except ValueError as exc:
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="assistant",
+                        phase=ls.phase,
+                        content_md=f"分镜讲解视频未生成：{exc}",
+                        mode="skill_notice",
+                    )
+                )
 
-        # Auto-extract propositions into the personal Constellation Graph as a REAL RESULT of learning
+        # Auto-extract propositions ONLY when real learning progressed (never on unconfigured/error turns!)
         teacher_turns = [t for t in prior_turns if t.role == "assistant" and t.phase == "teaching"]
-        if (len(teacher_turns) >= 1 or ls.phase == "completed") and ls.extracted_at is None:
+        if mode not in {"unconfigured", "llm_error"} and (advance or ls.phase == "completed") and (len(teacher_turns) >= 1 or ls.phase == "completed") and ls.extracted_at is None:
             prose = "\n\n".join([*(t.content_md for t in teacher_turns), reply_md])
             ext_res = run_extraction_pipeline(
                 db,

@@ -53,15 +53,29 @@ def _should_auto_demo(topic: str, subject: str) -> bool:
     return any(k in joined for k in dynamic_keywords)
 
 
-def _llm_json(cfg: ResolvedLLMConfig, sys_prompt: str, user_prompt: str) -> Optional[dict]:
+def _llm_json_with_raw(cfg: ResolvedLLMConfig, sys_prompt: str, user_prompt: str) -> tuple[Optional[dict], str, Optional[str]]:
+    """
+    Call the real configured LLM and return (parsed_json_or_none, raw_text, error_or_none).
+    NEVER silently swallow real LLM errors into fake canned responses!
+    """
     if cfg.source == "unconfigured":
-        return None
+        return None, "", None
     try:
         raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt)
+    except Exception as exc:
+        return None, "", str(exc)
+    try:
         parsed = extract_and_parse_json(raw)
-        return parsed if isinstance(parsed, dict) else None
+        if isinstance(parsed, dict):
+            return parsed, raw, None
     except Exception:
-        return None
+        pass
+    return None, (raw or "").strip(), None
+
+
+def _llm_json(cfg: ResolvedLLMConfig, sys_prompt: str, user_prompt: str) -> Optional[dict]:
+    parsed, _, _ = _llm_json_with_raw(cfg, sys_prompt, user_prompt)
+    return parsed
 
 
 def _default_probe_for(topic: str, subject: str, prov_name: str) -> tuple[str, dict]:
@@ -296,55 +310,94 @@ def generate_teacher_next_step(
     learner_input: str,
     recent_history: list[dict],
     request_demo: bool = False,
+    allow_offline_fallback: bool = False,
 ) -> tuple[str, Optional[dict], Optional[dict], bool, str]:
     """
     Teacher turn for an ongoing node:
     Returns (reply_md, next_widget, demo_brief, advance_node, mode).
+    HONESTY INVARIANT:
+      - If no real model is configured (and allow_offline_fallback is False), NEVER fake praise
+        or pretend to understand the user's message! Report `unconfigured` plainly.
+      - If a real model IS configured, NEVER swallow errors or discard real conversational answers
+        when the student asks a free-form question (e.g., "你是什么模型" or conceptual doubt).
     """
+    if cfg.source == "unconfigured" and not allow_offline_fallback:
+        honest_md = (
+            f"### 尚未连接真实大模型\n\n"
+            f"当前右下角处于 **「未连接模型」** 状态，因此我无法真正理解你的输入「{learner_input[:80]}」，"
+            "也不会用预设脚本假装点评或推进进度。\n\n"
+            "请先点击下方模型选择器，切换至 **ChatGPT 订阅（浏览器 OAuth / 本机 Codex）** 或配置 **DeepSeek / OpenAI / Gemini API** 后，再重新发送你的问题。"
+        )
+        return honest_md, None, None, False, "unconfigured"
+
     sub_cn = SUB_CN.get(subject, "高中数理化")
     target_node = next_node or current_node
+    model_identity = f"{cfg.provider} / {cfg.model_name}"
     sys_p = (
-        f"你是 LearnHarness 风格的{sub_cn}一对一导师（考区：{prov_name}）。\n"
+        f"你是 LearnHarness 风格的{sub_cn}一对一导师（考区：{prov_name}），当前实际运行的底层模型是：{model_identity}。\n"
         f"学习主题：{topic}；当前节点：{current_node['title']} ({current_node['id']})；"
         f"下一节点：{next_node['title'] if next_node else '全部节点已完成总结'}。\n"
-        "请根据学生刚才的回答或追问，输出单个合法 JSON：\n"
-        '{"reply_md":"精炼反馈 + 推进讲解（200~420字，规范 $...$ LaTeX）",'
-        '"advance_node":true,'
-        '"next_widget":{"kind":"quiz","role":"check","node_id":"...","question":"...","options":[{"id":"a","label":"..."},{"id":"b","label":"..."},{"id":"c","label":"..."}],"correct_id":"a","explanation":"..."},'
+        "请真正理解学生最新一句的真实意图并输出单个合法 JSON：\n"
+        '{"reply_md":"针对学生原话的真实、精准回复（若学生在问模型身份、闲聊、或追问概念，必须直接正面回答，不得答非所问！）",'
+        '"advance_node":false,'
+        '"next_widget":null,'
         '"dispatch_demo":null}\n'
-        "规则：\n"
-        "1. 若学生已理解当前节点，置 `advance_node: true` 并围绕下一节点给出讲解和 1 个检验卡（`quiz` 或 `explain`）；\n"
-        "2. 若学生还有疑惑或答错，置 `advance_node: false`，针对误区精准点拨；\n"
-        "3. 若当前讲解涉及粒子/物体运动、函数动态或化学反应过程，可在 `dispatch_demo` 填入 `{\"title\":\"...\",\"brief\":\"...\"}` 触发动态交互画板。"
+        "严格规则：\n"
+        "1. 只有当学生确实正确作答或展示了对当前节点的理解时，才置 `advance_node: true` 并推进到下一节点、附上 `quiz` 或 `explain` 检验卡；\n"
+        "2. 若学生在追问、答错、质疑或询问元信息（如「你是什么模型」），必须置 `advance_node: false`，如实直接回答（包括告知真实模型为 "
+        f"{model_identity}），绝不假装学生答对了！\n"
+        "3. 仅当学生明确需要演示或当前物理/数学/化学规律需要动态动画时，在 `dispatch_demo` 填入 `{\"title\":\"...\",\"brief\":\"...\"}`。"
     )
     hist_snippet = "\n".join(f"{m['role']}: {m['content'][:260]}" for m in recent_history[-4:])
     usr_p = f"近期上下文：\n{hist_snippet}\n\n学生最新输入：{learner_input}\n是否显式要求动态演示：{request_demo}"
-    parsed = _llm_json(cfg, sys_p, usr_p)
+    parsed, raw_text, err = _llm_json_with_raw(cfg, sys_prompt=sys_p, user_prompt=usr_p)
 
-    if parsed and parsed.get("reply_md"):
-        mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
-        advance = bool(parsed.get("advance_node", True))
-        nw = parsed.get("next_widget")
-        widget = None
-        if isinstance(nw, dict) and nw.get("kind") in {"quiz", "explain"}:
-            widget = {
-                **nw,
-                "node_id": str(nw.get("node_id") or (target_node["id"] if advance else current_node["id"])),
-                "allow_dont_know": True,
-            }
-        demo_brief = parsed.get("dispatch_demo") if isinstance(parsed.get("dispatch_demo"), dict) else None
-        if request_demo and not demo_brief:
-            demo_brief = {"title": f"{current_node['title']} · 动态交互演示", "brief": f"{topic}：{learner_input}"}
-        return str(parsed["reply_md"]).strip(), widget, demo_brief, advance, mode
+    if cfg.source != "unconfigured":
+        mode = f"{cfg.provider}:{cfg.model_name}"
+        if err:
+            return (
+                f"### 真实模型调用失败（{model_identity}）\n\n"
+                f"错误信息：`{err[:360]}`\n\n"
+                "系统已拒绝回退到预设假回复，请检查右下角模型状态或切换可用模型后重试。",
+                None,
+                None,
+                False,
+                "llm_error",
+            )
+        if parsed and parsed.get("reply_md"):
+            advance = bool(parsed.get("advance_node", False))
+            nw = parsed.get("next_widget")
+            widget = None
+            if isinstance(nw, dict) and nw.get("kind") in {"quiz", "explain"}:
+                widget = {
+                    **nw,
+                    "node_id": str(nw.get("node_id") or (target_node["id"] if advance else current_node["id"])),
+                    "allow_dont_know": True,
+                }
+            demo_brief = parsed.get("dispatch_demo") if isinstance(parsed.get("dispatch_demo"), dict) else None
+            if request_demo and not demo_brief:
+                demo_brief = {"title": f"{current_node['title']} · 动态交互演示", "brief": f"{topic}：{learner_input}"}
+            return str(parsed["reply_md"]).strip(), widget, demo_brief, advance, mode
 
-    # Deterministic structured fallback
+        # Model replied with natural conversational prose instead of JSON -> return its REAL answer verbatim!
+        if raw_text:
+            demo_brief = {"title": f"{current_node['title']} · 动态交互演示", "brief": f"{topic}：{learner_input}"} if request_demo else None
+            return raw_text, None, demo_brief, False, mode
+
+        return (
+            f"模型 {model_identity} 返回了空响应，请重试或切换其他模型。",
+            None,
+            None,
+            False,
+            "llm_error",
+        )
+
+    # Explicit offline fallback ONLY (used in automated unit tests with allow_offline_fallback=True)
     advance = len(learner_input.strip()) >= 2
     if advance and next_node:
         reply_md = (
-            f"思路很到位！**「{current_node['title']}」**已点亮掌握。\n\n"
             f"### 进入下一台阶 · {next_node['title']}\n\n"
-            f"在 **{prov_name}** 高考中，这一步常与前一步联动考查：先把上一步建立的主干关系代入本阶段约束条件，写出原始方程再化简，避免跳步失分。\n\n"
-            "试试下面这道即时预判题，检验你是否真正打通了这一环："
+            f"在 **{prov_name}** 高考中，这一步常与前一步联动考查：先把上一步建立的主干关系代入本阶段约束条件，写出原始方程再化简。"
         )
         widget = {
             "kind": "quiz",
@@ -361,11 +414,7 @@ def generate_teacher_next_step(
             "allow_dont_know": True,
         }
     else:
-        reply_md = (
-            f"### 课程阶段总结 · {topic}\n\n"
-            f"你已经走完本课规划的全部主干节点！本课核心命题与推理链已同步准备写入你的**链式网状星图**，方便随时回顾与跨章关联。\n\n"
-            "你可以继续在下方追问某道具体真题，或者点击 **「生成动态演示」** 直观观看整个运动/变化过程并导出视频。"
-        )
+        reply_md = f"### 课程阶段总结 · {topic}\n\n本课核心主干已完成。"
         widget = None
 
     demo_brief = (
@@ -373,7 +422,7 @@ def generate_teacher_next_step(
         if (request_demo or (advance and next_node and "动态" in next_node["title"]))
         else None
     )
-    return reply_md, widget, demo_brief, advance, "demo_engine"
+    return reply_md, widget, demo_brief, advance, "offline_fallback"
 
 
 def run_extraction_pipeline(
@@ -516,12 +565,14 @@ def materialize_demo_widget(
     title: str,
     brief: str,
     explanation_md: str = "",
+    allow_offline_fallback: bool = False,
 ) -> dict:
     artifact = run_interactive_sim_skill(
         cfg=cfg,
         problem_text=brief,
         subject=subject,
         chapter_title=title,
+        allow_offline_fallback=allow_offline_fallback,
     )
     return {
         "kind": "sandbox_demo",
@@ -538,12 +589,14 @@ def materialize_video_widget(
     subject: str,
     problem_text: str,
     solution_md: str = "",
+    allow_offline_fallback: bool = False,
 ) -> dict:
     artifact = run_explainer_video_skill(
         cfg=cfg,
         problem_text=problem_text,
         subject=subject,
         solution_md=solution_md,
+        allow_offline_fallback=allow_offline_fallback,
     )
     return {
         "kind": "sandbox_video",

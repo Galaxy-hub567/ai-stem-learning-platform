@@ -471,12 +471,14 @@ def run_interactive_sim_skill(
     chapter_title: str = "",
     feedback: str = "",
     previous_html: str = "",
+    allow_offline_fallback: bool = False,
 ) -> dict:
     """
     Execute the `interactive-sim-builder` Specialist Subagent (LearnHarness demo-builder pattern):
       1. Load `backend/skills/interactive-sim-builder/SKILL.md`
-      2. If LLM is configured: write bespoke single-file HTML5 simulation -> verify with node --check & contract -> up to 2 self-heal repair passes
-      3. If offline or unconfigured: compile custom expression/parametric HTML5 simulation & verify with the exact same verifier gate
+      2. Require a real configured LLM by default (NO silent fake templates!).
+         Synthesizes bespoke single-file HTML5 simulation -> verifies with `node --check` & contract -> up to 2 self-heal repair passes.
+      3. Only falls back to local compiler when `allow_offline_fallback=True` is explicitly requested (e.g., deterministic offline CI).
     """
     spec = skill_registry.get("interactive-sim-builder")
     skill_md = spec.instructions if spec else ""
@@ -489,9 +491,16 @@ def run_interactive_sim_skill(
         }
     ]
 
+    if cfg.source == "unconfigured" and not allow_offline_fallback:
+        raise ValueError(
+            "当前尚未连接真实大模型（状态：未连接模型），不会用预设静态模板冒充 AI 实时生成。"
+            "请先点击右下角模型选择器接入 ChatGPT 订阅（浏览器 OAuth / 本机订阅）或任意大模型 API 后再试。"
+        )
+
     html: str = ""
     engine_mode = "parametric_engine"
     notes = ""
+    last_err = ""
     title = re.sub(r"\s+", " ", (chapter_title or problem_text).strip())[:52] or "专属动态交互仿真"
 
     if cfg.source != "unconfigured":
@@ -521,7 +530,7 @@ def run_interactive_sim_skill(
                 trace.append({
                     "step": f"write_demo_attempt_{attempt}",
                     "status": "ok",
-                    "detail": f"模型 ({cfg.model}) 生成定制 HTML5 仿真 ({len(candidate) / 1024:.1f} KB)",
+                    "detail": f"模型 ({cfg.provider}/{cfg.model_name}) 生成定制 HTML5 仿真 ({len(candidate) / 1024:.1f} KB)",
                     "duration_ms": gen_ms,
                 })
                 ver = verify_html_demo(candidate)
@@ -537,9 +546,9 @@ def run_interactive_sim_skill(
                     m_title = re.search(r"<title>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
                     if m_title and m_title.group(1).strip():
                         title = m_title.group(1).strip()[:72]
-                    notes = f"已由 `interactive-sim-builder`（{cfg.model}）针对你的题目从零编写专属交互仿真，并通过 Node 语法与沙箱契约校验。"
+                    notes = f"由真实模型 {cfg.provider}/{cfg.model_name} 按你的题目从零编写并经 Node 沙箱校验通过。"
                     break
-                # Self-heal prompt for next attempt
+                last_err = " | ".join(ver.errors)
                 user_prompt = (
                     f"你刚才生成的交互仿真未通过自动沙箱校验，报错如下：\n"
                     + "\n".join(f"- {e}" for e in ver.errors)
@@ -547,12 +556,18 @@ def run_interactive_sim_skill(
                     + candidate[:12000]
                 )
             except Exception as exc:
+                last_err = str(exc)
                 trace.append({
                     "step": f"write_demo_attempt_{attempt}",
                     "status": "error",
-                    "detail": f"模型调用异常，准备降级：{str(exc)[:180]}",
+                    "detail": f"模型 ({cfg.provider}/{cfg.model_name}) 调用异常：{last_err[:220]}",
                 })
                 break
+
+        if not html and not allow_offline_fallback:
+            raise ValueError(
+                f"模型 {cfg.provider}/{cfg.model_name} 未能通过交互仿真沙箱校验（已拒绝回退假模板）：{last_err[:260]}"
+            )
 
     if not html:
         expr = _extract_math_expr(problem_text) if subject == "math" else None
@@ -560,20 +575,14 @@ def run_interactive_sim_skill(
             html = _compile_custom_math_html(problem_text, expr)
             title = f"函数 f(x) = {expr} 实时导数与零点交互仿真"
             engine_mode = "math_expr_compiler"
-            notes = (
-                f"已实时解析题目中的函数表达式 f(x) = {expr}，编译为可交互导数、切线、极值与零点探究沙箱。"
-                + ("（当前未配置在线模型，接入 ChatGPT/API 后可对任意复杂题自由编程建模）" if cfg.source == "unconfigured" else "")
-            )
-            trace.append({"step": "compile_math_expr", "status": "ok", "detail": f"实时解析数学表达式 f(x) = {expr}"})
+            notes = f"已通过离线数学表达式编译器解析 f(x) = {expr}。"
+            trace.append({"step": "compile_math_expr", "status": "ok", "detail": f"离线解析数学表达式 f(x) = {expr}"})
         else:
             html, pspec = _compile_parametric_html(problem_text, subject, chapter_title)
             title = pspec["title"]
             engine_mode = "parametric_engine"
-            notes = (
-                f"已由本地参数化数理化引擎提取题设参数并编译为独立 HTML5 沙箱仿真。"
-                + ("（接入 ChatGPT 订阅或任意大模型 API 后，将由 `interactive-sim-builder` 针对陌生大题自由编写定制代码）" if cfg.source == "unconfigured" else "")
-            )
-            trace.append({"step": "compile_parametric", "status": "ok", "detail": f"参数化物理/化学引擎编译场景: {pspec['scene_type']}"})
+            notes = "已按显式离线参数化模式编译。"
+            trace.append({"step": "compile_parametric", "status": "ok", "detail": f"离线参数化场景: {pspec['scene_type']}"})
 
         ver = verify_html_demo(html)
         trace.append({
@@ -589,7 +598,7 @@ def run_interactive_sim_skill(
         "title": title,
         "subject": subject,
         "engine_mode": engine_mode,
-        "model": cfg.model if engine_mode == "llm_synthesized" else engine_mode,
+        "model": f"{cfg.provider}/{cfg.model_name}" if engine_mode == "llm_synthesized" else engine_mode,
         "notes": notes,
         "html": final_html,
         "duration": 9,

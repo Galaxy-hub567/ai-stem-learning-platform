@@ -188,6 +188,26 @@ def get_llm_catalog(
             }
         )
 
+    # 1b. Optional Local Codex Subscription (if official Codex CLI is already signed in on this machine)
+    codex_bin = find_codex_binary()
+    if codex_bin:
+        for m in list_codex_subscription_models()[:6]:
+            disp, price, ctx_win = _meta_for(m["id"], "subscription")
+            flat_models.append(
+                {
+                    "id": f"codex_cli::{m['id']}",
+                    "provider": "codex_cli",
+                    "provider_name": "ChatGPT 订阅（本机已登录）",
+                    "channel": "subscription",
+                    "model_id": m["id"],
+                    "label": disp,
+                    "price": "本机订阅",
+                    "context": ctx_win,
+                    "available": True,
+                    "active": eff.source != "unconfigured" and eff.provider == "codex_cli" and eff.model_name == m["id"],
+                }
+            )
+
     # 2. API & Local providers
     for pid, preset in PROVIDER_PRESETS.items():
         if pid in {"chatgpt_oauth", "codex_cli"}:

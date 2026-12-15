@@ -194,23 +194,23 @@ export default function ModelSwitcher({
     return 0
   })
 
-  const currentLabel =
-    !active || active.source === 'unconfigured'
-      ? compact
-        ? '演示引擎'
-        : '选择 GPT 订阅 / 模型'
-      : active.model_name
+  const isUnconfigured = !active || active.source === 'unconfigured'
+  const currentLabel = isUnconfigured
+    ? compact
+      ? '未连接模型'
+      : '未连接模型（点击接入）'
+    : active.model_name
 
   return (
     <div className="lh-switcher" ref={rootRef}>
       <button
         type="button"
-        className="lh-pill"
+        className={'lh-pill' + (isUnconfigured ? ' !border-amber-500/60 !text-amber-500' : '')}
         disabled={busy}
         onClick={() => setOpen((v) => !v)}
-        title="搜索并一键切换 GPT 订阅模型或已接入的 API 模型"
+        title="搜索并一键切换真实 GPT 订阅模型或已接入的 API 模型"
       >
-        <Sparkles size={13} className="text-[var(--blue)]" />
+        <Sparkles size={13} className={isUnconfigured ? 'text-amber-500' : 'text-[var(--blue)]'} />
         <span className="truncate max-w-[155px]">{currentLabel}</span>
         <ChevronDown size={13} className="opacity-70" />
       </button>

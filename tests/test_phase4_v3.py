@@ -359,7 +359,10 @@ def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
     r_r1 = client.post(
         f"/api/harness/sessions/{sid}/respond",
         headers=h,
-        json={"answer": {"turn_id": probe_turn["id"], "choice_id": "a", "thinking": "洛伦兹力始终垂直速度"}},
+        json={
+            "answer": {"turn_id": probe_turn["id"], "choice_id": "a", "thinking": "洛伦兹力始终垂直速度"},
+            "allow_offline_fallback": True,
+        },
     )
     assert r_r1.status_code == 200
     s2 = r_r1.json()
@@ -371,12 +374,27 @@ def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
     assert demo_turn["widget"]["skill"] == "interactive-sim-builder"
     assert demo_turn["widget"]["artifact"]["verified"] is True
 
-    # 3) Continue teacher step -> advances plan node and auto-extracts concepts into personal graph
+    # 2b) Honesty invariant: without a real model, asking "你是什么模型" MUST NOT fake praise or advance!
+    r_honest = client.post(
+        f"/api/harness/sessions/{sid}/respond",
+        headers=h,
+        json={"message": "你是什么模型"},
+    )
+    assert r_honest.status_code == 200
+    last_ai = r_honest.json()["turns"][-1]
+    assert last_ai["mode"] == "unconfigured"
+    assert "尚未连接真实大模型" in last_ai["content_md"]
+    assert r_honest.json()["plan"]["nodes"][0]["status"] == "current"
+
+    # 3) Continue teacher step (with explicit offline fallback for CI) -> advances plan node and auto-extracts concepts
     teach_turn = next(t for t in reversed(s2["turns"]) if t["role"] == "assistant" and t["widget"])
     r_r2 = client.post(
         f"/api/harness/sessions/{sid}/respond",
         headers=h,
-        json={"answer": {"turn_id": teach_turn["id"], "text": "先找圆心和磁场边界，再套用 R=mv/qB"}},
+        json={
+            "answer": {"turn_id": teach_turn["id"], "text": "先找圆心和磁场边界，再套用 R=mv/qB"},
+            "allow_offline_fallback": True,
+        },
     )
     assert r_r2.status_code == 200
     s3 = r_r2.json()
@@ -419,13 +437,25 @@ def test_agent_skills_registry_sim_builder_and_video_director(env):
         "knowledge-chain-extractor",
     }.issubset(names)
 
-    # 2) interactive-sim-builder compiles & node-verifies a custom math expression f(x)
+    # 2a) Zero-deception gate: unconfigured user gets HTTP 428 instead of silent fake template!
+    r_blocked = client.post(
+        "/api/skills/sim/generate",
+        headers=h,
+        json={
+            "subject": "math",
+            "problem_text": "讨论函数 f(x) = x^3 - 3*a*x + 1 的极值与实根零点变化过程",
+        },
+    )
+    assert r_blocked.status_code == 428
+
+    # 2b) Explicit offline compiler test: compiles & node-verifies custom f(x)
     r_math = client.post(
         "/api/skills/sim/generate",
         headers=h,
         json={
             "subject": "math",
             "problem_text": "讨论函数 f(x) = x^3 - 3*a*x + 1 的极值与实根零点变化过程",
+            "allow_offline_fallback": True,
         },
     )
     assert r_math.status_code == 200
@@ -442,6 +472,7 @@ def test_agent_skills_registry_sim_builder_and_video_director(env):
         json={
             "subject": "physics",
             "problem_text": "带电粒子以初速度v0=5m/s垂直进入匀强磁场B=1.2T偏转的临界几何问题",
+            "allow_offline_fallback": True,
         },
     )
     assert r_vid.status_code == 200

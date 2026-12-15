@@ -21,12 +21,14 @@ class SimGenerateRequest(BaseModel):
     chapter_title: str = Field(default="", max_length=160)
     feedback: str = Field(default="", max_length=1000)
     previous_html: str = Field(default="", max_length=60000)
+    allow_offline_fallback: bool = False
 
 
 class VideoGenerateRequest(BaseModel):
     problem_text: str = Field(min_length=4, max_length=4000)
     subject: Literal["math", "physics", "chemistry"] = "physics"
     solution_md: str = Field(default="", max_length=6000)
+    allow_offline_fallback: bool = False
 
 
 @router.get("", summary="列出已加载的所有 SKILL.md 专业技能包")
@@ -52,14 +54,19 @@ def generate_interactive_sim(
     db: Session = Depends(get_session),
 ):
     cfg = get_effective_llm_config(db, user.id)
-    return run_interactive_sim_skill(
-        cfg=cfg,
-        problem_text=body.problem_text,
-        subject=body.subject,
-        chapter_title=body.chapter_title,
-        feedback=body.feedback,
-        previous_html=body.previous_html,
-    )
+    try:
+        return run_interactive_sim_skill(
+            cfg=cfg,
+            problem_text=body.problem_text,
+            subject=body.subject,
+            chapter_title=body.chapter_title,
+            feedback=body.feedback,
+            previous_html=body.previous_html,
+            allow_offline_fallback=body.allow_offline_fallback,
+        )
+    except ValueError as exc:
+        code = 428 if cfg.source == "unconfigured" else 502
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
 
 
 @router.post("/video/generate", summary="调用 explainer-video-director 技能，生成 3Blue1Brown 风格分镜讲解视频与 Manim 脚本")
@@ -69,9 +76,14 @@ def generate_explainer_video(
     db: Session = Depends(get_session),
 ):
     cfg = get_effective_llm_config(db, user.id)
-    return run_explainer_video_skill(
-        cfg=cfg,
-        problem_text=body.problem_text,
-        subject=body.subject,
-        solution_md=body.solution_md,
-    )
+    try:
+        return run_explainer_video_skill(
+            cfg=cfg,
+            problem_text=body.problem_text,
+            subject=body.subject,
+            solution_md=body.solution_md,
+            allow_offline_fallback=body.allow_offline_fallback,
+        )
+    except ValueError as exc:
+        code = 428 if cfg.source == "unconfigured" else 502
+        raise HTTPException(status_code=code, detail=str(exc)) from exc

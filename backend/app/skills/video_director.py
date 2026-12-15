@@ -455,12 +455,13 @@ def run_explainer_video_skill(
     problem_text: str,
     subject: str = "physics",
     solution_md: str = "",
+    allow_offline_fallback: bool = False,
 ) -> dict:
     """
     Execute the `explainer-video-director` Specialist Subagent:
       1. Load `backend/skills/explainer-video-director/SKILL.md`
-      2. Plan 4-scene 3Blue1Brown storyboard (LLM when configured, analytical fallback offline)
-      3. Compile self-playing 60fps HTML5 Canvas Explainer Video Player (with 1-click WebM export) + verified ManimCE Python script
+      2. Require a real configured LLM by default (NO silent fake videos!).
+      3. Plan 4-scene 3Blue1Brown storyboard -> compile 60fps HTML5 Canvas Explainer Video Player + AST-verified ManimCE script.
     """
     spec = skill_registry.get("explainer-video-director")
     skill_md = spec.instructions if spec else ""
@@ -472,8 +473,15 @@ def run_explainer_video_skill(
         }
     ]
 
+    if cfg.source == "unconfigured" and not allow_offline_fallback:
+        raise ValueError(
+            "当前尚未连接真实大模型（状态：未连接模型），不会用预设分镜冒充 AI 导演视频。"
+            "请先点击右下角模型选择器接入 ChatGPT 订阅或大模型 API 后再试。"
+        )
+
     storyboard = None
     engine_mode = "rule_storyboard"
+    last_err = ""
     if cfg.source != "unconfigured":
         t0 = time.perf_counter()
         sys_prompt = (
@@ -496,18 +504,24 @@ def run_explainer_video_skill(
                 trace.append({
                     "step": "plan_storyboard",
                     "status": "ok",
-                    "detail": f"模型 ({cfg.model}) 规划 {len(parsed['scenes'])} 幕分镜与核心公式",
+                    "detail": f"模型 ({cfg.provider}/{cfg.model_name}) 规划 {len(parsed['scenes'])} 幕分镜与核心公式",
                     "duration_ms": int((time.perf_counter() - t0) * 1000),
                 })
+            else:
+                last_err = "模型返回的分镜 JSON 缺少 scenes 字段"
         except Exception as exc:
-            trace.append({"step": "plan_storyboard", "status": "warn", "detail": f"大模型规划失败，切回规则分镜: {str(exc)[:140]}"})
+            last_err = str(exc)
+            trace.append({"step": "plan_storyboard", "status": "error", "detail": f"大模型规划失败: {last_err[:200]}"})
+
+        if not storyboard and not allow_offline_fallback:
+            raise ValueError(f"模型 {cfg.provider}/{cfg.model_name} 生成分镜失败（已拒绝回退假视频）：{last_err[:240]}")
 
     if not storyboard:
         storyboard = _default_storyboard(problem_text, subject, solution_md)
         trace.append({
             "step": "plan_storyboard",
             "status": "ok",
-            "detail": f"生成 {len(storyboard['scenes'])} 幕 3Blue1Brown 规范教学分镜",
+            "detail": f"离线模式生成 {len(storyboard['scenes'])} 幕 3Blue1Brown 规范教学分镜",
         })
 
     player_html = _compile_explainer_video_html(storyboard)
@@ -534,6 +548,7 @@ def run_explainer_video_skill(
         "title": storyboard.get("title") or "分镜讲解视频",
         "subject": subject,
         "engine_mode": engine_mode,
+        "model": f"{cfg.provider}/{cfg.model_name}" if engine_mode == "llm_director" else engine_mode,
         "duration": total_duration,
         "storyboard": storyboard,
         "html": inject_recording_bridge(player_html),
