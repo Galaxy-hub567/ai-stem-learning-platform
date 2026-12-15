@@ -1015,7 +1015,7 @@ def generate_dynamic_visual(
             explanation_md=explanation_md,
         )
         if spec:
-            mode = "codex_cli" if cfg.provider == "codex_cli" else "live_llm"
+            mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
 
     if not spec:
         spec = _build_parametric_spec(problem_text, subject, chapter_title)

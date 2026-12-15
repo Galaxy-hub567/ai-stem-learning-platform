@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 
 SubjectType = Literal["math", "physics", "chemistry"]
 ResourceType = Literal["lecture", "exam_paper", "homework", "blog", "video"]
-ProviderType = Literal["codex_cli", "openai", "deepseek", "qwen", "zhipu", "gemini", "ollama", "custom"]
+ProviderType = Literal["chatgpt_oauth", "codex_cli", "openai", "deepseek", "qwen", "zhipu", "gemini", "ollama", "custom"]
 
 
 # ---------- Users & Provinces ----------
@@ -417,7 +417,7 @@ class NoteAIAssistRequest(BaseModel):
 
 class NoteAIAssistResponse(BaseModel):
     result_md: str
-    mode: Literal["live_llm", "codex_cli", "demo_engine"]
+    mode: Literal["live_llm", "chatgpt_oauth", "codex_cli", "demo_engine"]
 
 
 # ---------- Global AI Study Copilot & Snap-Solve ----------
@@ -451,7 +451,7 @@ class SolveImageResponse(BaseModel):
     pitfalls: list[str]
     recommended_chapter_id: Optional[int] = None
     recommended_chapter_title: str = ""
-    mode: Literal["live_llm", "codex_cli", "demo_engine"]
+    mode: Literal["live_llm", "chatgpt_oauth", "codex_cli", "demo_engine"]
 
 
 # ---------- Auth (Register / Login) ----------

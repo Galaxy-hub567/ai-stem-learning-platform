@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 from typing import Optional
 
+from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses
 from app.llm.codex_bridge import run_codex_cli_chat
 from app.llm.providers import ResolvedLLMConfig, create_openai_client
 from app.llm.validator import (
@@ -15,6 +16,16 @@ from app.llm.validator import (
 
 
 def _call_chat_json(cfg: ResolvedLLMConfig, messages: list[dict]) -> str:
+    if cfg.provider == "chatgpt_oauth":
+        sys_msg = "\n\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
+        rest = [m for m in messages if m.get("role") != "system"]
+        return run_chatgpt_oauth_responses(
+            user_id=cfg.user_id,
+            model_name=cfg.model_name,
+            system_prompt=sys_msg,
+            messages=rest,
+            reasoning_effort=cfg.reasoning_effort,
+        )
     if cfg.provider == "codex_cli":
         sys_msg = "\n\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
         rest = [m for m in messages if m.get("role") != "system"]
@@ -109,6 +120,14 @@ def generate_markdown_with_llm(
     user_prompt: str,
 ) -> str:
     """Call LLM for free-form Markdown study guide or AI tutor reply."""
+    if cfg.provider == "chatgpt_oauth":
+        return run_chatgpt_oauth_responses(
+            user_id=cfg.user_id,
+            model_name=cfg.model_name,
+            system_prompt=system_prompt,
+            messages=[{"role": "user", "content": user_prompt}],
+            reasoning_effort=cfg.reasoning_effort,
+        )
     if cfg.provider == "codex_cli":
         return run_codex_cli_chat(
             cfg.model_name,
@@ -135,6 +154,14 @@ def chat_tutor_with_llm(
     system_prompt: str,
     history: list[dict],
 ) -> str:
+    if cfg.provider == "chatgpt_oauth":
+        return run_chatgpt_oauth_responses(
+            user_id=cfg.user_id,
+            model_name=cfg.model_name,
+            system_prompt=system_prompt,
+            messages=history,
+            reasoning_effort=cfg.reasoning_effort,
+        )
     if cfg.provider == "codex_cli":
         return run_codex_cli_chat(cfg.model_name, system_prompt, history, reasoning_effort=cfg.reasoning_effort)
     client = create_openai_client(cfg)
@@ -177,6 +204,20 @@ def solve_image_with_llm(
         prompt_parts.append(f"学生补充说明：{hint.strip()}")
     if image_data_url:
         prompt_parts.append("请准确识别下方图片中的题目、符号、公式或电路/受力图并分步解答。")
+
+    if cfg.provider == "chatgpt_oauth":
+        raw = run_chatgpt_oauth_responses(
+            user_id=cfg.user_id,
+            model_name=cfg.model_name,
+            system_prompt=sys_prompt,
+            messages=[{"role": "user", "content": "\n".join(prompt_parts)}],
+            reasoning_effort=cfg.reasoning_effort,
+            image_data_url=image_data_url,
+        )
+        parsed = extract_and_parse_json(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("识题结果格式异常")
+        return parsed
 
     if cfg.provider == "codex_cli":
         prompt_text = "\n".join(prompt_parts)

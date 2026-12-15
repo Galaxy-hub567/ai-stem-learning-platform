@@ -5,6 +5,12 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
+from app.llm.chatgpt_oauth import (
+    CHATGPT_RESPONSES_URL,
+    DEFAULT_SUBSCRIPTION_MODELS,
+    account_to_public,
+    get_active_chatgpt_account,
+)
 from app.llm.codex_bridge import find_codex_binary, list_codex_subscription_models
 from app.llm.providers import (
     PROVIDER_PRESETS,
@@ -14,7 +20,7 @@ from app.llm.providers import (
     resolve_base_url,
     test_llm_connection,
 )
-from app.models import User, UserLLMConfig, UserProviderCredential, utc_now
+from app.models import ChatGPTAccount, User, UserLLMConfig, UserProviderCredential, utc_now
 from app.schemas import (
     LLMConfigOut,
     LLMConfigUpsert,
@@ -151,34 +157,40 @@ def get_llm_catalog(
     ).all()
     cred_map = {c.provider: c for c in creds}
 
-    # Ensure active saved provider is also reflected in cred_map view
-    codex_bin = find_codex_binary()
-    codex_models = list_codex_subscription_models()
+    # Browser-authorized ChatGPT OAuth accounts (primary subscription mechanism — NO CLI detection needed)
+    oauth_rows = session.exec(
+        select(ChatGPTAccount)
+        .where(ChatGPTAccount.user_id == user.id)
+        .order_by(ChatGPTAccount.is_active.desc(), ChatGPTAccount.updated_at.desc())
+    ).all()
+    oauth_accounts = [account_to_public(r) for r in oauth_rows]
+    active_oauth = next((a for a in oauth_accounts if a["is_active"]), oauth_accounts[0] if oauth_accounts else None)
+    oauth_models = active_oauth["models"] if active_oauth else list(DEFAULT_SUBSCRIPTION_MODELS)
 
     api_providers = []
     flat_models = []
 
-    # 1. Subscription channel: Local Codex CLI (ChatGPT Plus / Pro)
-    for m in codex_models:
+    # 1. Subscription channel: Direct Browser OAuth ChatGPT
+    for m in oauth_models:
         disp, price, ctx_win = _meta_for(m["id"], "subscription")
         flat_models.append(
             {
-                "id": f"codex_cli::{m['id']}",
-                "provider": "codex_cli",
-                "provider_name": "chatgpt-sub",
+                "id": f"chatgpt_oauth::{m['id']}",
+                "provider": "chatgpt_oauth",
+                "provider_name": active_oauth["email"] if active_oauth else "chatgpt",
                 "channel": "subscription",
                 "model_id": m["id"],
                 "label": disp,
                 "price": price,
                 "context": ctx_win,
-                "available": bool(codex_bin),
-                "active": eff.source != "unconfigured" and eff.provider == "codex_cli" and eff.model_name == m["id"],
+                "available": bool(active_oauth),
+                "active": eff.source != "unconfigured" and eff.provider == "chatgpt_oauth" and eff.model_name == m["id"],
             }
         )
 
     # 2. API & Local providers
     for pid, preset in PROVIDER_PRESETS.items():
-        if pid == "codex_cli":
+        if pid in {"chatgpt_oauth", "codex_cli"}:
             continue
         cred = cred_map.get(pid)
         active_matches = saved and saved.provider == pid
@@ -238,14 +250,18 @@ def get_llm_catalog(
         "active": _config_to_out(eff, saved.updated_at if saved else None).model_dump(),
         "subscriptions": [
             {
-                "id": "codex_cli",
-                "name": "ChatGPT Plus / Pro",
-                "connected": bool(codex_bin),
-                "transport": "本机官方 Codex CLI",
-                "models": codex_models,
-                "notes": "检测到本机官方 codex CLI，可直接选择下方具体 GPT 模型与思考深度"
-                if codex_bin
-                else "未检测到本机 codex CLI；请先安装并执行 `codex login`，或在讲堂顶部使用 ChatGPT 网页联动。",
+                "id": "chatgpt_oauth",
+                "name": "ChatGPT",
+                "connected": bool(active_oauth),
+                "transport": "OAuth 2.0 浏览器直接授权",
+                "active_account": active_oauth,
+                "accounts": oauth_accounts,
+                "models": oauth_models,
+                "notes": (
+                    f"已授权账号 {active_oauth['email']}（{active_oauth['plan_type'].upper()}），直接通过 OAuth 令牌流式调用 OpenAI，无需 CLI"
+                    if active_oauth
+                    else "点击「Continue with ChatGPT」在浏览器直接登录您的 OpenAI 账号完成授权，无需安装 CLI 或额外 API Key。"
+                ),
             }
         ],
         "api_providers": api_providers,
@@ -411,7 +427,16 @@ def switch_active_model(
     ).first()
     existing = session.get(UserLLMConfig, user.id)
 
-    if body.provider == "codex_cli":
+    if body.provider == "chatgpt_oauth":
+        acct = get_active_chatgpt_account(session, user.id)
+        if not acct:
+            raise HTTPException(
+                status_code=400,
+                detail="尚未授权 ChatGPT 账号，请点击「Continue with ChatGPT」完成浏览器授权。",
+            )
+        base_url = CHATGPT_RESPONSES_URL
+        final_key = "oauth-chatgpt"
+    elif body.provider == "codex_cli":
         base_url = "local://codex-cli"
         final_key = "codex-cli"
     else:
@@ -594,6 +619,7 @@ def test_llm(
             api_key=resolved_key,
             temperature=eff.temperature,
             reasoning_effort=eff.reasoning_effort,
+            user_id=user.id,
         )
     else:
         cfg = eff

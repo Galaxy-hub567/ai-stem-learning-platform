@@ -92,15 +92,17 @@ const styles: Record<LectureStyle, string> = {
 }
 
 function modeLabel(mode: string) {
-  if (mode === 'codex_cli') return 'GPT 订阅 · Codex CLI'
+  if (mode === 'chatgpt_oauth') return 'ChatGPT 授权直连'
+  if (mode === 'codex_cli') return 'GPT 订阅 · Codex'
   if (mode === 'chatgpt_web') return 'ChatGPT 网页订阅回流'
   if (mode === 'live_llm') return '实时大模型'
   return '内置演示引擎'
 }
 
 function engineSummary(cfg?: LLMConfigOut) {
-  if (!cfg || cfg.source === 'unconfigured') return '内置演示引擎 · 点击接入 GPT 订阅'
-  if (cfg.provider === 'codex_cli') return `GPT 订阅直连 · ${cfg.model_name}`
+  if (!cfg || cfg.source === 'unconfigured') return '内置演示引擎 · 点击授权 ChatGPT'
+  if (cfg.provider === 'chatgpt_oauth') return `ChatGPT 授权直连 · ${cfg.model_name}`
+  if (cfg.provider === 'codex_cli') return `GPT 订阅 · ${cfg.model_name}`
   return `${cfg.provider.toUpperCase()} · ${cfg.model_name}`
 }
 
@@ -1134,7 +1136,7 @@ function ChatLectureStage({
           </div>
         </form>
         <p className="gpt-composer-hint">
-          支持在「模型设置」启用本机 ChatGPT Plus/Pro 订阅（Codex CLI）直连，或点击右上角跳转 ChatGPT 网页版并一键回流存档。
+          支持在「模型设置」点击 Continue with ChatGPT 直接浏览器授权账号，或接入 DeepSeek / OpenAI / Gemini API 自由切换。
         </p>
       </div>
 

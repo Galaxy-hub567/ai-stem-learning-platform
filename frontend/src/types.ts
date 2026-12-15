@@ -1,4 +1,8 @@
 // Generated from openapi.json by npm.cmd run types.
+export interface AccountPatchRequest {
+  allow_background: boolean
+}
+
 export interface AdaptiveAnswerRequest {
   subject: "math" | "physics" | "chemistry"
   province_code?: string | null
@@ -142,7 +146,7 @@ export interface LLMConfigOut {
 }
 
 export interface LLMConfigUpsert {
-  provider: "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
+  provider: "chatgpt_oauth" | "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
   base_url?: string | null
   model_name: string
   api_key?: string | null
@@ -151,7 +155,7 @@ export interface LLMConfigUpsert {
 }
 
 export interface LLMProviderPreset {
-  id: "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
+  id: "chatgpt_oauth" | "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
   name: string
   category: string
   default_base_url: string
@@ -161,13 +165,13 @@ export interface LLMProviderPreset {
 }
 
 export interface LLMSwitchRequest {
-  provider: "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
+  provider: "chatgpt_oauth" | "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
   model_name: string
   reasoning_effort?: "low" | "medium" | "high"
 }
 
 export interface LLMTestRequest {
-  provider?: "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom" | null
+  provider?: "chatgpt_oauth" | "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom" | null
   base_url?: string | null
   model_name?: string | null
   api_key?: string | null
@@ -182,6 +186,11 @@ export interface LLMTestResponse {
   sample_reply?: string | null
 }
 
+export interface ManualCallbackRequest {
+  session_id: string
+  callback_url: string
+}
+
 export interface NoteAIAssistRequest {
   title?: string
   subject?: "math" | "physics" | "chemistry"
@@ -191,7 +200,7 @@ export interface NoteAIAssistRequest {
 
 export interface NoteAIAssistResponse {
   result_md: string
-  mode: "live_llm" | "codex_cli" | "demo_engine"
+  mode: "live_llm" | "chatgpt_oauth" | "codex_cli" | "demo_engine"
 }
 
 export interface ProviderCredentialUpsert {
@@ -437,7 +446,11 @@ export interface SolveImageResponse {
   pitfalls: Array<string>
   recommended_chapter_id?: number | null
   recommended_chapter_title?: string
-  mode: "live_llm" | "codex_cli" | "demo_engine"
+  mode: "live_llm" | "chatgpt_oauth" | "codex_cli" | "demo_engine"
+}
+
+export interface StartOAuthRequest {
+  allow_background?: boolean
 }
 
 export interface StudyNoteCreate {

@@ -161,7 +161,7 @@ def chat_copilot(
         )
         try:
             reply_text = chat_tutor_with_llm(cfg, sys_prompt, history)
-            mode = "codex_cli" if cfg.provider == "codex_cli" else "live_llm"
+            mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"AI 伴学助教调用失败：{exc}") from exc
     else:
@@ -252,7 +252,7 @@ def solve_image_problem(
                 pitfalls=[str(p) for p in parsed.get("pitfalls", []) if str(p).strip()],
                 recommended_chapter_id=matched_ch.id if matched_ch else None,
                 recommended_chapter_title=matched_ch.title if matched_ch else "",
-                mode="codex_cli" if cfg.provider == "codex_cli" else "live_llm",
+                mode=cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm",
             )
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"多模态识题调用失败（请确认所选模型支持视觉或文本输入）：{exc}") from exc

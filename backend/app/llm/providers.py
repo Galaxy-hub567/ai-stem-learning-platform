@@ -6,12 +6,22 @@ from openai import APIConnectionError, APITimeoutError, AuthenticationError, Ope
 from sqlmodel import Session
 
 from app.config import settings
+from app.llm.chatgpt_oauth import CHATGPT_RESPONSES_URL, test_chatgpt_oauth_connection
 from app.llm.codex_bridge import test_codex_cli_connection
 from app.models import UserLLMConfig
 from app.schemas import LLMProviderPreset
 
 
 PROVIDER_PRESETS: dict[str, LLMProviderPreset] = {
+    "chatgpt_oauth": LLMProviderPreset(
+        id="chatgpt_oauth",
+        name="ChatGPT（浏览器 OAuth 账号直连授权）",
+        category="订阅授权",
+        default_base_url=CHATGPT_RESPONSES_URL,
+        recommended_models=["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-5.4", "gpt-5", "o4-mini"],
+        requires_api_key=False,
+        notes="点击 Continue with ChatGPT 在浏览器直接登录 OpenAI 官方账号完成 OAuth 2.0 PKCE 授权，无需安装任何 CLI 或额外 API Key，原生流式输出",
+    ),
     "codex_cli": LLMProviderPreset(
         id="codex_cli",
         name="ChatGPT Plus/Pro 订阅（本机官方 Codex CLI 直连）",
@@ -96,6 +106,7 @@ class ResolvedLLMConfig:
     api_key: str
     temperature: float
     reasoning_effort: str = "medium"
+    user_id: str = ""
 
 
 def mask_api_key(key: str) -> str:
@@ -128,6 +139,7 @@ def get_effective_llm_config(session: Session, user_id: str) -> ResolvedLLMConfi
             api_key=user_cfg.api_key,
             temperature=user_cfg.temperature,
             reasoning_effort=getattr(user_cfg, "reasoning_effort", "medium") or "medium",
+            user_id=user_id,
         )
 
     env_key = (settings.llm_api_key or "").strip()
@@ -178,6 +190,8 @@ def create_openai_client(cfg: ResolvedLLMConfig, timeout: Optional[int] = None) 
 
 def test_llm_connection(cfg: ResolvedLLMConfig) -> tuple[bool, int, str, Optional[str]]:
     """Send a minimal probe completion to verify provider, endpoint, key, and model."""
+    if cfg.provider == "chatgpt_oauth":
+        return test_chatgpt_oauth_connection(cfg.user_id, cfg.model_name)
     if cfg.provider == "codex_cli":
         return test_codex_cli_connection(cfg.model_name)
     t0 = time.perf_counter()

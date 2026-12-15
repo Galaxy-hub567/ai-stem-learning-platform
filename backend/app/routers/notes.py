@@ -167,7 +167,7 @@ def ai_assist_note(
             result = generate_markdown_with_llm(cfg, sys_p, usr_p)
             return NoteAIAssistResponse(
                 result_md=result,
-                mode="codex_cli" if cfg.provider == "codex_cli" else "live_llm",
+                mode=cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm",
             )
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"AI 笔记助手调用失败：{exc}") from exc

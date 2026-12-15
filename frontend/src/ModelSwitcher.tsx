@@ -16,6 +16,18 @@ export interface CatalogModel {
   active: boolean
 }
 
+export interface ChatGPTAccountInfo {
+  id: number
+  email: string
+  chatgpt_account_id: string
+  plan_type: string
+  allow_background: boolean
+  is_active: boolean
+  models: { id: string; label: string; tier: string }[]
+  expires_at: string
+  updated_at: string
+}
+
 export interface LLMCatalog {
   active: {
     source: string
@@ -32,6 +44,8 @@ export interface LLMCatalog {
     name: string
     connected: boolean
     transport: string
+    active_account?: ChatGPTAccountInfo | null
+    accounts?: ChatGPTAccountInfo[]
     models: { id: string; label: string; tier: string }[]
     notes: string
   }[]
@@ -114,7 +128,11 @@ export default function ModelSwitcher({
     if (!m.available) {
       setOpen(false)
       settings('model')
-      notify(`请先在「模型设置」中配置 ${m.provider_name} 密钥后即可切换至 ${m.model_id}`)
+      notify(
+        m.provider === 'chatgpt_oauth'
+          ? '请先在设置中点击「Continue with ChatGPT」完成浏览器授权'
+          : `请先在「模型设置」中配置 ${m.provider_name} 密钥后即可切换至 ${m.model_id}`,
+      )
       return
     }
     setBusy(true)
@@ -246,7 +264,7 @@ export default function ModelSwitcher({
                   </div>
                   <div className="lh-mr-right">
                     <span className={'lh-mr-price ' + (m.channel === 'subscription' ? 'is-sub' : '')}>
-                      {m.available ? m.price : '未配置密钥'}
+                      {m.available ? m.price : m.provider === 'chatgpt_oauth' ? '点击去授权' : '未配置密钥'}
                     </span>
                     <span className="lh-mr-ctx">{m.context}</span>
                   </div>
@@ -259,9 +277,11 @@ export default function ModelSwitcher({
             <span className="truncate">
               {active?.source === 'unconfigured'
                 ? '当前：内置演示引擎'
-                : active?.provider === 'codex_cli'
-                  ? `ChatGPT 订阅直连 · ${effort}`
-                  : `API 通道 · ${active?.provider}`}
+                : active?.provider === 'chatgpt_oauth'
+                  ? `ChatGPT 授权直连 · ${effort}`
+                  : active?.provider === 'codex_cli'
+                    ? `ChatGPT 订阅 · ${effort}`
+                    : `API 通道 · ${active?.provider}`}
             </span>
             <button
               type="button"

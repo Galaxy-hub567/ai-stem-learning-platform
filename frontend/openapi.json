@@ -2086,6 +2086,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "chatgpt_oauth",
                 "codex_cli",
                 "openai",
                 "deepseek",
@@ -2176,6 +2177,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "chatgpt_oauth",
                 "codex_cli",
                 "openai",
                 "deepseek",
@@ -2258,6 +2260,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "chatgpt_oauth",
                 "codex_cli",
                 "openai",
                 "deepseek",
@@ -2666,6 +2669,590 @@
                 "schema": {
                   "$ref": "#/components/schemas/LLMTestResponse"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/oauth/chatgpt/accounts": {
+      "get": {
+        "tags": [
+          "ChatGPT Browser OAuth Subscription"
+        ],
+        "summary": "列出当前用户已通过浏览器授权的 ChatGPT 订阅账号",
+        "operationId": "list_chatgpt_accounts_api_oauth_chatgpt_accounts_get",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/oauth/chatgpt/start": {
+      "post": {
+        "tags": [
+          "ChatGPT Browser OAuth Subscription"
+        ],
+        "summary": "发起标准 OpenAI OAuth 2.0 PKCE 浏览器授权，返回官方登录 URL",
+        "operationId": "start_oauth_api_oauth_chatgpt_start_post",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StartOAuthRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/oauth/chatgpt/status/{session_id}": {
+      "get": {
+        "tags": [
+          "ChatGPT Browser OAuth Subscription"
+        ],
+        "summary": "轮询当前 ChatGPT OAuth 浏览器授权会话状态",
+        "operationId": "poll_oauth_status_api_oauth_chatgpt_status__session_id__get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/oauth/chatgpt/callback-manual": {
+      "post": {
+        "tags": [
+          "ChatGPT Browser OAuth Subscription"
+        ],
+        "summary": "远程/容器环境下手动粘贴回调链接完成 OAuth 授权",
+        "operationId": "manual_oauth_callback_api_oauth_chatgpt_callback_manual_post",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualCallbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/oauth/chatgpt/accounts/{account_id}/select": {
+      "post": {
+        "tags": [
+          "ChatGPT Browser OAuth Subscription"
+        ],
+        "summary": "切换当前生效的 ChatGPT 授权账号",
+        "operationId": "select_chatgpt_account_api_oauth_chatgpt_accounts__account_id__select_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/oauth/chatgpt/accounts/{account_id}": {
+      "patch": {
+        "tags": [
+          "ChatGPT Browser OAuth Subscription"
+        ],
+        "summary": "更新账号的后台任务授权开关",
+        "operationId": "patch_chatgpt_account_api_oauth_chatgpt_accounts__account_id__patch",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "ChatGPT Browser OAuth Subscription"
+        ],
+        "summary": "断开并删除本地保存的 ChatGPT OAuth 授权账号",
+        "operationId": "delete_chatgpt_account_api_oauth_chatgpt_accounts__account_id__delete",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/oauth/chatgpt/accounts/{account_id}/refresh-models": {
+      "post": {
+        "tags": [
+          "ChatGPT Browser OAuth Subscription"
+        ],
+        "summary": "使用已授权 OAuth 令牌刷新该账号可用 ChatGPT 模型列表",
+        "operationId": "refresh_account_models_api_oauth_chatgpt_accounts__account_id__refresh_models_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -7310,6 +7897,19 @@
   },
   "components": {
     "schemas": {
+      "AccountPatchRequest": {
+        "properties": {
+          "allow_background": {
+            "type": "boolean",
+            "title": "Allow Background"
+          }
+        },
+        "type": "object",
+        "required": [
+          "allow_background"
+        ],
+        "title": "AccountPatchRequest"
+      },
       "AdaptiveAnswerRequest": {
         "properties": {
           "subject": {
@@ -8063,6 +8663,7 @@
           "provider": {
             "type": "string",
             "enum": [
+              "chatgpt_oauth",
               "codex_cli",
               "openai",
               "deepseek",
@@ -8134,6 +8735,7 @@
           "id": {
             "type": "string",
             "enum": [
+              "chatgpt_oauth",
               "codex_cli",
               "openai",
               "deepseek",
@@ -8190,6 +8792,7 @@
           "provider": {
             "type": "string",
             "enum": [
+              "chatgpt_oauth",
               "codex_cli",
               "openai",
               "deepseek",
@@ -8232,6 +8835,7 @@
               {
                 "type": "string",
                 "enum": [
+                  "chatgpt_oauth",
                   "codex_cli",
                   "openai",
                   "deepseek",
@@ -8330,6 +8934,28 @@
         ],
         "title": "LLMTestResponse"
       },
+      "ManualCallbackRequest": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 4,
+            "title": "Session Id"
+          },
+          "callback_url": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 4,
+            "title": "Callback Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "callback_url"
+        ],
+        "title": "ManualCallbackRequest"
+      },
       "NoteAIAssistRequest": {
         "properties": {
           "title": {
@@ -8381,6 +9007,7 @@
             "type": "string",
             "enum": [
               "live_llm",
+              "chatgpt_oauth",
               "codex_cli",
               "demo_engine"
             ],
@@ -9964,6 +10591,7 @@
             "type": "string",
             "enum": [
               "live_llm",
+              "chatgpt_oauth",
               "codex_cli",
               "demo_engine"
             ],
@@ -9980,6 +10608,17 @@
           "mode"
         ],
         "title": "SolveImageResponse"
+      },
+      "StartOAuthRequest": {
+        "properties": {
+          "allow_background": {
+            "type": "boolean",
+            "title": "Allow Background",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "StartOAuthRequest"
       },
       "StudyNoteCreate": {
         "properties": {

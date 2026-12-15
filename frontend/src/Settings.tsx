@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -7,6 +7,7 @@ import {
   Check,
   CircleAlert,
   CircleCheck,
+  ExternalLink,
   FlaskConical,
   KeyRound,
   MapPin,
@@ -25,7 +26,7 @@ import type {
   UserOut,
   UserProfileUpdate,
 } from './types'
-import type { LLMCatalog } from './ModelSwitcher'
+import type { ChatGPTAccountInfo, LLMCatalog } from './ModelSwitcher'
 import { ErrorNotice, Loading, Modal, ProvinceOptions, useLoad, useWorkspace } from './ui'
 import { MathText } from './MathText'
 
@@ -165,6 +166,295 @@ export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user:
   )
 }
 
+function ChatGPTOAuthModal({
+  accounts,
+  activeAccount,
+  onClose,
+  onSuccess,
+}: {
+  accounts: ChatGPTAccountInfo[]
+  activeAccount?: ChatGPTAccountInfo | null
+  onClose: () => void
+  onSuccess: () => void
+}) {
+  const { notify } = useWorkspace()
+  const [selectedVal, setSelectedVal] = useState<string>(activeAccount ? String(activeAccount.id) : 'add')
+  const [allowBg, setAllowBg] = useState<boolean>(activeAccount?.allow_background ?? false)
+  const [pendingSession, setPendingSession] = useState<{
+    session_id: string
+    auth_url: string
+    loopback_ready: boolean
+  } | null>(null)
+  const [manualUrl, setManualUrl] = useState('')
+  const [showManual, setShowManual] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+
+  const selectedAccount = accounts.find((a) => String(a.id) === selectedVal) ?? null
+
+  useEffect(() => {
+    if (!pendingSession) return
+    let alive = true
+    const timer = window.setInterval(async () => {
+      try {
+        const { data } = await api.get<{
+          status: 'pending' | 'succeeded' | 'failed' | 'expired'
+          account?: ChatGPTAccountInfo
+          error?: string
+        }>('/api/oauth/chatgpt/status/' + encodeURIComponent(pendingSession.session_id))
+        if (!alive) return
+        if (data.status === 'succeeded' && data.account) {
+          window.clearInterval(timer)
+          setPendingSession(null)
+          notify(`已授权连接 ChatGPT 账号：${data.account.email}`)
+          onSuccess()
+        } else if (data.status === 'failed' || data.status === 'expired') {
+          window.clearInterval(timer)
+          setPendingSession(null)
+          setErr(data.error || 'ChatGPT 浏览器授权未完成，请重试。')
+        }
+      } catch {
+        /* keep polling */
+      }
+    }, 1500)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [pendingSession, notify, onSuccess])
+
+  async function startBrowserAuth() {
+    setBusy('auth')
+    setErr('')
+    try {
+      const { data } = await api.post<{
+        session_id: string
+        auth_url: string
+        redirect_uri: string
+        loopback_ready: boolean
+      }>('/api/oauth/chatgpt/start', { allow_background: allowBg })
+      setPendingSession(data)
+      if (!data.loopback_ready) setShowManual(true)
+      window.open(data.auth_url, '_blank', 'noopener,noreferrer')
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function submitManualCallback(e: FormEvent) {
+    e.preventDefault()
+    if (!pendingSession || !manualUrl.trim()) return
+    setBusy('manual')
+    setErr('')
+    try {
+      const { data } = await api.post<{ ok: boolean; account: ChatGPTAccountInfo }>(
+        '/api/oauth/chatgpt/callback-manual',
+        { session_id: pendingSession.session_id, callback_url: manualUrl.trim() },
+      )
+      setPendingSession(null)
+      notify(`已授权连接 ChatGPT 账号：${data.account.email}`)
+      onSuccess()
+    } catch (ex) {
+      setErr(errorMessage(ex))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function switchAccount(id: number) {
+    setBusy('select')
+    setErr('')
+    try {
+      await api.post(`/api/oauth/chatgpt/accounts/${id}/select`)
+      notify('已切换当前 ChatGPT 授权账号')
+      onSuccess()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function toggleBackground(next: boolean) {
+    setAllowBg(next)
+    if (selectedAccount) {
+      try {
+        await api.patch(`/api/oauth/chatgpt/accounts/${selectedAccount.id}`, { allow_background: next })
+      } catch {
+        /* non-blocking */
+      }
+    }
+  }
+
+  async function removeAccount(id: number) {
+    if (!confirm('确认断开此 ChatGPT 授权账号并清除本地凭据？')) return
+    setBusy('delete')
+    setErr('')
+    try {
+      await api.delete(`/api/oauth/chatgpt/accounts/${id}`)
+      notify('已断开该 ChatGPT 账号')
+      onSuccess()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <Modal title="ChatGPT" onClose={onClose}>
+      <div className="stack">
+        <select
+          className="field w-full"
+          aria-label="选择或添加 ChatGPT 账号"
+          value={selectedVal}
+          onChange={(e) => {
+            setSelectedVal(e.target.value)
+            const hit = accounts.find((a) => String(a.id) === e.target.value)
+            if (hit) setAllowBg(hit.allow_background)
+          }}
+        >
+          <option value="add">Add another account or workspace（添加新 ChatGPT 账号）</option>
+          {accounts.map((a) => (
+            <option key={a.id} value={String(a.id)}>
+              {a.email} · {a.plan_type.toUpperCase()} {a.is_active ? '（当前生效）' : ''}
+            </option>
+          ))}
+        </select>
+
+        <p className="muted text-xs leading-6">
+          知序学堂将您的 ChatGPT OAuth 授权凭据保存在本机数据库中，<strong>无需安装任何 CLI</strong>。
+          启用此连接后，相关对话上下文与教材内容将通过官方加密通道直接发送至 OpenAI，用量遵循您的
+          ChatGPT Plus / Pro 订阅计划限额。
+        </p>
+
+        <label className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-3.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={allowBg}
+            onChange={(e) => void toggleBackground(e.target.checked)}
+            className="mt-1"
+          />
+          <span className="text-xs leading-5">
+            <strong className="block text-sm text-[var(--ink)]">
+              Allow background use for all ChatGPT accounts
+            </strong>
+            <span className="muted">允许异步出题、错题巩固等后台任务使用您的 ChatGPT 订阅额度。</span>
+          </span>
+        </label>
+
+        <div className="row text-xs muted gap-4">
+          <a
+            href="https://openai.com/policies/privacy-policy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline hover:text-[var(--ink)]"
+          >
+            OpenAI privacy
+          </a>
+          <a
+            href="https://chatgpt.com/#settings/Subscription"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline hover:text-[var(--ink)]"
+          >
+            Manage usage
+          </a>
+        </div>
+
+        {pendingSession && (
+          <div className="rounded-xl border border-[var(--blue)] bg-[var(--soft)] p-3.5 space-y-2.5 text-xs">
+            <div className="row justify-between font-semibold text-[var(--blue)]">
+              <span className="row">
+                <RefreshCw size={14} className="animate-spin" />
+                正在等待浏览器完成 OpenAI 登录授权…
+              </span>
+              <a
+                href={pendingSession.auth_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="link text-xs"
+              >
+                重新打开登录页
+                <ExternalLink size={12} />
+              </a>
+            </div>
+            <p className="muted leading-5">
+              已在新标签页打开 <code>auth.openai.com</code>。登录您的 ChatGPT 账号并确认授权后，本窗口会自动完成绑定。
+            </p>
+            <button
+              type="button"
+              className="link text-xs"
+              onClick={() => setShowManual((v) => !v)}
+            >
+              {showManual ? '收起手动回调输入' : '远程服务器部署 / 无法自动回跳？点此粘贴回调链接'}
+            </button>
+            {showManual && (
+              <form className="flex gap-2 pt-1" onSubmit={submitManualCallback}>
+                <input
+                  className="field flex-1"
+                  value={manualUrl}
+                  onChange={(e) => setManualUrl(e.target.value)}
+                  placeholder="粘贴浏览器跳转后的 http://localhost:1455/auth/callback?code=... 完整地址"
+                />
+                <button className="btn primary text-xs" disabled={busy === 'manual' || !manualUrl.trim()}>
+                  完成授权
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        {err && <ErrorNotice error={err} />}
+
+        <div className="row justify-between border-t border-[var(--line)] pt-4">
+          <div className="row">
+            {selectedAccount && (
+              <>
+                {!selectedAccount.is_active && (
+                  <button
+                    type="button"
+                    className="btn text-xs"
+                    disabled={!!busy}
+                    onClick={() => void switchAccount(selectedAccount.id)}
+                  >
+                    设为当前账号
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn ghost text-xs text-[var(--rose)]"
+                  disabled={!!busy}
+                  onClick={() => void removeAccount(selectedAccount.id)}
+                >
+                  <Trash2 size={13} />
+                  移除
+                </button>
+              </>
+            )}
+          </div>
+          <div className="row">
+            <button type="button" className="btn ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={busy === 'auth'}
+              onClick={() => void startBrowserAuth()}
+            >
+              <Sparkles size={15} />
+              {busy === 'auth' ? '正在打开 OpenAI…' : 'Continue with ChatGPT'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 export function ModelSettings({ onClose }: Close) {
   const { data, loading, error, reload } = useLoad(
     async () => (await api.get<LLMCatalog>('/api/llm/catalog')).data,
@@ -189,6 +479,7 @@ export function ModelSettings({ onClose }: Close) {
 function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void }) {
   const { notify } = useWorkspace()
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [showChatGPTModal, setShowChatGPTModal] = useState(false)
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [customModel, setCustomModel] = useState('')
@@ -198,6 +489,8 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
 
   const active = catalog.active
   const sub = catalog.subscriptions[0]
+  const oauthAccounts = sub?.accounts ?? []
+  const activeOAuth = sub?.active_account ?? null
 
   function openEditor(p: LLMCatalog['api_providers'][number]) {
     setEditingId(p.id)
@@ -218,6 +511,34 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
         reasoning_effort: effort,
       })
       notify(`已启用 ${modelName}`)
+      reload()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function selectChatGPTAccount(accountId: number) {
+    setBusy('acct')
+    try {
+      await api.post(`/api/oauth/chatgpt/accounts/${accountId}/select`)
+      notify('已切换 ChatGPT 订阅账号')
+      reload()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function refreshChatGPTModels() {
+    if (!activeOAuth) return
+    setBusy('refresh_oauth')
+    setErr('')
+    try {
+      await api.post(`/api/oauth/chatgpt/accounts/${activeOAuth.id}/refresh-models`)
+      notify('已从 OpenAI 同步最新订阅模型目录')
       reload()
     } catch (e) {
       setErr(errorMessage(e))
@@ -321,8 +642,8 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
           <span className={active.source === 'unconfigured' ? 'badge' : 'badge teal'}>
             {active.source === 'unconfigured'
               ? '内置演示引擎'
-              : active.provider === 'codex_cli'
-                ? 'GPT 订阅直连'
+              : active.provider === 'chatgpt_oauth'
+                ? 'ChatGPT 浏览器授权'
                 : 'API 通道'}
           </span>
         </div>
@@ -335,57 +656,107 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
           )}
         </div>
         <p className="muted mt-1 text-xs">
-          可以同时接入多个 API Key 与 ChatGPT 订阅；在 AI 讲堂和知识星图底部可随时像中转站一样一键切换任意具体模型。
+          支持直接浏览器登录 ChatGPT 授权账号，同时保留多个 API 密钥；在讲堂与星图底部随时一键切换。
         </p>
       </div>
 
-      {/* SECTION 1: SUBSCRIPTIONS */}
+      {/* SECTION 1: SUBSCRIPTIONS (LearnHarness-Style Direct Browser OAuth) */}
       {sub && (
         <section className="space-y-3">
           <div className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-            SUBSCRIPTIONS · 订阅直连
+            SUBSCRIPTIONS · 直接授权订阅
           </div>
           <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-4 space-y-3">
-            <div className="row justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="row">
                 <Sparkles size={16} className="text-[var(--teal)]" />
-                <strong>{sub.name}</strong>
-                <span className="muted text-xs">({sub.transport})</span>
-              </div>
-              <span className={sub.connected ? 'badge teal' : 'badge rose'}>
-                {sub.connected ? '本机已就绪' : '未检测到 CLI'}
-              </span>
-            </div>
-            <p className="muted text-xs leading-5">{sub.notes}</p>
-            <div className="flex flex-wrap gap-1.5">
-              {sub.models.map((m) => {
-                const isCur = active.source !== 'unconfigured' && active.provider === 'codex_cli' && active.model_name === m.id
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    disabled={!sub.connected || !!busy}
-                    className={isCur ? 'badge teal' : 'badge'}
-                    onClick={() => void activateModel('codex_cli', m.id)}
+                <strong>ChatGPT</strong>
+                {activeOAuth ? (
+                  <select
+                    className="field !py-1 !px-2.5 text-xs"
+                    aria-label="切换已授权 ChatGPT 账号"
+                    value={String(activeOAuth.id)}
+                    onChange={(e) => {
+                      if (e.target.value === 'add') setShowChatGPTModal(true)
+                      else void selectChatGPTAccount(Number(e.target.value))
+                    }}
                   >
-                    {isCur && <Check size={12} />}
-                    {m.id}
+                    {oauthAccounts.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.email} ({a.plan_type.toUpperCase()})
+                      </option>
+                    ))}
+                    <option value="add">+ 添加另一个账号…</option>
+                  </select>
+                ) : (
+                  <span className="badge">未授权</span>
+                )}
+              </div>
+              <div className="row">
+                {activeOAuth && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="同步 OpenAI 订阅模型目录"
+                    disabled={!!busy}
+                    onClick={() => void refreshChatGPTModels()}
+                  >
+                    <RefreshCw size={14} className={busy === 'refresh_oauth' ? 'animate-spin' : ''} />
                   </button>
-                )
-              })}
+                )}
+                <button
+                  type="button"
+                  className={activeOAuth ? 'btn text-xs' : 'btn primary text-xs'}
+                  onClick={() => setShowChatGPTModal(true)}
+                >
+                  {activeOAuth ? 'Manage...' : 'Connect ChatGPT'}
+                </button>
+              </div>
             </div>
-            <div className="row justify-between pt-1">
-              <button
-                type="button"
-                className="btn text-xs"
-                disabled={!sub.connected || !!busy}
-                onClick={() => void testProvider('codex_cli', sub.models[0]?.id || 'gpt-6.3-astra', 'local://codex-cli', 'codex-cli')}
-              >
-                <Activity size={14} />
-                {busy === 'test:codex_cli' ? '正在测试订阅…' : '测试 GPT 订阅连通性'}
-              </button>
-              <span className="muted text-xs">无需额外 API Key</span>
-            </div>
+
+            <p className="muted text-xs leading-5">{sub.notes}</p>
+
+            {activeOAuth && (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  {sub.models.map((m) => {
+                    const isCur =
+                      active.source !== 'unconfigured' &&
+                      active.provider === 'chatgpt_oauth' &&
+                      active.model_name === m.id
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={!!busy}
+                        className={isCur ? 'badge teal' : 'badge'}
+                        onClick={() => void activateModel('chatgpt_oauth', m.id)}
+                      >
+                        {isCur && <Check size={12} />}
+                        {m.id}
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="row justify-between pt-1">
+                  <button
+                    type="button"
+                    className="btn text-xs"
+                    disabled={!!busy}
+                    onClick={() =>
+                      void testProvider(
+                        'chatgpt_oauth',
+                        active.provider === 'chatgpt_oauth' ? active.model_name : sub.models[0]?.id || 'gpt-6.3-astra',
+                      )
+                    }
+                  >
+                    <Activity size={14} />
+                    {busy === 'test:chatgpt_oauth' ? '正在测试授权连接…' : '测试 ChatGPT 授权连通性'}
+                  </button>
+                  <span className="muted text-xs">直接 HTTPS 流式通信 · 无需 CLI</span>
+                </div>
+              </>
+            )}
           </div>
         </section>
       )}
@@ -578,6 +949,18 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
           <RotateCcw size={14} />
           切换回内置演示引擎
         </button>
+      )}
+
+      {showChatGPTModal && (
+        <ChatGPTOAuthModal
+          accounts={oauthAccounts}
+          activeAccount={activeOAuth}
+          onClose={() => setShowChatGPTModal(false)}
+          onSuccess={() => {
+            setShowChatGPTModal(false)
+            reload()
+          }}
+        />
       )}
     </div>
   )

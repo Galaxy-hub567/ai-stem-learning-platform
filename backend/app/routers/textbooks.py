@@ -8,6 +8,7 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
+from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses, stream_chatgpt_oauth_responses
 from app.llm.codex_bridge import run_codex_cli_chat, stream_codex_cli_chat
 from app.llm.providers import create_openai_client, get_effective_llm_config
 from app.llm.service import chat_tutor_with_llm
@@ -341,7 +342,15 @@ def analyze_whole_textbook(
         )
         usr_p = f"教材：《{tb.title}》，目标考区：{prov_name}\n目录与摘要：\n{toc}\n正文节选：\n{(tb.raw_text or '')[:6000]}"
         try:
-            if cfg.provider == "codex_cli":
+            if cfg.provider == "chatgpt_oauth":
+                raw = run_chatgpt_oauth_responses(
+                    user_id=user.id,
+                    model_name=cfg.model_name,
+                    system_prompt=sys_p,
+                    messages=[{"role": "user", "content": usr_p}],
+                    reasoning_effort=cfg.reasoning_effort,
+                )
+            elif cfg.provider == "codex_cli":
                 raw = run_codex_cli_chat(cfg.model_name, sys_p, [{"role": "user", "content": usr_p}])
             else:
                 client = create_openai_client(cfg)
@@ -353,7 +362,7 @@ def analyze_whole_textbook(
                 raw = (resp.choices[0].message.content or "").strip() if resp.choices else ""
             parsed = extract_and_parse_json(raw)
             if isinstance(parsed, dict) and parsed.get("overview"):
-                parsed["mode"] = "codex_cli" if cfg.provider == "codex_cli" else "live_llm"
+                parsed["mode"] = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
                 tb.analysis_json = json.dumps(parsed, ensure_ascii=False)
                 session.add(tb)
                 session.commit()
@@ -508,7 +517,7 @@ def explain_textbook_chapter(
         hist.append({"role": "user", "content": user_prompt})
         try:
             reply_text = chat_tutor_with_llm(cfg, sys_p, hist)
-            mode = "codex_cli" if cfg.provider == "codex_cli" else "live_llm"
+            mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"AI 课本讲解调用失败：{exc}") from exc
     else:
@@ -588,7 +597,19 @@ def explain_textbook_chapter_stream(
                 f"{ch['content'][:6000]}"
             )
             try:
-                if cfg.provider == "codex_cli":
+                if cfg.provider == "chatgpt_oauth":
+                    mode = "chatgpt_oauth"
+                    for delta in stream_chatgpt_oauth_responses(
+                        user_id=user.id,
+                        model_name=cfg.model_name,
+                        system_prompt=sys_p,
+                        messages=prior_hist,
+                        reasoning_effort=cfg.reasoning_effort,
+                    ):
+                        if delta:
+                            collected.append(delta)
+                            yield f"data: {json.dumps({'delta': delta, 'mode': mode}, ensure_ascii=False)}\n\n"
+                elif cfg.provider == "codex_cli":
                     mode = "codex_cli"
                     for delta in stream_codex_cli_chat(
                         cfg.model_name,

@@ -7,6 +7,7 @@ from app.database import create_db_and_tables
 from app.routers import (
     adaptive,
     auth,
+    chatgpt_oauth,
     classrooms,
     copilot,
     curriculum,
@@ -63,6 +64,7 @@ app.include_router(provinces.router)
 app.include_router(curriculum.router)
 app.include_router(users.router)
 app.include_router(llm.router)
+app.include_router(chatgpt_oauth.router)
 app.include_router(resources.router)
 app.include_router(tasks.router)
 app.include_router(quizzes.router)

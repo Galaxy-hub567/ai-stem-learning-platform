@@ -260,7 +260,7 @@ def test_relay_catalog_constellation_chains_and_dynamic_visual_studio(env):
 
     cat = client.get("/api/llm/catalog", headers=h).json()
     assert len(cat["subscriptions"]) >= 1
-    assert any(m["provider"] == "codex_cli" for m in cat["models"])
+    assert any(m["provider"] == "chatgpt_oauth" for m in cat["models"])
     assert any(m["provider"] == "deepseek" and m["available"] for m in cat["models"])
 
     # Switch between API and Subscription inline with reasoning effort
@@ -307,3 +307,23 @@ def test_relay_catalog_constellation_chains_and_dynamic_visual_studio(env):
     assert len(vdata["stages"]) >= 2
     assert "MediaRecorder" in vdata["html"]
     assert "function renderFrame" in vdata["html"]
+
+
+def test_chatgpt_browser_oauth_pkce_flow_endpoints(env):
+    client, _ = env
+    h = {"X-User-Id": "student_a"}
+
+    r_accts = client.get("/api/oauth/chatgpt/accounts", headers=h)
+    assert r_accts.status_code == 200
+    assert r_accts.json()["connected"] is False
+
+    r_start = client.post("/api/oauth/chatgpt/start", headers=h, json={"allow_background": True})
+    assert r_start.status_code == 200
+    data = r_start.json()
+    assert data["auth_url"].startswith("https://auth.openai.com/oauth/authorize?")
+    assert "code_challenge_method=S256" in data["auth_url"]
+    assert "app_EMoamEEZ73f0CkXaXp7hrann" in data["auth_url"]
+
+    r_st = client.get(f"/api/oauth/chatgpt/status/{data['session_id']}", headers=h)
+    assert r_st.status_code == 200
+    assert r_st.json()["status"] == "pending"

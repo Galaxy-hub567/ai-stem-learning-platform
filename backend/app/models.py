@@ -77,6 +77,25 @@ class UserProviderCredential(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class ChatGPTAccount(SQLModel, table=True):
+    """Browser-authorized ChatGPT OAuth 2.0 PKCE account (no CLI binary required)."""
+    __tablename__ = "chatgpt_accounts"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    email: str = Field(default="", max_length=255)
+    chatgpt_account_id: str = Field(default="", max_length=128)
+    plan_type: str = Field(default="plus", max_length=32)
+    access_token: str = Field(default="")
+    refresh_token: str = Field(default="")
+    expires_at: datetime = Field(default_factory=utc_now)
+    allow_background: bool = Field(default=False)
+    is_active: bool = Field(default=True, index=True)
+    models_json: str = Field(default="[]")
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
 class Resource(SQLModel, table=True):
     """Unified learning resource table with explicit data source traceability."""
     __tablename__ = "resources"

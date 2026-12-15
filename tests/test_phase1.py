@@ -67,7 +67,7 @@ def test_byok_llm_config_masking_and_isolation(client: TestClient):
     r_p = client.get("/api/llm/providers")
     assert r_p.status_code == 200
     pids = {p["id"] for p in r_p.json()}
-    assert {"codex_cli", "openai", "deepseek", "qwen", "zhipu", "gemini", "ollama", "custom"} == pids
+    assert {"chatgpt_oauth", "codex_cli", "openai", "deepseek", "qwen", "zhipu", "gemini", "ollama", "custom"} == pids
 
     # Save Gemini BYOK for teacher_1
     r_put = client.put(
