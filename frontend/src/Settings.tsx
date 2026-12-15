@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import {
   Activity,
+  ArrowRight,
   Atom,
   BookOpen,
   Check,
@@ -22,7 +23,7 @@ import type {
   UserOut,
   UserProfileUpdate,
 } from './types'
-import { ErrorNotice, Loading, Modal, useLoad, useWorkspace } from './ui'
+import { ErrorNotice, Loading, Modal, ProvinceOptions, useLoad, useWorkspace } from './ui'
 import { MathText } from './MathText'
 
 type Close = { onClose: () => void }
@@ -34,7 +35,7 @@ const subjects = [
 ] as const
 
 export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user: UserOut) => void }) {
-  const { user, provinces } = useWorkspace()
+  const { user, provinces, navigate } = useWorkspace()
   const [code, setCode] = useState(user.province_code)
   const teacher = user.role === 'teacher'
   const [grade, setGrade] = useState(() => grades.find((g) => g === user.grade) ?? '高三')
@@ -74,11 +75,7 @@ export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user:
               value={code}
               onChange={(e) => setCode(e.target.value)}
             >
-              {provinces.map((p) => (
-                <option key={p.code} value={p.code}>
-                  {p.name}
-                </option>
-              ))}
+              <ProvinceOptions provinces={provinces} allValue="ALL" allLabel="全国通用（综合复习）" />
             </select>
           </label>
           {!teacher && (
@@ -102,6 +99,20 @@ export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user:
         {region && (
           <div>
             <div className="space-y-2 rounded-lg bg-[var(--paper)] p-4 leading-relaxed">
+              <div className="row justify-between">
+                <span className="badge blue">{region.exam_region || '全国通用'}</span>
+                <button
+                  type="button"
+                  className="link text-xs"
+                  onClick={() => {
+                    onClose()
+                    navigate(teacher ? '/teacher/provinces' : '/provinces')
+                  }}
+                >
+                  对比全国 31 省考情
+                  <ArrowRight size={13} />
+                </button>
+              </div>
               <p className="flex items-start gap-2 font-semibold">
                 <MapPin size={17} className="mt-0.5 shrink-0 text-[var(--blue)]" />
                 {region.exam_mode}

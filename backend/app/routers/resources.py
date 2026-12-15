@@ -1,3 +1,5 @@
+import json
+import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
@@ -6,15 +8,19 @@ from sqlmodel import Session, select
 from app.config import PROJECT_ROOT
 from app.database import get_session
 from app.deps import get_current_user, require_teacher
-from app.models import ProvinceProfile, Resource, User
+from app.models import AsyncTask, CurriculumChapter, ProvinceProfile, Resource, User
 from app.schemas import (
+    ResourceAIGuideRequest,
     ResourceDetailOut,
+    ResourceFetchUrlRequest,
     ResourceLinkCreate,
     ResourceSummaryOut,
     ResourceTextCreate,
     ResourceUpdate,
 )
+from app.seed_open_directory import OPEN_RESOURCE_DIRECTORY
 from app.services.file_parser import save_and_extract_upload
+from app.services.importers import fetch_url_article
 
 router = APIRouter(prefix="/api/resources", tags=["Learning Resources"])
 
@@ -45,6 +51,8 @@ def _to_summary(r: Resource) -> ResourceSummaryOut:
         resource_type=r.resource_type,
         subject=r.subject,
         province_code=r.province_code,
+        chapter_id=r.chapter_id,
+        source_origin=r.source_origin,
         knowledge_tags=_split_tags(r.knowledge_tags),
         description=r.description,
         original_filename=r.original_filename,
@@ -103,6 +111,104 @@ def list_resources(
         ]
 
     return [_to_summary(r) for r in rows]
+
+
+@router.get("/open-directory", summary="获取权威免费公开学习平台与公开课资源导航（带真实出处）")
+def list_open_resource_directory(
+    subject: Optional[str] = Query(default=None),
+    province_code: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+    _user: User = Depends(get_current_user),
+):
+    items = list(OPEN_RESOURCE_DIRECTORY)
+    if subject:
+        s = subject.strip().lower()
+        items = [it for it in items if it["subject"] == s]
+    if province_code and province_code.strip().upper() != "ALL":
+        p = province_code.strip().upper()
+        items = [it for it in items if it["province_code"] in (p, "ALL")]
+    if category and category.strip():
+        c = category.strip()
+        items = [it for it in items if it["category"] == c]
+    if q and q.strip():
+        kw = q.strip().lower()
+        items = [
+            it
+            for it in items
+            if kw in it["title"].lower()
+            or kw in it["description"].lower()
+            or kw in it["platform"].lower()
+            or any(kw in t.lower() for t in it["knowledge_tags"])
+        ]
+    return items
+
+
+@router.post(
+    "/fetch-url",
+    response_model=ResourceDetailOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="从公开教学网页 URL 一键抓取正文并入库（支持随后直接 AI 出题）",
+)
+def fetch_url_resource(
+    body: ResourceFetchUrlRequest,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    prov = _assert_province(session, body.province_code)
+    page_title, extracted = fetch_url_article(body.url)
+    final_title = (body.title or page_title or "网页抓取学习资料").strip()[:200]
+    rec = Resource(
+        teacher_id=teacher.id,
+        title=final_title,
+        resource_type=body.resource_type,
+        subject=body.subject,
+        province_code=prov,
+        chapter_id=body.chapter_id,
+        source_origin="公开网页一键抓取",
+        knowledge_tags=_join_tags(body.knowledge_tags),
+        description=body.description.strip() or f"抓取自公开网页：{body.url}",
+        source_url=body.url.strip(),
+        extracted_text=extracted,
+    )
+    session.add(rec)
+    session.commit()
+    session.refresh(rec)
+    return _to_detail(rec)
+
+
+@router.post(
+    "/ai-generate-guide",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="零资料按「省份 + 教材章节」异步让 AI 生成高考专题复习讲义（HTTP 202 + task_id）",
+)
+def generate_ai_study_guide(
+    body: ResourceAIGuideRequest,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    prov = _assert_province(session, body.province_code)
+    if body.chapter_id is not None and not session.get(CurriculumChapter, body.chapter_id):
+        raise HTTPException(status_code=400, detail=f"指定的教材章节不存在：{body.chapter_id}")
+
+    task_id = uuid.uuid4().hex
+    payload = body.model_dump()
+    payload["province_code"] = prov
+    session.add(
+        AsyncTask(
+            id=task_id,
+            user_id=teacher.id,
+            task_type="generate_guide",
+            status="queued",
+            payload_json=json.dumps(payload, ensure_ascii=False),
+        )
+    )
+    session.commit()
+    return {
+        "task_id": task_id,
+        "status": "queued",
+        "message": "AI 专题讲义生成任务已加入后台队列，请轮询 /api/tasks/{task_id}",
+    }
 
 
 @router.get("/{resource_id}", response_model=ResourceDetailOut, summary="查看单条学习资源详情与提取文本")
@@ -203,6 +309,8 @@ def create_text_resource(
         resource_type=body.resource_type,
         subject=body.subject,
         province_code=prov,
+        chapter_id=body.chapter_id,
+        source_origin=body.source_origin.strip() or "教师文本录入",
         knowledge_tags=_join_tags(body.knowledge_tags),
         description=body.description.strip(),
         extracted_text=body.content_text.strip(),
@@ -231,6 +339,8 @@ def create_link_resource(
         resource_type=body.resource_type,
         subject=body.subject,
         province_code=prov,
+        chapter_id=body.chapter_id,
+        source_origin=body.source_origin.strip() or "公开网络资源",
         knowledge_tags=_join_tags(body.knowledge_tags),
         description=body.description.strip(),
         source_url=body.source_url,

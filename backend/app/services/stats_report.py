@@ -60,6 +60,7 @@ def match_recommended_resources(
                 "resource_type": r.resource_type,
                 "subject": r.subject,
                 "province_code": r.province_code,
+                "source_origin": r.source_origin,
                 "knowledge_tags": _split_tags(r.knowledge_tags),
                 "source_url": r.source_url,
                 "description": r.description,

@@ -10,20 +10,36 @@ def utc_now() -> datetime:
 class ProvinceProfile(SQLModel, table=True):
     __tablename__ = "province_profiles"
 
-    code: str = Field(primary_key=True, max_length=16)  # GD, JS, SD, ZJ, BJ, SH, ALL
+    code: str = Field(primary_key=True, max_length=16)  # ALL + 31 provinces (GD, ZJ, JS, BJ, SH, ...)
     name: str = Field(max_length=64)
-    exam_mode: str = Field(max_length=64)               # e.g. 新高考 I 卷（3+1+2）
-    textbook_version: str = Field(max_length=128)       # e.g. 人教 A 版 / 人教版
+    exam_region: str = Field(default="新课标 I 卷", max_length=32)  # 全国通用 | 新课标 I 卷 | 新课标 II 卷 | 自主命题
+    exam_mode: str = Field(max_length=64)
+    textbook_version: str = Field(max_length=128)
     math_style: str = Field(default="")
     physics_style: str = Field(default="")
     chemistry_style: str = Field(default="")
-    high_freq_topics_json: str = Field(default="{}")    # JSON dict: {math: [...], physics: [...], chemistry: [...]}
+    high_freq_topics_json: str = Field(default="{}")
+
+
+class CurriculumChapter(SQLModel, table=True):
+    """Official Chinese high-school STEM curriculum chapter tree (Grades 10-12)."""
+    __tablename__ = "curriculum_chapters"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    subject: str = Field(index=True, max_length=32)      # math | physics | chemistry
+    book_name: str = Field(index=True, max_length=64)    # 必修第一册 | 选择性必修第一册 ...
+    grade_hint: str = Field(default="高一", max_length=16)
+    chapter_no: int = Field(default=1)
+    title: str = Field(max_length=128)
+    key_points_json: str = Field(default="[]")           # JSON list of knowledge point strings
+    gaokao_weight: str = Field(default="核心高频", max_length=32)
+    exam_tips: str = Field(default="")
 
 
 class User(SQLModel, table=True):
     __tablename__ = "users"
 
-    id: str = Field(primary_key=True, max_length=64)    # e.g. teacher_1, student_a
+    id: str = Field(primary_key=True, max_length=64)
     username: str = Field(index=True, max_length=64)
     display_name: str = Field(max_length=64)
     role: str = Field(index=True, max_length=16)        # teacher | student
@@ -33,11 +49,11 @@ class User(SQLModel, table=True):
 
 
 class UserLLMConfig(SQLModel, table=True):
-    """Per-user BYOK LLM configuration (supports OpenAI/GPT, domestic models, Gemini, Ollama)."""
+    """Per-user BYOK LLM configuration (OpenAI/GPT, domestic models, Gemini, Ollama, custom)."""
     __tablename__ = "user_llm_configs"
 
     user_id: str = Field(primary_key=True, foreign_key="users.id", max_length=64)
-    provider: str = Field(max_length=32)                # openai | deepseek | qwen | zhipu | gemini | ollama | custom
+    provider: str = Field(max_length=32)
     base_url: str = Field(max_length=255)
     model_name: str = Field(max_length=128)
     api_key: str = Field(default="", max_length=512)
@@ -46,7 +62,7 @@ class UserLLMConfig(SQLModel, table=True):
 
 
 class Resource(SQLModel, table=True):
-    """Unified learning resource table: lectures, past exams, homework files, blogs, videos."""
+    """Unified learning resource table with explicit data source traceability."""
     __tablename__ = "resources"
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -55,12 +71,14 @@ class Resource(SQLModel, table=True):
     resource_type: str = Field(index=True, max_length=32)   # lecture | exam_paper | homework | blog | video
     subject: str = Field(index=True, max_length=32)         # math | physics | chemistry
     province_code: str = Field(default="ALL", index=True, foreign_key="province_profiles.code", max_length=16)
-    knowledge_tags: str = Field(default="", max_length=500) # comma-separated tags
+    chapter_id: Optional[int] = Field(default=None, index=True, foreign_key="curriculum_chapters.id")
+    source_origin: str = Field(default="教师校本上传", max_length=128)
+    knowledge_tags: str = Field(default="", max_length=500)
     description: str = Field(default="")
-    file_path: Optional[str] = Field(default=None, max_length=500)      # relative path under uploads/
+    file_path: Optional[str] = Field(default=None, max_length=500)
     original_filename: Optional[str] = Field(default=None, max_length=255)
     extracted_text: Optional[str] = Field(default=None)
-    source_url: Optional[str] = Field(default=None, max_length=500)     # for blog / video links
+    source_url: Optional[str] = Field(default=None, max_length=500)
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -70,10 +88,13 @@ class Quiz(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     teacher_id: str = Field(index=True, foreign_key="users.id", max_length=64)
     resource_id: Optional[int] = Field(default=None, foreign_key="resources.id")
+    chapter_id: Optional[int] = Field(default=None, index=True, foreign_key="curriculum_chapters.id")
     title: str = Field(max_length=200)
-    subject: str = Field(index=True, max_length=32)         # math | physics | chemistry
+    subject: str = Field(index=True, max_length=32)
     province_code: str = Field(default="ALL", index=True, foreign_key="province_profiles.code", max_length=16)
-    status: str = Field(default="draft", index=True, max_length=16)  # draft | published
+    grade_hint: str = Field(default="高三", max_length=16)
+    source_origin: str = Field(default="教师自建试卷", max_length=128)
+    status: str = Field(default="draft", index=True, max_length=16)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -83,14 +104,14 @@ class Question(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     quiz_id: int = Field(index=True, foreign_key="quizzes.id")
-    q_type: str = Field(default="mcq", max_length=16)       # mcq | short
+    q_type: str = Field(default="mcq", max_length=16)
     stem: str
-    options_json: str = Field(default="[]")                 # JSON list of 4 options for mcq
-    answer: str                                             # "A"/"B"/"C"/"D" or reference answer text
-    rubric_json: str = Field(default="[]")                  # JSON list of grading steps for short answer
+    options_json: str = Field(default="[]")
+    answer: str
+    rubric_json: str = Field(default="[]")
     explanation: str = Field(default="")
     knowledge_point: str = Field(default="综合", index=True, max_length=128)
-    difficulty: int = Field(default=2, index=True)          # 1=基础, 2=中档, 3=压轴
+    difficulty: int = Field(default=2, index=True)
     max_score: float = Field(default=5.0)
     source_wrong_id: Optional[int] = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now)
@@ -102,10 +123,10 @@ class Submission(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     quiz_id: int = Field(index=True, foreign_key="quizzes.id")
     student_id: str = Field(index=True, foreign_key="users.id", max_length=64)
-    mode: str = Field(default="exam", max_length=24)        # exam | adaptive | remediation
+    mode: str = Field(default="exam", max_length=24)
     total_score: float = Field(default=0.0)
     max_score: float = Field(default=0.0)
-    status: str = Field(default="graded", max_length=32)    # graded | pending_short_grading
+    status: str = Field(default="graded", max_length=32)
     started_at: datetime = Field(default_factory=utc_now)
     submitted_at: datetime = Field(default_factory=utc_now)
 
@@ -136,13 +157,25 @@ class WrongQuestion(SQLModel, table=True):
     last_wrong_at: datetime = Field(default_factory=utc_now)
 
 
+class TutorMessage(SQLModel, table=True):
+    """Persistent single-question AI tutor conversation history (strictly isolated by student_id)."""
+    __tablename__ = "tutor_messages"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    student_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    question_id: int = Field(index=True, foreign_key="questions.id")
+    role: str = Field(max_length=16)  # user | assistant
+    content: str
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class AsyncTask(SQLModel, table=True):
     __tablename__ = "async_tasks"
 
-    id: str = Field(primary_key=True, max_length=64)        # UUID string
+    id: str = Field(primary_key=True, max_length=64)
     user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
-    task_type: str = Field(index=True, max_length=32)       # generate_quiz | remediate_wrong | grade_short
-    status: str = Field(default="queued", index=True, max_length=16)  # queued | running | succeeded | failed
+    task_type: str = Field(index=True, max_length=32)  # generate_quiz | remediate_wrong | grade_short | adaptive_topup | generate_guide
+    status: str = Field(default="queued", index=True, max_length=16)
     payload_json: str = Field(default="{}")
     result_json: Optional[str] = Field(default=None)
     error_msg: Optional[str] = Field(default=None)

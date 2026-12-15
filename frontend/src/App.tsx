@@ -16,6 +16,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   ListChecks,
+  Map,
   MapPin,
   Menu,
   NotebookPen,
@@ -42,23 +43,27 @@ const Teacher = lazy(() => import('./teacher/Dashboard'))
 const Resources = lazy(() => import('./teacher/Resources'))
 const Studio = lazy(() => import('./teacher/Studio'))
 const Review = lazy(() => import('./teacher/Review'))
+const ProvincesHub = lazy(() => import('./ProvincesHub'))
 
 type NavItem = [string, string, LucideIcon]
 const student: NavItem[] = [
-  ['/', '学习总览', LayoutDashboard],
+  ['/', '备考驾驶舱', LayoutDashboard],
   ['/exams', '在线测验', NotebookPen],
   ['/adaptive', '自适应刷题', Target],
   ['/wrong', '错题本', BookMarked],
   ['/knowledge', '知识库与资源', BookOpenText],
+  ['/provinces', '全国考情', Map],
 ]
 const teacher: NavItem[] = [
   ['/teacher', '教研总览', LayoutDashboard],
   ['/teacher/resources', '教学资源库', Files],
   ['/teacher/studio', '试卷工坊', PenLine],
   ['/teacher/review', '答卷复核', FileCheck2],
+  ['/teacher/provinces', '全国考情', Map],
 ]
 const taskNames: Record<string, string> = {
   generate_quiz: '智能出题',
+  generate_guide: 'AI 专题讲义',
   remediate_wrong: '错题巩固',
   grade_short: '简答题评分',
   adaptive_topup: '自适应补题',
@@ -96,10 +101,12 @@ function Tasks({ close }: { close: () => void }) {
         <Empty title="还没有后台任务" description="生成题目和简答题评分的进度会显示在这里。" />
       )}
       {data?.map((t) => {
-        const { submission_id, quiz_id } = t.result ?? {}
+        const { submission_id, quiz_id, resource_id } = t.result ?? {}
         let action: [string, string] | undefined
         if (t.task_type === 'adaptive_topup' && t.status === 'succeeded')
           action = ['/adaptive', '前往自适应刷题']
+        else if (t.task_type === 'generate_guide' && resource_id)
+          action = ['/teacher/resources?preview=' + resource_id, '查看讲义']
         else if (submission_id) action = ['/exams/review/' + submission_id, '查看评分']
         else if (quiz_id && t.task_type === 'generate_quiz')
           action = ['/teacher/studio?quiz=' + quiz_id, '查看试卷']
@@ -270,6 +277,13 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
     }
   }, [])
   const name = shortName(user.display_name)
+  const updateProfile = useCallback(
+    (next: UserOut) => {
+      setUser(next)
+      setUsers((all) => all.map((u) => (u.id === id ? next : u)))
+    },
+    [id],
+  )
   const reload = () => {
     if (!provinces.length) setHealth('loading')
     retry((a) => a + 1)
@@ -370,6 +384,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                 <button
                   className="top-btn region-btn"
                   onClick={() => settings('province')}
+                  aria-label={isTeacher ? '切换考区考情' : '切换考区与年级'}
                   title={isTeacher ? '考区考情' : '考区与年级'}
                 >
                   <MapPin />
@@ -381,6 +396,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                 </button>
                 <button
                   className="top-btn paper-btn"
+                  aria-label={paper ? '切换至纯白清爽模式' : '切换至暖纸护眼模式'}
                   title={paper ? '切换至纯白清爽' : '切换至暖纸护眼'}
                   aria-pressed={paper}
                   onClick={() => setPaper((v) => !v)}
@@ -419,9 +435,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                                 : shortName(
                                     provinces.find((p) => p.code === u.province_code)?.name ||
                                       u.province_code,
-                                  ) +
-                                  ' · ' +
-                                  u.grade}
+                                  ) + (u.grade ? ' · ' + u.grade : '')}
                             </small>
                           </span>
                           {user.id === u.id && <Check size={16} className="text-brand" />}
@@ -451,13 +465,14 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
             <ErrorNotice error={failure} retry={reload} />
           ) : (
             <Suspense fallback={fallback}>
-              <Routes key={user.province_code + user.grade + Boolean(provinces.length)}>
+              <Routes key={String(Boolean(provinces.length))}>
                 {isTeacher ? (
                   <>
                     <Route path="/teacher" element={<Teacher />} />
                     <Route path="/teacher/resources" element={<Resources />} />
                     <Route path="/teacher/studio" element={<Studio />} />
                     <Route path="/teacher/review" element={<Review />} />
+                    <Route path="/teacher/provinces" element={<ProvincesHub onProfileSaved={updateProfile} />} />
                   </>
                 ) : (
                   <>
@@ -468,6 +483,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                     <Route path="/adaptive" element={<Adaptive />} />
                     <Route path="/wrong" element={<WrongBook />} />
                     <Route path="/knowledge" element={<Knowledge />} />
+                    <Route path="/provinces" element={<ProvincesHub onProfileSaved={updateProfile} />} />
                   </>
                 )}
                 <Route path="*" element={<Navigate to={nav[0][0]} replace />} />
@@ -480,8 +496,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
           <ProvinceSettings
             onClose={() => settings(null)}
             onSaved={(next) => {
-              setUser(next)
-              setUsers((all) => all.map((u) => (u.id === id ? next : u)))
+              updateProfile(next)
               settings(null)
               notify(isTeacher ? '已更新考区' : '已更新考区与年级')
             }}

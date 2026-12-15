@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { ResourceList } from '../ResourcePreview'
+import { TutorTrigger } from '../TutorPanel'
 import type { RemediationRequest, ResourceSummaryOut } from '../types'
 import { Empty, ErrorNotice, MathText, Loading, PageTitle, TaskProgress, useLoad, useWorkspace } from '../ui'
 import {
@@ -26,6 +27,7 @@ import type { Question } from './Practice'
 
 type Entry = Pick<Question, 'stem' | 'options' | 'q_type' | 'difficulty' | 'knowledge_point'> & {
   wrong_id: number
+  question_id: number
   wrong_count: number
   subject: string
   mastered: boolean
@@ -38,7 +40,7 @@ type Book = {
   items: Entry[]
   recommended_resources: Pick<
     ResourceSummaryOut,
-    'id' | 'title' | 'subject' | 'resource_type' | 'knowledge_tags' | 'description' | 'source_url'
+    'id' | 'title' | 'subject' | 'resource_type' | 'knowledge_tags' | 'description' | 'source_url' | 'source_origin'
   >[]
 }
 
@@ -85,7 +87,7 @@ export default function WrongBook() {
           },
         })
       ).data,
-    [subject, mastered, knowledge],
+    [subject, mastered, knowledge, user.province_code],
   )
 
   async function toggle(item: Entry) {
@@ -233,23 +235,30 @@ export default function WrongBook() {
                         {item.mastered && '答错 ' + item.wrong_count + ' 次 · '}最近错答{' '}
                         {dateLabel(item.last_wrong_at)}
                       </span>
-                      <button
-                        className="btn"
-                        disabled={saving !== undefined || pending}
-                        onClick={() => toggle(item)}
-                      >
-                        {item.mastered ? (
-                          <>
-                            <RotateCcw size={15} />
-                            移回待巩固
-                          </>
-                        ) : (
-                          <>
-                            <Check size={15} />
-                            标记已掌握
-                          </>
-                        )}
-                      </button>
+                      <div className="row gap-2">
+                        <TutorTrigger
+                          questionId={item.question_id}
+                          stem={item.stem}
+                          knowledgePoint={item.knowledge_point}
+                        />
+                        <button
+                          className="btn"
+                          disabled={saving !== undefined || pending}
+                          onClick={() => toggle(item)}
+                        >
+                          {item.mastered ? (
+                            <>
+                              <RotateCcw size={15} />
+                              移回待巩固
+                            </>
+                          ) : (
+                            <>
+                              <Check size={15} />
+                              标记已掌握
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
                   </article>
                 )

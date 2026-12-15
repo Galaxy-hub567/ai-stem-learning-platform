@@ -1,4 +1,4 @@
-import { ArrowUpRight, CheckCheck, Files, NotebookPen, Plus } from 'lucide-react'
+import { ArrowUpRight, CheckCheck, FileCheck2, FileSpreadsheet, Files, Globe2, Map, NotebookPen, Plus } from 'lucide-react'
 import { api } from '../api'
 import { BarChart } from '../Charts'
 import { DashboardSkeleton, Empty, ErrorNotice, MathText, PageTitle, useLoad, useWorkspace } from '../ui'
@@ -52,13 +52,52 @@ export default function Dashboard() {
   const errors = data?.high_error_knowledge_points ?? []
   return (
     <div className="stack">
-      <PageTitle title="教研总览" description="查看班级作答表现，安排下一次讲评。">
+      <PageTitle title="教研总览" description="覆盖全国 31 省市考情与高中数理化 30 章课标，掌握班级学情并快速备课建卷。">
         <ExportScores />
+        <button className="btn" onClick={() => navigate('/teacher/studio?create=bulk')}>
+          <FileSpreadsheet size={16} />
+          批量导入试卷
+        </button>
         <button className="btn primary" onClick={() => navigate('/teacher/studio?create=ai')}>
           <Plus size={17} />
-          新建试卷
+          AI 新建试卷
         </button>
       </PageTitle>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <button
+          type="button"
+          className="card flex items-center justify-between gap-3 !p-4 text-left hover:border-brand/50"
+          onClick={() => navigate('/teacher/provinces')}
+        >
+          <span className="flex items-center gap-2.5 text-sm font-medium">
+            <Map size={17} className="text-brand" />
+            全国 31 省市考情对比库
+          </span>
+          <ArrowUpRight size={15} className="muted" />
+        </button>
+        <button
+          type="button"
+          className="card flex items-center justify-between gap-3 !p-4 text-left hover:border-brand/50"
+          onClick={() => navigate('/teacher/resources')}
+        >
+          <span className="flex items-center gap-2.5 text-sm font-medium">
+            <Globe2 size={17} className="text-mastery" />
+            网页抓取 / AI 讲义 / 权威收录
+          </span>
+          <ArrowUpRight size={15} className="muted" />
+        </button>
+        <button
+          type="button"
+          className="card flex items-center justify-between gap-3 !p-4 text-left hover:border-brand/50"
+          onClick={() => navigate('/teacher/review')}
+        >
+          <span className="flex items-center gap-2.5 text-sm font-medium">
+            <FileCheck2 size={17} className="text-brand" />
+            学生答卷与简答题人工复核
+          </span>
+          <ArrowUpRight size={15} className="muted" />
+        </button>
+      </div>
       {loading && !data ? (
         <DashboardSkeleton teacher />
       ) : error ? (

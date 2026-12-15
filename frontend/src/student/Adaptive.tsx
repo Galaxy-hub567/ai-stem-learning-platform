@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ArrowRight, ChartNoAxesCombined, Check, RotateCcw, Sparkles } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { TrajectoryChart } from '../Charts'
+import { TutorTrigger } from '../TutorPanel'
 import { ErrorNotice, MathText, PageTitle, TaskProgress, useWorkspace } from '../ui'
 import type {
   AdaptiveAnswerRequest,
@@ -71,21 +72,30 @@ export default function Adaptive() {
   }
 
   async function start() {
+    const request = ++generation.current
     setBusy(true)
     setError('')
     try {
       const body: AdaptiveStartRequest = { ...context, initial_difficulty: level }
       const { data } = await api.post<Session>('/api/adaptive/start', body)
-      reset()
+      if (generation.current !== request) return
+      setGenerating(false)
+      setResponse(undefined)
+      setCorrect(0)
+      setTask('')
+      setExtra(undefined)
+      setRetryQuiz(undefined)
+      setAnswer('')
       setSession(data)
     } catch (e) {
-      setError(errorMessage(e))
+      if (generation.current === request) setError(errorMessage(e))
     } finally {
-      setBusy(false)
+      if (generation.current === request) setBusy(false)
     }
   }
 
   async function topup(target: number) {
+    const request = generation.current
     setError('')
     setTask('')
     setGenerating(true)
@@ -98,8 +108,10 @@ export default function Adaptive() {
         knowledge_focus: q?.knowledge_point || '',
       }
       const { data } = await api.post<{ task_id: string }>('/api/adaptive/topup', body)
+      if (generation.current !== request) return
       setTask(data.task_id)
     } catch (e) {
+      if (generation.current !== request) return
       setError(errorMessage(e))
       setGenerating(false)
     }
@@ -137,6 +149,7 @@ export default function Adaptive() {
 
   async function grade() {
     if (!q || !session || !answer || response || busy) return
+    const request = generation.current
     setBusy(true)
     setError('')
     try {
@@ -149,13 +162,14 @@ export default function Adaptive() {
         trajectory,
       }
       const { data } = await api.post<Response>('/api/adaptive/answer', body)
+      if (generation.current !== request) return
       setResponse(data)
       if (data.graded.is_correct) setCorrect((n) => n + 1)
       if (data.pool_exhausted && !generating && !extra && !retryQuiz) await topup(data.target_next_difficulty)
     } catch (e) {
-      setError(errorMessage(e))
+      if (generation.current === request) setError(errorMessage(e))
     } finally {
-      setBusy(false)
+      if (generation.current === request) setBusy(false)
     }
   }
 
@@ -288,7 +302,15 @@ export default function Adaptive() {
               <>
                 <div className="row justify-between">
                   <Verdict correct={response.graded.is_correct} />
-                  {next && <span className="muted text-[13px]">下一题 · Level {next.difficulty}</span>}
+                  <div className="row gap-3">
+                    {next && <span className="muted text-[13px]">下一题 · Level {next.difficulty}</span>}
+                    <TutorTrigger
+                      questionId={q.id}
+                      stem={q.stem}
+                      knowledgePoint={q.knowledge_point}
+                      wrongAnswer={response.graded.is_correct ? '' : answer}
+                    />
+                  </div>
                 </div>
                 <Explanation
                   answer={response.graded.correct_answer}

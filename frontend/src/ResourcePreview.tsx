@@ -10,6 +10,7 @@ import {
   Video,
 } from 'lucide-react'
 import { api, download, errorMessage } from './api'
+import { MarkdownMath } from './MarkdownMath'
 import { ErrorNotice, Loading, MathText, Modal, useLoad } from './ui'
 import type { ResourceDetailOut, ResourceSummaryOut } from './types'
 
@@ -23,7 +24,7 @@ const kinds = {
 const subjects: Record<string, string> = { math: '数学', physics: '物理', chemistry: '化学' }
 type Item = Pick<
   ResourceSummaryOut,
-  'id' | 'subject' | 'resource_type' | 'title' | 'knowledge_tags' | 'description' | 'source_url'
+  'id' | 'subject' | 'resource_type' | 'title' | 'knowledge_tags' | 'description' | 'source_url' | 'source_origin'
 >
 export function ResourceList({ items }: { items: Item[] }) {
   const [id, preview] = useState<number>()
@@ -41,8 +42,11 @@ export function ResourceList({ items }: { items: Item[] }) {
                 <strong className="group-hover:text-brand">
                   <MathText text={r.title} />
                 </strong>
-                <span className="block mt-1 muted text-xs">
-                  <MathText text={[subjects[r.subject], type, ...r.knowledge_tags.slice(0, 3)].join(' · ')} />
+                <span className="mt-1.5 flex flex-wrap items-center gap-2 muted text-xs">
+                  {r.source_origin && <span className="badge teal">{r.source_origin}</span>}
+                  <MathText
+                    text={[subjects[r.subject], type, ...r.knowledge_tags.slice(0, 3)].filter(Boolean).join(' · ')}
+                  />
                 </span>
               </span>
               {r.source_url ? (
@@ -90,6 +94,7 @@ export function ResourcePreview({ id, onClose }: { id: number; onClose: () => vo
             </h2>
             <div className="row mt-3">
               <span className="badge blue">{subjects[data.subject]}</span>
+              {data.source_origin && <span className="badge teal">来源：{data.source_origin}</span>}
               {data.knowledge_tags.map((t) => (
                 <span key={t} className="badge">
                   <MathText text={t} />
@@ -115,13 +120,13 @@ export function ResourcePreview({ id, onClose }: { id: number; onClose: () => vo
           {data.original_filename && (
             <button className="btn self-start" disabled={busy} onClick={save}>
               <Download />
-              下载原文件
+              {busy ? '下载中…' : '下载原文件'}
             </button>
           )}
           <ErrorNotice error={issue} />
           {(data.extracted_text || data.text_preview) && (
-            <div className="border-t border-line pt-5 stem">
-              <MathText text={data.extracted_text || data.text_preview} />
+            <div className="border-t border-line pt-5">
+              <MarkdownMath markdown={data.extracted_text || data.text_preview} />
             </div>
           )}
         </article>

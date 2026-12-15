@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import { CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, Settings2, X } from 'lucide-react'
 import { api, errorMessage } from './api'
 import type { AsyncTaskOut, UserOut, ProvinceOut } from './types'
 import { MathText } from './MathText'
@@ -202,7 +202,46 @@ type TaskProps = {
 export function TaskProgress(props: TaskProps) {
   return <PollTask key={props.id} {...props} />
 }
+const KNOWN_REGIONS = ['新课标 I 卷', '新课标 II 卷', '自主命题'] as const
+
+export function ProvinceOptions({
+  provinces,
+  allValue = 'ALL',
+  allLabel = '全部考区',
+  includeAll = true,
+}: {
+  provinces: ProvinceOut[]
+  allValue?: string
+  allLabel?: string
+  includeAll?: boolean
+}) {
+  const nonAll = provinces.filter((p) => p.code !== 'ALL')
+  const matched = new Set<string>()
+  const groups = KNOWN_REGIONS.map((region) => {
+    const items = nonAll.filter((p) => p.exam_region === region)
+    items.forEach((p) => matched.add(p.code))
+    return { label: region as string, items }
+  }).filter((g) => g.items.length > 0)
+  const others = nonAll.filter((p) => !matched.has(p.code))
+  if (others.length > 0) groups.push({ label: '其他考区', items: others })
+  return (
+    <>
+      {includeAll && <option value={allValue}>{allLabel}</option>}
+      {groups.map((g) => (
+        <optgroup key={g.label} label={g.label}>
+          {g.items.map((p) => (
+            <option key={p.code} value={p.code}>
+              {p.name}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </>
+  )
+}
+
 function PollTask({ id, onSuccess, onFailure }: TaskProps) {
+  const workspace = useContext(WorkspaceContext)
   const [task, setTask] = useState<AsyncTaskOut>()
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
@@ -248,8 +287,25 @@ function PollTask({ id, onSuccess, onFailure }: TaskProps) {
         }}
       />
     )
-  if (task?.status === 'failed')
-    return <ErrorNotice error={'任务失败 · ' + (task.error_msg || '请检查模型配置后重试。')} />
+  if (task?.status === 'failed') {
+    const msg = task.error_msg || '请检查模型配置后重试。'
+    const needsKey = /api[\s_-]?key|模型设置|未配置|密钥|401|鉴权/i.test(msg)
+    return (
+      <div className="space-y-2">
+        <ErrorNotice error={'任务失败 · ' + msg} />
+        {needsKey && workspace && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => workspace.settings('model')}
+          >
+            <Settings2 size={15} />
+            前往模型设置配置 API Key
+          </button>
+        )}
+      </div>
+    )
+  }
   if (task?.status === 'succeeded')
     return (
       <div className="row text-mastery" role="status">

@@ -161,17 +161,17 @@ def test_prompt_export_and_external_json_import(env):
 def test_submission_short_grading_override_wrong_remediation_and_reports(env):
     client, eng = env
 
-    # Fetch seeded published math demo quiz (and verify all 3 STEM subjects seeded!)
+    # Fetch seeded published Guangdong math derivative demo quiz (and verify all 3 STEM subjects seeded!)
     quizzes = client.get("/api/quizzes", headers={"X-User-Id": "student_a"}).json()
     subjects = {q["subject"] for q in quizzes}
     assert {"math", "physics", "chemistry"}.issubset(subjects)
-    demo_quiz = next(q for q in quizzes if q["subject"] == "math")
+    demo_quiz = next(q for q in quizzes if "导数与单调性示范测验" in q["title"])
     qz_detail = client.get(f"/api/quizzes/{demo_quiz['id']}", headers={"X-User-Id": "student_a"}).json()
     qs = qz_detail["questions"]
     mcq_qs = [q for q in qs if q["q_type"] == "mcq"]
     short_q = [q for q in qs if q["q_type"] == "short"][0]
 
-    # student_a gets MCQ 1 right (A), MCQ 2 wrong (A instead of B), MCQ 3 right (B), and answers short_q
+    # student_a gets MCQ 1 right (A), MCQ 2 wrong (A instead of B), MCQ 3 right (B), MCQ 4 right (A), and answers short_q
     r_sub = client.post(
         f"/api/quizzes/{demo_quiz['id']}/submit",
         headers={"X-User-Id": "student_a"},
@@ -180,6 +180,7 @@ def test_submission_short_grading_override_wrong_remediation_and_reports(env):
                 {"question_id": mcq_qs[0]["id"], "student_answer": "A"},
                 {"question_id": mcq_qs[1]["id"], "student_answer": "A"},
                 {"question_id": mcq_qs[2]["id"], "student_answer": "B"},
+                {"question_id": mcq_qs[3]["id"], "student_answer": "A"},
                 {"question_id": short_q["id"], "student_answer": "定义域 x>0，求导得 1/x - a，a<=0 递增，a>0 先增后减。"},
             ]
         },
@@ -205,12 +206,12 @@ def test_submission_short_grading_override_wrong_remediation_and_reports(env):
             done = process_next_task(s)
             assert done is not None and done.status == "succeeded"
 
-    # Verify updated total score: 5 + 0 + 5 + 8 = 18 / 25
+    # Verify updated total score: 5 + 0 + 5 + 5 + 8 = 23 / 30
     detail_after = client.get(f"/api/submissions/{sub_id}", headers={"X-User-Id": "student_a"}).json()
     assert detail_after["status"] == "graded"
-    assert detail_after["total_score"] == 18.0
+    assert detail_after["total_score"] == 23.0
 
-    # Teacher overrides short-answer score to 9.5 -> new total = 19.5
+    # Teacher overrides short-answer score to 9.5 -> new total = 24.5
     short_ans_id = [a["answer_id"] for a in detail_after["answers"] if a["q_type"] == "short"][0]
     r_ov = client.put(
         f"/api/answers/{short_ans_id}/override",
@@ -218,7 +219,7 @@ def test_submission_short_grading_override_wrong_remediation_and_reports(env):
         json={"override_score": 9.5, "teacher_comment": "步骤完整，酌情加分"},
     )
     assert r_ov.status_code == 200
-    assert r_ov.json()["new_total_score"] == 19.5
+    assert r_ov.json()["new_total_score"] == 24.5
 
     # Check wrong book + recommended resources
     r_wq = client.get("/api/wrong-questions/my", headers={"X-User-Id": "student_a"})
@@ -331,7 +332,7 @@ def test_worker_crash_recovery_and_three_user_concurrency(env):
 
     # 2. Three-student concurrent quiz submission & strict isolation test
     quizzes = client.get("/api/quizzes", headers={"X-User-Id": "student_a"}).json()
-    demo_quiz = next(q for q in quizzes if q["subject"] == "math")
+    demo_quiz = next(q for q in quizzes if "导数与单调性示范测验" in q["title"])
     qs = client.get(f"/api/quizzes/{demo_quiz['id']}", headers={"X-User-Id": "student_a"}).json()["questions"]
     mcqs = [q for q in qs if q["q_type"] == "mcq"]
 

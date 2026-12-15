@@ -1,8 +1,8 @@
 import json
 import uuid
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlmodel import Session, select
 
 from app.database import get_session
@@ -28,10 +28,12 @@ from app.schemas import (
     QuestionUpdate,
     QuizCreate,
     QuizGenerateRequest,
+    QuizImportBulkRequest,
     QuizImportJsonRequest,
     QuizSummaryOut,
     QuizUpdate,
 )
+from app.services.importers import CSV_TEMPLATE, MARKDOWN_TEMPLATE, parse_bulk_csv, parse_bulk_markdown
 
 router = APIRouter(prefix="/api/quizzes", tags=["Quizzes"])
 
@@ -74,9 +76,12 @@ def _quiz_to_summary(session: Session, qz: Quiz) -> QuizSummaryOut:
         id=qz.id,  # type: ignore[arg-type]
         teacher_id=qz.teacher_id,
         resource_id=qz.resource_id,
+        chapter_id=qz.chapter_id,
         title=qz.title,
         subject=qz.subject,
         province_code=qz.province_code,
+        grade_hint=qz.grade_hint,
+        source_origin=qz.source_origin,
         status=qz.status,
         question_count=q_count,
         created_at=qz.created_at,
@@ -199,6 +204,71 @@ def import_quiz_json(
     session.refresh(quiz)
 
     for gq in generated:
+        session.add(
+            Question(
+                quiz_id=quiz.id,  # type: ignore[arg-type]
+                q_type=gq.q_type,
+                stem=gq.stem,
+                options_json=json.dumps(gq.options, ensure_ascii=False),
+                answer=gq.answer,
+                rubric_json=json.dumps([r.model_dump() for r in gq.rubric], ensure_ascii=False),
+                explanation=gq.explanation,
+                knowledge_point=gq.knowledge_point,
+                difficulty=gq.difficulty,
+                max_score=gq.max_score,
+            )
+        )
+    session.commit()
+    return _quiz_to_summary(session, quiz)
+
+
+@router.get("/import-template", summary="下载成套试卷批量导入标准模板（CSV 或 Markdown）")
+def download_import_template(
+    fmt: Literal["csv", "markdown"] = Query(default="markdown", alias="format"),
+):
+    if fmt == "csv":
+        return Response(
+            content=CSV_TEMPLATE.encode("utf-8-sig"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=quiz_bulk_template.csv"},
+        )
+    return Response(
+        content=MARKDOWN_TEMPLATE.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=quiz_bulk_template.md"},
+    )
+
+
+@router.post(
+    "/import-bulk",
+    response_model=QuizSummaryOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="批量解析导入成套试卷（支持 CSV 题库表与 Markdown 整卷格式）",
+)
+def import_quiz_bulk(
+    body: QuizImportBulkRequest,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    prov = _assert_province(session, body.province_code)
+    parsed_questions = (
+        parse_bulk_csv(body.content) if body.format == "csv" else parse_bulk_markdown(body.content)
+    )
+    quiz = Quiz(
+        teacher_id=teacher.id,
+        chapter_id=body.chapter_id,
+        title=body.title.strip(),
+        subject=body.subject,
+        province_code=prov,
+        grade_hint=body.grade_hint,
+        source_origin=body.source_origin.strip() or f"批量导入（{body.format.upper()}）",
+        status="published" if body.publish_immediately else "draft",
+    )
+    session.add(quiz)
+    session.commit()
+    session.refresh(quiz)
+
+    for gq in parsed_questions:
         session.add(
             Question(
                 quiz_id=quiz.id,  # type: ignore[arg-type]

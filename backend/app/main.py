@@ -6,6 +6,7 @@ from app.config import settings
 from app.database import create_db_and_tables
 from app.routers import (
     adaptive,
+    curriculum,
     health,
     knowledge,
     llm,
@@ -15,6 +16,7 @@ from app.routers import (
     stats_reports,
     submissions,
     tasks,
+    tutor,
     users,
     wrong_questions,
 )
@@ -48,6 +50,7 @@ app.add_middleware(
 
 app.include_router(health.router)
 app.include_router(provinces.router)
+app.include_router(curriculum.router)
 app.include_router(users.router)
 app.include_router(llm.router)
 app.include_router(resources.router)
@@ -57,4 +60,5 @@ app.include_router(knowledge.router)
 app.include_router(submissions.router)
 app.include_router(wrong_questions.router)
 app.include_router(adaptive.router)
+app.include_router(tutor.router)
 app.include_router(stats_reports.router)

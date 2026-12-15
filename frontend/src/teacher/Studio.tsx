@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Bot, ClipboardCheck, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Bot, ClipboardCheck, FileSpreadsheet, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { api } from '../api'
 import { Empty, ErrorNotice, Loading, MathText, PageTitle, TaskProgress, useLoad, useWorkspace } from '../ui'
 import type { QuizSummaryOut } from '../types'
@@ -20,7 +20,8 @@ export default function Studio() {
   const [subject, setSubject] = useState('')
   const [remove, setRemove] = useState<QuizSummaryOut>()
   const status = params.get('status') || ''
-  const quiz = Number(params.get('quiz'))
+  const rawQuiz = Number(params.get('quiz'))
+  const quiz = Number.isInteger(rawQuiz) && rawQuiz > 0 ? rawQuiz : 0
   const taskId = params.get('task')
   const create = methods.find((m) => m.id === params.get('create'))
   const { data, error, reload, loading } = useLoad(
@@ -43,12 +44,16 @@ export default function Studio() {
   if (quiz) return <QuizEditor key={quiz} id={quiz} close={list} />
   return (
     <div className="stack">
-      <PageTitle title="试卷工坊" description="从教学资料生成试题，校订后发布给学生。">
-        <button className="btn" onClick={() => setParams({ create: 'manual' })}>
+      <PageTitle title="试卷工坊" description="支持 AI 出题、CSV/Markdown 批量导入成套真题、网页版辅助导入与手工校订发布。">
+        <button className="btn" onClick={() => setParams({ ...(status ? { status } : {}), create: 'bulk' })}>
+          <FileSpreadsheet size={16} />
+          批量导入 CSV/MD
+        </button>
+        <button className="btn" onClick={() => setParams({ ...(status ? { status } : {}), create: 'manual' })}>
           <Plus size={17} />
           手工创建
         </button>
-        <button className="btn primary" onClick={() => setParams({ create: 'ai' })}>
+        <button className="btn primary" onClick={() => setParams({ ...(status ? { status } : {}), create: 'ai' })}>
           <Bot size={17} />
           AI 出题
         </button>
@@ -95,7 +100,10 @@ export default function Studio() {
           </div>
           <div className="row">
             <Subjects all value={subject} change={setSubject} />
-            <button className="teacher-action" onClick={() => setParams({ create: 'import' })}>
+            <button
+              className="teacher-action"
+              onClick={() => setParams({ ...(status ? { status } : {}), create: 'import' })}
+            >
               导入 JSON
             </button>
           </div>
@@ -107,7 +115,7 @@ export default function Studio() {
         ) : !data?.length ? (
           <Empty
             title="这里还没有试卷"
-            description="可调整筛选，或通过 AI 出题、导入 JSON、手工创建来添加试卷。"
+            description="可调整筛选，或通过 AI 出题、批量导入 CSV/MD、导入 JSON、手工创建来添加试卷。"
           />
         ) : (
           <ul className="teacher-list mt-2">
@@ -120,7 +128,9 @@ export default function Studio() {
                     </button>
                     <Status status={q.status} />
                   </div>
-                  <div className="text-xs muted mt-2.5 flex flex-wrap gap-x-3 gap-y-2">
+                  <div className="text-xs muted mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+                    {q.grade_hint && <span className="badge">{q.grade_hint}</span>}
+                    {q.source_origin && <span className="badge teal">{q.source_origin}</span>}
                     <span>
                       {subjects[q.subject]} ·{' '}
                       {provinces.find((p) => p.code === q.province_code)?.name ?? q.province_code}
@@ -158,10 +168,10 @@ export default function Studio() {
         <CreateQuiz
           initial={create.id}
           close={list}
-          queued={(task) => setParams({ task }, { replace: true })}
-          created={(id) => {
-            notify('试卷草稿已创建')
-            setParams({ quiz: String(id) }, { replace: true })
+          queued={(task) => setParams({ ...(status ? { status } : {}), task }, { replace: true })}
+          created={(id, createdStatus) => {
+            notify(createdStatus === 'published' ? '试卷已导入并立即发布' : '试卷草稿已创建')
+            setParams({ quiz: String(id), ...(status ? { status } : {}) }, { replace: true })
           }}
         />
       )}

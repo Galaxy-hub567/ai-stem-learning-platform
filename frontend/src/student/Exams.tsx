@@ -14,6 +14,7 @@ import {
   Timer,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import { TutorTrigger } from '../TutorPanel'
 import {
   Empty,
   ErrorNotice,
@@ -21,6 +22,7 @@ import {
   MathText,
   Modal,
   PageTitle,
+  ProvinceOptions,
   TaskProgress,
   useLoad,
   useWorkspace,
@@ -55,6 +57,7 @@ type Result = Submission & {
   grading_task_id?: string | null
   answers: (Pick<Question, 'stem' | 'q_type' | 'options' | 'max_score' | 'knowledge_point'> & {
     answer_id: number
+    question_id: number
     is_correct: boolean | null
     score: number
     student_answer: string
@@ -67,15 +70,22 @@ type Result = Submission & {
 
 export default function Exams() {
   const { quizId, submissionId } = useParams()
-  if (quizId) return <TakeExam key={quizId} quizId={Number(quizId)} />
-  if (submissionId) return <Review key={submissionId} id={Number(submissionId)} />
+  const qid = quizId ? Number(quizId) : NaN
+  const sid = submissionId ? Number(submissionId) : NaN
+  if (Number.isInteger(qid) && qid > 0) return <TakeExam key={qid} quizId={qid} />
+  if (Number.isInteger(sid) && sid > 0) return <Review key={sid} id={sid} />
   return <Library />
 }
 
 function Library() {
   const { provinces, navigate } = useWorkspace()
+  const [params] = useSearchParams()
   const [subject, setSubject] = useState(useInitialSubject())
-  const [province, setProvince] = useState('')
+  const [province, setProvince] = useState(() => {
+    const p = params.get('province') || ''
+    return p === 'ALL' ? '' : p
+  })
+  const [grade, setGrade] = useState('')
   const quizzes = useLoad(
     async () =>
       (
@@ -85,29 +95,44 @@ function Library() {
       ).data,
     [subject, province],
   )
+  const visibleQuizzes = (quizzes.data ?? []).filter((q) => {
+    if (!grade || !q.grade_hint || q.grade_hint === '高一至高三' || q.grade_hint.includes('全'))
+      return true
+    return q.grade_hint.includes(grade)
+  })
   const history = useLoad(async () => (await api.get<Submission[]>('/api/submissions/my')).data, [])
   return (
     <div className="stack">
-      <PageTitle title="在线测验" description="选择一份试卷开始作答，交卷后查看得分与逐题解析。" />
+      <PageTitle
+        title="在线测验"
+        description="按学科、目标考区与年级筛选全套数理化专题试卷，交卷后自动评分、沉淀错题并支持单题 AI 导师追问。"
+      />
       <section className="card">
         <div className="row justify-between pb-3">
-          <h2 className="section-title">试卷库</h2>
+          <div className="row">
+            <h2 className="section-title">试卷库</h2>
+            {quizzes.data && <span className="muted text-xs">共 {visibleQuizzes.length} 套</span>}
+          </div>
           <div className="row">
             <SubjectFilter value={subject} onChange={setSubject} />
+            <select
+              aria-label="年级"
+              className="field practice-filter"
+              value={grade}
+              onChange={(e) => setGrade(e.target.value)}
+            >
+              <option value="">全部年级</option>
+              <option value="高一">高一</option>
+              <option value="高二">高二</option>
+              <option value="高三">高三</option>
+            </select>
             <select
               aria-label="考区"
               className="field practice-filter"
               value={province}
               onChange={(e) => setProvince(e.target.value)}
             >
-              <option value="">全部考区</option>
-              {provinces
-                .filter((p) => p.code !== 'ALL')
-                .map((p) => (
-                  <option value={p.code} key={p.code}>
-                    {p.name}
-                  </option>
-                ))}
+              <ProvinceOptions provinces={provinces} allValue="" allLabel="全部考区" />
             </select>
           </div>
         </div>
@@ -115,10 +140,10 @@ function Library() {
           <ErrorNotice error={quizzes.error} retry={quizzes.reload} />
         ) : quizzes.loading && !quizzes.data ? (
           <Loading />
-        ) : !quizzes.data?.length ? (
-          <Empty title="暂无匹配的试卷" description="换个学科或选择全部考区再试试。" />
+        ) : !visibleQuizzes.length ? (
+          <Empty title="暂无匹配的试卷" description="换个学科、年级或选择全部考区再试试。" />
         ) : (
-          quizzes.data.map((q) => {
+          visibleQuizzes.map((q) => {
             const Icon = q.subject === 'math' ? Calculator : q.subject === 'physics' ? Atom : FlaskConical
             return (
               <article key={q.id} className="practice-list-row">
@@ -129,8 +154,10 @@ function Library() {
                   <h3 className="mb-2 text-[15px] font-semibold">
                     <MathText text={q.title} />
                   </h3>
-                  <div className="flex flex-wrap items-center gap-3 text-[13px]">
-                    <span className="badge">{subjects[q.subject]}</span>
+                  <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
+                    <span className="badge blue">{subjects[q.subject]}</span>
+                    {q.grade_hint && <span className="badge">{q.grade_hint}</span>}
+                    {q.source_origin && <span className="badge teal">{q.source_origin}</span>}
                     <span className="muted">
                       {provinces.find((p) => p.code === q.province_code)?.name || q.province_code}
                     </span>
@@ -651,6 +678,14 @@ function Review({ id }: { id: number }) {
                   <MathText className="leading-7" text={a.ai_feedback} />
                 </div>
               )}
+              <div className="row justify-end border-t border-line pt-3">
+                <TutorTrigger
+                  questionId={a.question_id}
+                  stem={a.stem}
+                  knowledgePoint={a.knowledge_point}
+                  wrongAnswer={a.is_correct === false ? a.student_answer : ''}
+                />
+              </div>
             </article>
           ))}
         </>

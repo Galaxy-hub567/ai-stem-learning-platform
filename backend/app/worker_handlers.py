@@ -7,12 +7,14 @@ from app.llm.prompts import (
     build_quiz_generation_prompts,
     build_remediation_prompts,
     build_short_grading_prompts,
+    build_study_guide_prompts,
 )
 from app.llm.providers import get_effective_llm_config
-from app.llm.service import generate_questions_with_llm, grade_short_answer_with_llm
+from app.llm.service import generate_markdown_with_llm, generate_questions_with_llm, grade_short_answer_with_llm
 from app.models import (
     Answer,
     AsyncTask,
+    CurriculumChapter,
     ProvinceProfile,
     Question,
     Quiz,
@@ -95,9 +97,11 @@ def _handle_generate_quiz(session: Session, task: AsyncTask, payload: dict) -> d
     quiz = Quiz(
         teacher_id=task.user_id,
         resource_id=resource_id,
+        chapter_id=payload.get("chapter_id"),
         title=payload.get("title") or f"{province_code}·{subject} AI 生成练习卷",
         subject=subject,
         province_code=province_code,
+        source_origin="AI 异步按省考情生成",
         status="draft",
     )
     session.add(quiz)
@@ -348,6 +352,55 @@ def _handle_adaptive_topup(session: Session, task: AsyncTask, payload: dict) -> 
     }
 
 
+def _handle_generate_guide(session: Session, task: AsyncTask, payload: dict) -> dict:
+    """Zero-material AI study guide generator bound to province + curriculum chapter."""
+    cfg = get_effective_llm_config(session, task.user_id)
+    subject = payload["subject"]
+    province_code = payload.get("province_code", "ALL").upper()
+    province = session.get(ProvinceProfile, province_code)
+    chapter_id = payload.get("chapter_id")
+    chapter = session.get(CurriculumChapter, chapter_id) if chapter_id else None
+
+    chapter_title = payload.get("title") or (chapter.title if chapter else f"{subject} 核心专题复习")
+    book_name = chapter.book_name if chapter else "高中新课标专题"
+    key_points = json.loads(chapter.key_points_json) if chapter else []
+    extra_notes = payload.get("extra_notes", "")
+
+    sys_p, user_p = build_study_guide_prompts(
+        subject=subject,
+        province=province,
+        chapter_title=chapter_title,
+        book_name=book_name,
+        key_points=key_points,
+        extra_notes=extra_notes,
+    )
+    guide_md = generate_markdown_with_llm(cfg, sys_p, user_p)
+
+    prov_name = province.name if province else province_code
+    res = Resource(
+        teacher_id=task.user_id,
+        title=payload.get("title") or f"{prov_name}·{chapter_title}（AI 考纲精讲）",
+        resource_type="lecture",
+        subject=subject,
+        province_code=province_code,
+        chapter_id=chapter.id if chapter else None,
+        source_origin=f"AI 按省考纲生成（{cfg.model_name}）",
+        knowledge_tags=",".join(key_points) if key_points else chapter_title,
+        description=f"基于{prov_name}高考考情与{book_name}章节大纲自动生成的专题复习讲义。",
+        extracted_text=guide_md,
+    )
+    session.add(res)
+    session.commit()
+    session.refresh(res)
+    return {
+        "resource_id": res.id,
+        "title": res.title,
+        "text_length": len(guide_md),
+        "provider": cfg.provider,
+        "model_name": cfg.model_name,
+    }
+
+
 def execute_task(session: Session, task: AsyncTask) -> AsyncTask:
     try:
         payload = json.loads(task.payload_json or "{}")
@@ -359,6 +412,8 @@ def execute_task(session: Session, task: AsyncTask) -> AsyncTask:
             result = _handle_grade_short(session, task, payload)
         elif task.task_type == "adaptive_topup":
             result = _handle_adaptive_topup(session, task, payload)
+        elif task.task_type == "generate_guide":
+            result = _handle_generate_guide(session, task, payload)
         else:
             raise ValueError(f"未知的异步任务类型：{task.task_type}")
 

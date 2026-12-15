@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.config import settings
@@ -27,9 +27,32 @@ def _build_engine(db_url: str):
 engine = _build_engine(settings.database_url)
 
 
+def _ensure_additive_columns(target_engine) -> None:
+    """Safely add new columns to existing SQLite tables without wiping user data."""
+    migrations = [
+        ("province_profiles", "exam_region", "VARCHAR(32) DEFAULT '新课标 I 卷'"),
+        ("resources", "chapter_id", "INTEGER"),
+        ("resources", "source_origin", "VARCHAR(128) DEFAULT '教师校本上传'"),
+        ("quizzes", "chapter_id", "INTEGER"),
+        ("quizzes", "grade_hint", "VARCHAR(16) DEFAULT '高三'"),
+        ("quizzes", "source_origin", "VARCHAR(128) DEFAULT '教师自建试卷'"),
+    ]
+    with target_engine.begin() as conn:
+        for table_name, col_name, col_def in migrations:
+            rows = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+            if not rows:
+                continue
+            existing = {r[1] for r in rows}
+            if col_name not in existing:
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}"))
+
+
 def create_db_and_tables(target_engine=None) -> None:
     import app.models  # noqa: F401 - register all SQLModel tables
-    SQLModel.metadata.create_all(target_engine or engine)
+    eng = target_engine or engine
+    SQLModel.metadata.create_all(eng)
+    if str(eng.url).startswith("sqlite"):
+        _ensure_additive_columns(eng)
 
 
 def get_session() -> Generator[Session, None, None]:

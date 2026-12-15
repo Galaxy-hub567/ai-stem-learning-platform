@@ -30,19 +30,47 @@
         "tags": [
           "Provinces"
         ],
-        "summary": "获取支持的省份高考考情列表",
+        "summary": "获取全国 31 省市高考考情列表（支持按考区卷别筛选）",
         "operationId": "list_provinces_api_provinces_get",
+        "parameters": [
+          {
+            "name": "exam_region",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exam Region"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/ProvinceOut"
                   },
-                  "type": "array",
                   "title": "Response List Provinces Api Provinces Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -76,6 +104,152 @@
                 "schema": {
                   "$ref": "#/components/schemas/ProvinceOut"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/curriculum/chapters": {
+      "get": {
+        "tags": [
+          "Curriculum & Study Cockpit"
+        ],
+        "summary": "获取高中数理化 30 章新课标完整教材目录树",
+        "operationId": "list_curriculum_chapters_api_curriculum_chapters_get",
+        "parameters": [
+          {
+            "name": "subject",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "math | physics | chemistry",
+              "title": "Subject"
+            },
+            "description": "math | physics | chemistry"
+          },
+          {
+            "name": "grade_hint",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "高一 | 高二 | 高三",
+              "title": "Grade Hint"
+            },
+            "description": "高一 | 高二 | 高三"
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/curriculum/overview": {
+      "get": {
+        "tags": [
+          "Curriculum & Study Cockpit"
+        ],
+        "summary": "学生个人备考驾驶舱：高考倒计时、30 章教材掌握矩阵与今日推荐学习计划",
+        "operationId": "get_curriculum_overview_api_curriculum_overview_get",
+        "parameters": [
+          {
+            "name": "subject",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -594,6 +768,233 @@
                   },
                   "title": "Response List Resources Api Resources Get"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/resources/open-directory": {
+      "get": {
+        "tags": [
+          "Learning Resources"
+        ],
+        "summary": "获取权威免费公开学习平台与公开课资源导航（带真实出处）",
+        "operationId": "list_open_resource_directory_api_resources_open_directory_get",
+        "parameters": [
+          {
+            "name": "subject",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          },
+          {
+            "name": "province_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Province Code"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/resources/fetch-url": {
+      "post": {
+        "tags": [
+          "Learning Resources"
+        ],
+        "summary": "从公开教学网页 URL 一键抓取正文并入库（支持随后直接 AI 出题）",
+        "operationId": "fetch_url_resource_api_resources_fetch_url_post",
+        "parameters": [
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceFetchUrlRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/resources/ai-generate-guide": {
+      "post": {
+        "tags": [
+          "Learning Resources"
+        ],
+        "summary": "零资料按「省份 + 教材章节」异步让 AI 生成高考专题复习讲义（HTTP 202 + task_id）",
+        "operationId": "generate_ai_study_guide_api_resources_ai_generate_guide_post",
+        "parameters": [
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceAIGuideRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -1287,6 +1688,110 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/quizzes/import-template": {
+      "get": {
+        "tags": [
+          "Quizzes"
+        ],
+        "summary": "下载成套试卷批量导入标准模板（CSV 或 Markdown）",
+        "operationId": "download_import_template_api_quizzes_import_template_get",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "csv",
+                "markdown"
+              ],
+              "type": "string",
+              "default": "markdown",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/quizzes/import-bulk": {
+      "post": {
+        "tags": [
+          "Quizzes"
+        ],
+        "summary": "批量解析导入成套试卷（支持 CSV 题库表与 Markdown 整卷格式）",
+        "operationId": "import_quiz_bulk_api_quizzes_import_bulk_post",
+        "parameters": [
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuizImportBulkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuizSummaryOut"
+                }
               }
             }
           },
@@ -2739,6 +3244,181 @@
         }
       }
     },
+    "/api/tutor/history/{question_id}": {
+      "get": {
+        "tags": [
+          "AI Tutor"
+        ],
+        "summary": "获取当前学生在某道题下的 AI 导师追问历史",
+        "operationId": "get_tutor_history_api_tutor_history__question_id__get",
+        "parameters": [
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Question Id"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TutorMessageOut"
+                  },
+                  "title": "Response Get Tutor History Api Tutor History  Question Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "AI Tutor"
+        ],
+        "summary": "清空学生在某道题下的 AI 导师追问记录",
+        "operationId": "clear_tutor_history_api_tutor_history__question_id__delete",
+        "parameters": [
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Question Id"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tutor/ask": {
+      "post": {
+        "tags": [
+          "AI Tutor"
+        ],
+        "summary": "针对单道数理化题目向 AI 导师发起追问（支持多轮对话与公式解答）",
+        "operationId": "ask_ai_tutor_api_tutor_ask_post",
+        "parameters": [
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorAskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorMessageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/stats/student": {
       "get": {
         "tags": [
@@ -3614,6 +4294,11 @@
             "type": "string",
             "title": "Name"
           },
+          "exam_region": {
+            "type": "string",
+            "title": "Exam Region",
+            "default": "新课标 I 卷"
+          },
           "exam_mode": {
             "type": "string",
             "title": "Exam Mode"
@@ -4074,6 +4759,82 @@
         ],
         "title": "QuizGenerateRequest"
       },
+      "QuizImportBulkRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "subject": {
+            "type": "string",
+            "enum": [
+              "math",
+              "physics",
+              "chemistry"
+            ],
+            "title": "Subject"
+          },
+          "province_code": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Province Code",
+            "default": "ALL"
+          },
+          "chapter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Id"
+          },
+          "grade_hint": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Grade Hint",
+            "default": "高三"
+          },
+          "source_origin": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Source Origin",
+            "default": "批量导入题库"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "markdown"
+            ],
+            "title": "Format",
+            "default": "markdown"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 200000,
+            "minLength": 10,
+            "title": "Content"
+          },
+          "publish_immediately": {
+            "type": "boolean",
+            "title": "Publish Immediately",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "subject",
+          "content"
+        ],
+        "title": "QuizImportBulkRequest",
+        "description": "Bulk import full exam papers from CSV or Markdown format."
+      },
       "QuizImportJsonRequest": {
         "properties": {
           "title": {
@@ -4171,6 +4932,17 @@
             ],
             "title": "Resource Id"
           },
+          "chapter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Id"
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -4182,6 +4954,16 @@
           "province_code": {
             "type": "string",
             "title": "Province Code"
+          },
+          "grade_hint": {
+            "type": "string",
+            "title": "Grade Hint",
+            "default": "高三"
+          },
+          "source_origin": {
+            "type": "string",
+            "title": "Source Origin",
+            "default": "教师自建试卷"
           },
           "status": {
             "type": "string",
@@ -4309,6 +5091,59 @@
         ],
         "title": "RemediationRequest"
       },
+      "ResourceAIGuideRequest": {
+        "properties": {
+          "subject": {
+            "type": "string",
+            "enum": [
+              "math",
+              "physics",
+              "chemistry"
+            ],
+            "title": "Subject"
+          },
+          "province_code": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Province Code",
+            "default": "ALL"
+          },
+          "chapter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "extra_notes": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Extra Notes",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "subject"
+        ],
+        "title": "ResourceAIGuideRequest"
+      },
       "ResourceDetailOut": {
         "properties": {
           "id": {
@@ -4334,6 +5169,22 @@
           "province_code": {
             "type": "string",
             "title": "Province Code"
+          },
+          "chapter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Id"
+          },
+          "source_origin": {
+            "type": "string",
+            "title": "Source Origin",
+            "default": "教师校本上传"
           },
           "knowledge_tags": {
             "items": {
@@ -4412,6 +5263,84 @@
         ],
         "title": "ResourceDetailOut"
       },
+      "ResourceFetchUrlRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 600,
+            "minLength": 10,
+            "title": "Url"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "resource_type": {
+            "type": "string",
+            "enum": [
+              "lecture",
+              "exam_paper",
+              "homework",
+              "blog"
+            ],
+            "title": "Resource Type",
+            "default": "lecture"
+          },
+          "subject": {
+            "type": "string",
+            "enum": [
+              "math",
+              "physics",
+              "chemistry"
+            ],
+            "title": "Subject"
+          },
+          "province_code": {
+            "type": "string",
+            "maxLength": 16,
+            "title": "Province Code",
+            "default": "ALL"
+          },
+          "chapter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Id"
+          },
+          "knowledge_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Knowledge Tags"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Description",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "subject"
+        ],
+        "title": "ResourceFetchUrlRequest"
+      },
       "ResourceLinkCreate": {
         "properties": {
           "title": {
@@ -4442,6 +5371,23 @@
             "maxLength": 16,
             "title": "Province Code",
             "default": "ALL"
+          },
+          "chapter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Id"
+          },
+          "source_origin": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Source Origin",
+            "default": "公开网络资源"
           },
           "knowledge_tags": {
             "items": {
@@ -4497,6 +5443,22 @@
           "province_code": {
             "type": "string",
             "title": "Province Code"
+          },
+          "chapter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Id"
+          },
+          "source_origin": {
+            "type": "string",
+            "title": "Source Origin",
+            "default": "教师校本上传"
           },
           "knowledge_tags": {
             "items": {
@@ -4595,6 +5557,23 @@
             "maxLength": 16,
             "title": "Province Code",
             "default": "ALL"
+          },
+          "chapter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Id"
+          },
+          "source_origin": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Source Origin",
+            "default": "教师文本录入"
           },
           "knowledge_tags": {
             "items": {
@@ -4729,6 +5708,66 @@
           "points"
         ],
         "title": "RubricStepSchema"
+      },
+      "TutorAskRequest": {
+        "properties": {
+          "question_id": {
+            "type": "integer",
+            "title": "Question Id"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Message"
+          },
+          "student_wrong_answer": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Student Wrong Answer",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "question_id",
+          "message"
+        ],
+        "title": "TutorAskRequest"
+      },
+      "TutorMessageOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "question_id": {
+            "type": "integer",
+            "title": "Question Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "question_id",
+          "role",
+          "content",
+          "created_at"
+        ],
+        "title": "TutorMessageOut"
       },
       "UserOut": {
         "properties": {

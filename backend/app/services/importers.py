@@ -1,0 +1,332 @@
+"""
+Multi-source content acquisition & bulk exam parsing services:
+1) SSRF-safe public webpage scraper (HTML -> clean title & readable study text)
+2) Bulk CSV & Markdown exam paper parser (with template exports)
+"""
+import csv
+import io
+import ipaddress
+import re
+import socket
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse
+
+import httpx
+from fastapi import HTTPException
+
+from app.llm.validator import GeneratedQuestion, RubricStep
+
+
+class _ArticleTextParser(HTMLParser):
+    """Lightweight stdlib HTML-to-plain-text extractor skipping script/style/nav chrome."""
+    SKIP_TAGS = {"script", "style", "noscript", "svg", "nav", "footer", "aside", "iframe", "button"}
+    BLOCK_TAGS = {"p", "div", "section", "article", "h1", "h2", "h3", "h4", "li", "tr", "br", "pre", "blockquote"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._skip_depth = 0
+        self._in_title = False
+        self.title_parts: list[str] = []
+        self.text_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        t = tag.lower()
+        if t in self.SKIP_TAGS:
+            self._skip_depth += 1
+        elif t == "title" and self._skip_depth == 0:
+            self._in_title = True
+        elif t in self.BLOCK_TAGS and self._skip_depth == 0:
+            self.text_parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in self.SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif t == "title":
+            self._in_title = False
+        elif t in self.BLOCK_TAGS and self._skip_depth == 0:
+            self.text_parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth > 0:
+            return
+        if self._in_title:
+            self.title_parts.append(data)
+        else:
+            cleaned = re.sub(r"[ \t\r]+", " ", data)
+            if cleaned.strip():
+                self.text_parts.append(cleaned)
+
+
+def _validate_public_url(url: str) -> str:
+    s = (url or "").strip()
+    parsed = urlparse(s)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="请输入合法的 http:// 或 https:// 网页链接")
+
+    host = parsed.hostname.lower()
+    if host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or host.endswith(".local"):
+        raise HTTPException(status_code=400, detail="出于安全限制，不允许抓取本机或内网地址")
+
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+        if not infos:
+            raise HTTPException(status_code=400, detail="无法解析该网页域名，请检查链接是否正确")
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                raise HTTPException(status_code=400, detail="出于安全限制，不允许抓取私有或内网 IP 地址")
+    except HTTPException:
+        raise
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="无法解析该网页域名，请确认链接可公网访问") from exc
+    return s
+
+
+def extract_html_article(raw_html: str) -> tuple[str, str]:
+    parser = _ArticleTextParser()
+    parser.feed(raw_html)
+    title = re.sub(r"\s+", " ", "".join(parser.title_parts)).strip()
+    raw_text = "".join(parser.text_parts)
+    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    # Filter very short noise lines while preserving formulas & bullet structure
+    clean_text = "\n".join(lines)
+    clean_text = re.sub(r"\n{3,}", "\n\n", clean_text).strip()
+    return title, clean_text
+
+
+def fetch_url_article(url: str) -> tuple[str, str]:
+    safe_url = _validate_public_url(url)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
+    try:
+        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+            current_url = safe_url
+            resp = None
+            for _ in range(6):
+                resp = client.get(current_url, headers=headers)
+                if resp.is_redirect and resp.headers.get("location"):
+                    next_url = urljoin(current_url, resp.headers["location"])
+                    current_url = _validate_public_url(next_url)
+                    continue
+                break
+            else:
+                raise HTTPException(status_code=400, detail="目标网页重定向次数过多，已中止抓取")
+            assert resp is not None
+            if resp.is_redirect:
+                raise HTTPException(status_code=400, detail="目标网页重定向次数过多，已中止抓取")
+            resp.raise_for_status()
+            if len(resp.content) > 5 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="目标网页体积超过 5MB，请精简后导入")
+            content_type = (resp.headers.get("content-type") or "").lower()
+            text_body = resp.text
+    except HTTPException:
+        raise
+    except httpx.TimeoutException as exc:
+        raise HTTPException(status_code=504, detail="网页抓取超时（15s），请检查目标链接是否可公开访问") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"目标网页返回 HTTP {exc.response.status_code}（部分站点可能限制爬虫，建议复制正文后用“粘贴文本”录入）",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"网页抓取失败：{exc}") from exc
+
+    if "text/plain" in content_type or "text/markdown" in content_type:
+        cleaned = text_body.strip()
+        title = cleaned.splitlines()[0].lstrip("# ").strip()[:120] if cleaned else ""
+    else:
+        title, cleaned = extract_html_article(text_body)
+
+    if len(cleaned) < 30:
+        raise HTTPException(
+            status_code=400,
+            detail="未能从该网页提取到足够的正文文本（可能为纯动态渲染页面或需要登录，请复制正文使用“粘贴文本”方式导入）",
+        )
+    return title, cleaned[:40000]
+
+
+# ==================== BULK EXAM PAPER PARSERS ====================
+
+CSV_TEMPLATE = (
+    "q_type,stem,option_a,option_b,option_c,option_d,answer,explanation,knowledge_point,difficulty,max_score,rubric\n"
+    "mcq,\"已知 $f(x)=x^2+2x$，则 $f'(1)$ 等于（  ）\",\"$2$\",\"$3$\",\"$4$\",\"$5$\",C,\"求导得 $f'(x)=2x+2$，代入 $x=1$ 得 $4$。\",导数,1,5,\n"
+    "short,\"质量 $2\\,\\text{kg}$ 物体受 $6\\,\\text{N}$ 合外力，求加速度 $a$。\",,,,,\"$a=3\\,\\text{m/s}^2$\",\"由牛顿第二定律 $a=F/m=3\\,\\text{m/s}^2$。\",牛顿第二定律,1,10,\"列牛顿第二定律 F=ma(5分); 代入算得 a=3m/s^2(5分)\"\n"
+)
+
+MARKDOWN_TEMPLATE = """1. 已知函数 $f(x) = \\ln x$，则 $f'(2)$ 的值为（  ）
+A. $2$
+B. $\\frac{1}{2}$
+C. $1$
+D. $0$
+【答案】B
+【解析】由基本导数公式 $(\\ln x)' = \\frac{1}{x}$，代入 $x=2$ 得 $\\frac{1}{2}$。
+【知识点】导数
+【难度】1
+
+2. 简述牛顿第二定律的矢量性与瞬时性，并说明轻弹簧弹力在剪断细绳瞬间为何不可突变。
+【答案】加速度方向始终与合外力方向一致且同时产生、变化与消失；轻弹簧形变量不可在瞬间突变，由胡克定律 $F=kx$ 知其弹力不突变。
+【解析】重点区分轻绳/刚杆与轻弹簧的形变特点。
+【知识点】牛顿第二定律
+【难度】2
+【采分点】准确说明矢量性与瞬时性(5分); 指出轻弹簧形变量不突变导致弹力不突变(5分)
+"""
+
+
+def _parse_rubric_text(raw: str) -> list[RubricStep]:
+    steps: list[RubricStep] = []
+    for part in re.split(r"[;；\n]+", (raw or "").strip()):
+        p = part.strip()
+        if not p:
+            continue
+        m = re.search(r"[（(](\d+(?:\.\d+)?)\s*分[)）]\s*$", p)
+        if m:
+            pts = float(m.group(1))
+            label = p[: m.start()].strip() or p
+        else:
+            pts = 5.0
+            label = p
+        steps.append(RubricStep(step=label, points=max(0.5, pts)))
+    return steps
+
+
+def parse_bulk_csv(raw_text: str) -> list[GeneratedQuestion]:
+    text = (raw_text or "").lstrip("\ufeff").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="CSV 内容为空")
+
+    reader = csv.DictReader(io.StringIO(text))
+    questions: list[GeneratedQuestion] = []
+    for idx, row in enumerate(reader, start=2):
+        stem = (row.get("stem") or "").strip()
+        if not stem:
+            continue
+        q_type = (row.get("q_type") or "mcq").strip().lower()
+        if q_type not in {"mcq", "short"}:
+            q_type = "mcq"
+        options = []
+        if q_type == "mcq":
+            options = [
+                (row.get("option_a") or "").strip(),
+                (row.get("option_b") or "").strip(),
+                (row.get("option_c") or "").strip(),
+                (row.get("option_d") or "").strip(),
+            ]
+        answer = (row.get("answer") or "").strip()
+        explanation = (row.get("explanation") or "见标准参考解析。").strip()
+        kp = (row.get("knowledge_point") or "综合").strip()
+        try:
+            diff = int(row.get("difficulty") or 2)
+        except ValueError:
+            diff = 2
+        diff = min(3, max(1, diff))
+        try:
+            score = float(row.get("max_score") or (5.0 if q_type == "mcq" else 10.0))
+        except ValueError:
+            score = 5.0 if q_type == "mcq" else 10.0
+        rubric = _parse_rubric_text(row.get("rubric") or "") if q_type == "short" else []
+
+        try:
+            questions.append(
+                GeneratedQuestion(
+                    q_type=q_type,  # type: ignore[arg-type]
+                    stem=stem,
+                    options=options,
+                    answer=answer,
+                    rubric=rubric,
+                    explanation=explanation,
+                    knowledge_point=kp,
+                    difficulty=diff,
+                    max_score=score,
+                )
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"CSV 第 {idx} 行校验失败：{exc}") from exc
+
+    if not questions:
+        raise HTTPException(status_code=400, detail="未能从 CSV 中解析出有效题目，请先下载标准模板核对表头")
+    return questions
+
+
+def parse_bulk_markdown(raw_text: str) -> list[GeneratedQuestion]:
+    text = (raw_text or "").replace("\r\n", "\n").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="试卷文本为空")
+
+    # Split blocks starting with numbered question headers like "1. " or "1、"
+    blocks = re.split(r"(?m)(?=^\s*\d+\s*[\.、．]\s+)", text)
+    blocks = [b.strip() for b in blocks if b.strip()]
+
+    questions: list[GeneratedQuestion] = []
+    for idx, block in enumerate(blocks, start=1):
+        block_clean = re.sub(r"^\s*\d+\s*[\.、．]\s+", "", block)
+
+        def _extract_tag(names: list[str]) -> str:
+            pat = r"(?:【(?:" + "|".join(names) + r")】|(?:" + "|".join(names) + r")\s*[:：])\s*(.+)"
+            m = re.search(pat, block_clean)
+            return m.group(1).strip() if m else ""
+
+        ans = _extract_tag(["答案", "参考答案"])
+        exp = _extract_tag(["解析", "详解", "思路"]) or "见标准参考解析。"
+        kp = _extract_tag(["知识点", "考点"]) or "综合"
+        diff_raw = _extract_tag(["难度"])
+        rubric_raw = _extract_tag(["采分点", "评分标准"])
+
+        try:
+            diff = min(3, max(1, int(re.search(r"[1-3]", diff_raw).group(0)))) if diff_raw and re.search(r"[1-3]", diff_raw) else 2
+        except Exception:
+            diff = 2
+
+        # Strip metadata lines from body
+        body_lines = []
+        for ln in block_clean.splitlines():
+            if re.match(r"^\s*(?:【(?:答案|参考答案|解析|详解|思路|知识点|考点|难度|采分点|评分标准)】|(?:答案|参考答案|解析|详解|思路|知识点|考点|难度|采分点|评分标准)\s*[:：])", ln):
+                continue
+            body_lines.append(ln)
+        body = "\n".join(body_lines).strip()
+
+        # Extract A/B/C/D options if present
+        opt_matches = list(re.finditer(r"(?m)^\s*([A-D])\s*[\.、．:：]\s*(.+)$", body))
+        if len(opt_matches) >= 4:
+            first_opt_pos = opt_matches[0].start()
+            stem = body[:first_opt_pos].strip()
+            opt_map = {m.group(1).upper(): m.group(2).strip() for m in opt_matches[:4]}
+            options = [opt_map.get(ch, "") for ch in ("A", "B", "C", "D")]
+            q_type = "mcq"
+            max_score = 5.0
+            rubric: list[RubricStep] = []
+        else:
+            stem = body
+            options = []
+            q_type = "short"
+            max_score = 10.0
+            rubric = _parse_rubric_text(rubric_raw)
+
+        if not stem or not ans:
+            raise HTTPException(
+                status_code=400,
+                detail=f"第 {idx} 题缺少题干或【答案】字段，请参考标准 Markdown 模板格式",
+            )
+        try:
+            questions.append(
+                GeneratedQuestion(
+                    q_type=q_type,  # type: ignore[arg-type]
+                    stem=stem,
+                    options=options,
+                    answer=ans,
+                    rubric=rubric,
+                    explanation=exp,
+                    knowledge_point=kp,
+                    difficulty=diff,
+                    max_score=max_score,
+                )
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"第 {idx} 题校验失败：{exc}") from exc
+
+    if not questions:
+        raise HTTPException(status_code=400, detail="未能解析出题目，请确认题干以 1. / 2. 编号开头")
+    return questions

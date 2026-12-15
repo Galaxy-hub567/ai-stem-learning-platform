@@ -91,3 +91,40 @@ def grade_short_answer_with_llm(
                 }
             )
     raise ValueError(f"简答题批改输出格式校验失败：{last_error}")
+
+
+def generate_markdown_with_llm(
+    cfg: ResolvedLLMConfig,
+    system_prompt: str,
+    user_prompt: str,
+) -> str:
+    """Call LLM for free-form Markdown study guide or AI tutor reply."""
+    client = create_openai_client(cfg)
+    resp = client.chat.completions.create(
+        model=cfg.model_name,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        temperature=cfg.temperature,
+    )
+    if not resp.choices or not resp.choices[0].message.content:
+        raise ValueError("大模型返回内容为空")
+    return resp.choices[0].message.content.strip()
+
+
+def chat_tutor_with_llm(
+    cfg: ResolvedLLMConfig,
+    system_prompt: str,
+    history: list[dict],
+) -> str:
+    client = create_openai_client(cfg)
+    messages = [{"role": "system", "content": system_prompt}, *history]
+    resp = client.chat.completions.create(
+        model=cfg.model_name,
+        messages=messages,
+        temperature=cfg.temperature,
+    )
+    if not resp.choices or not resp.choices[0].message.content:
+        raise ValueError("AI 导师返回内容为空")
+    return resp.choices[0].message.content.strip()

@@ -12,6 +12,7 @@ ProviderType = Literal["openai", "deepseek", "qwen", "zhipu", "gemini", "ollama"
 class ProvinceOut(BaseModel):
     code: str
     name: str
+    exam_region: str = "新课标 I 卷"
     exam_mode: str
     textbook_version: str
     math_style: str
@@ -87,6 +88,8 @@ class ResourceTextCreate(BaseModel):
     resource_type: Literal["lecture", "exam_paper", "homework"] = "lecture"
     subject: SubjectType
     province_code: str = Field(default="ALL", max_length=16)
+    chapter_id: Optional[int] = None
+    source_origin: str = Field(default="教师文本录入", max_length=128)
     knowledge_tags: list[str] = Field(default_factory=list)
     description: str = Field(default="", max_length=1000)
     content_text: str = Field(min_length=20, max_length=100000)
@@ -97,6 +100,8 @@ class ResourceLinkCreate(BaseModel):
     resource_type: Literal["blog", "video"]
     subject: SubjectType
     province_code: str = Field(default="ALL", max_length=16)
+    chapter_id: Optional[int] = None
+    source_origin: str = Field(default="公开网络资源", max_length=128)
     knowledge_tags: list[str] = Field(default_factory=list)
     description: str = Field(default="", max_length=1000)
     source_url: str = Field(min_length=8, max_length=500)
@@ -108,6 +113,25 @@ class ResourceLinkCreate(BaseModel):
         if not (s.startswith("http://") or s.startswith("https://")):
             raise ValueError("链接必须以 http:// 或 https:// 开头")
         return s
+
+
+class ResourceFetchUrlRequest(BaseModel):
+    url: str = Field(min_length=10, max_length=600)
+    title: Optional[str] = Field(default=None, max_length=200)
+    resource_type: Literal["lecture", "exam_paper", "homework", "blog"] = "lecture"
+    subject: SubjectType
+    province_code: str = Field(default="ALL", max_length=16)
+    chapter_id: Optional[int] = None
+    knowledge_tags: list[str] = Field(default_factory=list)
+    description: str = Field(default="", max_length=1000)
+
+
+class ResourceAIGuideRequest(BaseModel):
+    subject: SubjectType
+    province_code: str = Field(default="ALL", max_length=16)
+    chapter_id: Optional[int] = None
+    title: Optional[str] = Field(default=None, max_length=200)
+    extra_notes: str = Field(default="", max_length=1000)
 
 
 class ResourceUpdate(BaseModel):
@@ -126,6 +150,8 @@ class ResourceSummaryOut(BaseModel):
     resource_type: str
     subject: str
     province_code: str
+    chapter_id: Optional[int] = None
+    source_origin: str = "教师校本上传"
     knowledge_tags: list[str]
     description: str
     original_filename: Optional[str]
@@ -239,13 +265,29 @@ class QuizImportJsonRequest(BaseModel):
     raw_json_text: str = Field(min_length=10)
 
 
+class QuizImportBulkRequest(BaseModel):
+    """Bulk import full exam papers from CSV or Markdown format."""
+    title: str = Field(min_length=1, max_length=200)
+    subject: SubjectType
+    province_code: str = Field(default="ALL", max_length=16)
+    chapter_id: Optional[int] = None
+    grade_hint: str = Field(default="高三", max_length=16)
+    source_origin: str = Field(default="批量导入题库", max_length=128)
+    format: Literal["csv", "markdown"] = "markdown"
+    content: str = Field(min_length=10, max_length=200000)
+    publish_immediately: bool = False
+
+
 class QuizSummaryOut(BaseModel):
     id: int
     teacher_id: str
     resource_id: Optional[int]
+    chapter_id: Optional[int] = None
     title: str
     subject: str
     province_code: str
+    grade_hint: str = "高三"
+    source_origin: str = "教师自建试卷"
     status: str
     question_count: int
     created_at: datetime
@@ -301,3 +343,18 @@ class AdaptiveTopupRequest(BaseModel):
     target_difficulty: int = Field(default=2, ge=1, le=3)
     count: int = Field(default=3, ge=1, le=5)
     knowledge_focus: str = Field(default="", max_length=200)
+
+
+# ---------- Single-Question AI Tutor ----------
+class TutorAskRequest(BaseModel):
+    question_id: int
+    message: str = Field(min_length=1, max_length=2000)
+    student_wrong_answer: str = Field(default="", max_length=2000)
+
+
+class TutorMessageOut(BaseModel):
+    id: int
+    question_id: int
+    role: str
+    content: str
+    created_at: datetime

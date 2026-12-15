@@ -237,6 +237,68 @@ p {
     background: #fff0f3;
     color: var(--rose);
   }
+  .subjects {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    background: #eeede9;
+    border-radius: 9px;
+    max-width: 100%;
+  }
+  .subjects button {
+    min-width: 54px;
+    font-size: 13px;
+    padding: 5px 12px;
+    line-height: 1.55;
+    border-radius: 6px;
+    color: #676661;
+    white-space: nowrap;
+  }
+  .subjects button:hover {
+    color: var(--blue);
+  }
+  .subjects button[aria-pressed='true'] {
+    background: white;
+    box-shadow: 0 1px 4px #37352f16;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .markdown-body :is(h1, h2, h3) {
+    font-weight: 600;
+    line-height: 1.45;
+    margin: 18px 0 8px;
+  }
+  .markdown-body h1 {
+    margin-top: 0;
+    font-size: 21px;
+  }
+  .markdown-body h2 {
+    margin-top: 22px;
+    font-size: 17px;
+  }
+  .markdown-body h3 {
+    font-size: 15px;
+  }
+  .markdown-body p {
+    line-height: 1.85;
+    margin-top: 6px;
+  }
+  .markdown-body table {
+    width: 100%;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    border-collapse: collapse;
+  }
+  .markdown-body :is(td, th) {
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+  }
+  .markdown-body th {
+    font-weight: 600;
+    background: var(--paper);
+  }
   .field {
     background: white;
     border: 1px solid #dfddd8;

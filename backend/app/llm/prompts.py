@@ -187,3 +187,60 @@ def build_short_grading_prompts(
         f'"feedback": "总体评价与下一步改进建议"}}'
     )
     return sys_prompt, user_prompt
+
+
+def build_study_guide_prompts(
+    *,
+    subject: str,
+    province: Optional[ProvinceProfile],
+    chapter_title: str,
+    book_name: str,
+    key_points: list[str],
+    extra_notes: str = "",
+) -> tuple[str, str]:
+    sub_cn = SUBJECT_NAMES.get(subject, subject)
+    prov_ctx = _province_context(province, subject)
+    kp_str = "、".join(key_points) if key_points else chapter_title
+
+    sys_prompt = (
+        f"你是资深{sub_cn}特级教研员。请直接输出一份结构清晰、可直接用于高中生复习与后续 AI 出题的 Markdown 专题讲义。\n"
+        "规范要求：\n"
+        "1. 全部数理化公式使用标准 LaTeX（行内 `$...$`，独占行 `$$...$$`）；\n"
+        "2. 内容包含：核心概念与公式、目标省份高频考法、常见易错陷阱、1 道典型例题及规范分步解析；\n"
+        "3. 语言精练严谨，杜绝空话套话，长度约 1000~1800 字。"
+    )
+    user_prompt = (
+        f"【考情背景】\n{prov_ctx}\n\n"
+        f"【专题范围】\n教材：{book_name}\n章节：{chapter_title}\n核心考点：{kp_str}\n"
+        + (f"补充要求：{extra_notes}\n" if extra_notes.strip() else "")
+        + "\n请生成完整的 Markdown 复习讲义："
+    )
+    return sys_prompt, user_prompt
+
+
+def build_tutor_system_prompt(
+    *,
+    subject: str,
+    province: Optional[ProvinceProfile],
+    stem: str,
+    options: list[str],
+    correct_answer: str,
+    explanation: str,
+    knowledge_point: str,
+    student_wrong_answer: str = "",
+) -> str:
+    sub_cn = SUBJECT_NAMES.get(subject, subject)
+    prov_ctx = _province_context(province, subject)
+    opt_block = "\n".join(f"{chr(65+i)}. {o}" for i, o in enumerate(options)) if options else "（解答/计算题）"
+    wrong_line = f"\n学生此前的作答：{student_wrong_answer}" if student_wrong_answer else ""
+
+    return (
+        f"你是一位耐心、严谨的{sub_cn}一对一 AI 导师，正在针对下面这道具体题目为学生答疑。\n"
+        f"【学生目标考区】\n{prov_ctx}\n\n"
+        f"【当前题目（知识点：{knowledge_point}）】\n{stem}\n{opt_block}\n"
+        f"标准答案：{correct_answer}\n标准解析：{explanation}{wrong_line}\n\n"
+        "答疑原则：\n"
+        "1. 用清晰直观的分步推导回应学生的具体追问，必要时点出同类题通法与易错坑；\n"
+        "2. 数学、物理、化学公式统一使用标准 LaTeX（行内 `$...$`，块级 `$$...$$`）；\n"
+        "3. 回答简洁有重点（约 150~400 字），结尾可给一句简短的自检追问帮助学生确认真正懂了。"
+    )

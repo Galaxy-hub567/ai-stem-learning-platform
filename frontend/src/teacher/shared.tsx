@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Download, Trash2 } from 'lucide-react'
 import { download, errorMessage } from '../api'
-import { ErrorNotice, Modal, useWorkspace } from '../ui'
+import { ErrorNotice, Modal, ProvinceOptions, useWorkspace } from '../ui'
 import './teacher.css'
 
 export const subjects: Record<string, string> = { math: '数学', physics: '物理', chemistry: '化学' }
@@ -57,14 +57,7 @@ export function Provinces({
   const { provinces } = useWorkspace()
   return (
     <select aria-label="考区" className="field" value={value} onChange={(e) => change(e.target.value)}>
-      <option value="ALL">{all ? '全部考区' : '全国通用'}</option>
-      {provinces
-        .filter((p) => p.code !== 'ALL')
-        .map((p) => (
-          <option key={p.code} value={p.code}>
-            {p.name}
-          </option>
-        ))}
+      <ProvinceOptions provinces={provinces} allValue="ALL" allLabel={all ? '全部考区' : '全国通用'} />
     </select>
   )
 }

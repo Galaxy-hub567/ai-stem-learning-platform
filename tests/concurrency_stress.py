@@ -32,7 +32,7 @@ def run_stress(base_url: str, rounds: int, output_json: Path) -> bool:
         h = client.get("/api/health")
         h.raise_for_status()
         quizzes = client.get("/api/quizzes", headers={"X-User-Id": "student_a"}).json()
-        math_quiz = next((q for q in quizzes if q["subject"] == "math"), quizzes[0])
+        math_quiz = next((q for q in quizzes if "导数与单调性示范测验" in q["title"]), quizzes[0])
         qz_detail = client.get(f"/api/quizzes/{math_quiz['id']}", headers={"X-User-Id": "student_a"}).json()
         mcqs = [q for q in qz_detail["questions"] if q["q_type"] == "mcq"]
         assert len(mcqs) >= 3, "Expected at least 3 MCQs in the math demo quiz"

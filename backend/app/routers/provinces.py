@@ -17,6 +17,7 @@ def _to_out(p: ProvinceProfile) -> ProvinceOut:
     return ProvinceOut(
         code=p.code,
         name=p.name,
+        exam_region=p.exam_region,
         exam_mode=p.exam_mode,
         textbook_version=p.textbook_version,
         math_style=p.math_style,
@@ -26,9 +27,17 @@ def _to_out(p: ProvinceProfile) -> ProvinceOut:
     )
 
 
-@router.get("", response_model=list[ProvinceOut], summary="获取支持的省份高考考情列表")
-def list_provinces(session: Session = Depends(get_session)):
-    rows = session.exec(select(ProvinceProfile).order_by(ProvinceProfile.code)).all()
+@router.get("", response_model=list[ProvinceOut], summary="获取全国 31 省市高考考情列表（支持按考区卷别筛选）")
+def list_provinces(
+    exam_region: str | None = None,
+    session: Session = Depends(get_session),
+):
+    stmt = select(ProvinceProfile).order_by(ProvinceProfile.code)
+    if exam_region and exam_region.strip():
+        stmt = stmt.where(ProvinceProfile.exam_region == exam_region.strip())
+    rows = session.exec(stmt).all()
+    # Keep ALL first, then sort alphabetically by name/code
+    rows = sorted(rows, key=lambda r: (0 if r.code == "ALL" else 1, r.exam_region, r.code))
     return [_to_out(r) for r in rows]
 
 

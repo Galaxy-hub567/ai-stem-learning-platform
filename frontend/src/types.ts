@@ -107,6 +107,7 @@ export interface LLMTestResponse {
 export interface ProvinceOut {
   code: string
   name: string
+  exam_region?: string
   exam_mode: string
   textbook_version: string
   math_style: string
@@ -176,6 +177,18 @@ export interface QuizGenerateRequest {
   prompt_version?: "v1" | "v2"
 }
 
+export interface QuizImportBulkRequest {
+  title: string
+  subject: "math" | "physics" | "chemistry"
+  province_code?: string
+  chapter_id?: number | null
+  grade_hint?: string
+  source_origin?: string
+  format?: "csv" | "markdown"
+  content: string
+  publish_immediately?: boolean
+}
+
 export interface QuizImportJsonRequest {
   title: string
   subject: "math" | "physics" | "chemistry"
@@ -193,9 +206,12 @@ export interface QuizSummaryOut {
   id: number
   teacher_id: string
   resource_id: number | null
+  chapter_id?: number | null
   title: string
   subject: string
   province_code: string
+  grade_hint?: string
+  source_origin?: string
   status: string
   question_count: number
   created_at: string
@@ -214,6 +230,14 @@ export interface RemediationRequest {
   province_code?: string | null
 }
 
+export interface ResourceAIGuideRequest {
+  subject: "math" | "physics" | "chemistry"
+  province_code?: string
+  chapter_id?: number | null
+  title?: string | null
+  extra_notes?: string
+}
+
 export interface ResourceDetailOut {
   id: number
   teacher_id: string
@@ -221,6 +245,8 @@ export interface ResourceDetailOut {
   resource_type: string
   subject: string
   province_code: string
+  chapter_id?: number | null
+  source_origin?: string
   knowledge_tags: Array<string>
   description: string
   original_filename: string | null
@@ -231,11 +257,24 @@ export interface ResourceDetailOut {
   extracted_text: string | null
 }
 
+export interface ResourceFetchUrlRequest {
+  url: string
+  title?: string | null
+  resource_type?: "lecture" | "exam_paper" | "homework" | "blog"
+  subject: "math" | "physics" | "chemistry"
+  province_code?: string
+  chapter_id?: number | null
+  knowledge_tags?: Array<string>
+  description?: string
+}
+
 export interface ResourceLinkCreate {
   title: string
   resource_type: "blog" | "video"
   subject: "math" | "physics" | "chemistry"
   province_code?: string
+  chapter_id?: number | null
+  source_origin?: string
   knowledge_tags?: Array<string>
   description?: string
   source_url: string
@@ -248,6 +287,8 @@ export interface ResourceSummaryOut {
   resource_type: string
   subject: string
   province_code: string
+  chapter_id?: number | null
+  source_origin?: string
   knowledge_tags: Array<string>
   description: string
   original_filename: string | null
@@ -262,6 +303,8 @@ export interface ResourceTextCreate {
   resource_type?: "lecture" | "exam_paper" | "homework"
   subject: "math" | "physics" | "chemistry"
   province_code?: string
+  chapter_id?: number | null
+  source_origin?: string
   knowledge_tags?: Array<string>
   description?: string
   content_text: string
@@ -279,6 +322,20 @@ export interface ResourceUpdate {
 export interface RubricStepSchema {
   step: string
   points: number
+}
+
+export interface TutorAskRequest {
+  question_id: number
+  message: string
+  student_wrong_answer?: string
+}
+
+export interface TutorMessageOut {
+  id: number
+  question_id: number
+  role: string
+  content: string
+  created_at: string
 }
 
 export interface UserOut {
