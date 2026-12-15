@@ -229,6 +229,52 @@ def materialize_native_physics_scene(
     }
 
 
+def should_use_native_chemistry(subject: str, text: str, explicit_native: bool = False) -> bool:
+    if explicit_native and subject == "chemistry":
+        return True
+    if subject != "chemistry":
+        return False
+    low = (text or "").lower()
+    chem_markers = (
+        "分子", "构型", "杂化", "键角", "极性", "甲烷", "ch4", "乙烯", "c2h4", "苯", "c6h6",
+        "乙醇", "h2o", "nh3", "co2", "vsepr", "3d", "平衡", "勒夏特列", "转化率", "速率",
+        "合成氨", "催化剂", "压强", "温度", "可逆反应",
+    )
+    return any(k in low for k in chem_markers)
+
+
+def materialize_native_chemistry_scene(
+    *,
+    topic: str,
+    brief: str,
+    node_title: str,
+    usage: UsageTracker,
+) -> dict[str, Any]:
+    """
+    Build a Tier-1 Native Chemistry 3D Molecule or Le Chatelier Equilibrium Lab pre-verified by L3 (<1s).
+    """
+    from app.services.chemistry_verifier import build_verified_chemistry_scene
+
+    usage.record_tool("chemistry_verifier")
+    usage.record_tool("chemistry_scene_builder")
+    combined = f"{topic}\n{brief}".strip()
+    poe_prompt = (
+        f"先在脑中预测：围绕「{node_title}」，改变温度/压强/催化剂或旋转 3D 分子空间构型时，平衡转化率或键角极性会如何表现？"
+        "再操作右侧实验收集实时读数，点击「记录当前实验读数并进入解释」。"
+    )
+    scene = build_verified_chemistry_scene(
+        topic=combined,
+        title=f"{node_title} · 原生化学实验室",
+        poe_prompt=poe_prompt,
+    )
+    return {
+        "kind": "chemistry_scene",
+        "title": scene.get("title") or f"{node_title} · 原生化学实验室",
+        "brief": brief or topic,
+        "scene": scene,
+    }
+
+
 def _build_transfer_quiz(node_title: str, subject: str, topic: str) -> dict[str, Any]:
     """Independent POE-T transfer check required before promoting a node to mastered."""
     if subject == "math":
@@ -425,6 +471,37 @@ def execute_harness_turn(
             db.commit()
             return
 
+        use_native_chem = should_use_native_chemistry(
+            ls.subject, f"{ls.title} {title} {brief}", explicit_native=request_native_lab and ls.subject == "chemistry"
+        )
+        if use_native_chem:
+            emit("status", {
+                "stage": "demo",
+                "label": "正在运行 L3 化学计量/范特霍夫平衡与 3D 几何验算，装配原生化学实验室…",
+                "detail": title,
+            })
+            chem_w = materialize_native_chemistry_scene(
+                topic=ls.title,
+                brief=brief or ls.title,
+                node_title=title or current_node["title"],
+                usage=usage,
+            )
+            ver = chem_w["scene"].get("verification") or {}
+            ver_tag = "✓ 化学计量与平衡已校验" if ver.get("verified") else "待进一步验算"
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="demo_artifact",
+                    phase=phase_name,
+                    content_md=f"已生成原生化学实验：**{chem_w['title']}**（{ver_tag}）",
+                    widget_json=json.dumps(chem_w, ensure_ascii=False),
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                    mode="native_chemistry",
+                )
+            )
+            db.commit()
+            return
+
         if cfg.source == "unconfigured" and not allow_offline_fallback:
             return
         usage.record_tool("interactive-sim-builder")
@@ -520,7 +597,7 @@ def execute_harness_turn(
             db.commit()
             _emit_session_now()
 
-            if demo_brief or should_use_native_mafs(ls.subject, opening_text) or should_use_native_physics(ls.subject, opening_text):
+            if demo_brief or should_use_native_mafs(ls.subject, opening_text) or should_use_native_physics(ls.subject, opening_text) or should_use_native_chemistry(ls.subject, opening_text):
                 _attach_demo_or_native(
                     title=(demo_brief or {}).get("title") or ls.title,
                     brief=(demo_brief or {}).get("brief") or opening_text,
@@ -732,7 +809,7 @@ def execute_harness_turn(
         db.commit()
         _emit_session_now()
 
-        if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title) or should_use_native_physics(ls.subject, ls.title):
+        if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title) or should_use_native_physics(ls.subject, ls.title) or should_use_native_chemistry(ls.subject, ls.title):
             _attach_demo_or_native(
                 title=(demo_brief or {}).get("title") or ls.title,
                 brief=(demo_brief or {}).get("brief") or ls.title,

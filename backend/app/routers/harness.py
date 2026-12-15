@@ -86,6 +86,14 @@ class VerifyPhysicsRequest(BaseModel):
     claimed_accel: Optional[float] = None
 
 
+class VerifyChemistryRequest(BaseModel):
+    model_kind: Literal["equilibrium_shift", "molecule_3d"]
+    params: dict[str, float] = Field(default_factory=dict)
+    molecule_id: Optional[str] = None
+    claimed_conversion: Optional[float] = None
+    claimed_angle_deg: Optional[float] = None
+
+
 @router.get("/sessions", summary="获取当前用户的递进式学习会话列表")
 def list_sessions(
     user: User = Depends(get_current_user),
@@ -350,6 +358,35 @@ def verify_physics_model(
         claimed_radius=body.claimed_radius,
         claimed_accel=body.claimed_accel,
     )
+
+
+@router.post("/verify-chemistry", summary="L3 化学平衡范特霍夫/质量守恒与 3D 分子键角验算")
+def verify_chemistry_model(
+    body: VerifyChemistryRequest,
+    user: User = Depends(get_current_user),
+):
+    from app.services.chemistry_verifier import verify_chemistry_scene
+
+    return verify_chemistry_scene(
+        model_kind=body.model_kind,
+        params=body.params or None,
+        molecule_id=body.molecule_id,
+        claimed_conversion=body.claimed_conversion,
+        claimed_angle_deg=body.claimed_angle_deg,
+    )
+
+
+@router.post("/ocr-exam", summary="上传试卷照片或 PDF 自动识题拆题（LaTeX + 学科归类）")
+async def ocr_exam_file(
+    file: UploadFile = File(...),
+    subject: str = Form(default=""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    from app.services.exam_ocr import ocr_exam_upload
+
+    cfg = get_effective_llm_config(db, user.id)
+    return await ocr_exam_upload(file, cfg, subject_hint=subject.strip().lower() or None)
 
 
 @router.post("/sessions/{session_id}/extract", summary="手动将当前课堂讲稿抽取为命题节点与推理链写入个人星图")

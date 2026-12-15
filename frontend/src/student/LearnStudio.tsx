@@ -8,11 +8,14 @@ import {
   CheckCircle2,
   ChevronDown,
   Circle,
+  FileUp,
   Film,
   HelpCircle,
   ImagePlus,
+  Layers,
   MoreHorizontal,
   Orbit,
+  PenTool,
   Plus,
   Sparkles,
   Square,
@@ -28,6 +31,8 @@ import { MarkdownMath } from '../MarkdownMath'
 import ModelSwitcher from '../ModelSwitcher'
 import DynamicSimPlayer, { type DynamicVisualResult } from '../DynamicSimPlayer'
 import SandboxArtifactFrame, { type SandboxArtifact } from '../SandboxArtifactFrame'
+import ChemistryScene, { type ChemistrySceneSpec, type ChemistryVerificationBadge } from '../ChemistryScene'
+import DrawingPadModal from '../DrawingPadModal'
 import PhysicsScene, { type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
 import StemScene, { type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
 import { ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
@@ -99,6 +104,21 @@ interface PhysicsSceneWidget {
   scene: PhysicsSceneSpec
 }
 
+interface ChemistrySceneWidget {
+  kind: 'chemistry_scene'
+  title: string
+  brief?: string
+  scene: ChemistrySceneSpec
+}
+
+interface OcrExamQuestion {
+  index: number
+  subject: Subject
+  title: string
+  question_md: string
+  formulas: string[]
+}
+
 interface UserImageWidget {
   kind: 'user_image'
   image_data_url: string
@@ -130,6 +150,7 @@ interface LearningTurnOut {
     | SandboxDemoWidget
     | StemSceneWidget
     | PhysicsSceneWidget
+    | ChemistrySceneWidget
     | UserImageWidget
     | null
   usage?: TurnUsage | null
@@ -178,7 +199,11 @@ function FocusedLauncher() {
   const [pastedImg, setPastedImg] = useState<string | null>(null)
   const [skipProbe, setSkipProbe] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [sketchOpen, setSketchOpen] = useState(false)
+  const [ocrBusy, setOcrBusy] = useState(false)
+  const [ocrQuestions, setOcrQuestions] = useState<OcrExamQuestion[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
+  const ocrFileRef = useRef<HTMLInputElement>(null)
 
   async function attachFile(file: File | null) {
     if (!file) return
@@ -187,6 +212,26 @@ function FocusedLauncher() {
       setPastedImg(url)
     } catch (e) {
       notify(errorMessage(e), 'error')
+    }
+  }
+
+  async function runExamOcr(file: File | null) {
+    if (!file || ocrBusy) return
+    setOcrBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      fd.append('subject', subject)
+      const { data } = await api.post<{ questions: OcrExamQuestion[]; engine: string }>('/api/harness/ocr-exam', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 120000,
+      })
+      setOcrQuestions(data.questions || [])
+      notify(`试卷拆题完成（${data.engine}）：共识别 ${data.questions?.length || 0} 道题目`)
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    } finally {
+      setOcrBusy(false)
     }
   }
 
@@ -291,8 +336,18 @@ function FocusedLauncher() {
               e.target.value = ''
             }}
           />
+          <input
+            ref={ocrFileRef}
+            type="file"
+            accept=".pdf,image/*"
+            className="hidden"
+            onChange={(e) => {
+              void runExamOcr(e.target.files?.[0] || null)
+              e.target.value = ''
+            }}
+          />
           <div className="learn-box-bar">
-            <div className="row gap-1.5">
+            <div className="row gap-1.5 flex-wrap">
               <button
                 type="button"
                 className="learn-sub-chip inline-flex items-center gap-1"
@@ -302,6 +357,26 @@ function FocusedLauncher() {
               >
                 <ImagePlus size={14} />
                 识图
+              </button>
+              <button
+                type="button"
+                className="learn-sub-chip inline-flex items-center gap-1"
+                disabled={busy}
+                onClick={() => setSketchOpen(true)}
+                title="打开手绘受力图 / 辅助线草稿板"
+              >
+                <PenTool size={13} />
+                手绘草图
+              </button>
+              <button
+                type="button"
+                className="learn-sub-chip inline-flex items-center gap-1"
+                disabled={busy || ocrBusy}
+                onClick={() => ocrFileRef.current?.click()}
+                title="上传整页试卷 PDF 或照片自动拆题"
+              >
+                <FileUp size={13} />
+                {ocrBusy ? '拆题中…' : '拆卷 OCR'}
               </button>
               {(['physics', 'math', 'chemistry'] as Subject[]).map((s) => (
                 <button
@@ -337,6 +412,37 @@ function FocusedLauncher() {
           </div>
         </form>
 
+        {ocrQuestions.length > 0 && (
+          <div className="w-full max-w-[720px] rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-left space-y-2.5">
+            <div className="flex items-center justify-between text-xs muted">
+              <span>已识别出 {ocrQuestions.length} 道试卷题目 · 点击任意一题立刻开启 Orrery 精讲</span>
+              <button
+                type="button"
+                className="bg-transparent border-0 text-xs muted cursor-pointer"
+                onClick={() => setOcrQuestions([])}
+              >
+                收起
+              </button>
+            </div>
+            <div className="space-y-1.5 max-h-56 overflow-y-auto">
+              {ocrQuestions.map((q) => (
+                <button
+                  key={q.index}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void launch(q.question_md, q.subject)}
+                  className="w-full text-left rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 py-2 hover:border-[var(--primary)] transition cursor-pointer"
+                >
+                  <div className="text-xs font-medium text-[var(--primary)]">
+                    第 {q.index} 题 · {subCn[q.subject]} · {q.title}
+                  </div>
+                  <div className="text-xs muted line-clamp-2 mt-0.5">{q.question_md}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="learn-quick-pills">
           {quickTopics.map((item) => (
             <button
@@ -361,8 +467,21 @@ function FocusedLauncher() {
             <Orbit size={13} />
             查看个人知识星图
           </Link>
+          <Link to="/flashcards" className="inline-flex items-center gap-1.5">
+            <Layers size={13} />
+            每日星图复习卡
+          </Link>
         </div>
       </div>
+      {sketchOpen && (
+        <DrawingPadModal
+          onClose={() => setSketchOpen(false)}
+          onAttach={(url) => {
+            setPastedImg(url)
+            notify('已附上你的手绘受力/几何草图，按回车即可让 Orrery 点评')
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -380,6 +499,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   const [moreOpen, setMoreOpen] = useState(false)
   const [input, setInput] = useState('')
   const [chatImg, setChatImg] = useState<string | null>(null)
+  const [chatSketchOpen, setChatSketchOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [extracting, setExtracting] = useState(false)
   const [liveLog, setLiveLog] = useState<ThinkingLog | null>(null)
@@ -403,6 +523,12 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
         turnId: number
         title: string
         scene: PhysicsSceneSpec
+      }
+    | {
+        kind: 'chemistry_scene'
+        turnId: number
+        title: string
+        scene: ChemistrySceneSpec
       }
     | null
   >(null)
@@ -439,7 +565,8 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
           (t.widget?.kind === 'sandbox_demo' ||
             t.widget?.kind === 'sandbox_video' ||
             t.widget?.kind === 'stem_scene' ||
-            t.widget?.kind === 'physics_scene'),
+            t.widget?.kind === 'physics_scene' ||
+            t.widget?.kind === 'chemistry_scene'),
       )
     if (latestArt && latestArt.id !== lastOpenedTurnRef.current) {
       if (latestArt.widget?.kind === 'stem_scene') {
@@ -454,6 +581,14 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
         lastOpenedTurnRef.current = latestArt.id
         setActiveArtifact({
           kind: 'physics_scene',
+          turnId: latestArt.id,
+          title: latestArt.widget.title,
+          scene: latestArt.widget.scene,
+        })
+      } else if (latestArt.widget?.kind === 'chemistry_scene') {
+        lastOpenedTurnRef.current = latestArt.id
+        setActiveArtifact({
+          kind: 'chemistry_scene',
           turnId: latestArt.id,
           title: latestArt.widget.title,
           scene: latestArt.widget.scene,
@@ -607,7 +742,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   }
 
   async function shareArtifact(
-    artifactKind: 'stem_scene' | 'physics_scene' | 'sandbox_demo',
+    artifactKind: 'stem_scene' | 'physics_scene' | 'chemistry_scene' | 'sandbox_demo',
     title: string,
     payload: unknown,
     verification?: unknown,
@@ -953,6 +1088,45 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                           </button>
                         )
                       })()
+                    ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'chemistry_scene' ? (
+                      (() => {
+                        const w = turn.widget
+                        const isOpen = activeArtifact?.turnId === turn.id
+                        const ok = !!w.scene?.verification?.verified
+                        return (
+                          <button
+                            type="button"
+                            className={'learn-artifact-chip' + (isOpen ? ' is-open' : '')}
+                            onClick={() =>
+                              setActiveArtifact(
+                                isOpen
+                                  ? null
+                                  : {
+                                      kind: 'chemistry_scene',
+                                      turnId: turn.id,
+                                      title: w.title,
+                                      scene: w.scene,
+                                    },
+                              )
+                            }
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="learn-artifact-chip-icon">
+                                <Sparkles size={16} />
+                              </span>
+                              <div className="min-w-0 text-left">
+                                <div className="text-sm font-medium truncate text-[var(--ink)]">{w.title}</div>
+                                <div className="text-xs muted">
+                                  原生化学 3D/平衡实验室 · {ok ? '✓ L3 化学计量与平衡已校验' : '待校验'}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="text-xs font-medium text-[var(--primary)] shrink-0">
+                              {isOpen ? '右侧已展开' : '打开实验'}
+                            </span>
+                          </button>
+                        )
+                      })()
                     ) : turn.role === 'demo_artifact' &&
                       (turn.widget?.kind === 'sandbox_demo' || turn.widget?.kind === 'sandbox_video') ? (
                       (() => {
@@ -1106,6 +1280,16 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
               >
                 <ImagePlus size={16} />
               </button>
+              <button
+                type="button"
+                className="icon-btn shrink-0"
+                disabled={busy}
+                onClick={() => setChatSketchOpen(true)}
+                title="手绘受力图 / 几何辅助线草图"
+                aria-label="手绘草图"
+              >
+                <PenTool size={15} />
+              </button>
               <input
                 value={input}
                 disabled={busy}
@@ -1192,6 +1376,29 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                   }}
                 />
               </div>
+            ) : activeArtifact.kind === 'chemistry_scene' ? (
+              <div className="p-4 h-full overflow-y-auto">
+                <ChemistryScene
+                  key={activeArtifact.turnId}
+                  scene={activeArtifact.scene}
+                  onClose={() => setActiveArtifact(null)}
+                  onObserved={(summary) => void respond({ observation_summary: summary })}
+                  onShare={(updatedScene) =>
+                    shareArtifact('chemistry_scene', updatedScene.title, updatedScene, updatedScene.verification)
+                  }
+                  onVerifyChemistry={async (modelKind, payload) => {
+                    const { data: res } = await api.post<ChemistryVerificationBadge>(
+                      '/api/harness/verify-chemistry',
+                      {
+                        model_kind: modelKind,
+                        params: payload.params,
+                        molecule_id: payload.molecule_id,
+                      },
+                    )
+                    return res
+                  }}
+                />
+              </div>
             ) : (
               <SandboxArtifactFrame
                 key={activeArtifact.turnId}
@@ -1211,6 +1418,15 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
           </aside>
         )}
       </div>
+      {chatSketchOpen && (
+        <DrawingPadModal
+          onClose={() => setChatSketchOpen(false)}
+          onAttach={(url) => {
+            setChatImg(url)
+            notify('已附上你的手绘草图，点击发送让 Orrery 点评')
+          }}
+        />
+      )}
     </div>
   )
 }

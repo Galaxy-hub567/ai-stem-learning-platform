@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/shares", tags=["Orrery Shareable Interactive Art
 
 class ShareCreateRequest(BaseModel):
     subject: Literal["math", "physics", "chemistry"] = "math"
-    artifact_kind: Literal["stem_scene", "physics_scene", "sandbox_demo"]
+    artifact_kind: Literal["stem_scene", "physics_scene", "chemistry_scene", "sandbox_demo"]
     title: str = Field(min_length=1, max_length=200)
     payload: dict[str, Any]
     verification: Optional[dict[str, Any]] = None
@@ -151,6 +151,23 @@ def public_verify_physics(body: PublicVerifyPhysicsRequest):
     )
 
 
+class PublicVerifyChemistryRequest(BaseModel):
+    model_kind: Literal["equilibrium_shift", "molecule_3d"]
+    params: dict[str, float] = Field(default_factory=dict)
+    molecule_id: Optional[str] = None
+
+
+@router.post("/public/verify-chemistry", summary="公开分享页无登录即时 L3 化学平衡/3D 分子验算")
+def public_verify_chemistry(body: PublicVerifyChemistryRequest):
+    from app.services.chemistry_verifier import verify_chemistry_scene
+
+    return verify_chemistry_scene(
+        model_kind=body.model_kind,
+        params=body.params or None,
+        molecule_id=body.molecule_id,
+    )
+
+
 @router.get("/{slug}", summary="公开读取分享实验卡片（无需登录即可打开操作与查看校验徽章）")
 def get_public_share(
     slug: str,
@@ -208,6 +225,9 @@ def fork_share_to_session(
     elif row.artifact_kind == "physics_scene":
         widget = {"kind": "physics_scene", "title": row.title, "brief": row.title, "scene": payload}
         mode_tag = "native_rk4"
+    elif row.artifact_kind == "chemistry_scene":
+        widget = {"kind": "chemistry_scene", "title": row.title, "brief": row.title, "scene": payload}
+        mode_tag = "native_chemistry"
     else:
         widget = {
             "kind": "sandbox_demo",

@@ -353,7 +353,7 @@ class SharedArtifact(SQLModel, table=True):
     owner_id: str = Field(index=True, foreign_key="users.id", max_length=64)
     author_name: str = Field(default="Orrery 创作者", max_length=80)
     subject: str = Field(default="math", index=True, max_length=32)
-    artifact_kind: str = Field(default="stem_scene", max_length=32)  # stem_scene | physics_scene | sandbox_demo
+    artifact_kind: str = Field(default="stem_scene", max_length=32)  # stem_scene | physics_scene | chemistry_scene | sandbox_demo
     title: str = Field(max_length=200)
     version: int = Field(default=1)
     source_session_id: Optional[int] = Field(default=None, index=True)
@@ -361,6 +361,26 @@ class SharedArtifact(SQLModel, table=True):
     verification_json: str = Field(default="{}")
     view_count: int = Field(default=0)
     fork_count: int = Field(default=0)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class Flashcard(SQLModel, table=True):
+    """Evidence-backed SM-2 spaced repetition flashcard synchronized from Knowledge Graph & POE-T."""
+    __tablename__ = "flashcards"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    subject: str = Field(default="physics", index=True, max_length=32)
+    front_md: str = Field(max_length=800)
+    back_md: str = Field(max_length=2000)
+    hint_md: str = Field(default="", max_length=400)
+    source_node_slug: str = Field(default="", index=True, max_length=96)
+    source_session_id: Optional[int] = Field(default=None, index=True)
+    ease_factor: float = Field(default=2.5)
+    interval_days: int = Field(default=0)
+    repetitions: int = Field(default=0)
+    due_at: datetime = Field(default_factory=utc_now, index=True)
+    last_reviewed_at: Optional[datetime] = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now)
 
 

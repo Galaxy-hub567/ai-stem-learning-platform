@@ -22,6 +22,7 @@ import {
   FileCheck2,
   Files,
   GraduationCap,
+  Layers,
   LayoutDashboard,
   ListChecks,
   Map,
@@ -57,6 +58,7 @@ const Exams = lazy(() => import('./student/Exams'))
 const KnowledgeGraph = lazy(() => import('./student/KnowledgeGraph'))
 const SnapSolve = lazy(() => import('./student/SnapSolve'))
 const NotesStudio = lazy(() => import('./student/NotesStudio'))
+const FlashcardsDeck = lazy(() => import('./student/FlashcardsDeck'))
 const themes = [
   ['paper', '暖纸白', Eye, '#FAF9F5'],
   ['aurora', '暖炭黑', MoonStar, '#262624'],
@@ -76,6 +78,7 @@ const learnItem: NavItem = ['/learn', '沉浸讲堂', Sparkles]
 const student: NavItem[] = [
   ['/graph', '个人星图', Orbit],
   ['/learn', '沉浸讲堂', Sparkles],
+  ['/flashcards', '每日复习卡', Layers],
   ['/subjects/physics', '仿真工坊', FlaskConical],
   ['/snap', '练习巩固', ScanLine],
   ['/', '我的学习', LayoutDashboard],
@@ -817,6 +820,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                     <Route path="/adaptive" element={<SnapSolve />} />
                     <Route path="/snap" element={<SnapSolve />} />
                     <Route path="/graph" element={<KnowledgeGraph />} />
+                    <Route path="/flashcards" element={<FlashcardsDeck />} />
                     <Route path="/notes" element={<NotesStudio />} />
                     <Route path="/wrong" element={<WrongBook />} />
                     <Route path="/knowledge" element={<Knowledge />} />

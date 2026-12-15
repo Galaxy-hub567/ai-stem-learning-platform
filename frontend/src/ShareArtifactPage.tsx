@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, Check, Copy, Eye, GitFork, Sparkles } from 'lucide-react'
 import { api, errorMessage } from './api'
 import BrandMark from './BrandMark'
+import ChemistryScene, { type ChemistrySceneSpec, type ChemistryVerificationBadge } from './ChemistryScene'
 import PhysicsScene, { type PhysicsSceneSpec, type PhysicsVerificationBadge } from './PhysicsScene'
 import SandboxArtifactFrame, { type SandboxArtifact } from './SandboxArtifactFrame'
 import StemScene, { type StemSceneSpec, type StemVerificationBadge } from './StemScene'
@@ -15,7 +16,7 @@ interface SharedArtifactDetail {
   owner_id: string
   author_name: string
   subject: 'math' | 'physics' | 'chemistry'
-  artifact_kind: 'stem_scene' | 'physics_scene' | 'sandbox_demo'
+  artifact_kind: 'stem_scene' | 'physics_scene' | 'chemistry_scene' | 'sandbox_demo'
   title: string
   version: number
   payload: unknown
@@ -177,6 +178,18 @@ export default function ShareArtifactPage() {
                     const { data } = await api.post<PhysicsVerificationBadge>('/api/shares/public/verify-physics', {
                       model_kind: modelKind,
                       params,
+                    })
+                    return data
+                  }}
+                />
+              ) : item.artifact_kind === 'chemistry_scene' ? (
+                <ChemistryScene
+                  scene={item.payload as ChemistrySceneSpec}
+                  onVerifyChemistry={async (modelKind, payload) => {
+                    const { data } = await api.post<ChemistryVerificationBadge>('/api/shares/public/verify-chemistry', {
+                      model_kind: modelKind,
+                      params: payload.params,
+                      molecule_id: payload.molecule_id,
                     })
                     return data
                   }}
