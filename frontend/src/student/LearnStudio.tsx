@@ -20,6 +20,7 @@ import { api, errorMessage } from '../api'
 import { MarkdownMath } from '../MarkdownMath'
 import ModelSwitcher from '../ModelSwitcher'
 import DynamicSimPlayer, { type DynamicVisualResult } from '../DynamicSimPlayer'
+import SandboxArtifactFrame, { type SandboxArtifact } from '../SandboxArtifactFrame'
 import { ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
 import './learn.css'
 
@@ -67,12 +68,20 @@ interface DemoWidget {
   visual: DynamicVisualResult
 }
 
+interface SandboxDemoWidget {
+  kind: 'sandbox_demo' | 'sandbox_video'
+  skill: string
+  title: string
+  brief?: string
+  artifact: SandboxArtifact
+}
+
 interface LearningTurnOut {
   id: number
   role: 'user' | 'assistant' | 'demo_artifact'
   phase: string
   content_md: string
-  widget: QuizWidget | ExplainWidget | DemoWidget | null
+  widget: QuizWidget | ExplainWidget | DemoWidget | SandboxDemoWidget | null
   mode: string
   created_at: string
 }
@@ -292,6 +301,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     message?: string
     answer?: { turn_id: number; choice_id?: string; text?: string; thinking?: string }
     request_demo?: boolean
+    request_video?: boolean
   }) {
     if (busy) return
     setBusy(true)
@@ -424,9 +434,20 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
 
           {moreOpen && (
             <div className="learn-more-menu">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setMoreOpen(false)
+                  void respond({ message: '请为当前内容生成 3Blue1Brown 风格分镜讲解视频与 Manim 脚本', request_video: true })
+                }}
+              >
+                <Film size={14} />
+                生成分镜讲解视频 + Manim
+              </button>
               <button type="button" onClick={() => void extractToGraph()} disabled={extracting}>
                 <Orbit size={14} />
-                {extracting ? '正在抽取命题…' : '将本课抽取写入知识星图'}
+                {extracting ? '正在抽取命题…' : '沉淀本课推理链到星图'}
               </button>
               <button type="button" onClick={() => navigate('/learn')}>
                 <Plus size={14} />
@@ -434,7 +455,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
               </button>
               <button type="button" onClick={() => navigate('/graph')}>
                 <Orbit size={14} />
-                查看链式知识星图
+                查看个人知识星图
               </button>
               <button type="button" className="is-danger" onClick={() => void removeSession()}>
                 <Trash2 size={14} />
@@ -475,6 +496,15 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                     <div className="learn-user-pill">
                       <MathText text={turn.content_md} />
                     </div>
+                  </div>
+                ) : turn.role === 'demo_artifact' &&
+                  (turn.widget?.kind === 'sandbox_demo' || turn.widget?.kind === 'sandbox_video') ? (
+                  <div className="learn-demo-inline">
+                    <SandboxArtifactFrame
+                      artifact={turn.widget.artifact}
+                      problemText={turn.widget.brief || session.title}
+                      allowRefine={turn.widget.kind === 'sandbox_demo'}
+                    />
                   </div>
                 ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'demo' ? (
                   <div className="learn-demo-inline">

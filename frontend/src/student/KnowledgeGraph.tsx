@@ -2,9 +2,10 @@ import { useCallback, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
+  BookOpen,
   FileUp,
   GitBranch,
-  Map,
+  Map as MapIcon,
   RotateCcw,
   Search,
   Sparkles,
@@ -32,6 +33,15 @@ interface HarnessGraphResponse {
   }
 }
 
+interface CatalogChapter {
+  id: number
+  subject: 'math' | 'physics' | 'chemistry'
+  chapter_no: number
+  title: string
+  exam_tips: string
+  gaokao_weight: string
+}
+
 const subCn = { math: '高中数学', physics: '高中物理', chemistry: '高中化学' } as const
 
 function ExtractFilesModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
@@ -55,7 +65,7 @@ function ExtractFilesModal({ onClose, onDone }: { onClose: () => void; onDone: (
         fd,
         { timeout: 180000 },
       )
-      notify(`已抽取 ${data.added_nodes} 个命题节点与 ${data.added_edges} 条推理链写入星图`)
+      notify(`技能 knowledge-chain-extractor 已抽取 ${data.added_nodes} 个命题节点与 ${data.added_edges} 条推理链点亮星图`)
       onDone()
     } catch (e) {
       setErr(errorMessage(e))
@@ -75,7 +85,7 @@ function ExtractFilesModal({ onClose, onDone }: { onClose: () => void; onDone: (
         { title: title.trim(), subject, content: content.trim() },
         { timeout: 180000 },
       )
-      notify(`已抽取 ${data.added_nodes} 个命题节点与 ${data.added_edges} 条推理链写入星图`)
+      notify(`技能 knowledge-chain-extractor 已抽取 ${data.added_nodes} 个命题节点与 ${data.added_edges} 条推理链点亮星图`)
       onDone()
     } catch (ex) {
       setErr(errorMessage(ex))
@@ -85,10 +95,10 @@ function ExtractFilesModal({ onClose, onDone }: { onClose: () => void; onDone: (
   }
 
   return (
-    <Modal title="Extract files · 从文件或笔记抽取命题星图" onClose={() => !busy && onClose()}>
+    <Modal title="Extract files · 从文件或笔记抽取个人知识链" onClose={() => !busy && onClose()}>
       <div className="stack">
         <p className="muted text-xs leading-6">
-          运行 LearnHarness 风格三阶段抽取流水线（Extractor → Auditor 去重合并 → Merger），把任意讲义、课本或个人笔记转化为可点击的命题与推理链，直接长进你的知识星图。
+          调用 <code>knowledge-chain-extractor</code> 技能（Extractor → Auditor 去重 → Merger），把你自己的讲义、课本或笔记沉淀为真实的命题节点与前提→结论推理链。
         </p>
         <div className="subjects self-start">
           <button type="button" aria-pressed={tab === 'file'} onClick={() => setTab('file')}>
@@ -134,7 +144,7 @@ function ExtractFilesModal({ onClose, onDone }: { onClose: () => void; onDone: (
             {err && <ErrorNotice error={err} />}
             <button className="btn primary" disabled={busy}>
               <FileUp size={15} />
-              {busy ? '正在抽取命题与推理链…' : '开始抽取写入星图'}
+              {busy ? '正在抽取命题与推理链…' : '开始抽取点亮星图'}
             </button>
           </form>
         ) : (
@@ -158,10 +168,60 @@ function ExtractFilesModal({ onClose, onDone }: { onClose: () => void; onDone: (
             {err && <ErrorNotice error={err} />}
             <button className="btn primary" disabled={busy || content.trim().length < 20}>
               <Sparkles size={15} />
-              {busy ? '正在抽取命题与推理链…' : '抽取并融入星图'}
+              {busy ? '正在抽取命题与推理链…' : '抽取并点亮个人星图'}
             </button>
           </form>
         )}
+      </div>
+    </Modal>
+  )
+}
+
+function CurriculumCatalogModal({
+  onClose,
+  onPick,
+}: {
+  onClose: () => void
+  onPick: (topic: string, subject: 'math' | 'physics' | 'chemistry') => void
+}) {
+  const [sub, setSub] = useState<'physics' | 'math' | 'chemistry'>('physics')
+  const { data, loading, error } = useLoad(
+    async () => (await api.get<{ chapters: CatalogChapter[] }>('/api/harness/catalog')).data,
+    [],
+  )
+  const items = useMemo(() => (data?.chapters || []).filter((c) => c.subject === sub), [data, sub])
+
+  return (
+    <Modal title="高中考纲参考目录（独立于个人星图，选定即开课）" onClose={onClose}>
+      <div className="stack">
+        <p className="muted text-xs leading-6">
+          这里只是待学章节目录，不会伪造进你的个人知识星图；点击任意章节开启精讲，真正学懂后才会由 Agent 沉淀为你的个人知识链。
+        </p>
+        <div className="subjects self-start">
+          {(['physics', 'math', 'chemistry'] as const).map((s) => (
+            <button key={s} type="button" aria-pressed={sub === s} onClick={() => setSub(s)}>
+              {subCn[s]}
+            </button>
+          ))}
+        </div>
+        {loading && <Loading />}
+        {error && <ErrorNotice error={error} />}
+        <div className="stack max-h-[52vh] overflow-y-auto pr-1">
+          {items.map((ch) => (
+            <button
+              key={ch.id}
+              type="button"
+              className="card p-3 text-left hover:border-sky-500 transition flex items-start justify-between gap-3"
+              onClick={() => onPick(ch.title, ch.subject)}
+            >
+              <div>
+                <strong className="text-sm block">{ch.title}</strong>
+                <span className="muted text-xs">{ch.exam_tips}</span>
+              </div>
+              <span className="badge blue shrink-0">开始摸底</span>
+            </button>
+          ))}
+        </div>
       </div>
     </Modal>
   )
@@ -173,10 +233,12 @@ export default function KnowledgeGraph() {
   const [subjectFilter, setSubjectFilter] = useState<string>('')
   const [searchQuery, setSearchQuery] = useState('')
   const [activeChainId, setActiveChainId] = useState('')
+  const [chainsOpen, setChainsOpen] = useState(false)
   const [selected, setSelected] = useState<ConstellationNode | null>(null)
   const [goalText, setGoalText] = useState('')
   const [mode, setMode] = useState<'teach' | 'practice'>('teach')
   const [extractOpen, setExtractOpen] = useState(false)
+  const [catalogOpen, setCatalogOpen] = useState(false)
   const [starting, setStarting] = useState(false)
   const [resetSignal, setResetSignal] = useState(0)
 
@@ -195,17 +257,35 @@ export default function KnowledgeGraph() {
     return { nodes, edges, clusters }
   }, [data, subjectFilter])
 
+  const chains = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const e of filtered.edges) {
+      map.set(e.chain_id, (map.get(e.chain_id) || 0) + 1)
+    }
+    return Array.from(map.entries())
+  }, [filtered.edges])
+
   const handleSelect = useCallback((node: ConstellationNode | null) => {
     setSelected(node)
   }, [])
 
-  async function startProgressiveLesson(topic: string, subject: 'math' | 'physics' | 'chemistry') {
-    if (starting) return
+  function inferSubject(text: string): 'math' | 'physics' | 'chemistry' {
+    if (subjectFilter === 'math' || subjectFilter === 'physics' || subjectFilter === 'chemistry') {
+      return subjectFilter
+    }
+    if (/反应|化学|平衡|滴定|电池|电解|溶液|摩尔|有机|原子|氧化还原/.test(text)) return 'chemistry'
+    if (/函数|导数|椭圆|双曲线|抛物线|数列|概率|向量|立体几何|三角|不等式|微积分/.test(text)) return 'math'
+    return 'physics'
+  }
+
+  async function startProgressiveLesson(topic: string, subject?: 'math' | 'physics' | 'chemistry') {
+    const clean = topic.trim()
+    if (!clean || starting) return
     setStarting(true)
     try {
       const resp = await api.post<{ id: number }>('/api/harness/sessions', {
-        topic: topic.trim(),
-        subject,
+        topic: clean,
+        subject: subject || inferSubject(clean),
         mode,
       })
       navigate('/learn/' + resp.data.id)
@@ -216,6 +296,8 @@ export default function KnowledgeGraph() {
     }
   }
 
+  const isEmpty = !!data && data.nodes.length === 0
+
   return (
     <div className="constellation-fullbleed">
       {loading && !data && <Loading />}
@@ -223,90 +305,117 @@ export default function KnowledgeGraph() {
 
       {data && (
         <section className="constellation-stage is-hero">
-          {/* Minimal Floating Top Bar (LearnHarness restraint: Search + Chains + Extract files + Map) */}
+          {/* Minimal Floating Top Bar */}
           <div className="constellation-topbar">
             <div className="constellation-search">
               <Search size={14} className="opacity-65" />
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search nodes...（搜索星图命题或章节）"
+                placeholder="Search nodes...（搜索已点亮的个人命题）"
               />
             </div>
 
             <div className="constellation-top-btns">
-              <div className="constellation-sub-pills">
-                {[
-                  ['', '全部'],
-                  ['math', '数学'],
-                  ['physics', '物理'],
-                  ['chemistry', '化学'],
-                ].map(([k, lbl]) => (
+              {!isEmpty && (
+                <div className="constellation-sub-pills">
+                  {[
+                    ['', '全部'],
+                    ['math', '数学'],
+                    ['physics', '物理'],
+                    ['chemistry', '化学'],
+                  ].map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={subjectFilter === k}
+                      onClick={() => {
+                        setSubjectFilter(k)
+                        setSelected(null)
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {chains.length > 0 && (
+                <div className="relative">
                   <button
-                    key={k}
                     type="button"
-                    aria-pressed={subjectFilter === k}
-                    onClick={() => {
-                      setSubjectFilter(k)
-                      setSelected(null)
-                    }}
+                    className="btn ghost text-xs !border-white/15 !bg-[#141418]/90 !text-slate-200"
+                    onClick={() => setChainsOpen((v) => !v)}
                   >
-                    {lbl}
+                    <GitBranch size={13} />
+                    Chains ({chains.length})
                   </button>
-                ))}
-              </div>
+                  {chainsOpen && (
+                    <div className="constellation-chain-menu">
+                      <button
+                        type="button"
+                        className={!activeChainId ? 'is-active' : ''}
+                        onClick={() => {
+                          setActiveChainId('')
+                          setChainsOpen(false)
+                        }}
+                      >
+                        <i style={{ background: '#38bdf8' }} />
+                        <span>显示全部推理链</span>
+                        <small>{filtered.edges.length}</small>
+                      </button>
+                      {chains.map(([cid, cnt]) => (
+                        <button
+                          key={cid}
+                          type="button"
+                          className={activeChainId === cid ? 'is-active' : ''}
+                          onClick={() => {
+                            setActiveChainId(cid)
+                            setChainsOpen(false)
+                          }}
+                        >
+                          <i style={{ background: '#a78bfa' }} />
+                          <span className="truncate">{cid.replace(/^chain:/, '')}</span>
+                          <small>{cnt}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <button
                 type="button"
-                className={'lh-pill' + (activeChainId ? ' is-lit' : '')}
-                onClick={() =>
-                  setActiveChainId((cur) =>
-                    cur ? '' : (filtered.edges[0]?.chain_id || 'chain:physics'),
-                  )
-                }
-                title="高亮推理链"
-              >
-                <GitBranch size={13} />
-                <span>Chains</span>
-              </button>
-
-              <button
-                type="button"
-                className="lh-pill"
+                className="btn ghost text-xs !border-white/15 !bg-[#141418]/90 !text-slate-200"
                 onClick={() => setExtractOpen(true)}
-                title="上传文件或笔记，抽取命题推理链到个人星图"
               >
                 <FileUp size={13} />
-                <span>Extract files...</span>
+                Extract files...
               </button>
 
               <button
                 type="button"
-                className="lh-pill"
+                className="btn ghost text-xs !border-white/15 !bg-[#141418]/90 !text-slate-200"
                 onClick={() => navigate('/provinces')}
-                title="查看全国 31 省考情地图"
               >
-                <Map size={13} />
-                <span>全国考情</span>
+                <MapIcon size={13} />
+                全国考情
               </button>
 
-              <button
-                type="button"
-                className="lh-pill"
-                onClick={() => {
-                  setSearchQuery('')
-                  setActiveChainId('')
-                  setSelected(null)
-                  setResetSignal((n) => n + 1)
-                }}
-                title="重置视角"
-              >
-                <RotateCcw size={13} />
-              </button>
+              {!isEmpty && (
+                <button
+                  type="button"
+                  title="重置星图视角"
+                  className="btn ghost text-xs !px-2 !border-white/15 !bg-[#141418]/90 !text-slate-200"
+                  onClick={() => setResetSignal((n) => n + 1)}
+                >
+                  <RotateCcw size={13} />
+                </button>
+              )}
             </div>
           </div>
 
-          {/* 60fps Single-Canvas2D + d3-force + d3-zoom Starfield */}
+          {/* 60fps DPR-Safe Single-Canvas2D Constellation */}
           <ConstellationCanvas
             nodes={filtered.nodes}
             edges={filtered.edges}
@@ -318,67 +427,99 @@ export default function KnowledgeGraph() {
             onSelect={handleSelect}
           />
 
-          {/* Progressive Disclosure: Node Capsule ONLY appears when a node is clicked */}
+          {/* Zero-Fake-Graph Empty State: knowledge chains are earned AFTER learning/extraction */}
+          {isEmpty && (
+            <div className="constellation-empty">
+              <div className="constellation-empty-card">
+                <span className="badge blue">0 预设假节点 · 真实学习沉淀</span>
+                <h2>解答第一道题，点亮你的知识宇宙</h2>
+                <p>
+                  个人知识链是真正学懂后的<strong>沉淀结果</strong>，而不是提前贴上去的静态图谱。
+                  在下方输入任意数理化难题或知识点开始学习，完成后 Agent 会自动提炼命题与因果链点亮星图；也可以直接点击右上角 <strong>Extract files</strong> 从你的笔记抽取。
+                </p>
+                <div className="row flex-wrap justify-center mt-1">
+                  <button
+                    type="button"
+                    className="btn primary text-xs"
+                    onClick={() => setCatalogOpen(true)}
+                  >
+                    <BookOpen size={14} />
+                    从高中考纲挑一个起点
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost text-xs !border-white/20 !text-slate-200"
+                    onClick={() => setExtractOpen(true)}
+                  >
+                    <FileUp size={14} />
+                    导入笔记抽取知识链
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Progressive Node Detail Card (appears ONLY when clicking a real learned star) */}
           {selected && (
             <aside className="constellation-node-card">
-              <div className="row justify-between">
+              <div className="flex items-start justify-between gap-2">
                 <span className="badge blue">
-                  {subCn[selected.subject]} · {selected.source_type === 'curriculum' ? '课程主干' : '个人抽取命题'}
+                  {subCn[selected.subject]} · {selected.source_type === 'session' ? '课堂自动沉淀' : '笔记萃取'}
                 </span>
-                <button className="icon-btn" onClick={() => setSelected(null)} aria-label="关闭节点详情">
+                <button
+                  type="button"
+                  aria-label="关闭"
+                  className="text-slate-400 hover:text-white"
+                  onClick={() => setSelected(null)}
+                >
                   <X size={15} />
                 </button>
               </div>
               <h3>{selected.label}</h3>
               <p>{selected.statement}</p>
+              {selected.source_ref?.startsWith('session:') && (
+                <button
+                  type="button"
+                  className="btn ghost text-xs !border-white/15 !text-sky-300 justify-center"
+                  onClick={() => navigate('/learn/' + selected.source_ref?.replace('session:', ''))}
+                >
+                  回溯原学习课堂
+                </button>
+              )}
               <button
                 type="button"
-                className="btn primary w-full justify-center"
+                className="btn primary justify-center"
                 disabled={starting}
                 onClick={() => void startProgressiveLesson(selected.label, selected.subject)}
               >
-                <Sparkles size={15} />
-                {starting ? '正在启动摸底探针…' : '开始摸底精讲'}
+                <Sparkles size={14} />
+                {starting ? '正在进入课堂…' : '围绕此命题深入精讲'}
               </button>
             </aside>
           )}
 
-          {/* Minimal Floating Bottom LearnHarness Composer (1 Primary Goal) */}
+          {/* Bottom Focused Agent Entry Bar */}
           <form
             className="constellation-composer"
             onSubmit={(e) => {
               e.preventDefault()
-              const topic = goalText.trim() || selected?.label
-              if (!topic) return
-              const sub =
-                selected?.subject ||
-                (subjectFilter as 'math' | 'physics' | 'chemistry') ||
-                (/函数|导数|椭圆|数列|概率|向量/.test(topic)
-                  ? 'math'
-                  : /化学|平衡|滴定|电池|有机|反应/.test(topic)
-                    ? 'chemistry'
-                    : 'physics')
-              void startProgressiveLesson(topic, sub)
+              void startProgressiveLesson(goalText)
             }}
           >
             <div className="constellation-input-row">
               <input
                 value={goalText}
-                onChange={(e) => setGoalText(e.target.value)}
                 disabled={starting}
-                placeholder={
-                  selected
-                    ? `围绕「${selected.label}」开始摸底精讲，或输入任意题目…`
-                    : '今天想真正搞懂什么？（输入知识点或粘贴一道数理化大题，回车即开课）'
-                }
+                onChange={(e) => setGoalText(e.target.value)}
+                placeholder="今天想真正搞懂什么？（粘贴任意高中数理化大题或知识点，回车即由 Agent 启动精讲与实时仿真）"
               />
               <button
                 type="submit"
                 className="constellation-send"
-                disabled={starting || (!goalText.trim() && !selected)}
-                aria-label="开启渐进式学习"
+                disabled={starting || goalText.trim().length < 2}
+                title="启动 Agent 递进学习"
               >
-                <ArrowRight size={16} />
+                <ArrowRight size={15} />
               </button>
             </div>
             <div className="constellation-composer-foot">
@@ -390,9 +531,9 @@ export default function KnowledgeGraph() {
                   PRACTICE 实战演练
                 </button>
               </div>
-              <div className="row">
+              <div className="row gap-2">
                 <span className="text-[11px] text-slate-400">
-                  {data.stats.total_nodes} 节点 · {data.stats.personal_nodes} 个人抽取
+                  已沉淀 {data.stats.personal_nodes} 命题 · {data.stats.total_edges} 条推理链
                 </span>
                 <ModelSwitcher align="up" compact />
               </div>
@@ -407,6 +548,16 @@ export default function KnowledgeGraph() {
           onDone={() => {
             setExtractOpen(false)
             reload()
+          }}
+        />
+      )}
+
+      {catalogOpen && (
+        <CurriculumCatalogModal
+          onClose={() => setCatalogOpen(false)}
+          onPick={(topic, subject) => {
+            setCatalogOpen(false)
+            void startProgressiveLesson(topic, subject)
           }}
         />
       )}

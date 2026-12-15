@@ -28,7 +28,9 @@ from app.models import (
     LearningTurn,
     utc_now,
 )
-from app.services.visual_synth import generate_dynamic_visual
+from app.skills.registry import skill_registry
+from app.skills.sim_builder import run_interactive_sim_skill
+from app.skills.video_director import run_explainer_video_skill
 
 SUB_CN = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}
 
@@ -397,8 +399,10 @@ def run_extraction_pipeline(
     existing_by_slug = {n.slug: n for n in existing_nodes}
     existing_by_title = {n.title.strip().lower(): n for n in existing_nodes}
 
+    skill_spec = skill_registry.get("knowledge-chain-extractor")
+    skill_rules = skill_spec.instructions if skill_spec else ""
     sys_p = (
-        "你是 LearnHarness 知识图谱抽取引擎（Extractor + Auditor）。\n"
+        f"{skill_rules}\n\n"
         "从以下学习材料或课堂讲稿中，抽取 3~6 个精炼的核心命题节点（propositions）以及它们之间的推理依赖链（chains）。\n"
         "严格输出单个 JSON：\n"
         '{"nodes":[{"slug":"lorentz-radius","title":"洛伦兹力圆周半径","statement":"带电粒子垂直进入匀强磁场满足 $R=\\\\frac{mv}{qB}$"}],'
@@ -513,16 +517,37 @@ def materialize_demo_widget(
     brief: str,
     explanation_md: str = "",
 ) -> dict:
-    visual = generate_dynamic_visual(
-        cfg,
+    artifact = run_interactive_sim_skill(
+        cfg=cfg,
         problem_text=brief,
         subject=subject,
         chapter_title=title,
-        explanation_md=explanation_md,
     )
     return {
-        "kind": "demo",
-        "title": visual["title"],
+        "kind": "sandbox_demo",
+        "skill": "interactive-sim-builder",
+        "title": artifact["title"],
         "brief": brief,
-        "visual": visual,
+        "artifact": artifact,
+    }
+
+
+def materialize_video_widget(
+    cfg: ResolvedLLMConfig,
+    *,
+    subject: str,
+    problem_text: str,
+    solution_md: str = "",
+) -> dict:
+    artifact = run_explainer_video_skill(
+        cfg=cfg,
+        problem_text=problem_text,
+        subject=subject,
+        solution_md=solution_md,
+    )
+    return {
+        "kind": "sandbox_video",
+        "skill": "explainer-video-director",
+        "title": artifact["title"],
+        "artifact": artifact,
     }

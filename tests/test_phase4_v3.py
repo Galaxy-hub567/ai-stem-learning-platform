@@ -334,6 +334,12 @@ def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
     client, _ = env
     h = {"X-User-Id": "student_a"}
 
+    # 0) Zero-fake-graph guarantee: brand-new user starts with 0 nodes (knowledge chain is an OUTCOME!)
+    r_g0 = client.get("/api/harness/graph", headers=h)
+    assert r_g0.status_code == 200
+    assert r_g0.json()["stats"]["total_nodes"] == 0
+    assert r_g0.json()["nodes"] == []
+
     # 1) Create session -> enters probing phase with 1 diagnostic probe card
     r_s = client.post(
         "/api/harness/sessions",
@@ -349,7 +355,7 @@ def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
     assert probe_turn["widget"]["kind"] == "quiz"
     assert probe_turn["widget"]["allow_dont_know"] is True
 
-    # 2) Answer probe -> transitions to teaching, builds plan_init map + auto dispatches dynamic demo!
+    # 2) Answer probe -> transitions to teaching, builds plan_init map + dispatches interactive-sim-builder Skill!
     r_r1 = client.post(
         f"/api/harness/sessions/{sid}/respond",
         headers=h,
@@ -359,7 +365,11 @@ def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
     s2 = r_r1.json()
     assert s2["phase"] == "teaching"
     assert len(s2["plan"]["nodes"]) >= 4
-    assert any(t["role"] == "demo_artifact" and t["widget"]["kind"] == "demo" for t in s2["turns"])
+    demo_turn = next((t for t in s2["turns"] if t["role"] == "demo_artifact"), None)
+    assert demo_turn is not None
+    assert demo_turn["widget"]["kind"] == "sandbox_demo"
+    assert demo_turn["widget"]["skill"] == "interactive-sim-builder"
+    assert demo_turn["widget"]["artifact"]["verified"] is True
 
     # 3) Continue teacher step -> advances plan node and auto-extracts concepts into personal graph
     teach_turn = next(t for t in reversed(s2["turns"]) if t["role"] == "assistant" and t["widget"])
@@ -385,9 +395,58 @@ def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
     assert r_ext.status_code == 200
     assert r_ext.json()["added_nodes"] >= 2
 
-    # 5) Constellation graph merges curriculum backbone + personal extracted clusters
+    # 5) Constellation graph contains ONLY real earned nodes (no fake curriculum nodes!)
     r_g = client.get("/api/harness/graph", headers=h)
     assert r_g.status_code == 200
     g = r_g.json()
     assert g["stats"]["personal_nodes"] >= 2
-    assert any(c["source_type"] in {"session", "file"} for c in g["clusters"])
+    assert g["stats"]["total_nodes"] == g["stats"]["personal_nodes"]
+    assert all(n["source_type"] in {"session", "file"} for n in g["nodes"])
+
+
+def test_agent_skills_registry_sim_builder_and_video_director(env):
+    client, _ = env
+    h = {"X-User-Id": "student_a"}
+
+    # 1) SkillRegistry discovers all 4 real SKILL.md files on disk
+    r_sk = client.get("/api/skills", headers=h)
+    assert r_sk.status_code == 200
+    names = {s["name"] for s in r_sk.json()["skills"]}
+    assert {
+        "pedagogy-harness",
+        "interactive-sim-builder",
+        "explainer-video-director",
+        "knowledge-chain-extractor",
+    }.issubset(names)
+
+    # 2) interactive-sim-builder compiles & node-verifies a custom math expression f(x)
+    r_math = client.post(
+        "/api/skills/sim/generate",
+        headers=h,
+        json={
+            "subject": "math",
+            "problem_text": "讨论函数 f(x) = x^3 - 3*a*x + 1 的极值与实根零点变化过程",
+        },
+    )
+    assert r_math.status_code == 200
+    md = r_math.json()
+    assert md["verified"] is True
+    assert md["engine_mode"] == "math_expr_compiler"
+    assert "x^3 - 3*a*x + 1" in md["html"]
+    assert "__zhixuBridgeReady" in md["html"]
+
+    # 3) explainer-video-director builds a verified 3b1b storyboard HTML player + valid Manim Python script
+    r_vid = client.post(
+        "/api/skills/video/generate",
+        headers=h,
+        json={
+            "subject": "physics",
+            "problem_text": "带电粒子以初速度v0=5m/s垂直进入匀强磁场B=1.2T偏转的临界几何问题",
+        },
+    )
+    assert r_vid.status_code == 200
+    vd = r_vid.json()
+    assert vd["verified"] is True
+    assert len(vd["storyboard"]["scenes"]) >= 4
+    assert "class ProblemExplainerScene(Scene):" in vd["manim_code"]
+    assert "__zhixuBridgeReady" in vd["html"]

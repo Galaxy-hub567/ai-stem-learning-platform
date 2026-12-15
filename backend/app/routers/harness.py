@@ -25,6 +25,7 @@ from app.services.harness_engine import (
     generate_prober_opening,
     generate_teacher_next_step,
     materialize_demo_widget,
+    materialize_video_widget,
     run_extraction_pipeline,
 )
 
@@ -51,6 +52,7 @@ class SessionRespondRequest(BaseModel):
     message: str = Field(default="", max_length=3000)
     answer: Optional[AnswerPayload] = None
     request_demo: bool = False
+    request_video: bool = False
 
 
 class ExtractTextRequest(BaseModel):
@@ -299,7 +301,7 @@ def respond_to_session(
                     db.add(target_turn)
                     learner_summary = f"我的口述理解：{txt}"
 
-    if not learner_summary and not body.request_demo:
+    if not learner_summary and not body.request_demo and not body.request_video:
         raise HTTPException(status_code=400, detail="请输入回复或作答交互卡片")
 
     if learner_summary:
@@ -353,9 +355,9 @@ def respond_to_session(
                     session_id=session_id,
                     role="demo_artifact",
                     phase="teaching",
-                    content_md=f"Teacher 自动派发动态仿真：**{demo_w['title']}**",
+                    content_md=f"已调度技能 `interactive-sim-builder` 生成专属交互仿真：**{demo_w['title']}**",
                     widget_json=json.dumps(demo_w, ensure_ascii=False),
-                    mode=demo_w["visual"]["mode"],
+                    mode=demo_w["artifact"]["engine_mode"],
                 )
             )
     else:
@@ -420,17 +422,35 @@ def respond_to_session(
                     session_id=session_id,
                     role="demo_artifact",
                     phase=ls.phase,
-                    content_md=f"Teacher 自动派发动态仿真：**{demo_w['title']}**",
+                    content_md=f"已调度技能 `interactive-sim-builder` 生成专属交互仿真：**{demo_w['title']}**",
                     widget_json=json.dumps(demo_w, ensure_ascii=False),
-                    mode=demo_w["visual"]["mode"],
+                    mode=demo_w["artifact"]["engine_mode"],
                 )
             )
 
-        # Auto-extract propositions into the personal Constellation Graph once lesson reaches >= 2 teaching turns
+        if body.request_video:
+            vid_w = materialize_video_widget(
+                cfg,
+                subject=ls.subject,
+                problem_text=f"{ls.title}\n{learner_summary}".strip(),
+                solution_md=reply_md,
+            )
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="demo_artifact",
+                    phase=ls.phase,
+                    content_md=f"已调度技能 `explainer-video-director` 生成分镜讲解视频：**{vid_w['title']}**",
+                    widget_json=json.dumps(vid_w, ensure_ascii=False),
+                    mode=vid_w["artifact"]["engine_mode"],
+                )
+            )
+
+        # Auto-extract propositions into the personal Constellation Graph as a REAL RESULT of learning
         teacher_turns = [t for t in prior_turns if t.role == "assistant" and t.phase == "teaching"]
-        if len(teacher_turns) >= 1 and ls.extracted_at is None:
+        if (len(teacher_turns) >= 1 or ls.phase == "completed") and ls.extracted_at is None:
             prose = "\n\n".join([*(t.content_md for t in teacher_turns), reply_md])
-            run_extraction_pipeline(
+            ext_res = run_extraction_pipeline(
                 db,
                 cfg,
                 user_id=user.id,
@@ -442,6 +462,20 @@ def respond_to_session(
             )
             ls.extracted_at = utc_now()
             db.add(ls)
+            if ext_res.get("added_nodes", 0) > 0:
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="assistant",
+                        phase=ls.phase,
+                        content_md=(
+                            f"已自动调用技能 `knowledge-chain-extractor`（Extractor → Auditor → Merger），"
+                            f"将本节学到的 **{ext_res['added_nodes']} 个命题节点** 与 **{ext_res['added_edges']} 条推理链** "
+                            f"沉淀点亮至你的个人知识星图。"
+                        ),
+                        mode="knowledge-chain-extractor",
+                    )
+                )
 
     db.commit()
     turns = db.exec(
@@ -527,19 +561,22 @@ def extract_text_to_graph(
     )
 
 
-@router.get("/graph", summary="获取融合「个人抽取命题推理链 + 高中数理化主干」的单 Canvas2D 星图数据")
+@router.get("/graph", summary="获取当前用户真实学习与萃取沉淀出的个人知识星图（零预设假节点）")
 def get_constellation_graph(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    """
+    Knowledge Constellation = OUTCOME of learning & extraction, NEVER pre-baked fake nodes.
+    Returns ONLY propositions and premise->conclusion reasoning chains earned by this user.
+    """
     personal_nodes = db.exec(
-        select(ExtractedConceptNode).where(ExtractedConceptNode.user_id == user.id)
+        select(ExtractedConceptNode)
+        .where(ExtractedConceptNode.user_id == user.id)
+        .order_by(ExtractedConceptNode.created_at.asc())
     ).all()
     personal_edges = db.exec(
         select(ExtractedConceptEdge).where(ExtractedConceptEdge.user_id == user.id)
-    ).all()
-    chapters = db.exec(
-        select(CurriculumChapter).order_by(CurriculumChapter.subject, CurriculumChapter.chapter_no)
     ).all()
 
     sub_cn = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}
@@ -547,34 +584,6 @@ def get_constellation_graph(
     edges: list[dict] = []
     clusters: dict[str, dict] = {}
 
-    # 1) Curriculum backbone clusters (math / physics / chemistry)
-    by_sub: dict[str, list[CurriculumChapter]] = {"math": [], "physics": [], "chemistry": []}
-    for ch in chapters:
-        by_sub.setdefault(ch.subject, []).append(ch)
-
-    for sub, ch_list in by_sub.items():
-        cid = f"cluster:{sub}"
-        clusters[cid] = {"id": cid, "label": sub_cn.get(sub, sub), "subject": sub, "source_type": "curriculum", "members": []}
-        for i, ch in enumerate(ch_list):
-            nid = f"cur:{ch.id}"
-            nodes.append(
-                {
-                    "id": nid,
-                    "label": ch.title,
-                    "statement": ch.exam_tips,
-                    "subject": sub,
-                    "cluster_id": cid,
-                    "source_type": "curriculum",
-                    "chapter_id": ch.id,
-                    "gaokao_weight": ch.gaokao_weight,
-                    "mastery": "learning",
-                }
-            )
-            clusters[cid]["members"].append(nid)
-            if i > 0:
-                edges.append({"from": f"cur:{ch_list[i-1].id}", "to": nid, "chain_id": f"chain:{sub}"})
-
-    # 2) User's extracted personal proposition clusters (from sessions & Extract files!)
     for pn in personal_nodes:
         cid = f"ext:{pn.cluster_label or pn.subject}"
         if cid not in clusters:
@@ -613,4 +622,27 @@ def get_constellation_graph(
             "total_edges": len(edges),
             "cluster_count": len(clusters),
         },
+    }
+
+
+@router.get("/catalog", summary="可选高中学段考纲目录（独立于个人知识星图，仅供一键开课选材）")
+def get_curriculum_catalog(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    chapters = db.exec(
+        select(CurriculumChapter).order_by(CurriculumChapter.subject, CurriculumChapter.chapter_no)
+    ).all()
+    return {
+        "chapters": [
+            {
+                "id": ch.id,
+                "subject": ch.subject,
+                "chapter_no": ch.chapter_no,
+                "title": ch.title,
+                "exam_tips": ch.exam_tips,
+                "gaokao_weight": ch.gaokao_weight,
+            }
+            for ch in chapters
+        ]
     }

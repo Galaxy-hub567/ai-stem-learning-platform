@@ -70,10 +70,10 @@ type NavItem = [string, string, LucideIcon]
 const textbookItem: NavItem = ['/textbooks', 'AI 课本精讲', LibraryBig]
 const learnItem: NavItem = ['/learn', '沉浸讲堂', Sparkles]
 const student: NavItem[] = [
-  ['/graph', '探索星图', Orbit],
+  ['/graph', '个人星图', Orbit],
   ['/learn', '沉浸讲堂', Sparkles],
+  ['/subjects/physics', '仿真工坊', FlaskConical],
   ['/snap', '练习巩固', ScanLine],
-  ['/subjects/math', '学科实验', FlaskConical],
   ['/', '我的学习', LayoutDashboard],
 ]
 const teacher: NavItem[] = [
