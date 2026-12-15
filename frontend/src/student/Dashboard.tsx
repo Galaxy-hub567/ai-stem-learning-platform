@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import {
   ArrowRight,
   Atom,
@@ -12,14 +12,15 @@ import {
   Download,
   FileDown,
   FlaskConical,
-  Globe2,
+  ScanLine,
+  Orbit,
+  Sparkles,
   MapPin,
   NotebookPen,
   PenLine,
   Printer,
   Radar,
   Sigma,
-  Target,
   TrendingUp,
   type LucideIcon,
 } from 'lucide-react'
@@ -27,6 +28,7 @@ import { api, download, errorMessage } from '../api'
 import { RadarChart, ScoreChart, type ScorePoint } from '../Charts'
 import { DashboardSkeleton, Empty, ErrorNotice, MathText, Modal, useLoad, useWorkspace } from '../ui'
 import { ResourceList } from '../ResourcePreview'
+import { getOverview, type CurriculumOverview } from './curriculum'
 import type { ResourceSummaryOut } from '../types'
 import './dashboard.css'
 import { Geometry } from './Geometry'
@@ -52,48 +54,6 @@ interface Stats {
   >[]
 }
 
-export interface CurriculumChapterOverview {
-  id: number
-  subject: string
-  book_name: string
-  grade_hint: string
-  chapter_no: number
-  title: string
-  key_points: string[]
-  gaokao_weight: string
-  exam_tips: string
-  quiz_count: number
-  quizzes: Array<{ id: number; title: string; province_code: string }>
-  question_count: number
-  resource_count: number
-  answered_count: number
-  mastery_pct: number | null
-}
-
-export interface CurriculumOverview {
-  countdown: {
-    grade: string
-    target_year: number
-    target_date: string
-    days_left: number
-  }
-  province_code: string
-  province_name: string
-  total_chapters: number
-  total_published_quizzes: number
-  total_pool_questions: number
-  total_resources: number
-  daily_plan: Array<{
-    step: number
-    title: string
-    subtitle: string
-    duration_min: number
-    action_label: string
-    target_path: string
-  }>
-  chapters: CurriculumChapterOverview[]
-}
-
 const choices = [
   ['', '全部学科'],
   ['math', '数学'],
@@ -106,6 +66,41 @@ const subjectMeta = [
   { id: 'physics', label: '高中物理', Icon: Atom },
   { id: 'chemistry', label: '高中化学', Icon: FlaskConical },
 ] as const
+
+function Countdown({ date }: { date: CurriculumOverview['countdown'] }) {
+  const [now, tick] = useState(Date.now)
+  useEffect(() => {
+    const id = setInterval(() => tick(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+  const seconds = Math.max(0, Math.floor((Date.parse(date.target_date + 'T09:00:00+08:00') - now) / 1000))
+  const times = [
+    Math.floor(seconds / 86400),
+    Math.floor(seconds / 3600) % 24,
+    Math.floor(seconds / 60) % 60,
+    seconds % 60,
+  ]
+  return (
+    <aside className="countdown-card">
+      <div className="row justify-between">
+        <strong className="row">
+          <CalendarClock size={17} className="text-brand" />
+          {date.target_year} 年高考倒计时
+        </strong>
+        <span className="badge blue">{date.grade}</span>
+      </div>
+      <div className="digits" role="timer">
+        {times.map((t, i) => (
+          <div key={i}>
+            <b>{String(t).padStart(2, '0')}</b>
+            <small>{'天时分秒'[i]}</small>
+          </div>
+        ))}
+      </div>
+      <p className="text-xs muted text-center">北京时间 · {date.target_date} 09:00</p>
+    </aside>
+  )
+}
 
 function Reports({ subject, close }: { subject: string; close: () => void }) {
   const [message, setMessage] = useState('')
@@ -232,13 +227,11 @@ export default function Dashboard({ offline }: { offline: boolean }) {
     [subject, offline, user.province_code, user.grade],
   )
   const cockpit = useLoad(
-    async () =>
-      offline ? undefined : (await api.get<CurriculumOverview>('/api/curriculum/overview')).data,
+    async () => (offline ? undefined : await getOverview()),
     [offline, user.province_code, user.grade],
   )
 
-  const activeMatrixSubject = (subject || matrixSubject) as 'math' | 'physics' | 'chemistry'
-  const visibleChapters = (cockpit.data?.chapters ?? []).filter((c) => c.subject === activeMatrixSubject)
+  const visibleChapters = (cockpit.data?.chapters ?? []).filter((c) => c.subject === matrixSubject)
 
   const scores = data?.score_trend.slice(-limit) ?? []
   const dates = scores.map((s) => {
@@ -283,7 +276,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                     ? [
                         shortRegion(province.name),
                         province.exam_region || '全国通用',
-                        province.exam_mode.replace(/，[^）]+/g, ''),
+                        province.exam_mode.match(/3\+[^）)]*/)?.[0] || user.grade,
                       ].join(' · ')
                     : '查看考区与年级'}
                 </span>
@@ -295,57 +288,49 @@ export default function Dashboard({ offline }: { offline: boolean }) {
               </button>
             </div>
             <div className="row quick">
-              <button className="btn primary" onClick={() => navigate('/exams' + query)}>
+              <button className="btn primary" onClick={() => navigate('/snap' + query)}>
+                <ScanLine />
+                拍照/截图识题
+              </button>
+              <button className="btn" onClick={() => navigate('/exams' + query)}>
                 <PenLine />
-                开始测验
+                开始专题测验
               </button>
-              <button className="btn" onClick={() => navigate('/adaptive' + query)}>
-                <Target />
-                自适应刷题
+              <button className="btn" onClick={() => navigate('/graph' + query)}>
+                <Orbit />
+                探索知识图谱
               </button>
-              <button className="btn" onClick={() => navigate('/wrong' + query)}>
-                <BookMarked />
-                错题巩固
-              </button>
-              <button className="btn" onClick={() => navigate('/knowledge?tab=directory')}>
-                <Globe2 />
-                找资料与真题
+              <button className="btn" onClick={() => navigate('/notes' + query)}>
+                <BookOpenText />
+                打开讲义笔记
               </button>
             </div>
-            {cockpit.data && (
-              <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line/80 pt-3.5 text-xs muted tabular-nums">
-                <span>覆盖全国 {Math.max(provinces.length - 1, 31)} 省考情</span>
-                <span>·</span>
-                <span>{cockpit.data.total_chapters} 章高中数理化课标</span>
-                <span>·</span>
-                <span>{cockpit.data.total_published_quizzes} 套专题试卷</span>
-                <span>·</span>
-                <span>{cockpit.data.total_pool_questions} 道精选题</span>
-                <span>·</span>
-                <span>{cockpit.data.total_resources} 份可溯源资料</span>
-              </div>
-            )}
           </div>
-
-          {countdown && (
-            <aside className="countdown-card" aria-label="高考倒计时">
-              <div className="row justify-between text-xs muted">
-                <span className="inline-flex items-center gap-1.5 font-medium text-ink">
-                  <CalendarClock size={15} className="text-brand" />
-                  {countdown.target_year} 年高考倒计时
-                </span>
-                <span className="badge blue">{countdown.grade}</span>
-              </div>
-              <div className="mt-3 flex items-baseline gap-1.5">
-                <strong className="text-4xl font-bold tracking-tight text-brand tabular-nums">
-                  {countdown.days_left}
-                </strong>
-                <span className="muted text-sm">天</span>
-              </div>
-              <p className="muted mt-2 text-xs tabular-nums">目标开考日：{countdown.target_date}</p>
-            </aside>
-          )}
+          {countdown && <Countdown date={countdown} />}
         </div>
+        {cockpit.data && (
+          <div className="telemetry">
+            <span>
+              <b>{provinces.filter((p) => p.code !== 'ALL').length}</b> 省考情
+            </span>
+            <span>
+              <b>
+                {cockpit.data.chapters.filter((ch) => ch.handbook_resource_id && ch.quizzes.length).length}/
+                {cockpit.data.total_chapters}
+              </b>{' '}
+              章覆盖
+            </span>
+            <span>
+              <b>{cockpit.data.total_published_quizzes}</b> 套专题卷
+            </span>
+            <span>
+              <b>{cockpit.data.total_pool_questions}</b> 道精选题
+            </span>
+            <span>
+              <b>{cockpit.data.total_resources}</b> 份可溯源资料
+            </span>
+          </div>
+        )}
       </section>
 
       {cockpit.error && <ErrorNotice error={cockpit.error} retry={cockpit.reload} />}
@@ -363,30 +348,32 @@ export default function Dashboard({ offline }: { offline: boolean }) {
       {cockpit.data?.daily_plan && cockpit.data.daily_plan.length > 0 && (
         <section className="stack !gap-3">
           <div className="row justify-between">
-            <h2 className="section-title">今日三步备考计划</h2>
+            <h2 className="section-title row">
+              <Sparkles className="text-brand" size={20} />
+              今日三步 AI 备考路径
+            </h2>
             <span className="muted text-xs">
               按当前考区（{shortRegion(cockpit.data.province_name)}）与个人学情自动编排
             </span>
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {cockpit.data.daily_plan.map((item) => (
-              <article key={item.step} className="card flex flex-col justify-between gap-4 !p-5">
+              <article key={item.step} className="card plan-step flex flex-col justify-between gap-4 !p-5">
                 <div>
                   <div className="row justify-between mb-2.5">
-                    <span className="badge blue tabular-nums">STEP 0{item.step}</span>
+                    <span className="badge blue tabular-nums">0{item.step}</span>
                     <span className="muted inline-flex items-center gap-1 text-xs tabular-nums">
-                      <Clock3 size={13} />
-                      约 {item.duration_min} 分钟
+                      <Clock3 size={13} />约 {item.duration_min} 分钟
                     </span>
                   </div>
-                  <h3 className="text-[15px] font-semibold leading-snug text-ink">{item.title}</h3>
-                  <p className="muted mt-1.5 text-xs leading-5">{item.subtitle}</p>
+                  <h3 className="text-[15px] font-semibold leading-snug text-ink">
+                    <MathText text={item.title} />
+                  </h3>
+                  <p className="muted mt-1.5 text-xs leading-5">
+                    <MathText text={item.subtitle} />
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  className="btn self-start"
-                  onClick={() => navigate(item.target_path)}
-                >
+                <button type="button" className="link self-start" onClick={() => navigate(item.target_path)}>
                   {item.action_label}
                   <ArrowRight size={14} />
                 </button>
@@ -425,7 +412,13 @@ export default function Dashboard({ offline }: { offline: boolean }) {
       ) : (
         <>
           <section className="metrics" aria-busy={loading}>
-            <Metric title="累计测验" value={data?.total_submissions} icon={ClipboardCheck} unit="次" tone="sky" />
+            <Metric
+              title="累计测验"
+              value={data?.total_submissions}
+              icon={ClipboardCheck}
+              unit="次"
+              tone="sky"
+            />
             <Metric
               title="平均得分率"
               value={data?.total_submissions ? data.average_accuracy_pct : undefined}
@@ -491,27 +484,25 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                 <div>
                   <h2 className="section-title flex items-center gap-2">
                     <BookOpenText size={18} className="text-brand" />
-                    高中数理化 {cockpit.data.total_chapters} 章课标掌握矩阵
+                    {cockpit.data.total_chapters} 章新课标通关矩阵
                   </h2>
                   <p className="muted mt-1 text-xs">
                     覆盖必修第一册至选择性必修全册核心章节，直接关联专题测验与复习讲义
                   </p>
                 </div>
                 <div className="row gap-3">
-                  {!subject && (
-                    <div className="subjects" role="group" aria-label="切换教材学科">
-                      {subjectMeta.map(({ id, label }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          aria-pressed={activeMatrixSubject === id}
-                          onClick={() => setMatrixSubject(id)}
-                        >
-                          {label.replace('高中', '')}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <div className="subjects" role="group" aria-label="切换教材学科">
+                    {subjectMeta.map(({ id, label }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={matrixSubject === id}
+                        onClick={() => setMatrixSubject(id)}
+                      >
+                        {label.replace('高中', '')}
+                      </button>
+                    ))}
+                  </div>
                   <button type="button" className="link" onClick={() => navigate('/knowledge')}>
                     查看全部 {cockpit.data.total_chapters} 章
                     <ChevronRight size={15} />
@@ -521,82 +512,93 @@ export default function Dashboard({ offline }: { offline: boolean }) {
               {!visibleChapters.length ? (
                 <Empty title="当前学科暂无章节记录" description="可切换其他学科或进入知识库查看全部章节。" />
               ) : (
-              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
-                {visibleChapters.map((ch) => {
-                  const pct = ch.mastery_pct
-                  const tone =
-                    pct === null ? 'bg-stone-200' : pct >= 80 ? 'bg-mastery' : pct >= 60 ? 'bg-brand' : 'bg-wrong'
-                  return (
-                    <article
-                      key={ch.id}
-                      className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-paper/50 p-4 transition hover:border-brand/40 hover:bg-white"
-                    >
-                      <div className="space-y-2">
-                        <div className="row justify-between gap-2 text-xs">
-                          <span className="muted">
-                            {ch.book_name} · {ch.grade_hint}
-                          </span>
-                          <span className="badge">{ch.gaokao_weight}</span>
-                        </div>
-                        <h3 className="text-[15px] font-semibold text-ink">
-                          第 {ch.chapter_no} 章 · {ch.title}
-                        </h3>
-                        <div className="flex flex-wrap gap-1.5">
-                          {ch.key_points.slice(0, 3).map((kp) => (
-                            <span key={kp} className="badge">
-                              <MathText text={kp} />
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+                  {visibleChapters.map((ch) => {
+                    const pct = ch.mastery_pct
+                    return (
+                      <article
+                        key={ch.id}
+                        className="chapter-tile flex flex-col justify-between gap-3 rounded-xl border border-line p-4"
+                        style={
+                          {
+                            '--heat':
+                              pct === null
+                                ? 'var(--muted)'
+                                : pct >= 80
+                                  ? 'var(--teal)'
+                                  : pct >= 60
+                                    ? 'var(--blue)'
+                                    : 'var(--rose)',
+                          } as React.CSSProperties
+                        }
+                      >
+                        <div className="space-y-2">
+                          <div className="row justify-between gap-2 text-xs">
+                            <span className="muted">
+                              {ch.book_name} · {ch.grade_hint}
                             </span>
-                          ))}
+                            <span className="badge">{ch.gaokao_weight}</span>
+                          </div>
+                          <h3 className="text-[15px] font-semibold text-ink">
+                            第 {ch.chapter_no} 章 · <MathText text={ch.title} />
+                          </h3>
+                          <div className="flex flex-wrap gap-1.5">
+                            {ch.key_points.slice(0, 3).map((kp) => (
+                              <span key={kp} className="badge">
+                                <MathText text={kp} />
+                              </span>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                      <div className="space-y-2 border-t border-line/70 pt-3">
-                        <div className="row justify-between text-xs tabular-nums">
-                          <span className="muted">
-                            {ch.question_count} 题 · {ch.resource_count} 份资料
-                          </span>
-                          <span className="font-medium text-ink">
-                            {pct !== null ? `掌握率 ${pct}%` : '待测评'}
-                          </span>
-                        </div>
-                        <div className="h-1.5 overflow-hidden rounded-full bg-stone-200/80">
-                          <div
-                            className={'h-full rounded-full ' + tone}
-                            style={{ width: (pct !== null ? Math.max(pct, 6) : 0) + '%' }}
-                          />
-                        </div>
-                        <div className="row justify-between pt-1">
-                          {ch.quizzes.length > 0 ? (
+                        <div className="space-y-2 border-t border-line pt-3">
+                          <div className="row justify-between text-xs tabular-nums">
+                            <span className="muted">
+                              {ch.question_count} 题 · {ch.resource_count} 份资料
+                            </span>
+                            <span className="font-medium text-ink">
+                              {pct !== null ? `掌握率 ${pct}%` : '待测评'}
+                            </span>
+                          </div>
+                          <div className="h-1.5 overflow-hidden rounded-full bg-stone-200">
+                            <div
+                              className="h-full rounded-full bg-[var(--heat)]"
+                              style={{ width: (pct ?? 0) + '%' }}
+                            />
+                          </div>
+                          <div className="row justify-between pt-1">
+                            {ch.quizzes.length > 0 ? (
+                              <button
+                                type="button"
+                                className="link text-xs"
+                                onClick={() => navigate('/exams/take/' + ch.quizzes[0].id)}
+                              >
+                                专题测验
+                                <ArrowRight size={13} />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="link text-xs"
+                                onClick={() => navigate('/adaptive?subject=' + ch.subject)}
+                              >
+                                自适应刷题
+                                <ArrowRight size={13} />
+                              </button>
+                            )}
                             <button
                               type="button"
+                              disabled={!ch.handbook_resource_id}
                               className="link text-xs"
-                              onClick={() => navigate('/exams/take/' + ch.quizzes[0].id)}
+                              onClick={() => navigate('/notes?handbook=' + ch.handbook_resource_id)}
                             >
-                              做本节专题卷
-                              <ArrowRight size={13} />
+                              精读讲义
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="link text-xs"
-                              onClick={() => navigate('/adaptive?subject=' + ch.subject)}
-                            >
-                              自适应刷题
-                              <ArrowRight size={13} />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="muted text-xs hover:text-brand"
-                            onClick={() => navigate('/knowledge?tab=curriculum&subject=' + ch.subject)}
-                          >
-                            考情要点
-                          </button>
+                          </div>
                         </div>
-                      </div>
-                    </article>
-                  )
-                })}
-              </div>
+                      </article>
+                    )
+                  })}
+                </div>
               )}
             </section>
           )}
@@ -605,11 +607,11 @@ export default function Dashboard({ offline }: { offline: boolean }) {
             <div className="row justify-between mb-2">
               <h2 className="section-title">个性化学习推荐</h2>
               <div className="row gap-4">
-                <button className="link" onClick={() => navigate('/knowledge?tab=directory')}>
+                <button className="link" onClick={() => navigate('/notes?tab=directory')}>
                   权威公开资源库
                   <ChevronRight size={15} />
                 </button>
-                <button className="link" onClick={() => navigate('/knowledge?tab=resources')}>
+                <button className="link" onClick={() => navigate('/notes?tab=resources')}>
                   全部本校资料
                   <ChevronRight size={15} />
                 </button>

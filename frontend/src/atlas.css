@@ -1,0 +1,273 @@
+.atlas-stage,
+.graph-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(390px, 1fr);
+  gap: 18px;
+}
+.region-counts,
+.archive {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.region-counts button,
+.archive button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 16px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  text-align: left;
+}
+.region-counts button:is(:hover, [aria-pressed='true']) {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--accent) 13%, var(--surface)), var(--surface));
+}
+.region-counts span,
+.key-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.region-counts i,
+.key-dot i {
+  display: inline-block;
+  border-radius: 50%;
+  width: 9px;
+  height: 9px;
+  background: var(--accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.region-counts svg,
+.region-counts strong {
+  color: var(--accent);
+}
+.region-counts strong {
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+}
+.region-counts small,
+.archive small,
+.pair small {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 6px;
+}
+.sky-panel.card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 45%, var(--glow), transparent 71%),
+    radial-gradient(var(--line) 0.7px, transparent 1px) 0 0/18px 18px,
+    var(--surface);
+}
+.china-map {
+  width: 100%;
+  aspect-ratio: 1.14;
+  max-height: 640px;
+  min-height: 290px;
+  margin: auto;
+}
+.province-detail,
+.capsule {
+  background: radial-gradient(ellipse 90% 230px at 95% 0%, var(--glow), transparent), var(--surface);
+}
+.province-detail.card {
+  padding: 21px;
+}
+.province-detail section {
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+}
+.province-detail section:first-of-type {
+  margin-top: 15px;
+}
+.province-detail section p {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--secondary);
+  margin-bottom: 8px;
+}
+.province-detail section strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 9px;
+  color: var(--ink);
+  vertical-align: middle;
+}
+.province-detail section svg {
+  color: var(--blue);
+}
+.province-detail section:nth-of-type(2) svg {
+  color: var(--teal);
+}
+.province-detail section:nth-of-type(3) svg {
+  color: var(--amber);
+}
+.province-detail .badge {
+  padding: 2px 6px;
+}
+.province-detail .btn {
+  font-size: 13px;
+  flex: auto;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5%;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.pair:last-child {
+  border: 0;
+  padding-bottom: 0;
+}
+.pair small {
+  display: block;
+  margin: 0 0 6px;
+}
+.archive button:hover {
+  border-color: var(--blue);
+}
+.graph-stage {
+  grid-template-columns: minmax(0, 2.12fr) minmax(300px, 1fr);
+}
+.graph-plot {
+  height: clamp(500px, 61vh, 710px);
+  margin-inline: -20px;
+}
+.capsule {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.capsule h2 {
+  font-size: 21px;
+  line-height: 1.5;
+}
+.capsule h3 {
+  font-size: 13px;
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+.capsule .actions {
+  display: grid;
+  gap: 10px;
+  margin-top: auto;
+}
+.graph-legend {
+  font-size: 12px;
+  color: var(--secondary);
+  gap: 14px;
+}
+@media (max-width: 1220px) {
+  .region-counts button,
+  .archive button {
+    flex-wrap: wrap;
+    padding: 12px;
+  }
+  .region-counts strong {
+    font-size: 21px;
+  }
+  .region-counts small {
+    display: none;
+  }
+  .atlas-stage,
+  .graph-stage {
+    gap: 12px;
+  }
+}
+@media (max-width: 1080px) {
+  .atlas-stage,
+  .graph-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .china-map {
+    max-height: 540px;
+  }
+  .graph-plot {
+    height: 540px;
+  }
+}
+@media (max-width: 760px) {
+  .region-counts,
+  .archive {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .region-counts span,
+  .pair {
+    font-size: 13px;
+  }
+  .region-counts span {
+    gap: 5px;
+  }
+  .archive button {
+    flex-direction: column;
+    align-items: start;
+  }
+  .archive small {
+    margin: 0;
+  }
+  .sky-panel.card,
+  .province-detail.card {
+    padding: 14px;
+  }
+  .sky-panel .field {
+    max-width: 48%;
+    font-size: 13px;
+  }
+  .graph-plot {
+    height: 440px;
+    margin-inline: -14px;
+  }
+  .graph-legend {
+    gap: 9px;
+  }
+  .pair {
+    gap: 12px;
+  }
+  .pair .field {
+    width: 100%;
+  }
+  .china-map {
+    margin: 0 -12px;
+    width: calc(100% + 24px);
+  }
+}
+
+.province-detail {
+  display: flex;
+  flex-direction: column;
+}
+.province-detail section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.province-detail .province-buttons {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.province-buttons .btn:disabled {
+  color: var(--teal);
+  opacity: 1;
+  background: var(--mint);
+}
+@media (min-width: 1200px) {
+  .province-detail section p {
+    font-size: 14px;
+  }
+  .province-detail .badge {
+    padding: 3px 7px;
+  }
+}

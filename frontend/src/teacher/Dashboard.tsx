@@ -45,7 +45,7 @@ export default function Dashboard() {
       label: '待复核简答题',
       value: data?.pending_short_review_count,
       icon: NotebookPen,
-      color: '#A06518',
+      color: 'var(--amber)',
       to: '/teacher/review',
     },
   ]
@@ -66,7 +66,7 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <button
           type="button"
-          className="card flex items-center justify-between gap-3 !p-4 text-left hover:border-brand/50"
+          className="card flex items-center justify-between gap-3 !p-4 text-left hover:border-brand"
           onClick={() => navigate('/teacher/provinces')}
         >
           <span className="flex items-center gap-2.5 text-sm font-medium">
@@ -77,7 +77,7 @@ export default function Dashboard() {
         </button>
         <button
           type="button"
-          className="card flex items-center justify-between gap-3 !p-4 text-left hover:border-brand/50"
+          className="card flex items-center justify-between gap-3 !p-4 text-left hover:border-brand"
           onClick={() => navigate('/teacher/resources')}
         >
           <span className="flex items-center gap-2.5 text-sm font-medium">
@@ -88,7 +88,7 @@ export default function Dashboard() {
         </button>
         <button
           type="button"
-          className="card flex items-center justify-between gap-3 !p-4 text-left hover:border-brand/50"
+          className="card flex items-center justify-between gap-3 !p-4 text-left hover:border-brand"
           onClick={() => navigate('/teacher/review')}
         >
           <span className="flex items-center gap-2.5 text-sm font-medium">

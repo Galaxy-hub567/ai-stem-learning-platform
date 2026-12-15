@@ -6,10 +6,12 @@ from app.config import settings
 from app.database import create_db_and_tables
 from app.routers import (
     adaptive,
+    copilot,
     curriculum,
     health,
     knowledge,
     llm,
+    notes,
     provinces,
     quizzes,
     resources,
@@ -61,4 +63,6 @@ app.include_router(submissions.router)
 app.include_router(wrong_questions.router)
 app.include_router(adaptive.router)
 app.include_router(tutor.router)
+app.include_router(notes.router)
+app.include_router(copilot.router)
 app.include_router(stats_reports.router)

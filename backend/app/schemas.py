@@ -358,3 +358,81 @@ class TutorMessageOut(BaseModel):
     role: str
     content: str
     created_at: datetime
+
+
+# ---------- Notion-Style Study Notes ----------
+class StudyNoteCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    subject: SubjectType = "math"
+    chapter_id: Optional[int] = None
+    content_md: str = Field(default="", max_length=100000)
+    tags: list[str] = Field(default_factory=list)
+    pinned: bool = False
+
+
+class StudyNoteUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    subject: Optional[SubjectType] = None
+    chapter_id: Optional[int] = None
+    content_md: Optional[str] = Field(default=None, max_length=100000)
+    tags: Optional[list[str]] = None
+    pinned: Optional[bool] = None
+
+
+class StudyNoteOut(BaseModel):
+    id: int
+    user_id: str
+    title: str
+    subject: str
+    chapter_id: Optional[int] = None
+    content_md: str
+    tags: list[str]
+    pinned: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class NoteAIAssistRequest(BaseModel):
+    title: str = Field(default="", max_length=200)
+    subject: SubjectType = "math"
+    content_md: str = Field(min_length=5, max_length=50000)
+    action: Literal["summarize", "expand_formulas", "make_flashcards"] = "summarize"
+
+
+class NoteAIAssistResponse(BaseModel):
+    result_md: str
+    mode: Literal["live_llm", "demo_engine"]
+
+
+# ---------- Global AI Study Copilot & Snap-Solve ----------
+class CopilotChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=3000)
+    page_context: str = Field(default="", max_length=128)
+    subject: Optional[SubjectType] = None
+
+
+class CopilotMessageOut(BaseModel):
+    id: int
+    role: str
+    content: str
+    page_context: str
+    mode: str
+    created_at: datetime
+
+
+class SolveImageRequest(BaseModel):
+    image_data_url: Optional[str] = Field(default=None, max_length=8_000_000)
+    problem_text: str = Field(default="", max_length=4000)
+    subject: SubjectType = "math"
+    hint: str = Field(default="", max_length=500)
+
+
+class SolveImageResponse(BaseModel):
+    recognized_stem: str
+    steps: list[str]
+    final_answer: str
+    knowledge_points: list[str]
+    pitfalls: list[str]
+    recommended_chapter_id: Optional[int] = None
+    recommended_chapter_title: str = ""
+    mode: Literal["live_llm", "demo_engine"]

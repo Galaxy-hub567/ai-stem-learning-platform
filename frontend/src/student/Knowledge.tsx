@@ -20,9 +20,18 @@ import {
 import { api } from '../api'
 import { ResourceList } from '../ResourcePreview'
 import type { ResourceSummaryOut } from '../types'
-import { Empty, ErrorNotice, Loading, MathText, PageTitle, ProvinceOptions, useLoad, useWorkspace } from '../ui'
+import {
+  Empty,
+  ErrorNotice,
+  Loading,
+  MathText,
+  PageTitle,
+  ProvinceOptions,
+  useLoad,
+  useWorkspace,
+} from '../ui'
 import { ChoiceList, levels, subjects, SubjectFilter, type Question } from './Practice'
-import type { CurriculumOverview } from './Dashboard'
+import { getOverview } from './curriculum'
 
 type Point = {
   subject: string
@@ -51,14 +60,14 @@ const kinds = { lecture: '讲义', exam_paper: '历年卷', homework: '作业', 
 const icons = { math: Sigma, physics: Atom, chemistry: FlaskConical }
 const validTabs = new Set(['curriculum', 'directory', 'resources', 'bank'])
 
-export default function Knowledge() {
+export default function Knowledge({ embedded = false }: { embedded?: boolean }) {
   const { user, provinces } = useWorkspace()
   const [params, setParams] = useSearchParams()
   const topic = params.get('topic') || ''
   const rawTab = params.get('tab') || ''
   const activeTab = validTabs.has(rawTab) ? rawTab : topic ? 'bank' : 'curriculum'
   const subject = params.get('subject') || ''
-  const province = params.get('province') || user.province_code
+  const province = params.get('province') || (embedded ? 'ALL' : user.province_code)
   const filters = { subject, province, topic }
   const update: Update = (changes) => {
     const next = new URLSearchParams(params)
@@ -77,8 +86,8 @@ export default function Knowledge() {
   return (
     <div className="stack">
       <PageTitle
-        title="知识库与资源中心"
-        description="覆盖高中数理化全套课标章节体系、权威免费官方资源导航、可溯源本校讲义与全量题库。"
+        title={embedded ? tabs.find((t) => t.value === activeTab)?.label || '学习资源' : '知识库与资源中心'}
+        description={embedded ? undefined : '查看教材章节、公开课、本校资料和题库。'}
       >
         <SubjectFilter value={subject} onChange={(value) => update({ subject: value, topic: '' })} />
         {activeTab !== 'curriculum' && (
@@ -92,27 +101,29 @@ export default function Knowledge() {
           </select>
         )}
       </PageTitle>
-      <nav aria-label="知识库栏目" className="flex gap-5 overflow-x-auto border-b border-line sm:gap-8">
-        {tabs.map(({ value, label, Icon }) => {
-          const active = activeTab === value
-          return (
-            <button
-              key={value}
-              aria-current={active ? 'page' : undefined}
-              className={
-                'flex shrink-0 items-center gap-2 border-b-2 pb-3 text-[13px] font-medium sm:text-[15px] ' +
-                (active ? 'border-brand text-brand' : 'border-transparent text-muted hover:text-ink')
-              }
-              onClick={() => {
-                if (!active) update({ tab: value, topic: '' })
-              }}
-            >
-              <Icon className="hidden sm:block" size={17} />
-              {label}
-            </button>
-          )
-        })}
-      </nav>
+      {!embedded && (
+        <nav aria-label="知识库栏目" className="flex gap-5 overflow-x-auto border-b border-line sm:gap-8">
+          {tabs.map(({ value, label, Icon }) => {
+            const active = activeTab === value
+            return (
+              <button
+                key={value}
+                aria-current={active ? 'page' : undefined}
+                className={
+                  'flex shrink-0 items-center gap-2 border-b-2 pb-3 text-[13px] font-medium sm:text-[15px] ' +
+                  (active ? 'border-brand text-brand' : 'border-transparent text-muted hover:text-ink')
+                }
+                onClick={() => {
+                  if (!active) update({ tab: value, topic: '' })
+                }}
+              >
+                <Icon className="hidden sm:block" size={17} />
+                {label}
+              </button>
+            )
+          })}
+        </nav>
+      )}
       {activeTab === 'curriculum' && <CurriculumTree subject={subject} update={update} />}
       {activeTab === 'directory' && <OpenDirectory subject={subject} province={province} />}
       {activeTab === 'resources' && <Materials {...filters} update={update} />}
@@ -124,18 +135,12 @@ export default function Knowledge() {
 function CurriculumTree({ subject, update }: { subject: string; update: Update }) {
   const { navigate } = useWorkspace()
   const [grade, setGrade] = useState('')
-  const overview = useLoad(
-    async () =>
-      (
-        await api.get<CurriculumOverview>('/api/curriculum/overview', {
-          params: { subject: subject || undefined },
-        })
-      ).data,
-    [subject],
-  )
+  const overview = useLoad(getOverview, [])
 
   const grouped = useMemo(() => {
-    const rows = (overview.data?.chapters ?? []).filter((ch) => !grade || ch.grade_hint === grade)
+    const rows = (overview.data?.chapters ?? []).filter(
+      (ch) => (!subject || ch.subject === subject) && (!grade || ch.grade_hint === grade),
+    )
     const map = new Map<string, typeof rows>()
     for (const ch of rows) {
       const key = `${subjects[ch.subject]} · ${ch.book_name}`
@@ -144,7 +149,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
       map.set(key, arr)
     }
     return Array.from(map.entries())
-  }, [overview.data, grade])
+  }, [overview.data, grade, subject])
 
   return (
     <div className="stack">
@@ -162,7 +167,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
         </div>
         {overview.data && (
           <span className="muted text-xs tabular-nums">
-            当前显示 {overview.data.chapters.filter((c) => !grade || c.grade_hint === grade).length} 章 · 全库{' '}
+            当前显示 {grouped.reduce((count, [, rows]) => count + rows.length, 0)} 章 · 全库{' '}
             {overview.data.total_pool_questions} 题 · 全库 {overview.data.total_published_quizzes} 套专题卷
           </span>
         )}
@@ -189,7 +194,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
             {chapters.map((ch) => (
               <article
                 key={ch.id}
-                className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-paper/45 p-4"
+                className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-paper p-4"
               >
                 <div className="space-y-2.5">
                   <div className="row justify-between text-xs">
@@ -271,7 +276,7 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
         await api.get<OpenDirectoryItem[]>('/api/resources/open-directory', {
           params: {
             subject: subject || undefined,
-            province_code: province,
+            province_code: province === 'ALL' ? undefined : province,
             category: category || undefined,
             q: search || undefined,
           },
@@ -283,14 +288,13 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
   return (
     <div className="stack">
       <section className="card space-y-4">
-        <div className="rounded-xl border border-blue-200/70 bg-blue-50/60 p-4 text-sm leading-6 text-ink">
+        <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-ink">
           <strong className="flex items-center gap-1.5 text-brand">
             <Sparkles size={16} />
             资料与真题四大可溯源获取通道
           </strong>
           <p className="muted mt-1 text-xs leading-6">
-            ① 本页直达国家中小学智慧教育平台、人教社、B
-            站名师公开课与公开真题检索，学生可直接跳转学习；②
+            ① 本页直达国家中小学智慧教育平台、人教社、B 站名师公开课与公开真题检索，学生可直接跳转学习；②
             如需将网页文章、成套真题导入本校题库或按考纲生成专属讲义，可右上角切换至「教师角色」，在教学资源库与试卷工坊中使用网页一键抓取、CSV/Markdown
             批量建卷及 AI 专题讲义生成。
           </p>
@@ -371,12 +375,7 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
               </div>
               <div className="row justify-end border-t border-line pt-3">
                 {/^https?:\/\//i.test(item.source_url) && (
-                  <a
-                    className="btn primary"
-                    href={item.source_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
+                  <a className="btn primary" href={item.source_url} target="_blank" rel="noopener noreferrer">
                     前往原站学习
                     <ExternalLink size={15} />
                   </a>
@@ -409,7 +408,7 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
         await api.get<BankQuestion[]>('/api/questions', {
           params: {
             subject: subject || undefined,
-            province_code: province,
+            province_code: province === 'ALL' ? undefined : province,
             knowledge_point: topic || undefined,
             difficulty: difficulty ? Number(difficulty) : undefined,
             q_type: type || undefined,
@@ -418,7 +417,9 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
       ).data,
     [subject, province, topic, difficulty, type],
   )
-  const selected = points.data?.find((p) => p.knowledge_point === topic && (!subject || p.subject === subject))
+  const selected = points.data?.find(
+    (p) => p.knowledge_point === topic && (!subject || p.subject === subject),
+  )
   const results = questions.data?.filter((q) => {
     if (!topic) return true
     if (selected && selected.question_count > 0) return q.knowledge_point.trim() === topic
@@ -471,7 +472,9 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
                         仅资料 {point.resource_count} 份
                       </span>
                     ) : (
-                      <span className="shrink-0 text-xs tabular-nums text-muted">{point.question_count} 题</span>
+                      <span className="shrink-0 text-xs tabular-nums text-muted">
+                        {point.question_count} 题
+                      </span>
                     )}
                   </button>
                 ))}
@@ -608,7 +611,7 @@ function Materials({ subject, province, topic, update }: Filters & { update: Upd
         await api.get<ResourceSummaryOut[]>('/api/resources', {
           params: {
             subject: subject || undefined,
-            province_code: province,
+            province_code: province === 'ALL' ? undefined : province,
             resource_type: kind || undefined,
             knowledge_tag: topic || undefined,
             q: search || undefined,

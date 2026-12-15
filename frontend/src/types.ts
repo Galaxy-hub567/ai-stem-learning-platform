@@ -55,6 +55,21 @@ export interface Body_upload_file_resource_api_resources_upload_post {
   description?: string
 }
 
+export interface CopilotChatRequest {
+  message: string
+  page_context?: string
+  subject?: "math" | "physics" | "chemistry" | null
+}
+
+export interface CopilotMessageOut {
+  id: number
+  role: string
+  content: string
+  page_context: string
+  mode: string
+  created_at: string
+}
+
 export interface HTTPValidationError {
   detail?: Array<ValidationError>
 }
@@ -102,6 +117,18 @@ export interface LLMTestResponse {
   latency_ms: number
   message: string
   sample_reply?: string | null
+}
+
+export interface NoteAIAssistRequest {
+  title?: string
+  subject?: "math" | "physics" | "chemistry"
+  content_md: string
+  action?: "summarize" | "expand_formulas" | "make_flashcards"
+}
+
+export interface NoteAIAssistResponse {
+  result_md: string
+  mode: "live_llm" | "demo_engine"
 }
 
 export interface ProvinceOut {
@@ -322,6 +349,55 @@ export interface ResourceUpdate {
 export interface RubricStepSchema {
   step: string
   points: number
+}
+
+export interface SolveImageRequest {
+  image_data_url?: string | null
+  problem_text?: string
+  subject?: "math" | "physics" | "chemistry"
+  hint?: string
+}
+
+export interface SolveImageResponse {
+  recognized_stem: string
+  steps: Array<string>
+  final_answer: string
+  knowledge_points: Array<string>
+  pitfalls: Array<string>
+  recommended_chapter_id?: number | null
+  recommended_chapter_title?: string
+  mode: "live_llm" | "demo_engine"
+}
+
+export interface StudyNoteCreate {
+  title: string
+  subject?: "math" | "physics" | "chemistry"
+  chapter_id?: number | null
+  content_md?: string
+  tags?: Array<string>
+  pinned?: boolean
+}
+
+export interface StudyNoteOut {
+  id: number
+  user_id: string
+  title: string
+  subject: string
+  chapter_id?: number | null
+  content_md: string
+  tags: Array<string>
+  pinned: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface StudyNoteUpdate {
+  title?: string | null
+  subject?: "math" | "physics" | "chemistry" | null
+  chapter_id?: number | null
+  content_md?: string | null
+  tags?: Array<string> | null
+  pinned?: boolean | null
 }
 
 export interface TutorAskRequest {

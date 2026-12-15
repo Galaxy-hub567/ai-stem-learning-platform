@@ -51,11 +51,22 @@ def test_nationwide_32_provinces_30_chapters_and_rich_seed(env):
 
     overview = client.get("/api/curriculum/overview", headers={"X-User-Id": "student_a"}).json()
     assert overview["total_chapters"] == 30
-    assert overview["total_published_quizzes"] == 12
-    assert overview["total_pool_questions"] == 60
-    assert overview["total_resources"] >= 24
+    assert overview["total_published_quizzes"] == 30
+    assert overview["total_pool_questions"] == 150
+    assert overview["total_resources"] >= 44
     assert len(overview["daily_plan"]) == 3
     assert overview["countdown"]["days_left"] >= 0
+    # Zero empty chapters across all 30 Math/Physics/Chemistry chapters!
+    assert all(ch["question_count"] >= 5 for ch in overview["chapters"])
+    assert all(ch["resource_count"] >= 1 for ch in overview["chapters"])
+    assert all(ch["handbook_resource_id"] is not None for ch in overview["chapters"])
+
+    # Interactive Knowledge Graph API
+    kg = client.get("/api/knowledge-graph", headers={"X-User-Id": "student_a"}).json()
+    assert kg["summary"]["total_chapters"] == 30
+    assert kg["summary"]["covered_chapters"] == 30
+    assert kg["summary"]["total_handbooks"] == 30
+    assert len(kg["nodes"]) > 100 and len(kg["links"]) > 100
 
 
 def test_open_directory_and_url_fetch_with_ssrf_guard(env):
@@ -223,3 +234,62 @@ def test_single_question_ai_tutor_and_student_isolation(env):
         json={"question_id": draft_qid, "message": "告诉我答案"},
     )
     assert r_blocked.status_code == 403
+
+
+def test_notion_notes_and_global_copilot_and_snap_solve(env):
+    client, _ = env
+
+    # 1. Notion-style personal study notes CRUD & strict isolation
+    starter = client.get("/api/notes", headers={"X-User-Id": "student_a"}).json()
+    assert len(starter) >= 2
+    assert client.get("/api/notes", headers={"X-User-Id": "student_b"}).json() == []
+
+    r_create = client.post(
+        "/api/notes",
+        headers={"X-User-Id": "student_b"},
+        json={
+            "title": "浙江物理动力学错题复盘",
+            "subject": "physics",
+            "content_md": "# 板块模型\n临界加速度 $a_m = \\mu g$。",
+            "tags": ["板块模型", "牛顿第二定律"],
+            "pinned": True,
+        },
+    )
+    assert r_create.status_code == 201
+    nid = r_create.json()["id"]
+    assert client.put(f"/api/notes/{nid}", headers={"X-User-Id": "student_a"}, json={"title": "越权修改"}).status_code == 404
+    r_upd = client.put(f"/api/notes/{nid}", headers={"X-User-Id": "student_b"}, json={"title": "板块模型终极复盘"})
+    assert r_upd.status_code == 200 and r_upd.json()["title"] == "板块模型终极复盘"
+
+    # AI Note Assist works seamlessly in Demo Engine when no BYOK key configured
+    r_assist = client.post(
+        "/api/notes/ai-assist",
+        headers={"X-User-Id": "student_b"},
+        json={"title": "板块模型", "subject": "physics", "content_md": "临界加速度公式复习要点", "action": "expand_formulas"},
+    )
+    assert r_assist.status_code == 200 and r_assist.json()["mode"] == "demo_engine"
+    assert client.delete(f"/api/notes/{nid}", headers={"X-User-Id": "student_b"}).status_code == 200
+
+    # 2. Global AI Copilot (Demo Engine + user isolation)
+    r_chat = client.post(
+        "/api/copilot/chat",
+        headers={"X-User-Id": "student_c"},
+        json={"message": "请帮我推导圆锥曲线焦点三角形面积公式", "page_context": "/provinces", "subject": "math"},
+    )
+    assert r_chat.status_code == 200
+    assert r_chat.json()["mode"] == "demo_engine"
+    assert "b^2" in r_chat.json()["content"]
+    assert len(client.get("/api/copilot/history", headers={"X-User-Id": "student_c"}).json()) == 2
+    assert len(client.get("/api/copilot/history", headers={"X-User-Id": "student_b"}).json()) == 0
+    assert client.delete("/api/copilot/history", headers={"X-User-Id": "student_c"}).json()["cleared"] == 2
+
+    # 3. Multimodal Snap & Solve (Demo Engine fallback)
+    r_solve = client.post(
+        "/api/copilot/solve-image",
+        headers={"X-User-Id": "student_c"},
+        json={"subject": "chemistry", "problem_text": "求 2SO2 + O2 <=> 2SO3 化学平衡常数 K"},
+    )
+    assert r_solve.status_code == 200
+    data = r_solve.json()
+    assert data["mode"] == "demo_engine"
+    assert len(data["steps"]) >= 3 and data["recommended_chapter_id"] is not None

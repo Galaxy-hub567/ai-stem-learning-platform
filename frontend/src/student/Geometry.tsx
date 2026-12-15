@@ -1,70 +1,59 @@
 import { memo } from 'react'
 
-// Project a Gaussian surface into an oblique coordinate system, drawing from back to front.
-const point = (x: number, y: number) => {
-  const r2 = x * x + y * y
-  const h = Math.exp(-r2 * 0.84) * 117
-  return [(262 + (x - y) * 36).toFixed(2), (137 + (x + y) * 12 - h).toFixed(2)].join(',')
-}
-
-const rows = Array.from({ length: 33 }, (_, i) => -2 + i / 8)
-const mesh = rows.slice(0, -1).map((x, i) => {
-  const a = rows.map((y) => point(x, y))
-  const b = rows.map((y) => point(x + 1 / 8, y))
-  return (
-    <g key={i}>
-      <polygon
-        points={[...a, ...[...b].reverse()].join(' ')}
-        fill={i > 15 ? '#e6f3ff' : '#f1f8ff'}
-        fillOpacity=".94"
-      />
-      <path d={'M' + a.join(' L') + ' M' + b.join(' L') + a.map((p, n) => ' M' + p + ' L' + b[n]).join('')} />
-    </g>
-  )
-})
+// A contour field generated from overlapping peaks, with two orbital tracks.
 export const Geometry = memo(function Geometry() {
   return (
-    <svg className="geometry" viewBox="0 0 500 220" fill="none" aria-hidden="true">
+    <svg
+      className="geometry"
+      viewBox="0 0 1160 300"
+      preserveAspectRatio="none"
+      fill="none"
+      aria-hidden="true"
+    >
       <defs>
-        <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
-          <circle cx="2" cy="2" r=".85" fill="#accded" />
-        </pattern>
-        <marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
-          <path d="M0 0L6 3L0 6" stroke="#709bc5" strokeWidth="1" />
-        </marker>
+        <linearGradient id="ridge" x1="0" x2="1">
+          <stop stopColor="var(--primary)" stopOpacity="0" />
+          <stop offset=".4" stopColor="var(--primary)" />
+          <stop offset=".68" stopColor="var(--blue)" />
+          <stop offset="1" stopColor="var(--teal)" />
+        </linearGradient>
+        <radialGradient id="dawn">
+          <stop stopColor="var(--blue)" stopOpacity=".44" />
+          <stop offset="1" stopColor="var(--primary)" stopOpacity="0" />
+        </radialGradient>
       </defs>
-      <path d="M55 12H510V212H55z" fill="url(#dots)" opacity=".62" />
-      <g stroke="#aecfed" strokeWidth=".8" strokeDasharray="4 4">
-        <path d="M46 70l414 138M106 196L471 74M262 4V207" />
-        <path d="M97 137l165-55 165 55-165 55z" />
-        <ellipse cx="267" cy="107" rx="193" ry="61" transform="rotate(-19 267 107)" />
+      <ellipse cx="765" cy="140" rx="425" ry="220" fill="url(#dawn)" />
+      {Array.from({ length: 170 }, (_, i) => (
+        <circle
+          key={i}
+          cx={230 + ((i * 109.27) % 930)}
+          cy={(i * i * 9.417) % 285}
+          r={i % 11 === 0 ? 1.5 : 0.75}
+          fill="var(--ink)"
+          opacity={0.15 + (i % 7) / 12}
+        />
+      ))}
+      <g stroke="url(#ridge)" strokeWidth=".85">
+        {Array.from({ length: 50 }, (_, i) => {
+          const points = Array.from({ length: 188 }, (_, j) => {
+            const x = j * 5 + 230
+            const y =
+              213 +
+              i * 1.35 +
+              Math.sin(x / 84 + i / 13) * 24 -
+              (125 - i * 1.4) * Math.exp(-(((x - 738 - i * 3) / 84) ** 2)) -
+              62 * Math.exp(-(((x - 1100 + i * 2) / 110) ** 2)) +
+              Math.sin(x / 32 - i * 0.048) * 9
+            return x + ',' + y.toFixed(1)
+          })
+          return <polyline key={i} points={points.join(' ')} opacity={0.62 - i * 0.01} />
+        })}
       </g>
-      <g stroke="#4b99df" strokeWidth=".68" strokeLinejoin="round">
-        {mesh}
-      </g>
-      <g stroke="#709bc5" strokeWidth="1" markerEnd="url(#arrow)">
-        <path d="M262 185l-29 10M262 185l30 10" />
-        <path d="M118 137L70 153M406 137l46 15M262 20V6" />
-      </g>
-      <path d="M85 166C97 204 219 183 313 150S459 77 449 44" stroke="#276cc2" strokeWidth="1.25" />
-      <circle cx="388" cy="119" r="4.7" fill="#177ed8" stroke="white" strokeWidth="1.5" />
-      <circle cx="262" cy="20" r="3.3" fill="#177ed8" />
-      <g fill="#517ca7" fontFamily="Georgia, serif" fontStyle="italic" fontSize="15">
-        <text x="56" y="161">
-          y
-        </text>
-        <text x="460" y="160">
-          x
-        </text>
-        <text x="271" y="16">
-          z
-        </text>
-        <text x="101" y="58">
-          f (x, y)
-        </text>
-      </g>
-      <g stroke="#478ed0" strokeWidth="1.2">
-        <path d="M154 18v10m-5-5h10M363 184v10m-5-5h10M54 102v8m-4-4h8" />
+      <g transform="rotate(-18 794 127)" stroke="var(--blue)" opacity=".6">
+        <ellipse cx="794" cy="127" rx="332" ry="73" strokeWidth=".75" />
+        <ellipse cx="794" cy="127" rx="376" ry="98" strokeDasharray="3 6" strokeWidth=".75" />
+        <circle cx="596" cy="68" r="3" fill="var(--ink)" />
+        <circle cx="555" cy="203" r="2" fill="var(--blue)" />
       </g>
     </svg>
   )

@@ -169,6 +169,35 @@ class TutorMessage(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class StudyNote(SQLModel, table=True):
+    """Notion-style personal study notes persisted per user (strictly isolated by user_id)."""
+    __tablename__ = "study_notes"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    title: str = Field(max_length=200)
+    subject: str = Field(default="math", index=True, max_length=32)
+    chapter_id: Optional[int] = Field(default=None, index=True, foreign_key="curriculum_chapters.id")
+    content_md: str = Field(default="")
+    tags: str = Field(default="", max_length=500)
+    pinned: bool = Field(default=False, index=True)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class CopilotMessage(SQLModel, table=True):
+    """Always-on global AI study copilot conversation history (strictly isolated by user_id)."""
+    __tablename__ = "copilot_messages"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    role: str = Field(max_length=16)  # user | assistant
+    content: str
+    page_context: str = Field(default="", max_length=128)
+    mode: str = Field(default="live_llm", max_length=32)  # live_llm | demo_engine
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class AsyncTask(SQLModel, table=True):
     __tablename__ = "async_tasks"
 

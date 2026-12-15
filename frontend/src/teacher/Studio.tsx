@@ -19,6 +19,7 @@ export default function Studio() {
   const { notify, provinces, navigate } = useWorkspace()
   const [subject, setSubject] = useState('')
   const [remove, setRemove] = useState<QuizSummaryOut>()
+  const province = params.get('province') || ''
   const status = params.get('status') || ''
   const rawQuiz = Number(params.get('quiz'))
   const quiz = Number.isInteger(rawQuiz) && rawQuiz > 0 ? rawQuiz : 0
@@ -30,10 +31,14 @@ export default function Studio() {
         ? []
         : (
             await api.get<QuizSummaryOut[]>('/api/quizzes', {
-              params: { status: status || undefined, subject: subject || undefined },
+              params: {
+                province_code: province && province !== 'ALL' ? province : undefined,
+                status: status || undefined,
+                subject: subject || undefined,
+              },
             })
           ).data,
-    [status, subject, quiz],
+    [status, subject, quiz, province],
   )
   function edit(id: number) {
     setParams({ quiz: String(id), ...(status ? { status } : {}) })
@@ -44,20 +49,35 @@ export default function Studio() {
   if (quiz) return <QuizEditor key={quiz} id={quiz} close={list} />
   return (
     <div className="stack">
-      <PageTitle title="试卷工坊" description="支持 AI 出题、CSV/Markdown 批量导入成套真题、网页版辅助导入与手工校订发布。">
+      <PageTitle
+        title="试卷工坊"
+        description="支持 AI 出题、CSV/Markdown 批量导入成套真题、网页版辅助导入与手工校订发布。"
+      >
         <button className="btn" onClick={() => setParams({ ...(status ? { status } : {}), create: 'bulk' })}>
           <FileSpreadsheet size={16} />
           批量导入 CSV/MD
         </button>
-        <button className="btn" onClick={() => setParams({ ...(status ? { status } : {}), create: 'manual' })}>
+        <button
+          className="btn"
+          onClick={() => setParams({ ...(status ? { status } : {}), create: 'manual' })}
+        >
           <Plus size={17} />
           手工创建
         </button>
-        <button className="btn primary" onClick={() => setParams({ ...(status ? { status } : {}), create: 'ai' })}>
+        <button
+          className="btn primary"
+          onClick={() => setParams({ ...(status ? { status } : {}), create: 'ai' })}
+        >
           <Bot size={17} />
           AI 出题
         </button>
       </PageTitle>
+      {province && (
+        <button className="link self-start" onClick={() => setParams({})}>
+          {provinces.find((p) => p.code === province)?.name} · 清除考区筛选
+          <X size={14} />
+        </button>
+      )}
       {taskId && (
         <section className="card stack">
           <div className="row justify-between">
@@ -91,7 +111,11 @@ export default function Studio() {
                 key={id}
                 aria-pressed={status === id}
                 onClick={() =>
-                  setParams({ ...(id ? { status: id } : {}), ...(taskId ? { task: taskId } : {}) })
+                  setParams({
+                    ...(province ? { province } : {}),
+                    ...(id ? { status: id } : {}),
+                    ...(taskId ? { task: taskId } : {}),
+                  })
                 }
               >
                 {label}

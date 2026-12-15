@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 import { useRef, useState } from 'react'
 import { ArrowRight, ChartNoAxesCombined, Check, RotateCcw, Sparkles } from 'lucide-react'
 import { api, errorMessage } from '../api'
@@ -38,7 +39,8 @@ type Response = Pick<Session, 'trajectory' | 'answered_question_ids'> & {
 export default function Adaptive() {
   const { user, provinces, notify } = useWorkspace()
   const generation = useRef(0)
-  const [subject, setSubject] = useState((useInitialSubject() || 'math') as AdaptiveStartRequest['subject'])
+  const [, setParams] = useSearchParams()
+  const subject = (useInitialSubject() || 'math') as AdaptiveStartRequest['subject']
   const [level, setLevel] = useState(2)
   const [session, setSession] = useState<Session>()
   const [answer, setAnswer] = useState('')
@@ -239,7 +241,7 @@ export default function Adaptive() {
               disabled={busy || generating}
               onChange={(s) => {
                 reset()
-                setSubject(s as typeof subject)
+                setParams({ subject: s }, { replace: true })
               }}
             />
           </div>

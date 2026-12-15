@@ -163,7 +163,7 @@ export function ShortAnswer({ value, onChange }: { value: string; onChange: (v: 
         placeholder="写下思路与解题步骤，可使用上方工具插入公式。"
         onChange={(e) => onChange(e.target.value)}
       />
-      <div className="border-t bg-stone-50/70 p-4">
+      <div className="border-t bg-stone-50 p-4">
         <div className="muted mb-2 text-xs">实时预览</div>
         {value.trim() ? (
           <MathText text={value} className="stem" showRawError />

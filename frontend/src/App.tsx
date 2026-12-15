@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, useRef } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useState, useRef } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import {
   BookOpenText,
@@ -11,6 +11,10 @@ import {
   CircleAlert,
   CloudOff,
   Eye,
+  MoonStar,
+  Orbit,
+  ScanLine,
+  Sparkles,
   FileCheck2,
   Files,
   GraduationCap,
@@ -25,18 +29,25 @@ import {
   RefreshCw,
   School,
   Sun,
-  Target,
   X,
   type LucideIcon,
 } from 'lucide-react'
 import { api, errorMessage, selectUser } from './api'
 import { DashboardSkeleton, ErrorNotice, Empty, Loading, Modal, useLoad, WorkspaceContext } from './ui'
 import type { AsyncTaskOut, ProvinceOut, UserOut } from './types'
+import CopilotDrawer, { askCopilot } from './CopilotDrawer'
 import Dashboard from './student/Dashboard'
 import { ModelSettings, ProvinceSettings } from './Settings'
 
 const Exams = lazy(() => import('./student/Exams'))
-const Adaptive = lazy(() => import('./student/Adaptive'))
+const KnowledgeGraph = lazy(() => import('./student/KnowledgeGraph'))
+const SnapSolve = lazy(() => import('./student/SnapSolve'))
+const NotesStudio = lazy(() => import('./student/NotesStudio'))
+const themes = [
+  ['aurora', '星曜旗舰', MoonStar, '#070B14'],
+  ['light', '明朗极简', Sun, '#F8FAFC'],
+  ['paper', '暖纸护眼', Eye, '#F7F6F3'],
+] as const
 const WrongBook = lazy(() => import('./student/WrongBook'))
 const Knowledge = lazy(() => import('./student/Knowledge'))
 const Teacher = lazy(() => import('./teacher/Dashboard'))
@@ -47,19 +58,20 @@ const ProvincesHub = lazy(() => import('./ProvincesHub'))
 
 type NavItem = [string, string, LucideIcon]
 const student: NavItem[] = [
-  ['/', '备考驾驶舱', LayoutDashboard],
-  ['/exams', '在线测验', NotebookPen],
-  ['/adaptive', '自适应刷题', Target],
-  ['/wrong', '错题本', BookMarked],
-  ['/knowledge', '知识库与资源', BookOpenText],
-  ['/provinces', '全国考情', Map],
+  ['/', '备考总控台', LayoutDashboard],
+  ['/provinces', '全国考情地图', Map],
+  ['/graph', '交互知识图谱', Orbit],
+  ['/exams', '真题与专题测验', NotebookPen],
+  ['/snap', 'AI 识题与刷题', ScanLine],
+  ['/wrong', '智能错题本', BookMarked],
+  ['/notes', '讲义与笔记工作台', BookOpenText],
 ]
 const teacher: NavItem[] = [
   ['/teacher', '教研总览', LayoutDashboard],
-  ['/teacher/resources', '教学资源库', Files],
+  ['/teacher/provinces', '全国考情地图', Map],
+  ['/teacher/resources', '多通道资源库', Files],
   ['/teacher/studio', '试卷工坊', PenLine],
   ['/teacher/review', '答卷复核', FileCheck2],
-  ['/teacher/provinces', '全国考情', Map],
 ]
 const taskNames: Record<string, string> = {
   generate_quiz: '智能出题',
@@ -188,20 +200,25 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
   const [menu, showMenu] = useState(false)
   const [collapsed, collapse] = useState(localStorage.getItem('study.compact') === 'true')
   const [mobile, setMobile] = useState(false)
-  const [paper, setPaper] = useState(localStorage.getItem('study.paper') !== 'false')
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'aurora')
   const [toast, setToast] = useState<{ message: string; tone: 'ok' | 'error' }>()
-  const notify = useCallback((message: string, tone: 'ok' | 'error' = 'ok') => setToast({ message, tone }), [])
+  const notify = useCallback(
+    (message: string, tone: 'ok' | 'error' = 'ok') => setToast({ message, tone }),
+    [],
+  )
   const account = useRef<HTMLDivElement>(null)
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const isTeacher = user.role === 'teacher'
   const offline = health === 'offline'
-  const fallback = pathname === '/' || pathname === '/teacher' ? <DashboardSkeleton teacher={isTeacher} /> : <Loading />
+  const fallback =
+    pathname === '/' || pathname === '/teacher' ? <DashboardSkeleton teacher={isTeacher} /> : <Loading />
   const nav = isTeacher ? teacher : student
+  const activePath = pathname === '/adaptive' ? '/snap' : pathname === '/knowledge' ? '/notes' : pathname
   const current =
-    [...nav].reverse().find(([path]) => pathname === path || pathname.startsWith(path + '/')) ?? nav[0]
+    [...nav].reverse().find(([path]) => activePath === path || activePath.startsWith(path + '/')) ?? nav[0]
   const prov = provinces.find((p) => p.code === user.province_code)
-  const focused = !isTeacher && pathname.startsWith('/exams/take/') && !!provinces.length
+  const focused = !isTeacher && /^\/exams\/take\/[1-9]\d*$/.test(pathname) && !!provinces.length
 
   useEffect(() => {
     let live = true
@@ -244,10 +261,12 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
     }
   }, [attempt])
   useEffect(() => {
-    document.documentElement.dataset.canvas = paper ? 'paper' : 'white'
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', paper ? '#F7F6F3' : '#FAFAFA')
-    localStorage.setItem('study.paper', String(paper))
-  }, [paper])
+    document.documentElement.dataset.theme = theme
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', themes.find((t) => t[0] === theme)![3])
+    localStorage.setItem('study.theme', theme)
+  }, [theme])
   useEffect(() => {
     document.title = current[1] + ' · 知序学堂'
     window.scrollTo(0, 0)
@@ -308,7 +327,9 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                 <span>
                   <BookOpenText size={23} />
                 </span>
-                <b>知序学堂</b>
+                <b>
+                  知序学堂<small>ZhiXu AI 2.0</small>
+                </b>
                 <button
                   className="icon-btn mobile-only ml-auto"
                   aria-label="关闭导航"
@@ -318,19 +339,25 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                 </button>
               </div>
               <nav aria-label="主要导航">
-                <div className="nav-label">{isTeacher ? '教学与教研' : '学习空间'}</div>
+                <div className="nav-label">{isTeacher ? '教学与教研' : '核心学习区'}</div>
                 {nav.map(([path, label, Icon], i) => (
-                  <NavLink
-                    key={path}
-                    to={path}
-                    end={i === 0}
-                    title={label}
-                    onClick={() => setMobile(false)}
-                    className={({ isActive }) => 'side-link' + (isActive ? ' selected' : '')}
-                  >
-                    <Icon />
-                    <span>{label}</span>
-                  </NavLink>
+                  <Fragment key={path}>
+                    {!isTeacher && (i === 3 || i === 6) && (
+                      <div className="nav-label">{i === 3 ? '实战提分区' : '知识沉淀区'}</div>
+                    )}
+                    <NavLink
+                      to={path}
+                      end={i === 0}
+                      title={label}
+                      onClick={() => setMobile(false)}
+                      className={({ isActive }) =>
+                        'side-link' + (isActive || activePath === path ? ' selected' : '')
+                      }
+                    >
+                      <Icon />
+                      <span>{label}</span>
+                    </NavLink>
+                  </Fragment>
                 ))}
               </nav>
               <div className="sidebar-foot">
@@ -394,15 +421,27 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                   </span>
                   <ChevronDown size={14} />
                 </button>
+                <div className="themes" role="group" aria-label="外观主题">
+                  {themes.map(([key, label, Icon]) => (
+                    <button
+                      key={key}
+                      title={label}
+                      aria-label={label}
+                      aria-pressed={theme === key}
+                      onClick={() => setTheme(key)}
+                    >
+                      <Icon size={16} />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
                 <button
-                  className="top-btn paper-btn"
-                  aria-label={paper ? '切换至纯白清爽模式' : '切换至暖纸护眼模式'}
-                  title={paper ? '切换至纯白清爽' : '切换至暖纸护眼'}
-                  aria-pressed={paper}
-                  onClick={() => setPaper((v) => !v)}
+                  className="ai-launch"
+                  onClick={() => askCopilot()}
+                  title="知序 AI 助教 (Ctrl / Cmd + K)"
                 >
-                  {paper ? <Eye /> : <Sun />}
-                  <span>{paper ? '暖纸护眼' : '纯白清爽'}</span>
+                  <Sparkles size={16} />
+                  AI 助教<kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} K</kbd>
                 </button>
                 <div className="account" ref={account}>
                   <button
@@ -472,7 +511,10 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                     <Route path="/teacher/resources" element={<Resources />} />
                     <Route path="/teacher/studio" element={<Studio />} />
                     <Route path="/teacher/review" element={<Review />} />
-                    <Route path="/teacher/provinces" element={<ProvincesHub onProfileSaved={updateProfile} />} />
+                    <Route
+                      path="/teacher/provinces"
+                      element={<ProvincesHub onProfileSaved={updateProfile} />}
+                    />
                   </>
                 ) : (
                   <>
@@ -480,7 +522,10 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                     <Route path="/exams" element={<Exams />} />
                     <Route path="/exams/take/:quizId" element={<Exams />} />
                     <Route path="/exams/review/:submissionId" element={<Exams />} />
-                    <Route path="/adaptive" element={<Adaptive />} />
+                    <Route path="/adaptive" element={<SnapSolve />} />
+                    <Route path="/snap" element={<SnapSolve />} />
+                    <Route path="/graph" element={<KnowledgeGraph />} />
+                    <Route path="/notes" element={<NotesStudio />} />
                     <Route path="/wrong" element={<WrongBook />} />
                     <Route path="/knowledge" element={<Knowledge />} />
                     <Route path="/provinces" element={<ProvincesHub onProfileSaved={updateProfile} />} />
@@ -491,6 +536,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
             </Suspense>
           )}
         </main>
+        <CopilotDrawer page={current[1]} />
         {panel === 'model' && <ModelSettings onClose={() => settings(null)} />}
         {panel === 'province' && (
           <ProvinceSettings
@@ -505,7 +551,11 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
         {panel === 'tasks' && <Tasks close={() => settings(null)} />}
         {toast && (
           <div role={toast.tone === 'error' ? 'alert' : 'status'} className="toast">
-            {toast.tone === 'error' ? <CircleAlert size={17} className="text-rose-300" /> : <CheckCircle2 size={17} className="text-emerald-300" />}
+            {toast.tone === 'error' ? (
+              <CircleAlert size={17} className="text-rose-300" />
+            ) : (
+              <CheckCircle2 size={17} className="text-emerald-300" />
+            )}
             <span className="whitespace-pre-wrap">{toast.message}</span>
           </div>
         )}

@@ -1,0 +1,127 @@
+.snap-tabs button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.solver {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.16fr);
+  gap: 18px;
+  align-items: start;
+}
+.solver fieldset {
+  gap: 15px;
+}
+.dropbox {
+  position: relative;
+}
+.drop-target,
+.solve-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 9px;
+}
+.drop-target {
+  width: 100%;
+  min-height: 215px;
+  border-radius: 13px;
+  background: radial-gradient(ellipse at top, var(--glow), transparent 85%), var(--surface-2);
+  border: 1px dashed var(--contrast);
+  padding: 18px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.drop-target:hover {
+  border-color: var(--blue);
+}
+.drop-target strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.drop-target svg,
+.solve-empty > svg {
+  color: var(--blue);
+  margin-bottom: 9px;
+}
+.drop-target img {
+  max-height: 300px;
+  object-fit: contain;
+}
+.dropbox .icon-btn {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  background: var(--surface);
+}
+.solve-empty {
+  min-height: 520px;
+}
+.solution {
+  line-height: 1.9;
+  background: radial-gradient(ellipse at 50% 36%, var(--glow), transparent 65%), var(--surface);
+}
+.solution h3 {
+  margin: 18px 0 6px;
+  color: var(--secondary);
+}
+.solution ol {
+  margin: 22px 0 0 11px;
+}
+.solution li {
+  position: relative;
+  padding: 0 0 20px 26px;
+  border-left: 1px solid var(--contrast);
+}
+.solution li b {
+  position: absolute;
+  top: 0;
+  left: -13px;
+  background: var(--surface-2);
+  color: var(--blue);
+  border: 1px solid var(--contrast);
+  border-radius: 50%;
+  width: 25px;
+  height: 25px;
+  text-align: center;
+  line-height: 23px;
+}
+.answer,
+.demo-tip {
+  background: var(--mint);
+  padding: 14px 18px;
+  border-radius: 10px;
+}
+.answer strong {
+  color: var(--teal);
+}
+.demo-tip {
+  background: var(--warn);
+  font-size: 13px;
+  margin-top: 14px;
+}
+@media (max-width: 1049px) {
+  .solver {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .solve-empty {
+    min-height: 210px;
+  }
+}
+@media (max-width: 520px) {
+  .snap-tabs button {
+    padding: 7px 5px;
+    font-size: 12px;
+  }
+  .snap-tabs button svg {
+    display: none;
+  }
+  .solver fieldset {
+    padding: 14px;
+  }
+  .solver .chip {
+    padding: 5px 7px;
+  }
+}

@@ -140,11 +140,16 @@ def get_curriculum_overview(
                             matched_qids.add(q.id)
 
         matched_res_count = 0
+        handbook_resource_id = None
         for r in resources:
             if r.subject != ch.subject:
                 continue
             if r.chapter_id == ch.id or any(kp in (r.knowledge_tags or "").lower() for kp in kps_low):
                 matched_res_count += 1
+                if handbook_resource_id is None and r.extracted_text:
+                    handbook_resource_id = r.id
+                elif r.chapter_id == ch.id and r.extracted_text:
+                    handbook_resource_id = r.id
 
         answered_count = 0
         earned = 0.0
@@ -174,6 +179,7 @@ def get_curriculum_overview(
                 "quizzes": matched_quizzes[:3],
                 "question_count": len(matched_qids),
                 "resource_count": matched_res_count,
+                "handbook_resource_id": handbook_resource_id,
                 "answered_count": answered_count,
                 "mastery_pct": mastery_pct,
             }

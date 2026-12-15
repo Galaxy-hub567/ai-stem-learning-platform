@@ -20,11 +20,15 @@ from sqlmodel import Session, select
 
 from app.config import settings
 from app.database import create_db_and_tables, engine
-from app.models import CurriculumChapter, ProvinceProfile, Question, Quiz, Resource, User
+from app.models import CurriculumChapter, ProvinceProfile, Question, Quiz, Resource, StudyNote, User
 from app.seed_content import RICH_LECTURES, RICH_QUIZZES
 from app.seed_curriculum import CURRICULUM_CHAPTERS
+from app.seed_handbooks_30 import EXTRA_CHAPTER_HANDBOOKS
 from app.seed_open_directory import OPEN_RESOURCE_DIRECTORY
 from app.seed_provinces import PROVINCES
+from app.seed_quizzes_chem_extra import CHEM_EXTRA_QUIZZES
+from app.seed_quizzes_math_extra import MATH_EXTRA_QUIZZES
+from app.seed_quizzes_phys_extra import PHYSICS_EXTRA_QUIZZES
 
 
 SEED_USERS = [
@@ -187,7 +191,7 @@ def seed_all(target_engine=None) -> None:
                 exists.source_origin = origin
                 session.add(exists)
 
-        for lec in RICH_LECTURES:
+        for lec in [*RICH_LECTURES, *EXTRA_CHAPTER_HANDBOOKS]:
             exists = session.exec(select(Resource).where(Resource.title == lec["title"])).first()
             if not exists:
                 tags_val = lec["knowledge_tags"]
@@ -225,8 +229,9 @@ def seed_all(target_engine=None) -> None:
                 )
         session.commit()
 
-        # 5. Seed 12 Full Published STEM Quizzes (60 curated questions)
-        for spec in RICH_QUIZZES:
+        # 5. Seed All 30 Chapter-Covered Published STEM Quizzes (150 curated questions)
+        all_quizzes = [*RICH_QUIZZES, *MATH_EXTRA_QUIZZES, *PHYSICS_EXTRA_QUIZZES, *CHEM_EXTRA_QUIZZES]
+        for spec in all_quizzes:
             exists = session.exec(
                 select(Quiz).where(Quiz.subject == spec["subject"], Quiz.title == spec["title"])
             ).first()
@@ -276,6 +281,60 @@ def seed_all(target_engine=None) -> None:
                     )
                 )
             session.commit()
+
+        # 6. Seed 2 starter Notion-style personal study notes for student_a (idempotent)
+        starter_notes = [
+            {
+                "title": "高三数学一轮复习：导数含参讨论与切线放缩速记",
+                "subject": "math",
+                "chapter_no": 9,
+                "tags": "导数,含参讨论,切线放缩",
+                "pinned": True,
+                "content_md": (
+                    "# 导数含参分类讨论 4 步模板\n\n"
+                    "1. **先定定义域**：遇到 $\\ln x$ 立即标注 $x>0$。\n"
+                    "2. **求导并通分**：尽量将分子整理成一次或二次因式，便于判断零点。\n"
+                    "3. **常用切线不等式**：\n"
+                    "   - $e^x \\ge x + 1$（当且仅当 $x=0$ 取等）\n"
+                    "   - $\\ln x \\le x - 1$（当且仅当 $x=1$ 取等）\n"
+                    "   - $e^x \\ge ex$（当且仅当 $x=1$ 取等）\n\n"
+                    "## 本周个人薄弱提醒\n"
+                    "- 容易漏掉参数 $a \\le 0$ 导致导数恒正（无驻点）的分支！"
+                ),
+            },
+            {
+                "title": "高中物理电磁感应双杆模型：动量与电荷量核心公式",
+                "subject": "physics",
+                "chapter_no": 9,
+                "tags": "电磁感应,单双杆模型,动量守恒",
+                "pinned": False,
+                "content_md": (
+                    "# 电磁感应双杆模型速查\n\n"
+                    "| 物理量 | 常用公式 | 易错注意 |\n"
+                    "| --- | --- | --- |\n"
+                    "| 感应电荷量 | $q = n\\frac{\\Delta\\Phi}{R_{\\text{总}}}$ | 必须用回路总电阻 |\n"
+                    "| 光滑等距双杆 | $m_1v_0 = (m_1+m_2)v_{\\text{共}}$ | 安培力等大反向，合外力为零 |\n"
+                    "| 系统总焦耳热 | $Q_{\\text{总}} = \\frac{1}{2}m_1v_0^2 - \\frac{1}{2}(m_1+m_2)v_{\\text{共}}^2$ | 按电阻比例分配给各杆 |\n"
+                ),
+            },
+        ]
+        for sn in starter_notes:
+            exists_note = session.exec(
+                select(StudyNote).where(StudyNote.user_id == "student_a", StudyNote.title == sn["title"])
+            ).first()
+            if not exists_note:
+                session.add(
+                    StudyNote(
+                        user_id="student_a",
+                        title=sn["title"],
+                        subject=sn["subject"],
+                        chapter_id=chapter_map.get((sn["subject"], sn["chapter_no"])),
+                        tags=sn["tags"],
+                        pinned=sn["pinned"],
+                        content_md=sn["content_md"],
+                    )
+                )
+        session.commit()
 
 
 if __name__ == "__main__":

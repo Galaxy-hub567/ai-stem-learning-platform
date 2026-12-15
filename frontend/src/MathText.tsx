@@ -13,7 +13,7 @@ function formula(source: string, displayMode: boolean, key: number, showRawError
       strict: 'ignore',
       maxSize: 20,
       maxExpand: 1000,
-      errorColor: '#BE123C',
+      errorColor: 'var(--rose)',
     })
     return (
       <span

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
+  PencilRuler,
+  Sparkles,
   ArrowRight,
   Atom,
   Calculator,
@@ -14,6 +16,8 @@ import {
   Timer,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import Scratchpad from './Scratchpad'
+import { askCopilot } from '../CopilotDrawer'
 import { TutorTrigger } from '../TutorPanel'
 import {
   Empty,
@@ -96,15 +100,14 @@ function Library() {
     [subject, province],
   )
   const visibleQuizzes = (quizzes.data ?? []).filter((q) => {
-    if (!grade || !q.grade_hint || q.grade_hint === '高一至高三' || q.grade_hint.includes('全'))
-      return true
+    if (!grade || !q.grade_hint || q.grade_hint === '高一至高三' || q.grade_hint.includes('全')) return true
     return q.grade_hint.includes(grade)
   })
   const history = useLoad(async () => (await api.get<Submission[]>('/api/submissions/my')).data, [])
   return (
     <div className="stack">
       <PageTitle
-        title="在线测验"
+        title="真题与专题测验"
         description="按学科、目标考区与年级筛选全套数理化专题试卷，交卷后自动评分、沉淀错题并支持单题 AI 导师追问。"
       />
       <section className="card">
@@ -279,6 +282,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   ].join(':')
   const questions = quiz.questions
   const total = questions.length
+  const [scratch, toggleScratch] = useState(false)
   const [draft, setDraft] = useState(() => readDraft(key, total))
   const { answers, flagged, index, started, minutes } = draft
   const [confirm, setConfirm] = useState<'submit' | 'leave' | null>(null)
@@ -303,27 +307,36 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   const expired = minutes > 0 && elapsed >= minutes * 60
   const seconds = minutes && !expired ? minutes * 60 - elapsed : elapsed
   const duration = [Math.floor(seconds / 60), seconds % 60].map((n) => String(n).padStart(2, '0')).join(':')
-  const setAnswer = useCallback((value: string) => {
-    setDraft((d) => ({ ...d, answers: { ...d.answers, [q.id]: value } }))
-  }, [q.id])
+  const setAnswer = useCallback(
+    (value: string) => {
+      setDraft((d) => ({ ...d, answers: { ...d.answers, [q.id]: value } }))
+    },
+    [q.id],
+  )
   const toggleFlag = useCallback(() => {
     setDraft((d) => ({
       ...d,
       flagged: d.flagged.includes(q.id) ? d.flagged.filter((id) => id !== q.id) : [...d.flagged, q.id],
     }))
   }, [q.id])
-  const jump = useCallback((to: number) => {
-    if (to < 0 || to >= total) return
-    setDraft((d) => ({ ...d, index: to }))
-    window.scrollTo(0, 0)
-  }, [total])
+  const jump = useCallback(
+    (to: number) => {
+      if (to < 0 || to >= total) return
+      setDraft((d) => ({ ...d, index: to }))
+      window.scrollTo(0, 0)
+    },
+    [total],
+  )
   useEffect(() => {
     if (confirm || busy) return
     function onKeyDown(event: KeyboardEvent) {
       const target = event.target
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey)
         return
-      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, dialog')))
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('input, textarea, select, dialog'))
+      )
         return
       const key = event.key
       if (key === 'ArrowLeft' || key === 'ArrowRight') {
@@ -375,10 +388,18 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
           <button className="btn ghost" aria-label="退出测验" onClick={() => setConfirm('leave')}>
             <ArrowLeft size={18} />
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-base font-semibold">
+          <h1 className="min-w-0 flex-1 text-base font-semibold">
             <MathText text={quiz.title} />
           </h1>
           <div className="exam-actions">
+            <button className="btn" aria-pressed={scratch} onClick={() => toggleScratch(!scratch)}>
+              <PencilRuler />
+              {scratch ? '收起草稿板' : '演算草稿板'}
+            </button>
+            <button className="link" onClick={() => askCopilot()}>
+              <Sparkles size={15} />
+              AI 助教
+            </button>
             <label className="flex items-center gap-1.5 tabular-nums">
               <Timer size={17} className="muted" />
               <select
@@ -421,6 +442,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
           <span style={{ width: (100 * answered) / total + '%' }} />
         </div>
       </header>
+      <Scratchpad open={scratch} close={() => toggleScratch(false)} />
       <div className="exam-layout">
         <aside className="card exam-sheet">
           <div className="flex items-center justify-between">
@@ -472,11 +494,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
                   {levels[q.difficulty]} · {q.max_score} 分
                 </span>
               </div>
-              <button
-                className="btn ghost"
-                aria-pressed={marked}
-                onClick={toggleFlag}
-              >
+              <button className="btn ghost" aria-pressed={marked} onClick={toggleFlag}>
                 <Flag size={16} className={marked ? 'fill-amber-600 text-amber-600' : ''} />
                 {marked ? '取消存疑' : '标记存疑'}
               </button>

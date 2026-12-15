@@ -7,7 +7,7 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
-from app.models import Question, Quiz, Resource, User
+from app.models import Answer, CurriculumChapter, Question, Quiz, Resource, Submission, User
 from app.schemas import QuestionStudentOut, QuestionTeacherOut
 
 router = APIRouter(prefix="/api", tags=["Knowledge Bank"])
@@ -138,3 +138,168 @@ def search_questions(
         item["quiz_title"] = qz.title
         results.append(item)
     return results
+
+
+@router.get("/knowledge-graph", summary="获取高中数理化 30 章交互式知识图谱（节点、连边与实时个人掌握率）")
+def get_knowledge_graph(
+    subject: Optional[str] = Query(default=None, description="math | physics | chemistry"),
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    ch_stmt = select(CurriculumChapter).order_by(CurriculumChapter.subject, CurriculumChapter.chapter_no)
+    if subject:
+        ch_stmt = ch_stmt.where(CurriculumChapter.subject == subject.strip().lower())
+    chapters = session.exec(ch_stmt).all()
+
+    quizzes = session.exec(select(Quiz).where(Quiz.status == "published")).all()
+    questions = session.exec(select(Question)).all()
+    resources = session.exec(select(Resource)).all()
+
+    quiz_by_id = {qz.id: qz for qz in quizzes}
+    qs_by_quiz: dict[int, list[Question]] = defaultdict(list)
+    for q in questions:
+        if q.quiz_id in quiz_by_id:
+            qs_by_quiz[q.quiz_id].append(q)
+
+    ans_by_qid: dict[int, list[tuple[float, float]]] = defaultdict(list)
+    if user.role == "student":
+        sub_ids = session.exec(select(Submission.id).where(Submission.student_id == user.id)).all()
+        if sub_ids:
+            for ans in session.exec(select(Answer).where(Answer.submission_id.in_(sub_ids))).all():
+                eff = ans.teacher_override_score if ans.teacher_override_score is not None else ans.score
+                ans_by_qid[ans.question_id].append((float(eff), float(ans.max_score)))
+
+    subject_labels = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}
+    nodes: list[dict] = []
+    links: list[dict] = []
+    seen_subjects: set[str] = set()
+
+    total_handbooks = 0
+    mastered_chapters = 0
+    covered_chapters = 0
+
+    for ch in chapters:
+        sub = ch.subject
+        if sub not in seen_subjects:
+            seen_subjects.add(sub)
+            nodes.append(
+                {
+                    "id": f"sub:{sub}",
+                    "name": subject_labels.get(sub, sub),
+                    "node_type": "subject",
+                    "subject": sub,
+                    "symbolSize": 56,
+                    "mastery_pct": None,
+                }
+            )
+
+        kps = _safe_json_list(ch.key_points_json)
+        kps_low = [str(k).lower() for k in kps]
+        matched_qids: set[int] = set()
+        linked_quiz_id: Optional[int] = None
+        linked_quiz_title = ""
+
+        for qz in quizzes:
+            if qz.subject != sub:
+                continue
+            q_list = qs_by_quiz.get(qz.id, [])  # type: ignore[arg-type]
+            if qz.chapter_id == ch.id:
+                if linked_quiz_id is None:
+                    linked_quiz_id = qz.id
+                    linked_quiz_title = qz.title
+                for q in q_list:
+                    if q.id is not None:
+                        matched_qids.add(q.id)
+            else:
+                hits = [q for q in q_list if any(kp in (q.knowledge_point or "").lower() for kp in kps_low)]
+                if hits:
+                    if linked_quiz_id is None:
+                        linked_quiz_id = qz.id
+                        linked_quiz_title = qz.title
+                    for q in hits:
+                        if q.id is not None:
+                            matched_qids.add(q.id)
+
+        handbook_id: Optional[int] = None
+        res_count = 0
+        for r in resources:
+            if r.subject != sub:
+                continue
+            if r.chapter_id == ch.id or any(kp in (r.knowledge_tags or "").lower() for kp in kps_low):
+                res_count += 1
+                if handbook_id is None and r.extracted_text:
+                    handbook_id = r.id
+
+        if handbook_id is not None:
+            total_handbooks += 1
+        if matched_qids and res_count > 0:
+            covered_chapters += 1
+
+        earned = 0.0
+        possible = 0.0
+        for qid in matched_qids:
+            recs = ans_by_qid.get(qid)
+            if recs:
+                earned += recs[-1][0]
+                possible += recs[-1][1]
+        mastery_pct = round((earned / possible) * 100, 1) if possible > 0 else None
+        if mastery_pct is not None and mastery_pct >= 80:
+            mastered_chapters += 1
+
+        ch_node_id = f"ch:{ch.id}"
+        nodes.append(
+            {
+                "id": ch_node_id,
+                "chapter_id": ch.id,
+                "name": ch.title,
+                "short_name": f"第{ch.chapter_no}章 {ch.title[:10]}",
+                "node_type": "chapter",
+                "subject": sub,
+                "book_name": ch.book_name,
+                "grade_hint": ch.grade_hint,
+                "chapter_no": ch.chapter_no,
+                "gaokao_weight": ch.gaokao_weight,
+                "exam_tips": ch.exam_tips,
+                "key_points": kps,
+                "question_count": len(matched_qids),
+                "resource_count": res_count,
+                "quiz_id": linked_quiz_id,
+                "quiz_title": linked_quiz_title,
+                "handbook_resource_id": handbook_id,
+                "mastery_pct": mastery_pct,
+                "symbolSize": 34 if ch.gaokao_weight == "核心高频" else 28,
+            }
+        )
+        links.append({"source": f"sub:{sub}", "target": ch_node_id, "relation": "包含章节"})
+
+        for idx, kp in enumerate(kps[:3]):
+            kp_id = f"kp:{ch.id}:{idx}"
+            nodes.append(
+                {
+                    "id": kp_id,
+                    "chapter_id": ch.id,
+                    "name": str(kp),
+                    "node_type": "knowledge_point",
+                    "subject": sub,
+                    "book_name": ch.book_name,
+                    "grade_hint": ch.grade_hint,
+                    "chapter_title": ch.title,
+                    "quiz_id": linked_quiz_id,
+                    "handbook_resource_id": handbook_id,
+                    "mastery_pct": mastery_pct,
+                    "symbolSize": 18,
+                }
+            )
+            links.append({"source": ch_node_id, "target": kp_id, "relation": "核心考点"})
+
+    return {
+        "nodes": nodes,
+        "links": links,
+        "summary": {
+            "total_chapters": len(chapters),
+            "covered_chapters": covered_chapters,
+            "total_questions": sum(len(v) for v in qs_by_quiz.values()),
+            "total_handbooks": total_handbooks,
+            "mastered_chapters": mastered_chapters,
+        },
+    }

@@ -54,6 +54,27 @@ export function renderMarkdownBlocks(markdown: string) {
       )
       continue
     }
+    if (line.trim() === '$$' || line.trim() === '\\[') {
+      const end = line.trim() === '$$' ? '$$' : '\\]'
+      const j = lines.findIndex((l, n) => n > i && l.trim() === end)
+      if (j > i) {
+        blocks.push(
+          <p key={i}>
+            <MathText text={lines.slice(i, j + 1).join('\n')} />
+          </p>,
+        )
+        i = j
+        continue
+      }
+    }
+    if (line.startsWith('> ')) {
+      blocks.push(
+        <blockquote key={i}>
+          <MathText text={line.slice(2)} />
+        </blockquote>,
+      )
+      continue
+    }
     const heading = line.match(/^(#{1,4})\s+/)
     if (heading) {
       const level = Math.min(heading[1].length, 3)
@@ -68,13 +89,17 @@ export function renderMarkdownBlocks(markdown: string) {
     }
     const isBullet = /^\s*[-*•]\s+/.test(line)
     const isIndentedBullet = /^\s+[-*•]\s+/.test(line)
-    const text = line
-      .replace(/^\s*[-*•]\s+/, '')
-      .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1 ($2)')
+    const text = line.replace(/^\s*[-*•]\s+/, '').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1 ($2)')
     blocks.push(
       <p
         key={i}
-        className={isIndentedBullet ? 'pl-5 muted' : isBullet ? 'pl-3 relative before:content-["•"] before:absolute before:left-0 before:text-muted' : undefined}
+        className={
+          isIndentedBullet
+            ? 'pl-5 muted'
+            : isBullet
+              ? 'pl-3 relative before:content-["•"] before:absolute before:left-0 before:text-muted'
+              : undefined
+        }
       >
         <MathText text={text} />
       </p>,

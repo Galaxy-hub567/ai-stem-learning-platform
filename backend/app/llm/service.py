@@ -4,6 +4,7 @@ from app.llm.providers import ResolvedLLMConfig, create_openai_client
 from app.llm.validator import (
     GeneratedQuestion,
     ShortAnswerGradeResult,
+    extract_and_parse_json,
     validate_generated_questions,
     validate_short_grade,
 )
@@ -128,3 +129,54 @@ def chat_tutor_with_llm(
     if not resp.choices or not resp.choices[0].message.content:
         raise ValueError("AI 导师返回内容为空")
     return resp.choices[0].message.content.strip()
+
+
+def solve_image_with_llm(
+    cfg: ResolvedLLMConfig,
+    *,
+    subject: str,
+    province_name: str,
+    image_data_url: Optional[str] = None,
+    problem_text: str = "",
+    hint: str = "",
+) -> dict:
+    """Call OpenAI-compatible Vision/Text LLM to parse and solve a STEM problem as structured JSON."""
+    client = create_openai_client(cfg)
+    sub_cn = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}.get(subject, "高中数理化")
+    sys_prompt = (
+        f"你是资深{sub_cn}高考名师（熟悉{province_name}考情）。请识别并分步解答学生上传或输入的题目。"
+        "严格输出合法 JSON 对象，字段如下："
+        '{"recognized_stem":"完整题干（含 $...$ LaTeX公式）",'
+        '"steps":["第一步：...","第二步：...","第三步：..."],'
+        '"final_answer":"最终规范结论（含公式）",'
+        '"knowledge_points":["考点1","考点2"],'
+        '"pitfalls":["易错点1","易错点2"]}'
+        "注意 JSON 字符串内所有 LaTeX 反斜杠必须双写（如 \\\\frac）。只输出 JSON，不要输出多余文字。"
+    )
+    user_content: list[dict] = []
+    prompt_parts = [f"学科：{sub_cn}，目标考区：{province_name}。"]
+    if problem_text.strip():
+        prompt_parts.append(f"题目文本：\n{problem_text.strip()}")
+    if hint.strip():
+        prompt_parts.append(f"学生补充说明：{hint.strip()}")
+    if image_data_url:
+        prompt_parts.append("请准确识别下方图片中的题目、符号、公式或电路/受力图并分步解答。")
+    user_content.append({"type": "text", "text": "\n".join(prompt_parts)})
+    if image_data_url:
+        user_content.append({"type": "image_url", "image_url": {"url": image_data_url}})
+
+    resp = client.chat.completions.create(
+        model=cfg.model_name,
+        messages=[
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_content},  # type: ignore[arg-type]
+        ],
+        temperature=0.2,
+    )
+    raw = (resp.choices[0].message.content or "").strip() if resp.choices else ""
+    if not raw:
+        raise ValueError("模型未返回识题结果")
+    parsed = extract_and_parse_json(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("识题结果格式异常")
+    return parsed

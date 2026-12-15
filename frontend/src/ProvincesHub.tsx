@@ -1,386 +1,508 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { use, registerMap } from 'echarts/core'
+import { GeoComponent } from 'echarts/components'
+import { EffectScatterChart, MapChart } from 'echarts/charts'
 import {
   ArrowRight,
+  ArrowRightLeft,
   Atom,
   BookOpen,
   Check,
+  ChevronDown,
   FlaskConical,
   Globe2,
   MapPin,
   Search,
   Sigma,
+  Sparkles,
+  Target,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
-import type { ProvinceOut, UserOut, UserProfileUpdate } from './types'
-import { Empty, ErrorNotice, MathText, Modal, PageTitle, useWorkspace } from './ui'
+import { askCopilot } from './CopilotDrawer'
+import { palette, usePlot } from './plot'
+import { Empty, ErrorNotice, Loading, MathText, ProvinceOptions, useLoad, useWorkspace } from './ui'
+import type { ProvinceOut, UserOut } from './types'
+import './atlas.css'
 
-const REGIONS = [
-  { id: '', label: '全部考区' },
-  { id: '新课标 I 卷', label: '新课标 I 卷' },
-  { id: '新课标 II 卷', label: '新课标 II 卷' },
-  { id: '自主命题', label: '自主命题' },
+use([GeoComponent, MapChart, EffectScatterChart])
+const regions = ['', '新课标 I 卷', '新课标 II 卷', '自主命题']
+const colors = ['var(--blue)', 'var(--blue)', 'var(--teal)', 'var(--amber)']
+const subjects = [
+  ['math', '数学', Sigma, 'math_style'],
+  ['physics', '物理', Atom, 'physics_style'],
+  ['chemistry', '化学', FlaskConical, 'chemistry_style'],
 ] as const
-
-const SUBJECT_META = [
-  { key: 'math', name: '数学', styleKey: 'math_style', Icon: Sigma },
-  { key: 'physics', name: '物理', styleKey: 'physics_style', Icon: Atom },
-  { key: 'chemistry', name: '化学', styleKey: 'chemistry_style', Icon: FlaskConical },
-] as const
-
-function shortLabel(name: string) {
-  return name.split(/[（(]/)[0]
+type Centers = Record<string, number[]>
+async function geography() {
+  const res = await fetch('/geo/china.json')
+  if (!res.ok) throw new Error('地图加载失败，请重试')
+  const geo = await res.json()
+  if (!Array.isArray(geo?.features) || !geo.features.length) throw new Error('本地地图数据不可用。')
+  const centers: Centers = {}
+  for (const { properties: p } of geo.features) centers[p.name] = p.centroid || p.center
+  registerMap('china', geo)
+  return centers
 }
-
-function regionBadgeClass(examRegion?: string) {
-  if (examRegion === '新课标 I 卷') return 'badge blue'
-  if (examRegion === '新课标 II 卷') return 'badge teal'
-  if (examRegion === '自主命题') return 'badge rose'
-  return 'badge'
-}
-
-export default function ProvincesHub({
-  onProfileSaved,
+const short = (name: string) => name.replace(/(壮族|回族|维吾尔)?自治区$|[省市]$/, '').split('（')[0]
+function MapView({
+  centers,
+  selected,
+  region,
+  pick,
 }: {
-  onProfileSaved: (next: UserOut) => void
+  centers: Centers
+  selected: string
+  region: string
+  pick: (p: ProvinceOut) => void
 }) {
-  const { user, provinces, navigate, notify } = useWorkspace()
-  const [params, setParams] = useSearchParams()
-  const region = params.get('region') || ''
-  const query = params.get('q') || ''
-  const [detail, setDetail] = useState<ProvinceOut>()
-  const [savingCode, setSavingCode] = useState('')
-  const [saveError, setSaveError] = useState('')
-  const isTeacher = user.role === 'teacher'
-
-  function updateFilter(changes: Record<string, string>) {
-    const next = new URLSearchParams(params)
-    for (const [k, v] of Object.entries(changes)) {
-      if (v) next.set(k, v)
-      else next.delete(k)
-    }
-    setParams(next, { replace: true })
-  }
-
-  const regionCounts = useMemo(() => {
-    const counts = { total: 0, i: 0, ii: 0, auto: 0 }
-    for (const p of provinces) {
-      if (p.code === 'ALL') continue
-      counts.total += 1
-      if (p.exam_region === '新课标 I 卷') counts.i += 1
-      else if (p.exam_region === '新课标 II 卷') counts.ii += 1
-      else if (p.exam_region === '自主命题') counts.auto += 1
-    }
-    return counts
-  }, [provinces])
-
-  const filtered = useMemo(() => {
-    const kw = query.trim().toLowerCase()
-    return provinces.filter((p) => {
-      if (region && p.exam_region !== region) return false
-      if (!kw) return true
-      const topics = Object.values(p.high_freq_topics || {}).flat().join(' ').toLowerCase()
-      return (
-        p.name.toLowerCase().includes(kw) ||
-        p.code.toLowerCase().includes(kw) ||
-        (p.exam_region || '').toLowerCase().includes(kw) ||
-        p.exam_mode.toLowerCase().includes(kw) ||
-        p.textbook_version.toLowerCase().includes(kw) ||
-        topics.includes(kw)
-      )
-    })
-  }, [provinces, region, query])
-
-  async function selectProvince(code: string, name: string): Promise<boolean> {
-    if (savingCode) return false
-    setSavingCode(code)
-    setSaveError('')
-    try {
-      const payload: UserProfileUpdate = { province_code: code }
-      const { data } = await api.patch<UserOut>('/api/users/me/profile', payload)
-      onProfileSaved(data)
-      notify(`已将目标考区切换为：${shortLabel(name)}`)
-      return true
-    } catch (e) {
-      const msg = errorMessage(e)
-      setSaveError(msg)
-      notify(msg, 'error')
-      return false
-    } finally {
-      setSavingCode('')
-    }
-  }
-
+  const { provinces, user } = useWorkspace()
+  const ref = usePlot(
+    useCallback(
+      (width: number) => {
+        const c = palette()
+        const current = provinces.find((p) => p.code === user.province_code)
+        const points =
+          current && centers[current.name] ? [{ name: current.name, value: centers[current.name] }] : []
+        const compact = width < 480
+        const fill = c.dark
+          ? ['#213653', '#2567cb', '#087c72', '#d78c26']
+          : ['#d4deeb', '#548ff0', '#37b49c', '#f1b43c']
+        const describe = (p: ProvinceOut) => {
+          const wrap = (t: string) => t.match(new RegExp('.{1,' + (compact ? 16 : 23) + '}', 'g'))?.join('\n')
+          return [
+            p.name + '  ·  ' + p.exam_region,
+            wrap(p.textbook_version),
+            ...subjects.map(([s, label]) =>
+              wrap(label + '  ' + (p.high_freq_topics[s] || []).slice(0, 2).join('、')),
+            ),
+          ].join('\n')
+        }
+        return {
+          tooltip: c.tooltip,
+          geo: {
+            map: 'china',
+            tooltip: { show: true },
+            roam: true,
+            scaleLimit: { min: 1, max: 6 },
+            layoutCenter: ['50%', '51%'],
+            layoutSize: '98%',
+            selectedMode: false,
+            itemStyle: {
+              areaColor: fill[0],
+              borderColor: c.dark ? '#6ea9cd' : '#fff',
+              borderWidth: 0.85,
+              shadowColor: c.dark ? '#02081688' : '#16375620',
+              shadowBlur: 9,
+            },
+            emphasis: {
+              itemStyle: { areaColor: c.dark ? '#329df1' : '#1666cf', borderColor: '#fff', borderWidth: 2 },
+              label: {
+                show: true,
+                color: '#fff',
+                formatter: ({ name }: { name: string }) => short(name),
+                textBorderColor: '#174172',
+                textBorderWidth: 3,
+              },
+            },
+            regions: provinces
+              .filter((p) => p.code !== 'ALL')
+              .map((p) => {
+                const active = p.code === selected
+                const muted = region && region !== p.exam_region
+                return {
+                  name: p.name,
+                  tooltip: { show: true, formatter: () => describe(p) },
+                  itemStyle: {
+                    areaColor: muted ? fill[0] : fill[regions.indexOf(p.exam_region || '')],
+                    ...(active && {
+                      borderWidth: 2,
+                      borderColor: '#fff',
+                      shadowColor: c.blue,
+                      shadowBlur: 16,
+                    }),
+                  },
+                  label: {
+                    show:
+                      active ||
+                      (!muted &&
+                        (!compact ||
+                          ['XJ', 'XZ', 'QH', 'NM', 'SC', 'HL', 'YN', 'GD', 'SD', 'HN', 'GX'].includes(
+                            p.code,
+                          ))),
+                    fontSize: active ? 13 : 11,
+                    fontWeight: active ? 700 : 500,
+                    color: '#fff',
+                    textBorderColor: '#0e3059aa',
+                    textBorderWidth: 2,
+                    formatter: short(p.name),
+                    offset:
+                      current?.code === p.code
+                        ? [0, 14]
+                        : p.code === 'TJ'
+                          ? [14, 6]
+                          : p.code === 'BJ'
+                            ? [0, -9]
+                            : p.code === 'SH'
+                              ? [13, 1]
+                              : p.code === 'HE'
+                                ? [-8, 8]
+                                : [0, 0],
+                  },
+                }
+              }),
+          },
+          series: [
+            {
+              type: 'effectScatter',
+              coordinateSystem: 'geo',
+              silent: true,
+              symbolSize: 9,
+              rippleEffect: { scale: 4, period: 3 },
+              itemStyle: { color: '#fff', borderColor: c.blue, borderWidth: 2 },
+              symbolOffset: [0, 0],
+              data: points,
+            },
+          ],
+        }
+      },
+      [provinces, centers, region, selected, user.province_code],
+    ),
+    (name) => {
+      const p = provinces.find((p) => p.name === name)
+      if (p) pick(p)
+    },
+  )
   return (
-    <div className="stack">
-      <PageTitle
-        title="全国 31 省市高考考情中心"
-        description="完整覆盖全国 31 个省级行政区与全国通用课标考情：新高考选科模式、教材版本、数理化命题特点与高频考点一键切换。"
-      />
+    <div
+      className="china-map"
+      ref={ref}
+      role="img"
+      aria-label="全国高考分卷地图，可缩放并点击省份，下方也可按省份选择"
+    />
+  )
+}
 
-      <section className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-        <button
-          type="button"
-          aria-pressed={region === ''}
-          className={'card text-left transition ' + (region === '' ? 'border-brand ring-1 ring-brand/20' : '')}
-          onClick={() => updateFilter({ region: '' })}
-        >
-          <div className="muted text-xs">全国覆盖省份</div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-            <strong className="text-2xl tabular-nums">{regionCounts.total}</strong>
-            <span className="muted text-xs">省市 + 全国通用</span>
-          </div>
-        </button>
-        <button
-          type="button"
-          aria-pressed={region === '新课标 I 卷'}
-          className={
-            'card text-left transition ' +
-            (region === '新课标 I 卷' ? 'border-brand ring-1 ring-brand/20' : '')
-          }
-          onClick={() => updateFilter({ region: '新课标 I 卷' })}
-        >
-          <div className="muted text-xs">新课标 I 卷考区</div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-            <strong className="text-2xl tabular-nums text-brand">{regionCounts.i}</strong>
-            <span className="muted text-xs">省（粤苏鲁浙闽鄂湘冀等）</span>
-          </div>
-        </button>
-        <button
-          type="button"
-          aria-pressed={region === '新课标 II 卷'}
-          className={
-            'card text-left transition ' +
-            (region === '新课标 II 卷' ? 'border-brand ring-1 ring-brand/20' : '')
-          }
-          onClick={() => updateFilter({ region: '新课标 II 卷' })}
-        >
-          <div className="muted text-xs">新课标 II 卷考区</div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-            <strong className="text-2xl tabular-nums text-mastery">{regionCounts.ii}</strong>
-            <span className="muted text-xs">省市（川渝陕辽吉黑晋等）</span>
-          </div>
-        </button>
-        <button
-          type="button"
-          aria-pressed={region === '自主命题'}
-          className={
-            'card text-left transition ' + (region === '自主命题' ? 'border-brand ring-1 ring-brand/20' : '')
-          }
-          onClick={() => updateFilter({ region: '自主命题' })}
-        >
-          <div className="muted text-xs">自主命题考区</div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-            <strong className="text-2xl tabular-nums text-wrong">{regionCounts.auto}</strong>
-            <span className="muted text-xs">直辖市（京、沪、津）</span>
-          </div>
-        </button>
-      </section>
+function Tags({ items, common = [] }: { items: string[]; common?: string[] }) {
+  return (
+    <div className="row !gap-1.5">
+      {items.map((t) => (
+        <span className={'badge ' + (common.includes(t) ? 'teal' : '')} key={t}>
+          <MathText text={t} />
+        </span>
+      ))}
+    </div>
+  )
+}
 
-      <section className="card">
-        <div className="row justify-between gap-3">
-          <div className="subjects" role="group" aria-label="按考卷类型筛选">
-            {REGIONS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={region === item.id}
-                onClick={() => updateFilter({ region: item.id })}
-              >
-                {item.label}
-              </button>
+function Compare({ pair, set }: { pair: ProvinceOut[]; set: (items: ProvinceOut[]) => void }) {
+  const { provinces } = useWorkspace()
+  const choose = (i: number, code: string) => {
+    const p = provinces.find((x) => x.code === code)
+    if (p) set(pair[1 - i].code === code ? [pair[1], pair[0]] : pair.map((x, j) => (j === i ? p : x)))
+  }
+  return (
+    <section className="card compare">
+      <div className="row justify-between mb-4">
+        <h2 className="section-title row">
+          <ArrowRightLeft size={19} className="text-brand" />
+          双省考情对比
+        </h2>
+        <span className="muted text-xs">绿色为共同考点，灰色为各省特有考点</span>
+      </div>
+      <div className="pair">
+        {pair.map((p, i) => (
+          <select
+            className="field"
+            key={i}
+            aria-label={i ? '对比省份乙' : '对比省份甲'}
+            value={p.code}
+            onChange={(e) => choose(i, e.target.value)}
+          >
+            <ProvinceOptions provinces={provinces} allLabel="全国通用" />
+          </select>
+        ))}
+      </div>
+      {(
+        [
+          ['exam_region', '考卷类型'],
+          ['exam_mode', '选科模式'],
+          ['textbook_version', '教材版本'],
+        ] as const
+      ).map(([key, label]) => (
+        <div key={key} className="pair">
+          {pair.map((p, i) => (
+            <div key={i}>
+              <small>{label}</small>
+              {p[key] || '全国通用'}
+            </div>
+          ))}
+        </div>
+      ))}
+      {subjects.map(([s, label, , style]) => {
+        const shared = (pair[0].high_freq_topics[s] || []).filter((t) =>
+          pair[1].high_freq_topics[s]?.includes(t),
+        )
+        return (
+          <div key={s} className="pair">
+            {pair.map((p, i) => (
+              <div key={i}>
+                <small>
+                  {label} · 共同考点 {shared.length} 项
+                </small>
+                <p className="mb-3">
+                  <MathText text={p[style]} />
+                </p>
+                <Tags items={p.high_freq_topics[s] || []} common={shared} />
+              </div>
             ))}
           </div>
-          <label className="relative min-w-[220px] flex-1 sm:max-w-sm">
-            <Search size={16} className="muted pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+        )
+      })}
+    </section>
+  )
+}
+
+export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user: UserOut) => void }) {
+  const { provinces, user, notify, navigate } = useWorkspace()
+  const geo = useLoad(geography, [])
+  const [params, setParams] = useSearchParams()
+  const region = regions.find((r) => r === params.get('region')) || ''
+  const query = params.get('q') || ''
+  const [selection, select] = useState('')
+  const [compare, setCompare] = useState<ProvinceOut[]>()
+  const [busy, save] = useState(false)
+  const [all, expand] = useState(false)
+  const stage = useRef<HTMLDivElement>(null)
+  const comparator = useRef<HTMLDivElement>(null)
+  const list = provinces.filter((p) => p.code !== 'ALL')
+  const detail =
+    provinces.find((p) => p.code === selection) ||
+    list.find((p) => p.code === user.province_code) ||
+    list[0] ||
+    provinces[0]
+  if (!detail) return <Empty title="暂无考区档案" />
+  const peer = (p: ProvinceOut) =>
+    list.find((x) => x.code === (p.code === 'ZJ' ? 'BJ' : 'ZJ')) || list.find((x) => x.code !== p.code) || p
+  const pair = compare || [detail, peer(detail)]
+  function filter(key: string, value: string) {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    setParams(next, { replace: true })
+    if (key === 'region' && value && value !== detail.exam_region)
+      select(list.find((p) => p.exam_region === value)?.code || '')
+  }
+  function pick(p: ProvinceOut) {
+    select(p.code)
+    if (region && p.exam_region !== region) filter('region', '')
+  }
+  async function activate() {
+    save(true)
+    try {
+      const { data } = await api.patch<UserOut>('/api/users/me/profile', { province_code: detail.code })
+      onProfileSaved(data)
+      notify('目标考区已更新为' + detail.name)
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    } finally {
+      save(false)
+    }
+  }
+  const filtered = provinces.filter(
+    (p) =>
+      (!region || p.exam_region === region) &&
+      [
+        p.name,
+        p.code,
+        p.exam_region,
+        p.exam_mode,
+        p.textbook_version,
+        ...Object.values(p.high_freq_topics).flat(),
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  )
+  const active = detail.code === user.province_code
+  return (
+    <div className="stack atlas">
+      <div className="row justify-between">
+        <h1>全国高考考情地图</h1>
+        <button className="link" onClick={() => comparator.current?.scrollIntoView()}>
+          <ArrowRightLeft size={16} />
+          双省对比
+        </button>
+      </div>
+      <div className="region-counts">
+        {regions.map((r, i) => (
+          <button
+            key={r}
+            style={{ '--accent': colors[i] } as React.CSSProperties}
+            aria-pressed={region === r}
+            onClick={() => filter('region', r === region ? '' : r)}
+          >
+            <span>
+              {i ? <i /> : <Globe2 size={18} />}
+              {r || '全国考区'}
+            </span>
+            <strong>
+              {list.filter((p) => !r || p.exam_region === r).length}
+              <small>省市</small>
+            </strong>
+          </button>
+        ))}
+      </div>
+      <div className="atlas-stage" ref={stage}>
+        <section className="card sky-panel">
+          <div className="row justify-between">
+            <h2 className="section-title">高考分卷分布</h2>
+            <select
+              className="field"
+              aria-label="查看省份"
+              value={detail.code}
+              onChange={(e) => pick(provinces.find((p) => p.code === e.target.value)!)}
+            >
+              <ProvinceOptions provinces={provinces} allLabel="全国通用" />
+            </select>
+          </div>
+          {geo.data ? (
+            <MapView centers={geo.data} selected={detail.code} region={region} pick={pick} />
+          ) : geo.loading ? (
+            <Loading />
+          ) : (
+            <ErrorNotice error={geo.error} retry={geo.reload} />
+          )}
+          <footer className="row justify-between muted text-xs">
+            <span className="row">
+              <Target size={15} className="text-brand" />
+              当前考区 · {short(provinces.find((x) => x.code === user.province_code)?.name || '全国通用')}
+            </span>
+            点击查看档案，滚轮或双指缩放
+          </footer>
+        </section>
+        <article className="card province-detail">
+          <div className="row justify-between">
+            <h2 className="row text-xl">
+              <MapPin size={21} className="text-brand" />
+              {detail.name}
+            </h2>
+            <span
+              className={'badge ' + ['', 'blue', 'teal', 'amber'][regions.indexOf(detail.exam_region || '')]}
+            >
+              {detail.exam_region || '全国通用'}
+            </span>
+          </div>
+          <p className="mt-3">{detail.exam_mode}</p>
+          <p className="muted text-xs row mt-1">
+            <BookOpen size={15} />
+            {detail.textbook_version}
+          </p>
+          {subjects.map(([s, label, Icon, style]) => (
+            <section key={s}>
+              <p>
+                <strong>
+                  <Icon size={16} />
+                  {label}
+                </strong>
+                <MathText text={detail[style]} />
+              </p>
+              <Tags items={detail.high_freq_topics[s] || []} />
+            </section>
+          ))}
+          <div className="row province-buttons">
+            <button className={active ? 'btn' : 'btn primary'} disabled={busy || active} onClick={activate}>
+              {active ? <Check /> : <Target />}
+              {active ? '当前目标考区' : '设为我的目标考区'}
+            </button>
+            <button
+              className="btn"
+              onClick={() =>
+                navigate(
+                  (user.role === 'teacher' ? '/teacher/studio' : '/exams') +
+                    '?province=' +
+                    encodeURIComponent(detail.code),
+                )
+              }
+            >
+              直达本省试卷
+              <ArrowRight />
+            </button>
+          </div>
+          <div className="row justify-between mt-3">
+            <button
+              className="link text-xs"
+              onClick={() => {
+                setCompare([detail, pair[1].code === detail.code ? peer(detail) : pair[1]])
+                comparator.current?.scrollIntoView()
+              }}
+            >
+              <ArrowRightLeft size={15} />
+              加入双省对比
+            </button>
+            <button
+              className="link text-xs"
+              onClick={() =>
+                askCopilot(
+                  '请依据' +
+                    detail.name +
+                    '的' +
+                    detail.exam_mode +
+                    '，结合' +
+                    Object.values(detail.high_freq_topics).flat().join('、') +
+                    '，给出三科复习策略。',
+                )
+              }
+            >
+              <Sparkles size={15} />问 AI 助教
+            </button>
+          </div>
+        </article>
+      </div>
+      <div ref={comparator}>
+        <Compare pair={pair} set={setCompare} />
+      </div>
+      <section className="stack">
+        <div className="row justify-between">
+          <h2 className="section-title">考情档案 · {filtered.length}</h2>
+          <label className="relative">
+            <Search className="absolute left-3 top-3 muted" size={16} />
             <input
+              className="field !pl-9"
               type="search"
-              className="field w-full !pl-9"
-              aria-label="搜索省份、教材或高频考点"
-              placeholder="搜索省份名称、代码、教材或高频考点…"
+              aria-label="搜索考区"
+              placeholder="搜索考区、教材或考点"
               value={query}
-              onChange={(e) => updateFilter({ q: e.target.value })}
+              onChange={(e) => filter('q', e.target.value)}
             />
           </label>
         </div>
-        {saveError && (
-          <div className="mt-4">
-            <ErrorNotice error={saveError} />
-          </div>
+        <div className="archive">
+          {filtered.slice(0, all ? undefined : 8).map((p) => (
+            <button
+              key={p.code}
+              className="card"
+              onClick={() => {
+                pick(p)
+                stage.current?.scrollIntoView()
+              }}
+            >
+              <b>{short(p.name)}</b>
+              <small>{p.exam_region || '全国通用'}</small>
+            </button>
+          ))}
+        </div>
+        {!filtered.length ? (
+          <Empty title="没有匹配的考情档案" />
+        ) : (
+          filtered.length > 8 && (
+            <button className="link self-center" onClick={() => expand(!all)}>
+              {all ? '收起' : '展开全部档案'}
+              <ChevronDown size={16} />
+            </button>
+          )
         )}
       </section>
-
-      {!filtered.length ? (
-        <section className="card">
-          <Empty title="没有匹配的省份考情" description="请更换关键词或切换到全部考区。" />
-        </section>
-      ) : (
-        <section className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((p) => {
-            const active = user.province_code === p.code
-            const topics = [
-              ...(p.high_freq_topics?.math?.slice(0, 2) ?? []),
-              ...(p.high_freq_topics?.physics?.slice(0, 1) ?? []),
-              ...(p.high_freq_topics?.chemistry?.slice(0, 1) ?? []),
-            ]
-            return (
-              <article
-                key={p.code}
-                className={
-                  'card flex flex-col justify-between gap-4 transition ' +
-                  (active ? 'border-brand ring-1 ring-brand/20' : '')
-                }
-              >
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h2 className="flex items-center gap-2 text-base font-semibold">
-                        <MapPin size={16} className={active ? 'text-brand' : 'muted'} />
-                        <span>{p.name}</span>
-                      </h2>
-                      <p className="muted mt-1 text-xs">{p.exam_mode}</p>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <span className={regionBadgeClass(p.exam_region)}>{p.exam_region || '全国通用'}</span>
-                      {active && (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-brand">
-                          <Check size={13} />
-                          当前考区
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <p className="flex items-start gap-1.5 rounded-lg bg-paper px-3 py-2 text-xs leading-5 text-ink">
-                    <BookOpen size={14} className="muted mt-0.5 shrink-0" />
-                    <span>{p.textbook_version}</span>
-                  </p>
-
-                  <p className="muted line-clamp-2 text-xs leading-5">
-                    <strong className="text-ink">数学：</strong>
-                    {p.math_style}
-                  </p>
-
-                  {topics.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {topics.map((t) => (
-                        <span key={t} className="badge">
-                          <MathText text={t} />
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="row justify-between border-t border-line pt-3">
-                  <button type="button" className="link text-xs" onClick={() => setDetail(p)}>
-                    <Globe2 size={14} />
-                    三科考情详情
-                  </button>
-                  <div className="row gap-2">
-                    {!isTeacher && (
-                      <button
-                        type="button"
-                        className="btn ghost text-xs"
-                        onClick={() => navigate('/exams?province=' + encodeURIComponent(p.code))}
-                      >
-                        本省试卷
-                        <ArrowRight size={13} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={active ? 'btn' : 'btn primary'}
-                      disabled={active || Boolean(savingCode)}
-                      onClick={() => void selectProvince(p.code, p.name)}
-                    >
-                      {active ? '已启用' : savingCode === p.code ? '切换中…' : '设为考区'}
-                    </button>
-                  </div>
-                </div>
-              </article>
-            )
-          })}
-        </section>
-      )}
-
-      {detail && (
-        <Modal wide title={`${detail.name} · 数理化高考考情档案`} onClose={() => setDetail(undefined)}>
-          <div className="stack">
-            <div className="space-y-2 rounded-xl bg-paper p-4">
-              <div className="row justify-between">
-                <span className={regionBadgeClass(detail.exam_region)}>
-                  {detail.exam_region || '全国通用'}
-                </span>
-                <span className="muted text-xs">考区代码：{detail.code}</span>
-              </div>
-              <p className="flex items-start gap-2 font-semibold">
-                <MapPin size={17} className="mt-0.5 shrink-0 text-brand" />
-                {detail.exam_mode}
-              </p>
-              <p className="muted flex items-start gap-2 text-sm">
-                <BookOpen size={17} className="mt-0.5 shrink-0" />
-                {detail.textbook_version}
-              </p>
-            </div>
-
-            {SUBJECT_META.map(({ key, name, styleKey, Icon }) => (
-              <section key={key} className="space-y-2.5 border-b border-line pb-4 last:border-0 last:pb-0">
-                <h3 className="flex items-center gap-2 text-base font-semibold">
-                  <Icon size={18} className="text-mastery" />
-                  高中{name}命题风格与高频考点
-                </h3>
-                <p className="leading-7 text-ink">
-                  <MathText text={detail[styleKey]} />
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {(detail.high_freq_topics?.[key] ?? []).map((topic) => (
-                    <span key={topic} className="badge blue">
-                      <MathText text={topic} />
-                    </span>
-                  ))}
-                </div>
-              </section>
-            ))}
-
-            {saveError && <ErrorNotice error={saveError} />}
-
-            <div className="row justify-end border-t border-line pt-4">
-              {!isTeacher && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    const code = detail.code
-                    setDetail(undefined)
-                    navigate('/exams?province=' + encodeURIComponent(code))
-                  }}
-                >
-                  查看适配试卷
-                  <ArrowRight size={15} />
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn primary"
-                disabled={user.province_code === detail.code || Boolean(savingCode)}
-                onClick={async () => {
-                  const target = detail
-                  const ok = await selectProvince(target.code, target.name)
-                  if (ok) setDetail(undefined)
-                }}
-              >
-                <Check size={16} />
-                {user.province_code === detail.code
-                  ? '当前已启用该考区'
-                  : savingCode === detail.code
-                    ? '切换中…'
-                    : '设为我的目标考区'}
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
     </div>
   )
 }

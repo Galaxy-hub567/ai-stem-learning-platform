@@ -227,7 +227,7 @@ export function TutorPanel({
                   <div
                     className={
                       'max-w-[92%] rounded-xl px-3.5 py-2.5 text-[14px] leading-7 ' +
-                      (isUser ? 'bg-[#eaf4ff] text-ink' : 'border border-line bg-paper text-ink')
+                      (isUser ? 'bg-blue-50 text-ink' : 'border border-line bg-paper text-ink')
                     }
                   >
                     {!isUser && (

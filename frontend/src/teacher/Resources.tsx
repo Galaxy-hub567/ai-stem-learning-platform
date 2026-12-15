@@ -278,7 +278,7 @@ function ResourceForm({
         )}
 
         {!item && mode === 'ai_guide' && (
-          <div className="rounded-lg bg-blue-50/70 p-3.5 text-xs leading-6 text-ink">
+          <div className="rounded-lg bg-blue-50 p-3.5 text-xs leading-6 text-ink">
             <strong className="text-brand">零手头资料按考纲生成讲义：</strong>
             选择目标省份考情与新课标教材章节，后台 Worker
             将调用你配置的大模型自动撰写含公式、典型例题与易错提醒的 Markdown 高考专题讲义。
@@ -513,7 +513,7 @@ function OpenDirectoryPicker({ close, onImported }: { close: () => void; onImpor
             return (
               <div
                 key={item.id}
-                className="flex flex-col gap-3 rounded-xl border border-line bg-paper/45 p-4 sm:flex-row sm:items-center"
+                className="flex flex-col gap-3 rounded-xl border border-line bg-paper p-4 sm:flex-row sm:items-center"
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="row gap-1.5">

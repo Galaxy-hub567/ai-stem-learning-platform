@@ -1,58 +1,63 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react'
-import { init, use, type ECharts, type EChartsCoreOption } from 'echarts/core'
+import { memo, useCallback, useState } from 'react'
+import { use, type EChartsCoreOption } from 'echarts/core'
 import { BarChart as Bar, LineChart as Line, RadarChart as Radar } from 'echarts/charts'
 import { GridComponent, RadarComponent, TooltipComponent } from 'echarts/components'
-import { SVGRenderer } from 'echarts/renderers'
+import { palette, usePlot } from './plot'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import katex from 'katex'
 
 // ECharts SVG labels accept plain text. Extract the readable math characters,
 // excluding the source annotation, for both the chart and its accessible name.
-function chartLabel(label: string) {
-  return label.replace(/\$\$([\s\S]*?)\$\$|\$([^$\n]+)\$|\\\(([\s\S]+?)\\\)|\\frac\{[^{}]*\}\{[^{}]*\}/g, (raw, block, inline, parens) => {
-    const html = katex.renderToString(block ?? inline ?? parens ?? raw, {
-      output: 'mathml',
-      throwOnError: false,
-      strict: 'ignore',
-      trust: false,
-    })
-    const node = new DOMParser().parseFromString(html, 'text/html').body
-    node.querySelector('annotation')?.remove()
-    // Flatten nested fractions from the inside out, keeping division unambiguous.
-    for (const fraction of [...node.querySelectorAll('mfrac')].reverse()) {
-      const [numerator, denominator] = fraction.children
-      fraction.replaceWith('(' + numerator.textContent + ')/(' + denominator.textContent + ')')
-    }
-    return node.textContent || '公式'
-  })
+export function chartLabel(label: string) {
+  return label.replace(
+    /\$\$([\s\S]*?)\$\$|\$([^$\n]+)\$|\\\(([\s\S]+?)\\\)|\\frac\{[^{}]*\}\{[^{}]*\}/g,
+    (raw, block, inline, parens) => {
+      const html = katex.renderToString(block ?? inline ?? parens ?? raw, {
+        output: 'mathml',
+        throwOnError: false,
+        strict: 'ignore',
+        trust: false,
+      })
+      const node = new DOMParser().parseFromString(html, 'text/html').body
+      node.querySelector('annotation')?.remove()
+      // Flatten nested fractions from the inside out, keeping division unambiguous.
+      for (const fraction of [...node.querySelectorAll('mfrac')].reverse()) {
+        const [numerator, denominator] = fraction.children
+        fraction.replaceWith('(' + numerator.textContent + ')/(' + denominator.textContent + ')')
+      }
+      return node.textContent || '公式'
+    },
+  )
 }
 
-use([GridComponent, RadarComponent, TooltipComponent, Line, Bar, Radar, SVGRenderer])
+use([GridComponent, RadarComponent, TooltipComponent, Line, Bar, Radar])
 
 type Data = { labels: string[]; values: number[] }
 export type ScorePoint = { quiz_title: string; score: number; max_score: number; accuracy_pct: number }
 type ChartProps = Data & { kind: 'score' | 'difficulty' | 'mastery' | 'error'; scoreDetails?: string[] }
-const blue = '#0075DE'
-const teal = '#0F766E'
-const muted = '#787774'
-const gridLine = { lineStyle: { type: 'dashed', color: '#E9E7E4' } }
 const invisible = { show: false }
 const names = { score: '得分率', mastery: '掌握率', difficulty: '难度', error: '错误率' }
 
 function options({ labels, values, kind, scoreDetails }: ChartProps, width: number): EChartsCoreOption {
+  const { blue, teal, muted, line, surface, ink, soft, rose, amber } = palette()
+  const gridLine = { lineStyle: { type: 'dashed', color: line } }
   const base = {
     animation: false,
-    textStyle: { color: muted, fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, Microsoft YaHei, PingFang SC, sans-serif', fontSize: 12 },
+    textStyle: {
+      color: muted,
+      fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, Microsoft YaHei, PingFang SC, sans-serif',
+      fontSize: 12,
+    },
     tooltip: {
       trigger: 'axis',
       confine: true,
       renderMode: 'richText',
-      backgroundColor: '#fff',
-      borderColor: '#E9E7E4',
+      backgroundColor: surface,
+      borderColor: line,
       borderWidth: 1,
       padding: [9, 12],
-      textStyle: { color: '#37352F', fontSize: 12 },
-      axisPointer: { lineStyle: { color: '#ABA9A5', type: 'dashed' } },
+      textStyle: { color: ink, fontSize: 12 },
+      axisPointer: { lineStyle: { color: muted, type: 'dashed' } },
       valueFormatter: (v: number) => (kind === 'difficulty' ? 'Level ' + v : v + '%'),
     },
   }
@@ -67,11 +72,11 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
         splitNumber: 5,
         radius,
         axisNameGap: 10,
-        axisName: { fontSize: 12, color: '#595852', width: available, overflow: 'truncate' },
+        axisName: { fontSize: 12, color: ink, width: available, overflow: 'truncate' },
         indicator: labels.map((name) => ({ name, min: 0, max: 100 })),
-        splitArea: { areaStyle: { color: ['#FFFFFF', '#FBFCFB'] } },
-        splitLine: { lineStyle: { color: '#DFE6E2' } },
-        axisLine: { lineStyle: { color: '#DFE6E2' } },
+        splitArea: { areaStyle: { color: [surface, soft] } },
+        splitLine: { lineStyle: { color: line } },
+        axisLine: { lineStyle: { color: line } },
       },
       series: [
         {
@@ -80,7 +85,7 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
           data: [{ name: names[kind], value: values }],
           symbol: 'circle',
           symbolSize: 6,
-          itemStyle: { color: '#fff', borderWidth: 2, borderColor: teal },
+          itemStyle: { color: surface, borderWidth: 2, borderColor: teal },
           areaStyle: { color: teal, opacity: 0.14 },
           lineStyle: { width: 2, color: teal },
         },
@@ -100,7 +105,7 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
         max: 100,
         interval: width < 400 ? 50 : 25,
         splitLine: gridLine,
-        axisLabel: { formatter: '{value}%', margin: 14 },
+        axisLabel: { color: muted, formatter: '{value}%', margin: 14 },
       },
       yAxis: {
         type: 'category',
@@ -108,7 +113,13 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
         inverse: true,
         axisTick: invisible,
         axisLine: invisible,
-        axisLabel: { interval: 0, width: Math.min(145, width * 0.32), overflow: 'truncate', margin: 12 },
+        axisLabel: {
+          color: muted,
+          interval: 0,
+          width: Math.min(145, width * 0.32),
+          overflow: 'truncate',
+          margin: 12,
+        },
       },
       series: [
         {
@@ -118,11 +129,11 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
             ? values
             : values.map((value) => ({
                 value,
-                itemStyle: { color: value >= 60 ? '#BE123C' : value >= 35 ? '#B45309' : '#477FAE' },
+                itemStyle: { color: value >= 60 ? rose : value >= 35 ? amber : blue },
               })),
           barMaxWidth: 18,
           itemStyle: { color: teal, borderRadius: [0, 4, 4, 0] },
-          label: { show: true, position: 'right', formatter: '{c}%', color: '#595852', distance: 7 },
+          label: { show: true, position: 'right', formatter: '{c}%', color: ink, distance: 7 },
         },
       ],
     }
@@ -165,8 +176,8 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
         symbolSize: 7,
         clip: false,
         lineStyle: { width: 2.5, color: blue },
-        itemStyle: { color: '#FFFFFF', borderColor: blue, borderWidth: 2 },
-        areaStyle: { color: blue, opacity: 0.045 },
+        itemStyle: { color: surface, borderColor: blue, borderWidth: 2 },
+        areaStyle: { color: blue, opacity: 0.14 },
       },
     ],
   }
@@ -175,34 +186,7 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
 const Chart = memo(
   function Chart(props: ChartProps) {
     const { labels, values, kind, scoreDetails } = props
-    const target = useRef<HTMLDivElement>(null)
-    const chart = useRef<ECharts>()
-    const latest = useRef(props)
-    useLayoutEffect(() => {
-      const element = target.current!
-      latest.current = props
-      if (!element.clientWidth || !element.clientHeight) return
-      chart.current ??= init(element, undefined, { renderer: 'svg' })
-      chart.current.setOption(options(props, element.clientWidth), true)
-    }, [props])
-    useLayoutEffect(() => {
-      const element = target.current!
-      const observer = new ResizeObserver(() => {
-        if (!element.clientWidth || !element.clientHeight) return
-        if (chart.current?.getWidth() === element.clientWidth && chart.current.getHeight() === element.clientHeight)
-          return
-        if (!chart.current) chart.current = init(element, undefined, { renderer: 'svg' })
-        else chart.current.resize()
-        chart.current.setOption(options(latest.current, element.clientWidth), true)
-      })
-      observer.observe(element)
-      return () => {
-        observer.disconnect()
-        chart.current?.dispose()
-        chart.current = undefined
-      }
-    }, [])
-
+    const target = usePlot(useCallback((width: number) => options(props, width), [props]))
     return (
       <div
         ref={target}
@@ -210,7 +194,9 @@ const Chart = memo(
         aria-label={
           names[kind] +
           '，' +
-          labels.map((s, i) => s + ' ' + (scoreDetails?.[i] ?? values[i] + (kind === 'difficulty' ? '' : '%'))).join('，')
+          labels
+            .map((s, i) => s + ' ' + (scoreDetails?.[i] ?? values[i] + (kind === 'difficulty' ? '' : '%')))
+            .join('，')
         }
         className="w-full min-w-0"
         style={{ height: kind === 'error' ? Math.max(246, labels.length * 32 + 46) : 250 }}
@@ -221,15 +207,26 @@ const Chart = memo(
     prev.kind === next.kind &&
     prev.values.length === next.values.length &&
     prev.values.every(
-      (v, i) => v === next.values[i] && prev.labels[i] === next.labels[i] && prev.scoreDetails?.[i] === next.scoreDetails?.[i],
+      (v, i) =>
+        v === next.values[i] &&
+        prev.labels[i] === next.labels[i] &&
+        prev.scoreDetails?.[i] === next.scoreDetails?.[i],
     ),
 )
 
 export function ScoreChart({ labels, scores }: { labels: string[]; scores: ScorePoint[] }) {
   const scoreDetails = scores.map(
-    (s) => chartLabel(s.quiz_title) + '\n' + s.score + ' / ' + s.max_score + ' 分  ·  ' + s.accuracy_pct + '%',
+    (s) =>
+      chartLabel(s.quiz_title) + '\n' + s.score + ' / ' + s.max_score + ' 分  ·  ' + s.accuracy_pct + '%',
   )
-  return <Chart labels={labels} values={scores.map((s) => s.accuracy_pct)} scoreDetails={scoreDetails} kind="score" />
+  return (
+    <Chart
+      labels={labels}
+      values={scores.map((s) => s.accuracy_pct)}
+      scoreDetails={scoreDetails}
+      kind="score"
+    />
+  )
 }
 
 export function TrajectoryChart({ values }: Pick<Data, 'values'>) {
