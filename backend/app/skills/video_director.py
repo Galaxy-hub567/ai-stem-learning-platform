@@ -456,6 +456,7 @@ def run_explainer_video_skill(
     subject: str = "physics",
     solution_md: str = "",
     allow_offline_fallback: bool = False,
+    image_data_url: Optional[str] = None,
 ) -> dict:
     """
     Execute the `explainer-video-director` Specialist Subagent:
@@ -492,11 +493,12 @@ def run_explainer_video_skill(
         )
         user_prompt = (
             f"学科：{SUB_CN.get(subject, subject)}\n"
-            f"题目：{problem_text.strip()}\n"
+            f"题目：{problem_text.strip() or '请先准确识别附带图片中的题目与图形，再为其规划分镜讲解视频'}\n"
+            + ("【附带题目截图】请先识图读取题干与图示条件，分镜公式与旁白必须紧扣图片原题。\n" if image_data_url else "")
             + (f"已知讲解要点：{solution_md[:1500]}" if solution_md else "")
         )
         try:
-            raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt)
+            raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
             parsed = extract_and_parse_json(raw)
             if isinstance(parsed, dict) and isinstance(parsed.get("scenes"), list) and len(parsed["scenes"]) >= 2:
                 storyboard = parsed

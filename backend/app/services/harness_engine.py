@@ -53,15 +53,21 @@ def _should_auto_demo(topic: str, subject: str) -> bool:
     return any(k in joined for k in dynamic_keywords)
 
 
-def _llm_json_with_raw(cfg: ResolvedLLMConfig, sys_prompt: str, user_prompt: str) -> tuple[Optional[dict], str, Optional[str]]:
+def _llm_json_with_raw(
+    cfg: ResolvedLLMConfig,
+    sys_prompt: str,
+    user_prompt: str,
+    image_data_url: Optional[str] = None,
+) -> tuple[Optional[dict], str, Optional[str]]:
     """
-    Call the real configured LLM and return (parsed_json_or_none, raw_text, error_or_none).
+    Call the real configured LLM (with optional multimodal image_data_url) and return
+    (parsed_json_or_none, raw_text, error_or_none).
     NEVER silently swallow real LLM errors into fake canned responses!
     """
     if cfg.source == "unconfigured":
         return None, "", None
     try:
-        raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt)
+        raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
     except Exception as exc:
         return None, "", str(exc)
     try:
@@ -73,8 +79,13 @@ def _llm_json_with_raw(cfg: ResolvedLLMConfig, sys_prompt: str, user_prompt: str
     return None, (raw or "").strip(), None
 
 
-def _llm_json(cfg: ResolvedLLMConfig, sys_prompt: str, user_prompt: str) -> Optional[dict]:
-    parsed, _, _ = _llm_json_with_raw(cfg, sys_prompt, user_prompt)
+def _llm_json(
+    cfg: ResolvedLLMConfig,
+    sys_prompt: str,
+    user_prompt: str,
+    image_data_url: Optional[str] = None,
+) -> Optional[dict]:
+    parsed, _, _ = _llm_json_with_raw(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
     return parsed
 
 
@@ -139,19 +150,21 @@ def generate_prober_opening(
     subject: str,
     prov_name: str,
     source_excerpt: str = "",
+    image_data_url: Optional[str] = None,
 ) -> tuple[str, dict, str]:
-    """Turn 1: Prober Agent generates a concise intro + 1 diagnostic probe card."""
+    """Turn 1: Prober Agent generates a concise intro + 1 diagnostic probe card (supports pasted screenshots)."""
     sub_cn = SUB_CN.get(subject, "高中数理化")
     sys_p = (
         f"你是 LearnHarness 风格的{sub_cn}「摸底探针（Prober）」导师（考区：{prov_name}）。\n"
         "你的唯一职责是在正式讲课前，用极简的 2 句话 + 1 道精准诊断题测出学生当前的认知边界。绝不要大段讲课！\n"
-        "严格输出 JSON：\n"
-        '{"intro_md":"2句话开场白",'
+        + ("如果学生粘贴了题目图片，请先准确识别图片中的题干、公式与图形，在 intro_md 中简明复述识别到的核心题目，再针对该题设计 1 道精准摸底题。\n" if image_data_url else "")
+        + "严格输出 JSON：\n"
+        '{"recognized_title":"15-30字精炼题目标题（可选）","intro_md":"2句话开场白",'
         '"probe":{"question":"诊断题题干(可用$...$)","options":[{"id":"a","label":"选项A"},{"id":"b","label":"选项B"},{"id":"c","label":"选项C"}],'
         '"correct_id":"a","explanation":"一句话揭示核心直觉"}}'
     )
-    usr_p = f"学习主题：{topic}\n参考节选：{source_excerpt[:1400]}"
-    parsed = _llm_json(cfg, sys_p, usr_p)
+    usr_p = f"学习主题/说明：{topic or '请识别图片中的题目'}\n参考节选：{source_excerpt[:1400]}"
+    parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url)
     if parsed and isinstance(parsed.get("probe"), dict):
         pr = parsed["probe"]
         opts = pr.get("options") or []
@@ -210,12 +223,14 @@ def generate_plan_and_first_lesson(
     prov_name: str,
     probe_summary: str,
     source_excerpt: str = "",
+    image_data_url: Optional[str] = None,
 ) -> tuple[dict, str, dict, Optional[dict], str]:
     """After probe concludes: build `plan_init` dependency map + teach node 1 + optional autonomous `demo`."""
     sub_cn = SUB_CN.get(subject, "高中数理化")
     sys_p = (
         f"你是 LearnHarness 架构的{sub_cn}主讲老师（考区：{prov_name}）。摸底刚刚结束。\n"
-        "请完成三件事并严格输出单个 JSON：\n"
+        + ("如果附带了题目图片，请准确识图提取题干、条件与图像，围绕图片中的具体题目规划路线并开始第 1 步精讲。\n" if image_data_url else "")
+        + "请完成三件事并严格输出单个 JSON：\n"
         "1. `plan`: 生成 4~5 个按前置依赖递进的学习节点（`nodes`: [{id, title}], `edges`: [{from, to}]）；\n"
         "2. `lesson_md`: 仅针对第 1 个节点做凝练、直觉导向的精讲（200~380字，规范 $...$ LaTeX，不一次讲完所有节点！）；\n"
         "3. `check_card`: 紧跟第 1 节点的一道 `predict` 或 `check` 交互选择题，帮助学生立刻验证理解；\n"
@@ -225,7 +240,7 @@ def generate_plan_and_first_lesson(
         '"dispatch_demo":null}'
     )
     usr_p = f"主题：{topic}\n摸底结果：{probe_summary}\n参考教材：{source_excerpt[:1800]}"
-    parsed = _llm_json(cfg, sys_p, usr_p)
+    parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url)
 
     mode = "demo_engine"
     if parsed and isinstance(parsed.get("plan"), dict) and parsed.get("lesson_md"):
@@ -311,6 +326,7 @@ def generate_teacher_next_step(
     recent_history: list[dict],
     request_demo: bool = False,
     allow_offline_fallback: bool = False,
+    image_data_url: Optional[str] = None,
 ) -> tuple[str, Optional[dict], Optional[dict], bool, str]:
     """
     Teacher turn for an ongoing node:
@@ -349,8 +365,11 @@ def generate_teacher_next_step(
         "3. 仅当学生明确需要演示或当前物理/数学/化学规律需要动态动画时，在 `dispatch_demo` 填入 `{\"title\":\"...\",\"brief\":\"...\"}`。"
     )
     hist_snippet = "\n".join(f"{m['role']}: {m['content'][:260]}" for m in recent_history[-4:])
-    usr_p = f"近期上下文：\n{hist_snippet}\n\n学生最新输入：{learner_input}\n是否显式要求动态演示：{request_demo}"
-    parsed, raw_text, err = _llm_json_with_raw(cfg, sys_prompt=sys_p, user_prompt=usr_p)
+    usr_p = (
+        f"近期上下文：\n{hist_snippet}\n\n学生最新输入：{learner_input or '（学生粘贴了一张题目/草稿图片，请先识图并精准解答或点评）'}\n"
+        f"是否显式要求动态演示：{request_demo}"
+    )
+    parsed, raw_text, err = _llm_json_with_raw(cfg, sys_prompt=sys_p, user_prompt=usr_p, image_data_url=image_data_url)
 
     if cfg.source != "unconfigured":
         mode = f"{cfg.provider}:{cfg.model_name}"
@@ -566,6 +585,7 @@ def materialize_demo_widget(
     brief: str,
     explanation_md: str = "",
     allow_offline_fallback: bool = False,
+    image_data_url: Optional[str] = None,
 ) -> dict:
     artifact = run_interactive_sim_skill(
         cfg=cfg,
@@ -573,6 +593,7 @@ def materialize_demo_widget(
         subject=subject,
         chapter_title=title,
         allow_offline_fallback=allow_offline_fallback,
+        image_data_url=image_data_url,
     )
     return {
         "kind": "sandbox_demo",
@@ -590,6 +611,7 @@ def materialize_video_widget(
     problem_text: str,
     solution_md: str = "",
     allow_offline_fallback: bool = False,
+    image_data_url: Optional[str] = None,
 ) -> dict:
     artifact = run_explainer_video_skill(
         cfg=cfg,
@@ -597,6 +619,7 @@ def materialize_video_widget(
         subject=subject,
         solution_md=solution_md,
         allow_offline_fallback=allow_offline_fallback,
+        image_data_url=image_data_url,
     )
     return {
         "kind": "sandbox_video",

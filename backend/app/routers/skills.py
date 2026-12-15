@@ -16,18 +16,20 @@ router = APIRouter(prefix="/api/skills", tags=["Agent Skills Registry & Speciali
 
 
 class SimGenerateRequest(BaseModel):
-    problem_text: str = Field(min_length=4, max_length=4000)
+    problem_text: str = Field(default="", max_length=4000)
     subject: Literal["math", "physics", "chemistry"] = "physics"
     chapter_title: str = Field(default="", max_length=160)
     feedback: str = Field(default="", max_length=1000)
     previous_html: str = Field(default="", max_length=60000)
+    image_data_url: Optional[str] = Field(default=None, max_length=12_000_000)
     allow_offline_fallback: bool = False
 
 
 class VideoGenerateRequest(BaseModel):
-    problem_text: str = Field(min_length=4, max_length=4000)
+    problem_text: str = Field(default="", max_length=4000)
     subject: Literal["math", "physics", "chemistry"] = "physics"
     solution_md: str = Field(default="", max_length=6000)
+    image_data_url: Optional[str] = Field(default=None, max_length=12_000_000)
     allow_offline_fallback: bool = False
 
 
@@ -47,12 +49,14 @@ def get_skill_detail(skill_name: str):
     return spec.to_public_dict(include_instructions=True)
 
 
-@router.post("/sim/generate", summary="调用 interactive-sim-builder 技能，针对任意题目实时生成并校验交互仿真")
+@router.post("/sim/generate", summary="调用 interactive-sim-builder 技能，针对任意题目或截图实时生成并校验交互仿真")
 def generate_interactive_sim(
     body: SimGenerateRequest,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    if len(body.problem_text.strip()) < 2 and not body.image_data_url:
+        raise HTTPException(status_code=400, detail="请输入题目描述或直接粘贴/上传一道题目图片")
     cfg = get_effective_llm_config(db, user.id)
     try:
         return run_interactive_sim_skill(
@@ -63,6 +67,7 @@ def generate_interactive_sim(
             feedback=body.feedback,
             previous_html=body.previous_html,
             allow_offline_fallback=body.allow_offline_fallback,
+            image_data_url=body.image_data_url,
         )
     except ValueError as exc:
         code = 428 if cfg.source == "unconfigured" else 502
@@ -75,6 +80,8 @@ def generate_explainer_video(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    if len(body.problem_text.strip()) < 2 and not body.image_data_url:
+        raise HTTPException(status_code=400, detail="请输入题目描述或直接粘贴/上传一道题目图片")
     cfg = get_effective_llm_config(db, user.id)
     try:
         return run_explainer_video_skill(
@@ -83,6 +90,7 @@ def generate_explainer_video(
             subject=body.subject,
             solution_md=body.solution_md,
             allow_offline_fallback=body.allow_offline_fallback,
+            image_data_url=body.image_data_url,
         )
     except ValueError as exc:
         code = 428 if cfg.source == "unconfigured" else 502

@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   BookOpen,
   FileUp,
   GitBranch,
+  ImagePlus,
   Map as MapIcon,
   RotateCcw,
   Search,
@@ -12,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
 import ModelSwitcher from '../ModelSwitcher'
 import ConstellationCanvas, {
   type ConstellationCluster,
@@ -236,11 +238,23 @@ export default function KnowledgeGraph() {
   const [chainsOpen, setChainsOpen] = useState(false)
   const [selected, setSelected] = useState<ConstellationNode | null>(null)
   const [goalText, setGoalText] = useState('')
+  const [pastedImg, setPastedImg] = useState<string | null>(null)
   const [mode, setMode] = useState<'teach' | 'practice'>('teach')
   const [extractOpen, setExtractOpen] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [starting, setStarting] = useState(false)
   const [resetSignal, setResetSignal] = useState(0)
+  const imgFileRef = useRef<HTMLInputElement>(null)
+
+  async function attachImg(file: File | null) {
+    if (!file) return
+    try {
+      const url = await readImageFileAsDataUrl(file)
+      setPastedImg(url)
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    }
+  }
 
   const { data, loading, error, reload } = useLoad(
     async () => (await api.get<HarnessGraphResponse>('/api/harness/graph')).data,
@@ -278,16 +292,26 @@ export default function KnowledgeGraph() {
     return 'physics'
   }
 
-  async function startProgressiveLesson(topic: string, subject?: 'math' | 'physics' | 'chemistry') {
+  async function startProgressiveLesson(
+    topic: string,
+    subject?: 'math' | 'physics' | 'chemistry',
+    imgUrl?: string | null,
+  ) {
     const clean = topic.trim()
-    if (!clean || starting) return
+    const finalImg = imgUrl !== undefined ? imgUrl : pastedImg
+    if ((!clean && !finalImg) || starting) return
     setStarting(true)
     try {
-      const resp = await api.post<{ id: number }>('/api/harness/sessions', {
-        topic: clean,
-        subject: subject || inferSubject(clean),
-        mode,
-      })
+      const resp = await api.post<{ id: number }>(
+        '/api/harness/sessions',
+        {
+          topic: clean,
+          subject: subject || inferSubject(clean),
+          mode,
+          image_data_url: finalImg || undefined,
+        },
+        { timeout: 180000 },
+      )
       navigate('/learn/' + resp.data.id)
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -498,25 +522,77 @@ export default function KnowledgeGraph() {
             </aside>
           )}
 
-          {/* Bottom Focused Agent Entry Bar */}
+          {/* Bottom Focused Agent Entry Bar (supports Ctrl+V screenshot paste) */}
           <form
             className="constellation-composer"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault()
+              void attachImg(getDroppedImageFile(e))
+            }}
             onSubmit={(e) => {
               e.preventDefault()
               void startProgressiveLesson(goalText)
             }}
           >
+            {pastedImg && (
+              <div className="flex items-center gap-2.5 pb-1.5 border-b border-white/10">
+                <div className="relative inline-block">
+                  <img
+                    src={pastedImg}
+                    alt="已粘贴图片"
+                    className="h-12 max-w-[120px] object-cover rounded-md border border-white/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPastedImg(null)}
+                    aria-label="移除图片"
+                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-900 text-white grid place-items-center border border-white/25"
+                  >
+                    <X size={10} />
+                  </button>
+                </div>
+                <span className="text-[11px] text-slate-300">已粘贴题目截图，回车即识图开课</span>
+              </div>
+            )}
             <div className="constellation-input-row">
+              <input
+                ref={imgFileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  void attachImg(e.target.files?.[0] || null)
+                  e.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                disabled={starting}
+                onClick={() => imgFileRef.current?.click()}
+                className="text-slate-400 hover:text-white shrink-0"
+                title="上传图片或直接 Ctrl+V 粘贴题目截图"
+                aria-label="上传图片"
+              >
+                <ImagePlus size={16} />
+              </button>
               <input
                 value={goalText}
                 disabled={starting}
                 onChange={(e) => setGoalText(e.target.value)}
-                placeholder="今天想真正搞懂什么？（粘贴任意高中数理化大题或知识点，回车即由 Agent 启动精讲与实时仿真）"
+                onPaste={(e) => {
+                  const f = getPastedImageFile(e)
+                  if (f) {
+                    e.preventDefault()
+                    void attachImg(f)
+                  }
+                }}
+                placeholder="今天想真正搞懂什么？（可输入题目或直接 Ctrl+V 粘贴截图，回车即启动识图精讲）"
               />
               <button
                 type="submit"
                 className="constellation-send"
-                disabled={starting || goalText.trim().length < 2}
+                disabled={starting || (goalText.trim().length < 2 && !pastedImg)}
                 title="启动 Agent 递进学习"
               >
                 <ArrowRight size={15} />

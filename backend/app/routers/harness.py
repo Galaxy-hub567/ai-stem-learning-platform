@@ -33,12 +33,13 @@ router = APIRouter(prefix="/api/harness", tags=["LearnHarness Progressive Teachi
 
 
 class SessionCreateRequest(BaseModel):
-    topic: str = Field(min_length=2, max_length=200)
+    topic: str = Field(default="", max_length=2000)
     subject: Literal["math", "physics", "chemistry"] = "physics"
     mode: Literal["teach", "practice"] = "teach"
     textbook_id: Optional[int] = None
     chapter_index: Optional[int] = None
     skip_probe: bool = False
+    image_data_url: Optional[str] = Field(default=None, max_length=12_000_000)
 
 
 class AnswerPayload(BaseModel):
@@ -53,6 +54,7 @@ class SessionRespondRequest(BaseModel):
     answer: Optional[AnswerPayload] = None
     request_demo: bool = False
     request_video: bool = False
+    image_data_url: Optional[str] = Field(default=None, max_length=12_000_000)
     allow_offline_fallback: bool = False
 
 
@@ -133,14 +135,19 @@ def create_session(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    clean_topic = body.topic.strip()
+    if len(clean_topic) < 2 and not body.image_data_url:
+        raise HTTPException(status_code=400, detail="请输入想学习的知识点、题目，或直接粘贴/上传一道题目图片")
+
     prov = db.get(ProvinceProfile, user.province_code)
     prov_name = prov.name if prov else user.province_code
     cfg = get_effective_llm_config(db, user.id)
     excerpt = _load_source_excerpt(db, body.textbook_id, body.chapter_index)
 
+    session_title = clean_topic[:180] if clean_topic else f"识图精讲 · { {'math':'高中数学','physics':'高中物理','chemistry':'高中化学'}.get(body.subject, '数理化') }"
     ls = LearningSession(
         user_id=user.id,
-        title=body.topic.strip(),
+        title=session_title,
         subject=body.subject,
         mode=body.mode,
         phase="teaching" if body.skip_probe else "probing",
@@ -152,6 +159,20 @@ def create_session(
     db.refresh(ls)
     assert ls.id is not None
 
+    # Record user's pasted screenshot as Turn 0 so it stays visible in the lesson stream
+    if body.image_data_url:
+        db.add(
+            LearningTurn(
+                session_id=ls.id,
+                role="user",
+                phase=ls.phase,
+                content_md=clean_topic or "请识别这张图片中的题目并带我逐步搞懂",
+                widget_json=json.dumps({"kind": "user_image", "image_data_url": body.image_data_url}, ensure_ascii=False),
+                mode="user",
+            )
+        )
+        db.flush()
+
     if body.skip_probe:
         plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
             cfg,
@@ -160,6 +181,7 @@ def create_session(
             prov_name=prov_name,
             probe_summary="学生选择直接进入主线精讲",
             source_excerpt=excerpt,
+            image_data_url=body.image_data_url,
         )
         ls.plan_json = json.dumps(plan, ensure_ascii=False)
         ls.current_node_id = plan["nodes"][0]["id"] if plan.get("nodes") else ""
@@ -174,24 +196,36 @@ def create_session(
                 mode=mode,
             )
         )
-        if demo_brief:
-            demo_w = materialize_demo_widget(
-                cfg,
-                subject=ls.subject,
-                title=demo_brief.get("title") or ls.title,
-                brief=demo_brief.get("brief") or ls.title,
-                explanation_md=lesson_md,
-            )
-            db.add(
-                LearningTurn(
-                    session_id=ls.id,
-                    role="demo_artifact",
-                    phase="teaching",
-                    content_md=f"已为你自动构建本题动态交互演示：**{demo_w['title']}**",
-                    widget_json=json.dumps(demo_w, ensure_ascii=False),
-                    mode=demo_w["visual"]["mode"],
+        if demo_brief and cfg.source != "unconfigured":
+            try:
+                demo_w = materialize_demo_widget(
+                    cfg,
+                    subject=ls.subject,
+                    title=demo_brief.get("title") or ls.title,
+                    brief=demo_brief.get("brief") or ls.title,
+                    explanation_md=lesson_md,
+                    image_data_url=body.image_data_url,
                 )
-            )
+                db.add(
+                    LearningTurn(
+                        session_id=ls.id,
+                        role="demo_artifact",
+                        phase="teaching",
+                        content_md=f"已调度技能 `interactive-sim-builder` 生成专属交互仿真：**{demo_w['title']}**",
+                        widget_json=json.dumps(demo_w, ensure_ascii=False),
+                        mode=demo_w["artifact"]["engine_mode"],
+                    )
+                )
+            except ValueError as exc:
+                db.add(
+                    LearningTurn(
+                        session_id=ls.id,
+                        role="assistant",
+                        phase="teaching",
+                        content_md=f"动态交互仿真未生成：{exc}",
+                        mode="skill_notice",
+                    )
+                )
     else:
         intro_md, probe_widget, mode = generate_prober_opening(
             cfg,
@@ -199,6 +233,7 @@ def create_session(
             subject=ls.subject,
             prov_name=prov_name,
             source_excerpt=excerpt,
+            image_data_url=body.image_data_url,
         )
         db.add(
             LearningTurn(
@@ -302,16 +337,19 @@ def respond_to_session(
                     db.add(target_turn)
                     learner_summary = f"我的口述理解：{txt}"
 
-    if not learner_summary and not body.request_demo and not body.request_video:
-        raise HTTPException(status_code=400, detail="请输入回复或作答交互卡片")
+    if not learner_summary and not body.request_demo and not body.request_video and not body.image_data_url:
+        raise HTTPException(status_code=400, detail="请输入回复、作答交互卡片，或粘贴一张题目/草稿图片")
 
-    if learner_summary:
+    if learner_summary or body.image_data_url:
         db.add(
             LearningTurn(
                 session_id=session_id,
                 role="user",
                 phase=ls.phase,
-                content_md=learner_summary,
+                content_md=learner_summary or "（上传了一张图片，请识图并解答/点评）",
+                widget_json=json.dumps({"kind": "user_image", "image_data_url": body.image_data_url}, ensure_ascii=False)
+                if body.image_data_url
+                else "",
                 mode="user",
             )
         )
@@ -326,6 +364,7 @@ def respond_to_session(
             prov_name=prov_name,
             probe_summary=learner_summary,
             source_excerpt=excerpt,
+            image_data_url=body.image_data_url,
         )
         ls.phase = "teaching"
         ls.plan_json = json.dumps(plan, ensure_ascii=False)
@@ -393,10 +432,11 @@ def respond_to_session(
             plan=plan,
             current_node=current_node,
             next_node=next_node,
-            learner_input=learner_summary or "请为我动态演示这一步的运动/变化过程",
+            learner_input=learner_summary or ("请识别我粘贴的图片并精准讲解" if body.image_data_url else "请为我动态演示这一步的运动/变化过程"),
             recent_history=recent_hist,
             request_demo=body.request_demo,
             allow_offline_fallback=body.allow_offline_fallback,
+            image_data_url=body.image_data_url,
         )
 
         if advance and nodes:
@@ -432,6 +472,7 @@ def respond_to_session(
                     brief=demo_brief.get("brief") or f"{ls.title} {learner_summary}",
                     explanation_md=reply_md,
                     allow_offline_fallback=body.allow_offline_fallback,
+                    image_data_url=body.image_data_url,
                 )
                 db.add(
                     LearningTurn(
@@ -462,6 +503,7 @@ def respond_to_session(
                     problem_text=f"{ls.title}\n{learner_summary}".strip(),
                     solution_md=reply_md,
                     allow_offline_fallback=body.allow_offline_fallback,
+                    image_data_url=body.image_data_url,
                 )
                 db.add(
                     LearningTurn(

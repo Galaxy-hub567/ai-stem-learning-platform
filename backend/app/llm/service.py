@@ -118,8 +118,9 @@ def generate_markdown_with_llm(
     cfg: ResolvedLLMConfig,
     system_prompt: str,
     user_prompt: str,
+    image_data_url: Optional[str] = None,
 ) -> str:
-    """Call LLM for free-form Markdown study guide or AI tutor reply."""
+    """Call LLM for free-form Markdown study guide, Skill synthesis, or multimodal vision reply."""
     if cfg.provider == "chatgpt_oauth":
         return run_chatgpt_oauth_responses(
             user_id=cfg.user_id,
@@ -127,8 +128,26 @@ def generate_markdown_with_llm(
             system_prompt=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
             reasoning_effort=cfg.reasoning_effort,
+            image_data_url=image_data_url,
         )
     if cfg.provider == "codex_cli":
+        if image_data_url and "," in image_data_url:
+            header, b64_data = image_data_url.split(",", 1)
+            ext = ".png"
+            if "jpeg" in header or "jpg" in header:
+                ext = ".jpg"
+            elif "webp" in header:
+                ext = ".webp"
+            with tempfile.TemporaryDirectory(prefix="zhixu_vis_") as tmpdir:
+                img_path = str(Path(tmpdir) / f"paste{ext}")
+                Path(img_path).write_bytes(base64.b64decode(b64_data))
+                return run_codex_cli_chat(
+                    cfg.model_name,
+                    system_prompt,
+                    [{"role": "user", "content": user_prompt}],
+                    image_path=img_path,
+                    reasoning_effort=cfg.reasoning_effort,
+                )
         return run_codex_cli_chat(
             cfg.model_name,
             system_prompt,
@@ -136,11 +155,18 @@ def generate_markdown_with_llm(
             reasoning_effort=cfg.reasoning_effort,
         )
     client = create_openai_client(cfg)
+    if image_data_url:
+        user_content: object = [
+            {"type": "text", "text": user_prompt},
+            {"type": "image_url", "image_url": {"url": image_data_url}},
+        ]
+    else:
+        user_content = user_prompt
     resp = client.chat.completions.create(
         model=cfg.model_name,
         messages=[
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
+            {"role": "user", "content": user_content},  # type: ignore[arg-type]
         ],
         temperature=cfg.temperature,
     )

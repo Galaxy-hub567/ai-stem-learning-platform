@@ -10,13 +10,16 @@ import {
   Circle,
   Film,
   HelpCircle,
+  ImagePlus,
   MoreHorizontal,
   Orbit,
   Plus,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
 import { MarkdownMath } from '../MarkdownMath'
 import ModelSwitcher from '../ModelSwitcher'
 import DynamicSimPlayer, { type DynamicVisualResult } from '../DynamicSimPlayer'
@@ -76,12 +79,17 @@ interface SandboxDemoWidget {
   artifact: SandboxArtifact
 }
 
+interface UserImageWidget {
+  kind: 'user_image'
+  image_data_url: string
+}
+
 interface LearningTurnOut {
   id: number
   role: 'user' | 'assistant' | 'demo_artifact'
   phase: string
   content_md: string
-  widget: QuizWidget | ExplainWidget | DemoWidget | SandboxDemoWidget | null
+  widget: QuizWidget | ExplainWidget | DemoWidget | SandboxDemoWidget | UserImageWidget | null
   mode: string
   created_at: string
 }
@@ -117,27 +125,45 @@ export default function LearnStudio() {
   return <FocusedLauncher />
 }
 
-/** Layer 1: Ultra-clean Progressive Entry — 1 single primary action, zero clutter */
+/** Layer 1: Ultra-clean Progressive Entry — 1 single primary action, supports Ctrl+V image paste */
 function FocusedLauncher() {
   const navigate = useNavigate()
   const { notify } = useWorkspace()
   const [subject, setSubject] = useState<Subject>('physics')
   const [topic, setTopic] = useState('')
+  const [pastedImg, setPastedImg] = useState<string | null>(null)
   const [skipProbe, setSkipProbe] = useState(false)
   const [busy, setBusy] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
   const sessions = useLoad(async () => (await api.get<SessionDetail[]>('/api/harness/sessions')).data, [])
+
+  async function attachFile(file: File | null) {
+    if (!file) return
+    try {
+      const url = await readImageFileAsDataUrl(file)
+      setPastedImg(url)
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    }
+  }
 
   async function launch(customTopic?: string, customSubject?: Subject) {
     const t = (customTopic ?? topic).trim()
-    if (!t || busy) return
+    const img = customTopic ? null : pastedImg
+    if ((!t && !img) || busy) return
     setBusy(true)
     try {
-      const { data } = await api.post<SessionDetail>('/api/harness/sessions', {
-        topic: t,
-        subject: customSubject ?? subject,
-        mode: 'teach',
-        skip_probe: skipProbe,
-      })
+      const { data } = await api.post<SessionDetail>(
+        '/api/harness/sessions',
+        {
+          topic: t,
+          subject: customSubject ?? subject,
+          mode: 'teach',
+          skip_probe: skipProbe,
+          image_data_url: img || undefined,
+        },
+        { timeout: 180000 },
+      )
       navigate('/learn/' + data.id)
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -154,28 +180,70 @@ function FocusedLauncher() {
         </div>
         <h1>今天想真正搞懂什么？</h1>
         <p className="learn-sub">
-          先用 1 道摸底探针定位你的起点，再生成专属路线图、逐阶精讲并在关键处原位展开动态交互仿真。
+          支持直接 <strong>Ctrl+V 粘贴题目截图</strong> 或输入知识点——先用 1 道摸底探针定位起点，再逐阶精讲并实时生成交互仿真。
         </p>
 
         <form
           className="learn-box"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            void attachFile(getDroppedImageFile(e))
+          }}
           onSubmit={(e) => {
             e.preventDefault()
             void launch()
           }}
         >
+          {pastedImg && (
+            <div className="flex items-center gap-2.5 pb-2 mb-1 border-b border-[var(--line)]">
+              <div className="relative inline-block">
+                <img
+                  src={pastedImg}
+                  alt="已粘贴的题目截图"
+                  className="h-16 max-w-[160px] object-cover rounded-lg border border-[var(--line)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPastedImg(null)}
+                  aria-label="移除图片"
+                  className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-900 text-white grid place-items-center border border-white/20"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+              <span className="muted text-xs">已粘贴题目图片，大模型将自动识图读题并讲解（可补充要求或直接开始）</span>
+            </div>
+          )}
           <textarea
             rows={3}
             value={topic}
             disabled={busy}
             onChange={(e) => setTopic(e.target.value)}
+            onPaste={(e) => {
+              const f = getPastedImageFile(e)
+              if (f) {
+                e.preventDefault()
+                void attachFile(f)
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 void launch()
               }
             }}
-            placeholder="输入知识点、章节名称，或直接粘贴一道高中物理/数学/化学大题…"
+            placeholder="输入知识点、章节名称，或直接 Ctrl+V 粘贴一道高中物理/数学/化学大题截图…"
+          />
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              void attachFile(e.target.files?.[0] || null)
+              e.target.value = ''
+            }}
           />
           <div className="learn-box-bar">
             <div className="row">
@@ -189,6 +257,16 @@ function FocusedLauncher() {
                   {subCn[s]}
                 </button>
               ))}
+              <button
+                type="button"
+                className="learn-sub-chip inline-flex items-center gap-1"
+                disabled={busy}
+                onClick={() => fileRef.current?.click()}
+                title="上传或直接 Ctrl+V 粘贴题目截图"
+              >
+                <ImagePlus size={13} />
+                识图
+              </button>
               <label className="learn-skip-toggle">
                 <input
                   type="checkbox"
@@ -203,9 +281,9 @@ function FocusedLauncher() {
               <button
                 type="submit"
                 className="learn-go-btn"
-                disabled={busy || topic.trim().length < 2}
+                disabled={busy || (topic.trim().length < 2 && !pastedImg)}
               >
-                {busy ? '正在生成摸底探针…' : '开始学习'}
+                {busy ? (pastedImg ? '正在识图并开课…' : '正在生成摸底探针…') : '开始学习'}
                 <ArrowUp size={15} />
               </button>
             </div>
@@ -284,9 +362,21 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   const [planOpen, setPlanOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [input, setInput] = useState('')
+  const [chatImg, setChatImg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [extracting, setExtracting] = useState(false)
   const feedRef = useRef<HTMLDivElement>(null)
+  const chatFileRef = useRef<HTMLInputElement>(null)
+
+  async function attachChatFile(file: File | null) {
+    if (!file) return
+    try {
+      const url = await readImageFileAsDataUrl(file)
+      setChatImg(url)
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    }
+  }
 
   useEffect(() => {
     if (data) setSession(data)
@@ -302,6 +392,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     answer?: { turn_id: number; choice_id?: string; text?: string; thinking?: string }
     request_demo?: boolean
     request_video?: boolean
+    image_data_url?: string
   }) {
     if (busy) return
     setBusy(true)
@@ -313,6 +404,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
       )
       setSession(resp.data)
       if (payload.message) setInput('')
+      if (payload.image_data_url) setChatImg(null)
     } catch (e) {
       notify(errorMessage(e), 'error')
     } finally {
@@ -494,6 +586,13 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                 {turn.role === 'user' ? (
                   <div className="learn-user-row">
                     <div className="learn-user-pill">
+                      {turn.widget?.kind === 'user_image' && turn.widget.image_data_url && (
+                        <img
+                          src={turn.widget.image_data_url}
+                          alt="学生粘贴的图片"
+                          className="max-h-56 max-w-full rounded-lg mb-2 border border-black/10 block"
+                        />
+                      )}
                       <MathText text={turn.content_md} />
                     </div>
                   </div>
@@ -554,26 +653,85 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
         </div>
       </div>
 
-      {/* Minimal Calm Bottom Composer */}
-      <div className="learn-composer-wrap">
+      {/* Minimal Calm Bottom Composer (supports Ctrl+V screenshot paste & image upload) */}
+      <div
+        className="learn-composer-wrap"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault()
+          void attachChatFile(getDroppedImageFile(e))
+        }}
+      >
+        {chatImg && (
+          <div className="max-w-[760px] mx-auto mb-2 flex items-center gap-2.5 px-2">
+            <div className="relative inline-block">
+              <img
+                src={chatImg}
+                alt="待发送图片"
+                className="h-14 max-w-[140px] object-cover rounded-lg border border-[var(--line)]"
+              />
+              <button
+                type="button"
+                onClick={() => setChatImg(null)}
+                aria-label="移除图片"
+                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-900 text-white grid place-items-center border border-white/20"
+              >
+                <X size={11} />
+              </button>
+            </div>
+            <span className="muted text-xs">已粘贴图片，按回车或点击发送即可让大模型识图讲解</span>
+          </div>
+        )}
         <form
           className="learn-composer"
           onSubmit={(e) => {
             e.preventDefault()
-            if (input.trim()) void respond({ message: input.trim() })
+            if (input.trim() || chatImg) {
+              void respond({
+                message: input.trim(),
+                image_data_url: chatImg || undefined,
+              })
+            }
           }}
         >
+          <input
+            ref={chatFileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              void attachChatFile(e.target.files?.[0] || null)
+              e.target.value = ''
+            }}
+          />
+          <button
+            type="button"
+            className="icon-btn shrink-0"
+            disabled={busy}
+            onClick={() => chatFileRef.current?.click()}
+            title="上传图片（或直接在输入框 Ctrl+V 粘贴截图）"
+            aria-label="上传图片"
+          >
+            <ImagePlus size={16} />
+          </button>
           <input
             value={input}
             disabled={busy}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="有疑问随时追问，或粘贴一道具体题目让我边画边讲…"
+            onPaste={(e) => {
+              const f = getPastedImageFile(e)
+              if (f) {
+                e.preventDefault()
+                void attachChatFile(f)
+              }
+            }}
+            placeholder="追问细节，或直接 Ctrl+V 粘贴题目/草稿截图让 AI 识图讲解…"
           />
           <ModelSwitcher align="up" compact />
           <button
             type="submit"
             className="gpt-send-btn"
-            disabled={busy || !input.trim()}
+            disabled={busy || (!input.trim() && !chatImg)}
             aria-label="发送"
           >
             <ArrowUp size={17} />

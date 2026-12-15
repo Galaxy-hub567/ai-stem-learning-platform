@@ -472,6 +472,7 @@ def run_interactive_sim_skill(
     feedback: str = "",
     previous_html: str = "",
     allow_offline_fallback: bool = False,
+    image_data_url: Optional[str] = None,
 ) -> dict:
     """
     Execute the `interactive-sim-builder` Specialist Subagent (LearnHarness demo-builder pattern):
@@ -515,7 +516,8 @@ def run_interactive_sim_skill(
         )
         user_prompt = (
             f"学科：{SUB_CN.get(subject, subject)}\n"
-            f"题目/概念：{problem_text.strip()}\n"
+            f"题目/概念：{problem_text.strip() or '请直接识别附带图片中的数理化题目与图形，据此编写交互仿真'}\n"
+            + ("【附带题目截图】请准确识别图片中的题干文字、已知数据、受力/电路/函数图像，将图中的真实物理/数学场景还原为可交互动态仿真。\n" if image_data_url else "")
             + (f"章节上下文：{chapter_title}\n" if chapter_title else "")
             + (f"\n学生刚刚提出的修改意见（必须精准落实）：\n{feedback.strip()}\n" if feedback.strip() else "")
             + (f"\n上一版待改进代码（局部升级或修复）：\n```html\n{previous_html[:12000]}\n```" if previous_html.strip() else "")
@@ -524,7 +526,7 @@ def run_interactive_sim_skill(
         for attempt in range(1, max_repairs + 2):
             t0 = time.perf_counter()
             try:
-                raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt)
+                raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
                 candidate = extract_html_document(raw)
                 gen_ms = int((time.perf_counter() - t0) * 1000)
                 trace.append({

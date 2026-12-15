@@ -1,16 +1,19 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowRight,
   ChevronDown,
   ChevronRight,
   Film,
+  ImagePlus,
   Layers,
   Sparkles,
   Video,
   Wrench,
+  X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
 import ModelSwitcher from '../ModelSwitcher'
 import SandboxArtifactFrame, { type SandboxArtifact } from '../SandboxArtifactFrame'
 import { ErrorNotice, useLoad, useWorkspace } from '../ui'
@@ -107,12 +110,24 @@ export default function SubjectHall() {
   const navigate = useNavigate()
   const { notify } = useWorkspace()
   const [prompt, setPrompt] = useState('')
+  const [pastedImg, setPastedImg] = useState<string | null>(null)
   const [busyMode, setBusyMode] = useState<'idle' | 'sim' | 'video'>('idle')
   const [error, setError] = useState('')
   const [simArtifact, setSimArtifact] = useState<SandboxArtifact | null>(null)
   const [videoArtifact, setVideoArtifact] = useState<SandboxArtifact | null>(null)
   const [activeTab, setActiveTab] = useState<'sim' | 'video'>('sim')
   const [skillsOpen, setSkillsOpen] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  async function attachFile(file: File | null) {
+    if (!file) return
+    try {
+      const url = await readImageFileAsDataUrl(file)
+      setPastedImg(url)
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    }
+  }
 
   const loadedSkills = useLoad(
     async () => (await api.get<{ skills: LoadedSkill[]; count: number }>('/api/skills')).data,
@@ -125,15 +140,19 @@ export default function SubjectHall() {
 
   async function runSkill(kind: 'sim' | 'video', customPrompt?: string) {
     const text = (customPrompt ?? prompt).trim()
-    if (text.length < 4 || busyMode !== 'idle') return
-    if (customPrompt) setPrompt(customPrompt)
+    const img = customPrompt ? null : pastedImg
+    if ((text.length < 2 && !img) || busyMode !== 'idle') return
+    if (customPrompt) {
+      setPrompt(customPrompt)
+      setPastedImg(null)
+    }
     setBusyMode(kind)
     setError('')
     try {
       if (kind === 'sim') {
         const { data } = await api.post<SandboxArtifact>(
           '/api/skills/sim/generate',
-          { problem_text: text, subject: subKey },
+          { problem_text: text, subject: subKey, image_data_url: img || undefined },
           { timeout: 180000 },
         )
         setSimArtifact(data)
@@ -142,7 +161,7 @@ export default function SubjectHall() {
       } else {
         const { data } = await api.post<SandboxArtifact>(
           '/api/skills/video/generate',
-          { problem_text: text, subject: subKey },
+          { problem_text: text, subject: subKey, image_data_url: img || undefined },
           { timeout: 180000 },
         )
         setVideoArtifact(data)
@@ -158,16 +177,21 @@ export default function SubjectHall() {
 
   async function launchFullLesson() {
     const text = prompt.trim()
-    if (text.length < 2) {
+    if (text.length < 2 && !pastedImg) {
       navigate('/learn')
       return
     }
     try {
-      const { data } = await api.post<{ id: number }>('/api/harness/sessions', {
-        topic: text,
-        subject: subKey,
-        mode: 'teach',
-      })
+      const { data } = await api.post<{ id: number }>(
+        '/api/harness/sessions',
+        {
+          topic: text,
+          subject: subKey,
+          mode: 'teach',
+          image_data_url: pastedImg || undefined,
+        },
+        { timeout: 180000 },
+      )
       navigate('/learn/' + data.id)
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -198,33 +222,90 @@ export default function SubjectHall() {
         </div>
       </header>
 
-      {/* Single focused prompt composer */}
-      <section className="card p-4 stack">
+      {/* Single focused prompt composer (supports Ctrl+V screenshot paste & drag-drop) */}
+      <section
+        className="card p-4 stack"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault()
+          void attachFile(getDroppedImageFile(e))
+        }}
+      >
+        {pastedImg && (
+          <div className="flex items-center gap-3 pb-2 border-b border-[var(--line)]">
+            <div className="relative inline-block">
+              <img
+                src={pastedImg}
+                alt="已粘贴的题目截图"
+                className="h-20 max-w-[200px] object-cover rounded-lg border border-[var(--line)]"
+              />
+              <button
+                type="button"
+                onClick={() => setPastedImg(null)}
+                aria-label="移除图片"
+                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-900 text-white grid place-items-center border border-white/20"
+              >
+                <X size={11} />
+              </button>
+            </div>
+            <span className="muted text-xs leading-5">
+              已粘贴题目图片！点击下方按钮，Skill 将直接识图读取题干与受力/函数图示并现场编写动态交互仿真。
+            </span>
+          </div>
+        )}
         <textarea
           className="field w-full text-sm leading-6"
           rows={4}
           value={prompt}
           disabled={busyMode !== 'idle'}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder={meta.placeholder}
+          onPaste={(e) => {
+            const f = getPastedImageFile(e)
+            if (f) {
+              e.preventDefault()
+              void attachFile(f)
+            }
+          }}
+          placeholder={meta.placeholder + '（也可直接 Ctrl+V 粘贴题目截图）'}
+        />
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            void attachFile(e.target.files?.[0] || null)
+            e.target.value = ''
+          }}
         />
 
         <div className="row justify-between flex-wrap gap-2">
           <div className="row flex-wrap gap-2">
             <button
               type="button"
+              className="btn text-xs"
+              disabled={busyMode !== 'idle'}
+              onClick={() => fileRef.current?.click()}
+              title="上传图片或直接 Ctrl+V 粘贴截图"
+            >
+              <ImagePlus size={14} />
+              贴图/上传题目
+            </button>
+
+            <button
+              type="button"
               className="btn primary"
-              disabled={busyMode !== 'idle' || prompt.trim().length < 4}
+              disabled={busyMode !== 'idle' || (prompt.trim().length < 2 && !pastedImg)}
               onClick={() => void runSkill('sim')}
             >
               <Sparkles size={15} />
-              {busyMode === 'sim' ? 'Skill 编写与沙箱校验中…' : '实时生成交互仿真'}
+              {busyMode === 'sim' ? 'Skill 识图编写与校验中…' : '实时生成交互仿真'}
             </button>
 
             <button
               type="button"
               className="btn"
-              disabled={busyMode !== 'idle' || prompt.trim().length < 4}
+              disabled={busyMode !== 'idle' || (prompt.trim().length < 2 && !pastedImg)}
               onClick={() => void runSkill('video')}
             >
               <Video size={15} />
@@ -234,7 +315,7 @@ export default function SubjectHall() {
             <button
               type="button"
               className="btn ghost text-xs"
-              disabled={busyMode !== 'idle' || prompt.trim().length < 4}
+              disabled={busyMode !== 'idle' || (prompt.trim().length < 2 && !pastedImg)}
               onClick={() => void launchFullLesson()}
             >
               带本题进入递进讲堂
