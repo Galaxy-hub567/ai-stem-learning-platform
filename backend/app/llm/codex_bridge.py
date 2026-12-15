@@ -100,6 +100,8 @@ def _base_cmd(
         "read-only",
         "--skip-git-repo-check",
         "-c",
+        "mcp_servers={}",
+        "-c",
         f'model_reasoning_effort="{effort}"',
         "-m",
         model_name or "gpt-6.3-astra",

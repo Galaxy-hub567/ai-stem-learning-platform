@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 from typing import Optional
 
-from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses, stream_chatgpt_oauth_responses
+from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses, stream_chatgpt_oauth_events
 from app.llm.codex_bridge import run_codex_cli_chat, stream_codex_cli_events
 from app.llm.providers import ResolvedLLMConfig, create_openai_client
 from app.llm.validator import (
@@ -128,16 +128,14 @@ def stream_events_with_llm(
       - OpenAI / DeepSeek (`reasoning_content`) / Gemini / Qwen / Ollama / Custom API
     """
     if cfg.provider == "chatgpt_oauth":
-        for chunk in stream_chatgpt_oauth_responses(
+        yield from stream_chatgpt_oauth_events(
             user_id=cfg.user_id,
             model_name=cfg.model_name,
             system_prompt=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
             reasoning_effort=cfg.reasoning_effort,
             image_data_url=image_data_url,
-        ):
-            if chunk:
-                yield ("text", chunk)
+        )
         return
 
     if cfg.provider == "codex_cli":

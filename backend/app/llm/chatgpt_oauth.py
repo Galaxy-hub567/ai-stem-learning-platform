@@ -657,17 +657,17 @@ def _to_responses_input(messages: list[dict], image_data_url: Optional[str] = No
     return items or [{"role": "user", "content": [{"type": "input_text", "text": "你好"}]}]
 
 
-def stream_chatgpt_oauth_responses(
+def stream_chatgpt_oauth_events(
     *,
     user_id: str,
     model_name: str,
     system_prompt: str,
     messages: list[dict],
-    reasoning_effort: str = "medium",
+    reasoning_effort: str = "low",
     image_data_url: Optional[str] = None,
     timeout: int = 180,
-) -> Iterator[str]:
-    """Direct token-by-token HTTPS streaming to `https://api.openai.com/v1/responses`."""
+) -> Iterator[tuple[str, str]]:
+    """Direct token-by-token HTTPS streaming to `https://api.openai.com/v1/responses` (thinking + text)."""
     with Session(engine) as session:
         acct = get_active_chatgpt_account(session, user_id)
         if not acct:
@@ -681,14 +681,14 @@ def stream_chatgpt_oauth_responses(
         "Accept": "text/event-stream",
     }
 
-    effort = reasoning_effort if reasoning_effort in {"low", "medium", "high"} else "medium"
+    effort = reasoning_effort if reasoning_effort in {"low", "medium", "high"} else "low"
     payload = {
         "model": model_name or "gpt-6.3-astra",
         "instructions": system_prompt.strip() or "你是知序学堂高中数理化名师，请用清晰、严谨且带规范 LaTeX 公式的中文作答。",
         "input": _to_responses_input(messages, image_data_url=image_data_url),
         "store": False,
         "stream": True,
-        "reasoning": {"effort": effort},
+        "reasoning": {"effort": effort, "summary": "concise"},
     }
 
     emitted = False
@@ -714,11 +714,15 @@ def stream_chatgpt_oauth_responses(
                 except json.JSONDecodeError:
                     continue
                 etype = evt.get("type", "")
-                if etype == "response.output_text.delta":
+                if etype in {"response.reasoning_summary_text.delta", "response.reasoning.delta"}:
+                    delta = evt.get("delta")
+                    if isinstance(delta, str) and delta:
+                        yield ("thinking", delta)
+                elif etype == "response.output_text.delta":
                     delta = evt.get("delta")
                     if isinstance(delta, str) and delta:
                         emitted = True
-                        yield delta
+                        yield ("text", delta)
                 elif etype == "response.failed":
                     err_obj = (evt.get("response") or {}).get("error") or {}
                     raise RuntimeError(f"ChatGPT 响应失败：{err_obj.get('message') or err_obj or '未知错误'}")
@@ -727,6 +731,29 @@ def stream_chatgpt_oauth_responses(
 
     if not emitted:
         raise ValueError("ChatGPT 未返回有效文本内容，请确认当前模型名受您的订阅计划支持。")
+
+
+def stream_chatgpt_oauth_responses(
+    *,
+    user_id: str,
+    model_name: str,
+    system_prompt: str,
+    messages: list[dict],
+    reasoning_effort: str = "low",
+    image_data_url: Optional[str] = None,
+    timeout: int = 180,
+) -> Iterator[str]:
+    for kind, delta in stream_chatgpt_oauth_events(
+        user_id=user_id,
+        model_name=model_name,
+        system_prompt=system_prompt,
+        messages=messages,
+        reasoning_effort=reasoning_effort,
+        image_data_url=image_data_url,
+        timeout=timeout,
+    ):
+        if kind == "text":
+            yield delta
 
 
 def run_chatgpt_oauth_responses(

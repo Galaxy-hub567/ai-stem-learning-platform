@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 import json
 import re
 import time
@@ -8,6 +9,7 @@ from typing import Optional
 
 from app.llm.providers import ResolvedLLMConfig
 from app.llm.service import generate_markdown_with_llm, stream_events_with_llm
+from app.llm.validator import extract_and_parse_json
 from app.services.visual_synth import _build_parametric_spec
 from app.skills.registry import skill_registry
 from app.skills.sandbox import (
@@ -291,22 +293,26 @@ def _compile_custom_math_html(problem_text: str, expr: str) -> str:
 </html>"""
 
 
-def _compile_parametric_html(problem_text: str, subject: str, chapter_title: str) -> tuple[str, dict]:
-    """Wrap our analytical/RK4 parametric physics/math/chemistry spec into a DPR-safe standalone HTML5 sandbox document."""
-    spec = _build_parametric_spec(problem_text, subject, chapter_title)
-    title_json = json.dumps(spec["title"], ensure_ascii=False)
-    summary_json = json.dumps(spec["summary"], ensure_ascii=False)
-    params_json = json.dumps(spec["params"], ensure_ascii=False)
-    stages_json = json.dumps(spec["stages"], ensure_ascii=False)
-    duration = float(spec.get("duration") or 8.0)
-    render_code = spec["render_code"]
+def _compile_spec_to_html(spec: dict) -> str:
+    """Compile any structured physics/math/chemistry kernel spec into a DPR-safe standalone HTML5 sandbox."""
+    title_str = re.sub(r"[<>\"']", "", str(spec.get("title") or "专属动态交互仿真"))[:72]
+    title_json = json.dumps(title_str, ensure_ascii=False)
+    summary_json = json.dumps(str(spec.get("summary") or title_str), ensure_ascii=False)
+    params_list = spec.get("params") if isinstance(spec.get("params"), list) else []
+    stages_list = spec.get("stages") if isinstance(spec.get("stages"), list) else []
+    if not stages_list:
+        stages_list = [{"t0": 0, "t1": float(spec.get("duration") or 8.0), "label": "动态过程演进", "caption": str(spec.get("summary") or title_str)}]
+    params_json = json.dumps(params_list, ensure_ascii=False)
+    stages_json = json.dumps(stages_list, ensure_ascii=False)
+    duration = max(3.0, min(20.0, float(spec.get("duration") or 8.0)))
+    render_code = str(spec.get("render_code") or "")
 
-    html = f"""<!doctype html>
+    return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>{spec['title']}</title>
+<title>{title_str}</title>
 <style>
   * {{ box-sizing: border-box; }}
   html, body {{ margin: 0; padding: 0; background: #070c18; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }}
@@ -360,17 +366,18 @@ def _compile_parametric_html(problem_text: str, subject: str, chapter_title: str
 
   const P = {{}};
   const slidersEl = document.getElementById('sliders');
+  if (!PARAMS_DEF.length) slidersEl.style.display = 'none';
   PARAMS_DEF.forEach((pd) => {{
-    P[pd.key] = pd.value;
+    P[pd.key] = Number(pd.value);
     const box = document.createElement('label');
     box.className = 'sl';
     const top = document.createElement('div');
     top.className = 'sl-top';
-    const lbl = document.createElement('span'); lbl.textContent = pd.label;
+    const lbl = document.createElement('span'); lbl.textContent = pd.label || pd.key;
     const val = document.createElement('strong'); val.textContent = pd.value + ' ' + (pd.unit || '');
     top.append(lbl, val);
     const inp = document.createElement('input');
-    inp.type = 'range'; inp.min = pd.min; inp.max = pd.max; inp.step = pd.step; inp.value = pd.value;
+    inp.type = 'range'; inp.min = pd.min ?? 0; inp.max = pd.max ?? 10; inp.step = pd.step ?? 0.1; inp.value = pd.value ?? 1;
     inp.oninput = () => {{ P[pd.key] = parseFloat(inp.value); val.textContent = inp.value + ' ' + (pd.unit || ''); }};
     box.append(top, inp);
     slidersEl.append(box);
@@ -381,7 +388,7 @@ def _compile_parametric_html(problem_text: str, subject: str, chapter_title: str
     if (len < 3) return;
     const ang = Math.atan2(dy, dx);
     c.save();
-    c.strokeStyle = color; c.fillStyle = color; c.lineWidth = 2.2;
+    c.strokeStyle = color || '#38bdf8'; c.fillStyle = color || '#38bdf8'; c.lineWidth = 2.2;
     c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
     c.beginPath();
     c.moveTo(x2, y2);
@@ -389,10 +396,27 @@ def _compile_parametric_html(problem_text: str, subject: str, chapter_title: str
     c.lineTo(x2 - 9 * Math.cos(ang + 0.42), y2 - 9 * Math.sin(ang + 0.42));
     c.closePath(); c.fill();
     if (label) {{
-      c.font = 'bold 12px ui-monospace, monospace';
-      c.fillText(label, x2 + 5, y2 - 4);
+      c.font = 'bold 12px ui-monospace, "PingFang SC", monospace';
+      c.fillText(label, x2 + 6, y2 - 4);
     }}
     c.restore();
+  }}
+  function drawGrid(c, W, H, step) {{
+    const s = step || 40;
+    c.save(); c.strokeStyle = 'rgba(148,163,184,0.09)'; c.lineWidth = 1;
+    for (let x = s; x < W; x += s) {{ c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); }}
+    for (let y = s; y < H; y += s) {{ c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }}
+    c.restore();
+  }}
+  function drawSpring(c, x1, y1, x2, y2, coils, amp, color) {{
+    const n = coils || 10, a = amp || 7, dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+    c.save(); c.strokeStyle = color || '#cbd5e1'; c.lineWidth = 2; c.beginPath(); c.moveTo(x1, y1);
+    for (let i = 1; i < n; i++) {{
+      const f = i / n, s = (i % 2 === 0 ? 1 : -1) * a;
+      c.lineTo(x1 + dx * f + nx * s, y1 + dy * f + ny * s);
+    }}
+    c.lineTo(x2, y2); c.stroke(); c.restore();
   }}
 
   {render_code}
@@ -447,7 +471,7 @@ def _compile_parametric_html(problem_text: str, subject: str, chapter_title: str
     ctx.fillRect(0, 0, W, H);
     try {{
       const stats = renderFrame(ctx, W, H, t, P) || {{}};
-      teleEl.innerHTML = Object.entries(stats).slice(0, 4)
+      teleEl.innerHTML = Object.entries(stats).slice(0, 5)
         .map(([k, v]) => '<span class="tele-chip">' + k + '<b>' + v + '</b></span>')
         .join('');
     }} catch (err) {{
@@ -462,7 +486,12 @@ def _compile_parametric_html(problem_text: str, subject: str, chapter_title: str
 </script>
 </body>
 </html>"""
-    return html, spec
+
+
+def _compile_parametric_html(problem_text: str, subject: str, chapter_title: str) -> tuple[str, dict]:
+    """Wrap our analytical/RK4 parametric physics/math/chemistry spec into a DPR-safe standalone HTML5 sandbox document."""
+    spec = _build_parametric_spec(problem_text, subject, chapter_title)
+    return _compile_spec_to_html(spec), spec
 
 
 def run_interactive_sim_skill(
@@ -515,19 +544,36 @@ def run_interactive_sim_skill(
     title = re.sub(r"\s+", " ", (chapter_title or problem_text).strip())[:52] or "专属动态交互仿真"
 
     if cfg.source != "unconfigured":
-        sys_prompt = (
-            f"{skill_md}\n\n"
-            "OUTPUT CONTRACT:\n"
-            "Return ONLY one complete, self-contained HTML5 document (`<!doctype html>...</html>`). "
-            "No markdown commentary before or after. Must define `window.__zhixuRestartForRecord = () => {...}` "
-            "to restart the animation from t=0 for video capture. Keep the layout compact (total height ~480-560px) "
-            "with a responsive DPR-safe <canvas> inside a fixed-height wrapper (`height: 340px; position: relative;`), "
-            "live HUD readouts, parameter sliders, Play/Pause/Reset controls, and Chinese labels tailored to THIS exact problem."
-        )
+        # Fast-path: use `low` reasoning effort for codegen unless user explicitly asked for `high`,
+        # and synthesize ONLY the compact physics/math kernel JSON (~550 tokens instead of 2500-token HTML boilerplate -> 3-4x faster!).
+        fast_cfg = replace(cfg, reasoning_effort="low") if cfg.reasoning_effort == "medium" else cfg
+        use_kernel_fastpath = not bool(previous_html.strip())
+
+        if use_kernel_fastpath:
+            sys_prompt = (
+                "你是顶级高中数理化交互仿真内核工程师（Skill: interactive-sim-builder）。\n"
+                "宿主页面已经内置了高对比暗色 Canvas2D 舞台、自适应 DPR、播放/暂停/单步/重置/时间轴、参数滑块、WebM 录屏及绘图助手：\n"
+                "- `drawGrid(ctx, W, H, step)`\n"
+                "- `drawArrow(ctx, x1, y1, x2, y2, color, label)`\n"
+                "- `drawSpring(ctx, x1, y1, x2, y2, coils, amp, color)`\n\n"
+                "因此你**绝对不要**写 HTML/CSS/滑块 DOM 样板代码！只需输出**单个极简合法 JSON**，专注写好针对本题的高精度物理/数学渲染函数 `renderFrame(ctx, W, H, t, P)`（控制在 40~75 行干净 JS，无外部依赖）：\n"
+                '{"title":"本题专属动态仿真标题","summary":"一句话核心规律说明","duration":8.0,'
+                '"params":[{"key":"v0","label":"初速度 v0","min":1,"max":10,"step":0.1,"value":5,"unit":"m/s"}],'
+                '"stages":[{"t0":0,"t1":4,"label":"阶段1","caption":"阶段讲解"},{"t0":4,"t1":8,"label":"阶段2","caption":"阶段讲解"}],'
+                '"render_code":"function renderFrame(ctx, W, H, t, P) { drawGrid(ctx, W, H, 40); ... return {\\u0027物理量\\u0027: \\u0027数值\\u0027}; }"}'
+            )
+        else:
+            sys_prompt = (
+                f"{skill_md}\n\n"
+                "OUTPUT CONTRACT:\n"
+                "Return ONLY one complete, self-contained HTML5 document (`<!doctype html>...</html>`). "
+                "Keep it compact (~140 lines max). Must define `window.__zhixuRestartForRecord = () => {...}`."
+            )
+
         user_prompt = (
             f"学科：{SUB_CN.get(subject, subject)}\n"
-            f"题目/概念：{problem_text.strip() or '请直接识别附带图片中的数理化题目与图形，据此编写交互仿真'}\n"
-            + ("【附带题目截图】请准确识别图片中的题干文字、已知数据、受力/电路/函数图像，将图中的真实物理/数学场景还原为可交互动态仿真。\n" if image_data_url else "")
+            f"题目/概念：{problem_text.strip() or '请直接识别附带图片中的数理化题目与图形，据此编写交互仿真内核'}\n"
+            + ("【附带题目截图】请准确识别图片中的题干文字、已知数据、受力/电路/函数图像，将图中的真实场景还原为可交互动态仿真。\n" if image_data_url else "")
             + (f"章节上下文：{chapter_title}\n" if chapter_title else "")
             + (f"\n学生刚刚提出的修改意见（必须精准落实）：\n{feedback.strip()}\n" if feedback.strip() else "")
             + (f"\n上一版待改进代码（局部升级或修复）：\n```html\n{previous_html[:12000]}\n```" if previous_html.strip() else "")
@@ -537,37 +583,48 @@ def run_interactive_sim_skill(
             t0 = time.perf_counter()
             emit("status", {
                 "stage": "sim_coding",
-                "label": f"第 {attempt} 轮：调用 {cfg.model_name} {'识图并' if image_data_url else ''}编写专属交互仿真代码…",
-                "detail": f"{cfg.provider}/{cfg.model_name}",
+                "label": f"第 {attempt} 轮：调用 {fast_cfg.model_name}（极速内核模式）{'识图并' if image_data_url else ''}编写仿真逻辑…",
+                "detail": f"{fast_cfg.provider}/{fast_cfg.model_name} · effort={fast_cfg.reasoning_effort}",
             })
             try:
                 if on_event is not None:
                     chunks: list[str] = []
                     total_chars = 0
                     last_kb_mark = 0
-                    for kind, piece in stream_events_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url):
+                    for kind, piece in stream_events_with_llm(fast_cfg, sys_prompt, user_prompt, image_data_url=image_data_url):
                         if kind == "thinking":
                             emit("thinking", {"delta": piece})
                         else:
                             chunks.append(piece)
                             total_chars += len(piece)
-                            kb = total_chars // 1200
+                            kb = total_chars // 450
                             if kb > last_kb_mark:
                                 last_kb_mark = kb
                                 emit("status", {
                                     "stage": "sim_coding",
-                                    "label": f"正在编写定制 HTML5/Canvas2D 仿真代码（已输出 {total_chars / 1024:.1f} KB）…",
-                                    "detail": f"{cfg.provider}/{cfg.model_name}",
+                                    "label": f"正在生成本题物理/数学仿真内核（已接收 {total_chars / 1024:.1f} KB）…",
+                                    "detail": f"{fast_cfg.provider}/{fast_cfg.model_name}",
                                 })
                     raw = "".join(chunks)
                 else:
-                    raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
-                candidate = extract_html_document(raw)
+                    raw = generate_markdown_with_llm(fast_cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
+
+                candidate = ""
+                if use_kernel_fastpath:
+                    try:
+                        parsed_spec = extract_and_parse_json(raw)
+                        if isinstance(parsed_spec, dict) and parsed_spec.get("render_code"):
+                            candidate = _compile_spec_to_html(parsed_spec)
+                    except Exception:
+                        pass
+                if not candidate:
+                    candidate = extract_html_document(raw)
+
                 gen_ms = int((time.perf_counter() - t0) * 1000)
                 trace.append({
                     "step": f"write_demo_attempt_{attempt}",
                     "status": "ok",
-                    "detail": f"模型 ({cfg.provider}/{cfg.model_name}) 生成定制 HTML5 仿真 ({len(candidate) / 1024:.1f} KB)",
+                    "detail": f"模型 ({fast_cfg.provider}/{fast_cfg.model_name}) 生成定制仿真 ({len(candidate) / 1024:.1f} KB)",
                     "duration_ms": gen_ms,
                 })
                 emit("status", {
@@ -593,22 +650,22 @@ def run_interactive_sim_skill(
                     m_title = re.search(r"<title>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
                     if m_title and m_title.group(1).strip():
                         title = m_title.group(1).strip()[:72]
-                    notes = f"由真实模型 {cfg.provider}/{cfg.model_name} 按你的题目从零编写并经 Node 沙箱校验通过。"
+                    notes = f"由真实模型 {fast_cfg.provider}/{fast_cfg.model_name} 按你的题目实时编写仿真内核并经 Node 沙箱校验通过（耗时 {gen_ms / 1000:.1f}s）。"
                     break
                 last_err = " | ".join(ver.errors)
                 emit("thinking", {"delta": f"\n[校验未通过，触发自动修复] {last_err}\n"})
                 user_prompt = (
                     f"你刚才生成的交互仿真未通过自动沙箱校验，报错如下：\n"
                     + "\n".join(f"- {e}" for e in ver.errors)
-                    + "\n\n请修复上述问题并重新输出完整的单文件 `<!doctype html>...</html>`：\n"
-                    + candidate[:12000]
+                    + "\n\n请修复上述语法/结构错误并重新输出合法 JSON（含 render_code）或完整单文件 HTML：\n"
+                    + raw[:6000]
                 )
             except Exception as exc:
                 last_err = str(exc)
                 trace.append({
                     "step": f"write_demo_attempt_{attempt}",
                     "status": "error",
-                    "detail": f"模型 ({cfg.provider}/{cfg.model_name}) 调用异常：{last_err[:220]}",
+                    "detail": f"模型 ({fast_cfg.provider}/{fast_cfg.model_name}) 调用异常：{last_err[:220]}",
                 })
                 break
 
