@@ -320,10 +320,74 @@ def test_chatgpt_browser_oauth_pkce_flow_endpoints(env):
     r_start = client.post("/api/oauth/chatgpt/start", headers=h, json={"allow_background": True})
     assert r_start.status_code == 200
     data = r_start.json()
-    assert data["auth_url"].startswith("https://auth.openai.com/oauth/authorize?")
+    assert data["auth_url"].startswith("https://auth.openai.com/api/accounts/authorize?")
     assert "code_challenge_method=S256" in data["auth_url"]
-    assert "app_EMoamEEZ73f0CkXaXp7hrann" in data["auth_url"]
+    assert "dynamic_agent_client" in data["auth_url"]
+    assert "chatgpt.tokens.use.direct" in data["auth_url"]
 
     r_st = client.get(f"/api/oauth/chatgpt/status/{data['session_id']}", headers=h)
     assert r_st.status_code == 200
     assert r_st.json()["status"] == "pending"
+
+
+def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
+    client, _ = env
+    h = {"X-User-Id": "student_a"}
+
+    # 1) Create session -> enters probing phase with 1 diagnostic probe card
+    r_s = client.post(
+        "/api/harness/sessions",
+        headers=h,
+        json={"topic": "带电粒子在匀强磁场中的圆周运动", "subject": "physics", "mode": "teach"},
+    )
+    assert r_s.status_code == 201
+    sdata = r_s.json()
+    sid = sdata["id"]
+    assert sdata["phase"] == "probing"
+    assert len(sdata["turns"]) == 1
+    probe_turn = sdata["turns"][0]
+    assert probe_turn["widget"]["kind"] == "quiz"
+    assert probe_turn["widget"]["allow_dont_know"] is True
+
+    # 2) Answer probe -> transitions to teaching, builds plan_init map + auto dispatches dynamic demo!
+    r_r1 = client.post(
+        f"/api/harness/sessions/{sid}/respond",
+        headers=h,
+        json={"answer": {"turn_id": probe_turn["id"], "choice_id": "a", "thinking": "洛伦兹力始终垂直速度"}},
+    )
+    assert r_r1.status_code == 200
+    s2 = r_r1.json()
+    assert s2["phase"] == "teaching"
+    assert len(s2["plan"]["nodes"]) >= 4
+    assert any(t["role"] == "demo_artifact" and t["widget"]["kind"] == "demo" for t in s2["turns"])
+
+    # 3) Continue teacher step -> advances plan node and auto-extracts concepts into personal graph
+    teach_turn = next(t for t in reversed(s2["turns"]) if t["role"] == "assistant" and t["widget"])
+    r_r2 = client.post(
+        f"/api/harness/sessions/{sid}/respond",
+        headers=h,
+        json={"answer": {"turn_id": teach_turn["id"], "text": "先找圆心和磁场边界，再套用 R=mv/qB"}},
+    )
+    assert r_r2.status_code == 200
+    s3 = r_r2.json()
+    assert s3["plan"]["nodes"][0]["status"] == "mastered"
+
+    # 4) Extract text/notes directly into personal constellation graph ("Extract files...")
+    r_ext = client.post(
+        "/api/harness/extract-text",
+        headers=h,
+        json={
+            "title": "电磁感应双杆笔记",
+            "subject": "physics",
+            "content": "光滑等距双杆切割磁感线满足动量守恒 m1v0=(m1+m2)v共。\n感应电荷量 q=nΔΦ/R总。\n系统焦耳热等于动能减少量。",
+        },
+    )
+    assert r_ext.status_code == 200
+    assert r_ext.json()["added_nodes"] >= 2
+
+    # 5) Constellation graph merges curriculum backbone + personal extracted clusters
+    r_g = client.get("/api/harness/graph", headers=h)
+    assert r_g.status_code == 200
+    g = r_g.json()
+    assert g["stats"]["personal_nodes"] >= 2
+    assert any(c["source_type"] in {"session", "file"} for c in g["clusters"])

@@ -32,6 +32,13 @@ export interface AnswerOverrideRequest {
   teacher_comment?: string | null
 }
 
+export interface AnswerPayload {
+  turn_id: number
+  choice_id?: string | null
+  text?: string | null
+  thinking?: string | null
+}
+
 export interface AnswerSubmitItem {
   question_id: number
   student_answer?: string
@@ -67,6 +74,12 @@ export interface AuthTokenResponse {
   access_token: string
   token_type?: string
   user: UserOut
+}
+
+export interface Body_extract_file_to_graph_api_harness_extract_file_post {
+  file: File
+  subject?: string
+  title?: string
 }
 
 export interface Body_upload_file_resource_api_resources_upload_post {
@@ -127,6 +140,12 @@ export interface CopilotMessageOut {
   page_context: string
   mode: string
   created_at: string
+}
+
+export interface ExtractTextRequest {
+  title: string
+  subject?: "math" | "physics" | "chemistry"
+  content: string
 }
 
 export interface HTTPValidationError {
@@ -431,6 +450,21 @@ export interface RubricStepSchema {
   points: number
 }
 
+export interface SessionCreateRequest {
+  topic: string
+  subject?: "math" | "physics" | "chemistry"
+  mode?: "teach" | "practice"
+  textbook_id?: number | null
+  chapter_index?: number | null
+  skip_probe?: boolean
+}
+
+export interface SessionRespondRequest {
+  message?: string
+  answer?: AnswerPayload | null
+  request_demo?: boolean
+}
+
 export interface SolveImageRequest {
   image_data_url?: string | null
   problem_text?: string
@@ -451,6 +485,7 @@ export interface SolveImageResponse {
 
 export interface StartOAuthRequest {
   allow_background?: boolean
+  account_id?: number | null
 }
 
 export interface StudyNoteCreate {

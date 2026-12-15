@@ -1,0 +1,528 @@
+"""
+LearnHarness-inspired Progressive Teaching Engine & Graph Extraction Pipeline:
+  1. PROBER Agent: diagnoses learner baseline with a single crisp `probe` (MCQ + "不知道" + thinking box)
+     or `recall` (commitment-rule free-text) card instead of dumping walls of prose.
+  2. PLAN_INIT: synthesizes a 4-6 node prerequisite dependency graph tailored to the learner's probe verdict.
+  3. TEACHER Agent: teaches one node at a time, interleaves `quiz(predict/check)` or `explain` cards,
+     and autonomously dispatches `demo` (our Generative Canvas2D + WebM video engine) whenever the
+     current concept involves a dynamic physical, mathematical, or chemical process.
+  4. EXTRACTION PIPELINE (Extractor -> Auditor -> Merger): extracts propositions & premise->conclusion
+     reasoning chains from completed lessons or uploaded files into `ExtractedConceptNode` &
+     `ExtractedConceptEdge`, growing the user's personal Constellation Graph automatically.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Optional
+
+from sqlmodel import Session, select
+
+from app.llm.providers import ResolvedLLMConfig
+from app.llm.service import generate_markdown_with_llm
+from app.llm.validator import extract_and_parse_json
+from app.models import (
+    ExtractedConceptEdge,
+    ExtractedConceptNode,
+    LearningSession,
+    LearningTurn,
+    utc_now,
+)
+from app.services.visual_synth import generate_dynamic_visual
+
+SUB_CN = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}
+
+
+def _slugify(text: str, prefix: str = "node") -> str:
+    clean = re.sub(r"[^a-zA-Z0-9\u4e00-\u9fff]+", "-", text.strip()).strip("-").lower()
+    if not clean:
+        clean = prefix
+    return clean[:52]
+
+
+def _should_auto_demo(topic: str, subject: str) -> bool:
+    joined = f"{subject} {topic}".lower()
+    dynamic_keywords = (
+        "磁场", "洛伦兹", "复合场", "组合场", "粒子", "偏转", "双杆", "导体棒", "电磁感应",
+        "斜面", "滑块", "弹簧", "碰撞", "动量", "传送带", "平抛", "卫星", "变轨", "轨道",
+        "导数", "切线", "极值", "零点", "椭圆", "双曲线", "抛物线", "圆锥曲线", "函数",
+        "平衡", "速率", "滴定", "反应", "分子", "原电池",
+    )
+    return any(k in joined for k in dynamic_keywords)
+
+
+def _llm_json(cfg: ResolvedLLMConfig, sys_prompt: str, user_prompt: str) -> Optional[dict]:
+    if cfg.source == "unconfigured":
+        return None
+    try:
+        raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt)
+        parsed = extract_and_parse_json(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _default_probe_for(topic: str, subject: str, prov_name: str) -> tuple[str, dict]:
+    if subject == "physics":
+        intro = f"在正式讲透 **「{topic}」**（{prov_name}考情）之前，我先用一道 15 秒的小探针摸清你现在的直觉落点——选不出可以直接点 **「我还不太确定」**。"
+        widget = {
+            "kind": "quiz",
+            "role": "probe",
+            "node_id": "baseline",
+            "question": f"关于「{topic}」中的受力与运动变化，下列哪项最符合你当前的理解？",
+            "options": [
+                {"id": "a", "label": "合外力决定加速度方向，而轨迹弯曲方向总指向合外力的凹侧"},
+                {"id": "b", "label": "物体受到的力方向一定与速度方向保持一致"},
+                {"id": "c", "label": "只要合外力不为零，物体的速率就一定会持续增大"},
+            ],
+            "correct_id": "a",
+            "explanation": "合外力决定的是加速度 $a = F_{\\text{合}}/m$（即速度变化的方向），例如洛伦兹力始终垂直速度，只改变方向不改变速率。",
+            "allow_dont_know": True,
+        }
+        return intro, widget
+    if subject == "chemistry":
+        intro = f"开始攻克 **「{topic}」**（{prov_name}考情）前，先做一个极简摸底，定位你的起始台阶："
+        widget = {
+            "kind": "quiz",
+            "role": "probe",
+            "node_id": "baseline",
+            "question": f"在「{topic}」涉及的微观粒子与平衡变化中，下列判断正确的是？",
+            "options": [
+                {"id": "a", "label": "化学平衡状态是动态平衡：$v_{\\text{正}} = v_{\\text{逆}} \\ne 0$，各组分浓度保持不变"},
+                {"id": "b", "label": "达到平衡时正逆反应停止，反应物与生成物浓度一定相等"},
+                {"id": "c", "label": "加入催化剂可以显著提高平衡转化率并改变平衡常数 $K$"},
+            ],
+            "correct_id": "a",
+            "explanation": "平衡常数 $K$ 仅随温度变化，催化剂同等加快正逆速率，缩短达平衡时间但不改变平衡移动方向。",
+            "allow_dont_know": True,
+        }
+        return intro, widget
+
+    intro = f"我们先不急着背结论。关于 **「{topic}」**（{prov_name}考情），用 15 秒测一下你最核心的直觉："
+    widget = {
+        "kind": "quiz",
+        "role": "probe",
+        "node_id": "baseline",
+        "question": f"在分析「{topic}」的函数/几何变化时，若在某区间 $f'(x) > 0$，这说明什么？",
+        "options": [
+            {"id": "a", "label": "函数图像在该区间单调递增，切线斜率为正"},
+            {"id": "b", "label": "函数值 $f(x)$ 在该区间一定大于 0"},
+            {"id": "c", "label": "函数在该区间一定存在极值点"},
+        ],
+        "correct_id": "a",
+        "explanation": "导数 $f'(x)$ 刻画的是瞬时变化率（切线斜率），正负决定增减性，与函数值 $f(x)$ 本身正负无关。",
+        "allow_dont_know": True,
+    }
+    return intro, widget
+
+
+def generate_prober_opening(
+    cfg: ResolvedLLMConfig,
+    *,
+    topic: str,
+    subject: str,
+    prov_name: str,
+    source_excerpt: str = "",
+) -> tuple[str, dict, str]:
+    """Turn 1: Prober Agent generates a concise intro + 1 diagnostic probe card."""
+    sub_cn = SUB_CN.get(subject, "高中数理化")
+    sys_p = (
+        f"你是 LearnHarness 风格的{sub_cn}「摸底探针（Prober）」导师（考区：{prov_name}）。\n"
+        "你的唯一职责是在正式讲课前，用极简的 2 句话 + 1 道精准诊断题测出学生当前的认知边界。绝不要大段讲课！\n"
+        "严格输出 JSON：\n"
+        '{"intro_md":"2句话开场白",'
+        '"probe":{"question":"诊断题题干(可用$...$)","options":[{"id":"a","label":"选项A"},{"id":"b","label":"选项B"},{"id":"c","label":"选项C"}],'
+        '"correct_id":"a","explanation":"一句话揭示核心直觉"}}'
+    )
+    usr_p = f"学习主题：{topic}\n参考节选：{source_excerpt[:1400]}"
+    parsed = _llm_json(cfg, sys_p, usr_p)
+    if parsed and isinstance(parsed.get("probe"), dict):
+        pr = parsed["probe"]
+        opts = pr.get("options") or []
+        if pr.get("question") and isinstance(opts, list) and len(opts) >= 2:
+            mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
+            return (
+                str(parsed.get("intro_md") or f"在开始 **「{topic}」** 之前，我们先测一下你的直觉起点："),
+                {
+                    "kind": "quiz",
+                    "role": "probe",
+                    "node_id": "baseline",
+                    "question": str(pr["question"]),
+                    "options": [{"id": str(o.get("id", chr(97 + i))), "label": str(o.get("label", ""))} for i, o in enumerate(opts[:4])],
+                    "correct_id": str(pr.get("correct_id") or "a"),
+                    "explanation": str(pr.get("explanation") or ""),
+                    "allow_dont_know": True,
+                },
+                mode,
+            )
+
+    intro, widget = _default_probe_for(topic, subject, prov_name)
+    return intro, widget, "demo_engine"
+
+
+def _default_plan_for(topic: str, subject: str) -> dict:
+    if subject == "physics":
+        nodes = [
+            {"id": "n1-model", "title": f"物理情景与受力建模", "status": "current"},
+            {"id": "n2-law", "title": "核心定律与方程建立", "status": "upcoming"},
+            {"id": "n3-process", "title": "多阶段动态轨迹分析", "status": "upcoming"},
+            {"id": "n4-gaokao", "title": f"{topic[:10]} 高考压轴迁移", "status": "upcoming"},
+        ]
+    elif subject == "chemistry":
+        nodes = [
+            {"id": "n1-micro", "title": "微观粒子与反应本质", "status": "current"},
+            {"id": "n2-quant", "title": "定量计算与平衡表达式", "status": "upcoming"},
+            {"id": "n3-shift", "title": "外界条件扰动与图像", "status": "upcoming"},
+            {"id": "n4-gaokao", "title": f"{topic[:10]} 规范踩分冲刺", "status": "upcoming"},
+        ]
+    else:
+        nodes = [
+            {"id": "n1-intuition", "title": "几何直觉与定义边界", "status": "current"},
+            {"id": "n2-derive", "title": "核心公式与定理推导", "status": "upcoming"},
+            {"id": "n3-param", "title": "含参分类讨论与放缩", "status": "upcoming"},
+            {"id": "n4-gaokao", "title": f"{topic[:10]} 高考压轴母题", "status": "upcoming"},
+        ]
+    edges = [{"from": nodes[i]["id"], "to": nodes[i + 1]["id"]} for i in range(len(nodes) - 1)]
+    return {"nodes": nodes, "edges": edges}
+
+
+def generate_plan_and_first_lesson(
+    cfg: ResolvedLLMConfig,
+    *,
+    topic: str,
+    subject: str,
+    prov_name: str,
+    probe_summary: str,
+    source_excerpt: str = "",
+) -> tuple[dict, str, dict, Optional[dict], str]:
+    """After probe concludes: build `plan_init` dependency map + teach node 1 + optional autonomous `demo`."""
+    sub_cn = SUB_CN.get(subject, "高中数理化")
+    sys_p = (
+        f"你是 LearnHarness 架构的{sub_cn}主讲老师（考区：{prov_name}）。摸底刚刚结束。\n"
+        "请完成三件事并严格输出单个 JSON：\n"
+        "1. `plan`: 生成 4~5 个按前置依赖递进的学习节点（`nodes`: [{id, title}], `edges`: [{from, to}]）；\n"
+        "2. `lesson_md`: 仅针对第 1 个节点做凝练、直觉导向的精讲（200~380字，规范 $...$ LaTeX，不一次讲完所有节点！）；\n"
+        "3. `check_card`: 紧跟第 1 节点的一道 `predict` 或 `check` 交互选择题，帮助学生立刻验证理解；\n"
+        "4. `dispatch_demo`: 如果本节点涉及物理运动/函数动态/化学变化，输出 `{\"title\":\"...\",\"brief\":\"...\"}` 触发动态交互画板，否则为 null。\n"
+        'JSON 模板：{"plan":{"nodes":[{"id":"n1","title":"..."}],"edges":[{"from":"n1","to":"n2"}]},'
+        '"lesson_md":"...","check_card":{"role":"check","question":"...","options":[{"id":"a","label":"..."},{"id":"b","label":"..."},{"id":"c","label":"..."}],"correct_id":"a","explanation":"..."},'
+        '"dispatch_demo":null}'
+    )
+    usr_p = f"主题：{topic}\n摸底结果：{probe_summary}\n参考教材：{source_excerpt[:1800]}"
+    parsed = _llm_json(cfg, sys_p, usr_p)
+
+    mode = "demo_engine"
+    if parsed and isinstance(parsed.get("plan"), dict) and parsed.get("lesson_md"):
+        mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
+        raw_nodes = parsed["plan"].get("nodes") or []
+        nodes = [
+            {
+                "id": _slugify(str(n.get("id") or f"n{i+1}"), f"n{i+1}"),
+                "title": str(n.get("title") or f"节点 {i+1}")[:48],
+                "status": "current" if i == 0 else "upcoming",
+            }
+            for i, n in enumerate(raw_nodes[:6])
+            if isinstance(n, dict)
+        ]
+        if len(nodes) >= 2:
+            raw_edges = parsed["plan"].get("edges") or []
+            valid_ids = {n["id"] for n in nodes}
+            edges = [
+                {"from": str(e.get("from")), "to": str(e.get("to"))}
+                for e in raw_edges
+                if isinstance(e, dict) and str(e.get("from")) in valid_ids and str(e.get("to")) in valid_ids
+            ] or [{"from": nodes[i]["id"], "to": nodes[i + 1]["id"]} for i in range(len(nodes) - 1)]
+            plan = {"nodes": nodes, "edges": edges}
+        else:
+            plan = _default_plan_for(topic, subject)
+
+        lesson_md = str(parsed["lesson_md"]).strip()
+        cc = parsed.get("check_card") or {}
+        widget = {
+            "kind": "quiz",
+            "role": str(cc.get("role") or "check"),
+            "node_id": plan["nodes"][0]["id"],
+            "question": str(cc.get("question") or f"针对「{plan['nodes'][0]['title']}」，你认为下一步最关键的切入点是？"),
+            "options": [
+                {"id": str(o.get("id", chr(97 + i))), "label": str(o.get("label", ""))}
+                for i, o in enumerate((cc.get("options") or [])[:4])
+            ]
+            or [
+                {"id": "a", "label": "先明确研究对象、定义域与边界条件，再列主干方程"},
+                {"id": "b", "label": "直接背诵二级结论代数值"},
+                {"id": "c", "label": "忽略初末状态直接套特例"},
+            ],
+            "correct_id": str(cc.get("correct_id") or "a"),
+            "explanation": str(cc.get("explanation") or "扎实建立第一性原理模型是攻克压轴题的前提。"),
+            "allow_dont_know": True,
+        }
+        demo_brief = parsed.get("dispatch_demo") if isinstance(parsed.get("dispatch_demo"), dict) else None
+        if not demo_brief and _should_auto_demo(topic, subject):
+            demo_brief = {"title": f"{topic} · 动态过程演示", "brief": topic}
+        return plan, lesson_md, widget, demo_brief, mode
+
+    # Structured local engine fallback
+    plan = _default_plan_for(topic, subject)
+    first = plan["nodes"][0]
+    lesson_md = (
+        f"### 第 1 步 · {first['title']}\n\n"
+        f"结合你的摸底反馈与 **{prov_name}** 高考要求，我为你规划了上方 **{len(plan['nodes'])} 个递进节点**，我们逐个击破，不堆废话：\n\n"
+        f"- **核心直觉**：面对「{topic}」，先把题目文字翻译成**几何图像 / 受力过程 / 微观变化**，再落到课本第一性原理公式。\n"
+        f"- **本步抓手**：分清已知不变量与随时间/参数变化的量，尤其留意临界条件与边界约束。\n\n"
+        "先通过下面这道小检验确认你已握紧这一步，再进入下一节点："
+    )
+    widget = {
+        "kind": "explain",
+        "role": "explain",
+        "node_id": first["id"],
+        "prompt": f"用你自己的 1~2 句话复述：在「{topic}」的第一步建模中，最容易忽略的前提或边界条件是什么？",
+        "committed_answer": "最容易忽略定义域/初始状态/受力突变边界（如进入磁场边界、摩擦力突变、平衡体系恒温恒容前提），必须先界定阶段再列方程。",
+    }
+    demo_brief = {"title": f"{topic} · 交互过程仿真", "brief": topic} if _should_auto_demo(topic, subject) else None
+    return plan, lesson_md, widget, demo_brief, mode
+
+
+def generate_teacher_next_step(
+    cfg: ResolvedLLMConfig,
+    *,
+    topic: str,
+    subject: str,
+    prov_name: str,
+    plan: dict,
+    current_node: dict,
+    next_node: Optional[dict],
+    learner_input: str,
+    recent_history: list[dict],
+    request_demo: bool = False,
+) -> tuple[str, Optional[dict], Optional[dict], bool, str]:
+    """
+    Teacher turn for an ongoing node:
+    Returns (reply_md, next_widget, demo_brief, advance_node, mode).
+    """
+    sub_cn = SUB_CN.get(subject, "高中数理化")
+    target_node = next_node or current_node
+    sys_p = (
+        f"你是 LearnHarness 风格的{sub_cn}一对一导师（考区：{prov_name}）。\n"
+        f"学习主题：{topic}；当前节点：{current_node['title']} ({current_node['id']})；"
+        f"下一节点：{next_node['title'] if next_node else '全部节点已完成总结'}。\n"
+        "请根据学生刚才的回答或追问，输出单个合法 JSON：\n"
+        '{"reply_md":"精炼反馈 + 推进讲解（200~420字，规范 $...$ LaTeX）",'
+        '"advance_node":true,'
+        '"next_widget":{"kind":"quiz","role":"check","node_id":"...","question":"...","options":[{"id":"a","label":"..."},{"id":"b","label":"..."},{"id":"c","label":"..."}],"correct_id":"a","explanation":"..."},'
+        '"dispatch_demo":null}\n'
+        "规则：\n"
+        "1. 若学生已理解当前节点，置 `advance_node: true` 并围绕下一节点给出讲解和 1 个检验卡（`quiz` 或 `explain`）；\n"
+        "2. 若学生还有疑惑或答错，置 `advance_node: false`，针对误区精准点拨；\n"
+        "3. 若当前讲解涉及粒子/物体运动、函数动态或化学反应过程，可在 `dispatch_demo` 填入 `{\"title\":\"...\",\"brief\":\"...\"}` 触发动态交互画板。"
+    )
+    hist_snippet = "\n".join(f"{m['role']}: {m['content'][:260]}" for m in recent_history[-4:])
+    usr_p = f"近期上下文：\n{hist_snippet}\n\n学生最新输入：{learner_input}\n是否显式要求动态演示：{request_demo}"
+    parsed = _llm_json(cfg, sys_p, usr_p)
+
+    if parsed and parsed.get("reply_md"):
+        mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
+        advance = bool(parsed.get("advance_node", True))
+        nw = parsed.get("next_widget")
+        widget = None
+        if isinstance(nw, dict) and nw.get("kind") in {"quiz", "explain"}:
+            widget = {
+                **nw,
+                "node_id": str(nw.get("node_id") or (target_node["id"] if advance else current_node["id"])),
+                "allow_dont_know": True,
+            }
+        demo_brief = parsed.get("dispatch_demo") if isinstance(parsed.get("dispatch_demo"), dict) else None
+        if request_demo and not demo_brief:
+            demo_brief = {"title": f"{current_node['title']} · 动态交互演示", "brief": f"{topic}：{learner_input}"}
+        return str(parsed["reply_md"]).strip(), widget, demo_brief, advance, mode
+
+    # Deterministic structured fallback
+    advance = len(learner_input.strip()) >= 2
+    if advance and next_node:
+        reply_md = (
+            f"思路很到位！**「{current_node['title']}」**已点亮掌握。\n\n"
+            f"### 进入下一台阶 · {next_node['title']}\n\n"
+            f"在 **{prov_name}** 高考中，这一步常与前一步联动考查：先把上一步建立的主干关系代入本阶段约束条件，写出原始方程再化简，避免跳步失分。\n\n"
+            "试试下面这道即时预判题，检验你是否真正打通了这一环："
+        )
+        widget = {
+            "kind": "quiz",
+            "role": "predict",
+            "node_id": next_node["id"],
+            "question": f"推进到「{next_node['title']}」时，如果题目把关键参数增大为原来的 2 倍，最直接的变化策略是？",
+            "options": [
+                {"id": "a", "label": "回到解析表达式观察幂次与单调关系，逐项判别临界点变化"},
+                {"id": "b", "label": "所有物理量或函数极值都简单线性变为原来的 2 倍"},
+                {"id": "c", "label": "参数变化不影响临界状态与边界条件"},
+            ],
+            "correct_id": "a",
+            "explanation": "数理化中大量规律呈平方、反比或指数关系（如 $R=mv/qB$、$E_k=\\frac{1}{2}mv^2$、$e^x$），必须回到表达式做定性与定量联动。",
+            "allow_dont_know": True,
+        }
+    else:
+        reply_md = (
+            f"### 课程阶段总结 · {topic}\n\n"
+            f"你已经走完本课规划的全部主干节点！本课核心命题与推理链已同步准备写入你的**链式网状星图**，方便随时回顾与跨章关联。\n\n"
+            "你可以继续在下方追问某道具体真题，或者点击 **「生成动态演示」** 直观观看整个运动/变化过程并导出视频。"
+        )
+        widget = None
+
+    demo_brief = (
+        {"title": f"{topic} · 动态过程演示", "brief": f"{topic} {learner_input}"}
+        if (request_demo or (advance and next_node and "动态" in next_node["title"]))
+        else None
+    )
+    return reply_md, widget, demo_brief, advance, "demo_engine"
+
+
+def run_extraction_pipeline(
+    db: Session,
+    cfg: ResolvedLLMConfig,
+    *,
+    user_id: str,
+    subject: str,
+    cluster_label: str,
+    source_type: str,
+    source_ref: str,
+    prose_text: str,
+) -> dict:
+    """
+    LearnHarness-inspired 3-stage Extraction Pipeline:
+      1) Extractor: pulls core propositions + premise->conclusion reasoning chains from prose/files.
+      2) Auditor: matches against user's existing nodes (deduplicating / linking equivalences).
+      3) Merger: deterministically upserts `ExtractedConceptNode` & `ExtractedConceptEdge`.
+    """
+    existing_nodes = db.exec(
+        select(ExtractedConceptNode).where(ExtractedConceptNode.user_id == user_id)
+    ).all()
+    existing_by_slug = {n.slug: n for n in existing_nodes}
+    existing_by_title = {n.title.strip().lower(): n for n in existing_nodes}
+
+    sys_p = (
+        "你是 LearnHarness 知识图谱抽取引擎（Extractor + Auditor）。\n"
+        "从以下学习材料或课堂讲稿中，抽取 3~6 个精炼的核心命题节点（propositions）以及它们之间的推理依赖链（chains）。\n"
+        "严格输出单个 JSON：\n"
+        '{"nodes":[{"slug":"lorentz-radius","title":"洛伦兹力圆周半径","statement":"带电粒子垂直进入匀强磁场满足 $R=\\\\frac{mv}{qB}$"}],'
+        '"edges":[{"from":"lorentz-force","to":"lorentz-radius"}]}'
+    )
+    parsed = _llm_json(cfg, sys_p, f"学科：{subject}\n来源：{cluster_label}\n正文：\n{prose_text[:5500]}")
+
+    raw_nodes: list[dict] = []
+    raw_edges: list[dict] = []
+
+    if parsed and isinstance(parsed.get("nodes"), list) and parsed["nodes"]:
+        for i, item in enumerate(parsed["nodes"][:8]):
+            if not isinstance(item, dict) or not item.get("title"):
+                continue
+            title = str(item["title"]).strip()[:80]
+            slug = _slugify(str(item.get("slug") or title), f"c{i+1}")
+            stmt = str(item.get("statement") or title).strip()[:500]
+            raw_nodes.append({"slug": slug, "title": title, "statement": stmt})
+        for e in (parsed.get("edges") or []):
+            if isinstance(e, dict) and e.get("from") and e.get("to"):
+                raw_edges.append({"from": _slugify(str(e["from"])), "to": _slugify(str(e["to"]))})
+    else:
+        # Clean deterministic proposition extraction from headings & key bullets
+        lines = [ln.strip(" #-*•0123456789.、") for ln in prose_text.splitlines() if len(ln.strip()) >= 8]
+        picked: list[str] = []
+        for ln in lines:
+            short = re.split(r"[：:。！？\n]", ln)[0].strip()[:44]
+            if len(short) >= 4 and short not in picked:
+                picked.append(short)
+            if len(picked) >= 5:
+                break
+        if not picked:
+            picked = [cluster_label[:36], f"{cluster_label[:20]}核心公式", f"{cluster_label[:20]}典型应用"]
+        for i, title in enumerate(picked):
+            raw_nodes.append(
+                {
+                    "slug": _slugify(f"{cluster_label[:12]}-{i+1}-{title[:16]}", f"p{i+1}"),
+                    "title": title,
+                    "statement": f"提炼自《{cluster_label}》：{title}",
+                }
+            )
+        for i in range(len(raw_nodes) - 1):
+            raw_edges.append({"from": raw_nodes[i]["slug"], "to": raw_nodes[i + 1]["slug"]})
+
+    # Stage 2 & 3: Auditor (dedupe/link by title or slug) + Deterministic Merger
+    slug_map: dict[str, str] = {}
+    added_nodes = 0
+    for item in raw_nodes:
+        t_low = item["title"].lower()
+        if t_low in existing_by_title:
+            slug_map[item["slug"]] = existing_by_title[t_low].slug
+            continue
+        if item["slug"] in existing_by_slug:
+            slug_map[item["slug"]] = item["slug"]
+            continue
+        node = ExtractedConceptNode(
+            user_id=user_id,
+            slug=item["slug"],
+            title=item["title"],
+            statement=item["statement"],
+            subject=subject,
+            cluster_label=cluster_label[:110],
+            source_type=source_type,
+            source_ref=source_ref[:150],
+            mastery="learning",
+        )
+        db.add(node)
+        existing_by_slug[node.slug] = node
+        existing_by_title[t_low] = node
+        slug_map[item["slug"]] = node.slug
+        added_nodes += 1
+
+    existing_edges = {
+        (e.from_slug, e.to_slug)
+        for e in db.exec(select(ExtractedConceptEdge).where(ExtractedConceptEdge.user_id == user_id)).all()
+    }
+    added_edges = 0
+    chain_id = f"chain:{_slugify(cluster_label, 'c')}"
+    for e in raw_edges:
+        src = slug_map.get(e["from"], e["from"])
+        dst = slug_map.get(e["to"], e["to"])
+        if src == dst or src not in existing_by_slug or dst not in existing_by_slug:
+            continue
+        if (src, dst) in existing_edges:
+            continue
+        db.add(
+            ExtractedConceptEdge(
+                user_id=user_id,
+                from_slug=src,
+                to_slug=dst,
+                chain_id=chain_id,
+                relation="implies",
+            )
+        )
+        existing_edges.add((src, dst))
+        added_edges += 1
+
+    db.commit()
+    return {
+        "cluster_label": cluster_label,
+        "added_nodes": added_nodes,
+        "added_edges": added_edges,
+        "total_extracted_nodes": len(existing_by_slug),
+    }
+
+
+def materialize_demo_widget(
+    cfg: ResolvedLLMConfig,
+    *,
+    subject: str,
+    title: str,
+    brief: str,
+    explanation_md: str = "",
+) -> dict:
+    visual = generate_dynamic_visual(
+        cfg,
+        problem_text=brief,
+        subject=subject,
+        chapter_title=title,
+        explanation_md=explanation_md,
+    )
+    return {
+        "kind": "demo",
+        "title": visual["title"],
+        "brief": brief,
+        "visual": visual,
+    }

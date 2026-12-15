@@ -2,8 +2,6 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useState, useRef } fr
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import {
   BookOpenText,
-  Sigma,
-  Atom,
   FlaskConical,
   Users,
   LibraryBig,
@@ -48,6 +46,7 @@ import { ModelSettings, ProvinceSettings } from './Settings'
 const Dashboard = lazy(() => import('./student/Dashboard'))
 const SubjectHall = lazy(() => import('./subjects/SubjectHall'))
 const TextbookStudio = lazy(() => import('./TextbookStudio'))
+const LearnStudio = lazy(() => import('./student/LearnStudio'))
 const Classes = lazy(() => import('./Classes'))
 
 const Exams = lazy(() => import('./student/Exams'))
@@ -69,19 +68,13 @@ const ProvincesHub = lazy(() => import('./ProvincesHub'))
 
 type NavItem = [string, string, LucideIcon]
 const textbookItem: NavItem = ['/textbooks', 'AI 课本精讲', LibraryBig]
+const learnItem: NavItem = ['/learn', '沉浸讲堂', Sparkles]
 const student: NavItem[] = [
-  ['/', '备考总控台', LayoutDashboard],
-  ['/subjects/math', '数学馆', Sigma],
-  ['/subjects/physics', '物理馆', Atom],
-  ['/subjects/chemistry', '化学馆', FlaskConical],
-  textbookItem,
-  ['/provinces', '全国考情地图', Map],
-  ['/graph', '交互知识图谱', Orbit],
-  ['/notes', '讲义与笔记', BookOpenText],
-  ['/exams', '真题测验', NotebookPen],
-  ['/snap', 'AI 识题与刷题', ScanLine],
-  ['/wrong', '智能错题本', BookMarked],
-  ['/classes', '我的班级', Users],
+  ['/graph', '探索星图', Orbit],
+  ['/learn', '沉浸讲堂', Sparkles],
+  ['/snap', '练习巩固', ScanLine],
+  ['/subjects/math', '学科实验', FlaskConical],
+  ['/', '我的学习', LayoutDashboard],
 ]
 const teacher: NavItem[] = [
   ['/teacher', '教研总览', LayoutDashboard],
@@ -237,19 +230,26 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
     pathname === '/' || pathname === '/teacher' ? <DashboardSkeleton teacher={isTeacher} /> : <Loading />
   const nav = isTeacher ? teacher : student
   const activePath =
-    isTeacher && pathname.startsWith('/subjects/')
+    pathname.startsWith('/subjects/')
       ? '/subjects/math'
-      : pathname === '/adaptive'
-        ? '/snap'
-        : pathname === '/knowledge'
-          ? '/notes'
-          : pathname
+      : pathname === '/learn' || pathname.startsWith('/learn/') || pathname.startsWith('/textbooks')
+        ? '/learn'
+        : pathname === '/adaptive' || pathname.startsWith('/exams') || pathname === '/wrong'
+          ? '/snap'
+          : pathname === '/provinces'
+            ? '/graph'
+            : pathname === '/notes' || pathname === '/knowledge' || pathname === '/classes'
+              ? '/'
+              : pathname
   const current =
-    [...nav, textbookItem, authItem]
+    [...nav, learnItem, textbookItem, authItem]
       .reverse()
       .find(([path]) => activePath === path || activePath.startsWith(path + '/')) ?? nav[0]
   const prov = provinces.find((p) => p.code === user.province_code)
-  const focused = !isTeacher && /^\/exams\/take\/[1-9]\d*$/.test(pathname) && !!provinces.length
+  const focused =
+    !isTeacher &&
+    (/^\/exams\/take\/[1-9]\d*$/.test(pathname) || /^\/learn\/[1-9]\d*$/.test(pathname)) &&
+    !!provinces.length
 
   useEffect(() => {
     let live = true
@@ -367,15 +367,12 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                 </button>
               </div>
               <nav aria-label="主要导航">
-                <div className="nav-label">{isTeacher ? '教学与教研' : '学科学习'}</div>
-                {nav.map(([path, label, Icon], i) => (
+                <div className="nav-label">{isTeacher ? '教学与教研' : '递进学习'}</div>
+                {nav.map(([path, label, Icon]) => (
                   <Fragment key={path}>
-                    {!isTeacher && (i === 4 || i === 8) && (
-                      <div className="nav-label">{i === 4 ? '讲解与知识' : '实战与组织'}</div>
-                    )}
                     <NavLink
                       to={path}
-                      end={i === 0}
+                      end={path === '/'}
                       title={label}
                       onClick={() => setMobile(false)}
                       className={({ isActive }) =>
@@ -387,6 +384,29 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                     </NavLink>
                   </Fragment>
                 ))}
+                {!isTeacher && (
+                  <>
+                    <div className="nav-label">按需工具</div>
+                    <NavLink
+                      to="/exams"
+                      title="真题测验"
+                      onClick={() => setMobile(false)}
+                      className={({ isActive }) => 'side-link' + (isActive ? ' selected' : '')}
+                    >
+                      <NotebookPen />
+                      <span>真题与错题</span>
+                    </NavLink>
+                    <NavLink
+                      to="/notes"
+                      title="讲义与笔记"
+                      onClick={() => setMobile(false)}
+                      className={({ isActive }) => 'side-link' + (isActive ? ' selected' : '')}
+                    >
+                      <BookOpenText />
+                      <span>讲义与笔记</span>
+                    </NavLink>
+                  </>
+                )}
               </nav>
               <div className="sidebar-foot">
                 <button
@@ -449,20 +469,6 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                   </span>
                   <ChevronDown size={14} />
                 </button>
-                <div className="themes" role="group" aria-label="外观主题">
-                  {themes.map(([key, label, Icon]) => (
-                    <button
-                      key={key}
-                      title={label}
-                      aria-label={label}
-                      aria-pressed={theme === key}
-                      onClick={() => setTheme(key)}
-                    >
-                      <Icon size={16} />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </div>
                 <button
                   className="ai-launch"
                   onClick={() => askCopilot()}
@@ -471,20 +477,11 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                   <Sparkles size={16} />
                   AI 助教<kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} K</kbd>
                 </button>
-                <button
-                  title="登录 / 注册"
-                  className="link auth-open"
-                  aria-label="登录 / 注册"
-                  onClick={() => showAuth(true)}
-                >
-                  <LogIn size={16} />
-                  <span>登录 / 注册</span>
-                </button>
                 <div className="account" ref={account}>
                   <button
                     className="top-btn"
                     aria-expanded={menu}
-                    aria-label="切换用户"
+                    aria-label="切换用户与外观设置"
                     onClick={() => showMenu(!menu)}
                   >
                     <span className="avatar">{name[0]}</span>
@@ -500,11 +497,57 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                           showAuth(true)
                         }}
                       >
-                        登录 / 注册
+                        登录 / 注册账号
                       </button>
+                      {!isTeacher && (
+                        <>
+                          <button
+                            onClick={() => {
+                              showMenu(false)
+                              navigate('/wrong')
+                            }}
+                          >
+                            <BookMarked size={15} />
+                            智能错题本
+                          </button>
+                          <button
+                            onClick={() => {
+                              showMenu(false)
+                              navigate('/classes')
+                            }}
+                          >
+                            <Users size={15} />
+                            我的班级
+                          </button>
+                          <button
+                            onClick={() => {
+                              showMenu(false)
+                              navigate('/provinces')
+                            }}
+                          >
+                            <Map size={15} />
+                            全国 31 省考情地图
+                          </button>
+                        </>
+                      )}
                       {signedIn && (
                         <button onClick={() => switchUser(fallbackUsers[0])}>退出登录并返回演示</button>
                       )}
+                      <p>界面外观</p>
+                      <div className="px-2 pb-1 flex gap-1">
+                        {themes.map(([key, label, Icon]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            aria-pressed={theme === key}
+                            className={'flex-1 justify-center !py-1.5 text-xs ' + (theme === key ? '!bg-[var(--soft)] !text-[var(--blue)]' : '')}
+                            onClick={() => setTheme(key)}
+                          >
+                            <Icon size={13} />
+                            <span>{label.slice(0, 2)}</span>
+                          </button>
+                        ))}
+                      </div>
                       <p>切换演示账号</p>
                       {fallbackUsers.map((u) => (
                         <button
@@ -569,6 +612,8 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                   }
                 />
                 <Route path="/subjects/:subject" element={<SubjectHall />} />
+                <Route path="/learn" element={<LearnStudio />} />
+                <Route path="/learn/:sessionId" element={<LearnStudio />} />
                 <Route path="/textbooks" element={<TextbookStudio />} />
                 <Route path={isTeacher ? '/teacher/classes' : '/classes'} element={<Classes />} />
                 {isTeacher ? (

@@ -58,6 +58,9 @@ def _ensure_additive_columns(target_engine) -> None:
         ("quizzes", "source_origin", "VARCHAR(128) DEFAULT '教师自建试卷'"),
         ("users", "password_hash", "VARCHAR(255) DEFAULT ''"),
         ("user_llm_configs", "reasoning_effort", "VARCHAR(16) DEFAULT 'medium'"),
+        ("chatgpt_accounts", "oauth_client_id", "VARCHAR(255) DEFAULT ''"),
+        ("chatgpt_accounts", "id_token", "TEXT DEFAULT ''"),
+        ("chatgpt_accounts", "scopes", "TEXT DEFAULT ''"),
     ]
     with target_engine.begin() as conn:
         for table_name, col_name, col_def in migrations:

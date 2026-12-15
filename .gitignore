@@ -26,6 +26,7 @@ exports/*
 !exports/.gitkeep
 logs/
 *.log
+.zhixu_oauth_host_id
 
 # Frontend (React + Vite)
 frontend/node_modules/

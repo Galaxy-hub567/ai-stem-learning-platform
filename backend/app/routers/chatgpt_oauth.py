@@ -11,6 +11,7 @@ from app.llm.chatgpt_oauth import (
     ensure_fresh_chatgpt_token,
     fetch_chatgpt_models_for_token,
     get_chatgpt_oauth_status,
+    revoke_chatgpt_account_remote,
     start_chatgpt_oauth_flow,
 )
 from app.models import ChatGPTAccount, User, UserLLMConfig, utc_now
@@ -20,6 +21,7 @@ router = APIRouter(prefix="/api/oauth/chatgpt", tags=["ChatGPT Browser OAuth Sub
 
 class StartOAuthRequest(BaseModel):
     allow_background: bool = False
+    account_id: int | None = None
 
 
 class ManualCallbackRequest(BaseModel):
@@ -50,7 +52,7 @@ def list_chatgpt_accounts(
     }
 
 
-@router.post("/start", summary="发起标准 OpenAI OAuth 2.0 PKCE 浏览器授权，返回官方登录 URL")
+@router.post("/start", summary="发起标准 OpenAI Dynamic Agent Client OAuth 2.0 PKCE 浏览器授权")
 def start_oauth(
     body: StartOAuthRequest | None = None,
     user: User = Depends(get_current_user),
@@ -58,6 +60,7 @@ def start_oauth(
     return start_chatgpt_oauth_flow(
         user_id=user.id,
         allow_background=bool(body.allow_background) if body else False,
+        account_id=body.account_id if body else None,
     )
 
 
@@ -151,6 +154,7 @@ def delete_chatgpt_account(
     if not acct or acct.user_id != user.id:
         raise HTTPException(status_code=404, detail="ChatGPT 账号不存在")
     was_active = acct.is_active
+    revoked = revoke_chatgpt_account_remote(acct)
     session.delete(acct)
     session.flush()
 
@@ -168,4 +172,4 @@ def delete_chatgpt_account(
             session.delete(cfg)
 
     session.commit()
-    return {"deleted": True, "id": account_id}
+    return {"deleted": True, "id": account_id, "remote_revoked": revoked}

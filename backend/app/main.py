@@ -11,6 +11,7 @@ from app.routers import (
     classrooms,
     copilot,
     curriculum,
+    harness,
     health,
     knowledge,
     llm,
@@ -59,6 +60,7 @@ app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(classrooms.router)
 app.include_router(textbooks.router)
+app.include_router(harness.router)
 app.include_router(visuals.router)
 app.include_router(provinces.router)
 app.include_router(curriculum.router)

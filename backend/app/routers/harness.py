@@ -1,0 +1,616 @@
+import json
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import BaseModel, Field
+from sqlmodel import Session, select
+
+from app.database import get_session
+from app.deps import get_current_user
+from app.llm.providers import get_effective_llm_config
+from app.models import (
+    CurriculumChapter,
+    ExtractedConceptEdge,
+    ExtractedConceptNode,
+    LearningSession,
+    LearningTurn,
+    ProvinceProfile,
+    Textbook,
+    User,
+    utc_now,
+)
+from app.services.file_parser import save_and_extract_upload
+from app.services.harness_engine import (
+    generate_plan_and_first_lesson,
+    generate_prober_opening,
+    generate_teacher_next_step,
+    materialize_demo_widget,
+    run_extraction_pipeline,
+)
+
+router = APIRouter(prefix="/api/harness", tags=["LearnHarness Progressive Teaching & Personal Graph"])
+
+
+class SessionCreateRequest(BaseModel):
+    topic: str = Field(min_length=2, max_length=200)
+    subject: Literal["math", "physics", "chemistry"] = "physics"
+    mode: Literal["teach", "practice"] = "teach"
+    textbook_id: Optional[int] = None
+    chapter_index: Optional[int] = None
+    skip_probe: bool = False
+
+
+class AnswerPayload(BaseModel):
+    turn_id: int
+    choice_id: Optional[str] = None
+    text: Optional[str] = None
+    thinking: Optional[str] = None
+
+
+class SessionRespondRequest(BaseModel):
+    message: str = Field(default="", max_length=3000)
+    answer: Optional[AnswerPayload] = None
+    request_demo: bool = False
+
+
+class ExtractTextRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=120)
+    subject: Literal["math", "physics", "chemistry"] = "physics"
+    content: str = Field(min_length=20, max_length=200000)
+
+
+def _safe_json(raw: str, default):
+    try:
+        return json.loads(raw) if raw else default
+    except json.JSONDecodeError:
+        return default
+
+
+def _session_out(s: LearningSession, turns: Optional[list[LearningTurn]] = None) -> dict:
+    plan = _safe_json(s.plan_json, {"nodes": [], "edges": []})
+    out = {
+        "id": s.id,
+        "title": s.title,
+        "subject": s.subject,
+        "mode": s.mode,
+        "phase": s.phase,
+        "textbook_id": s.textbook_id,
+        "chapter_index": s.chapter_index,
+        "plan": plan,
+        "current_node_id": s.current_node_id,
+        "extracted_at": s.extracted_at.isoformat() if s.extracted_at else None,
+        "created_at": s.created_at.isoformat(),
+        "updated_at": s.updated_at.isoformat(),
+    }
+    if turns is not None:
+        out["turns"] = [
+            {
+                "id": t.id,
+                "role": t.role,
+                "phase": t.phase,
+                "content_md": t.content_md,
+                "widget": _safe_json(t.widget_json, None),
+                "mode": t.mode,
+                "created_at": t.created_at.isoformat(),
+            }
+            for t in turns
+        ]
+    return out
+
+
+def _load_source_excerpt(db: Session, textbook_id: Optional[int], chapter_index: Optional[int]) -> str:
+    if not textbook_id:
+        return ""
+    tb = db.get(Textbook, textbook_id)
+    if not tb:
+        return ""
+    chapters = _safe_json(tb.chapters_json, [])
+    idx = chapter_index or 0
+    if 0 <= idx < len(chapters):
+        return str(chapters[idx].get("content") or "")[:3000]
+    return (tb.raw_text or "")[:3000]
+
+
+@router.get("/sessions", summary="获取当前用户的递进式学习会话列表")
+def list_sessions(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    rows = db.exec(
+        select(LearningSession)
+        .where(LearningSession.user_id == user.id)
+        .order_by(LearningSession.updated_at.desc())
+    ).all()
+    return [_session_out(r) for r in rows[:40]]
+
+
+@router.post("/sessions", status_code=status.HTTP_201_CREATED, summary="开启一堂递进式 AI 课（Prober 摸底 -> Plan 路线图 -> Teacher 精讲）")
+def create_session(
+    body: SessionCreateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    prov = db.get(ProvinceProfile, user.province_code)
+    prov_name = prov.name if prov else user.province_code
+    cfg = get_effective_llm_config(db, user.id)
+    excerpt = _load_source_excerpt(db, body.textbook_id, body.chapter_index)
+
+    ls = LearningSession(
+        user_id=user.id,
+        title=body.topic.strip(),
+        subject=body.subject,
+        mode=body.mode,
+        phase="teaching" if body.skip_probe else "probing",
+        textbook_id=body.textbook_id,
+        chapter_index=body.chapter_index,
+    )
+    db.add(ls)
+    db.commit()
+    db.refresh(ls)
+    assert ls.id is not None
+
+    if body.skip_probe:
+        plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
+            cfg,
+            topic=ls.title,
+            subject=ls.subject,
+            prov_name=prov_name,
+            probe_summary="学生选择直接进入主线精讲",
+            source_excerpt=excerpt,
+        )
+        ls.plan_json = json.dumps(plan, ensure_ascii=False)
+        ls.current_node_id = plan["nodes"][0]["id"] if plan.get("nodes") else ""
+        db.add(ls)
+        db.add(
+            LearningTurn(
+                session_id=ls.id,
+                role="assistant",
+                phase="teaching",
+                content_md=lesson_md,
+                widget_json=json.dumps(widget, ensure_ascii=False),
+                mode=mode,
+            )
+        )
+        if demo_brief:
+            demo_w = materialize_demo_widget(
+                cfg,
+                subject=ls.subject,
+                title=demo_brief.get("title") or ls.title,
+                brief=demo_brief.get("brief") or ls.title,
+                explanation_md=lesson_md,
+            )
+            db.add(
+                LearningTurn(
+                    session_id=ls.id,
+                    role="demo_artifact",
+                    phase="teaching",
+                    content_md=f"已为你自动构建本题动态交互演示：**{demo_w['title']}**",
+                    widget_json=json.dumps(demo_w, ensure_ascii=False),
+                    mode=demo_w["visual"]["mode"],
+                )
+            )
+    else:
+        intro_md, probe_widget, mode = generate_prober_opening(
+            cfg,
+            topic=ls.title,
+            subject=ls.subject,
+            prov_name=prov_name,
+            source_excerpt=excerpt,
+        )
+        db.add(
+            LearningTurn(
+                session_id=ls.id,
+                role="assistant",
+                phase="probing",
+                content_md=intro_md,
+                widget_json=json.dumps(probe_widget, ensure_ascii=False),
+                mode=mode,
+            )
+        )
+
+    db.commit()
+    turns = db.exec(
+        select(LearningTurn).where(LearningTurn.session_id == ls.id).order_by(LearningTurn.id.asc())
+    ).all()
+    return _session_out(ls, turns)
+
+
+@router.get("/sessions/{session_id}", summary="获取单个递进式课堂详情、路线图与全部交互记录")
+def get_session_detail(
+    session_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    ls = db.get(LearningSession, session_id)
+    if not ls or ls.user_id != user.id:
+        raise HTTPException(status_code=404, detail="学习会话不存在")
+    turns = db.exec(
+        select(LearningTurn).where(LearningTurn.session_id == session_id).order_by(LearningTurn.id.asc())
+    ).all()
+    return _session_out(ls, turns)
+
+
+@router.delete("/sessions/{session_id}", summary="删除学习会话")
+def delete_session(
+    session_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    ls = db.get(LearningSession, session_id)
+    if not ls or ls.user_id != user.id:
+        raise HTTPException(status_code=404, detail="学习会话不存在")
+    for t in db.exec(select(LearningTurn).where(LearningTurn.session_id == session_id)).all():
+        db.delete(t)
+    db.flush()
+    db.delete(ls)
+    db.commit()
+    return {"deleted": True, "id": session_id}
+
+
+@router.post("/sessions/{session_id}/respond", summary="提交摸底答案、课堂测验答案或自由追问，驱动状态机递进与自主动态演示")
+def respond_to_session(
+    session_id: int,
+    body: SessionRespondRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    ls = db.get(LearningSession, session_id)
+    if not ls or ls.user_id != user.id:
+        raise HTTPException(status_code=404, detail="学习会话不存在")
+
+    prov = db.get(ProvinceProfile, user.province_code)
+    prov_name = prov.name if prov else user.province_code
+    cfg = get_effective_llm_config(db, user.id)
+    excerpt = _load_source_excerpt(db, ls.textbook_id, ls.chapter_index)
+
+    learner_summary = body.message.strip()
+
+    # 1. If answering an inline quiz / explain widget, mark it answered & grade it
+    if body.answer:
+        target_turn = db.get(LearningTurn, body.answer.turn_id)
+        if target_turn and target_turn.session_id == session_id:
+            w = _safe_json(target_turn.widget_json, None)
+            if isinstance(w, dict):
+                if w.get("kind") == "quiz":
+                    cid = (body.answer.choice_id or "idk").strip()
+                    is_idk = cid == "idk"
+                    is_correct = (not is_idk) and (cid == str(w.get("correct_id") or ""))
+                    w["answered"] = {
+                        "choice_id": cid,
+                        "thinking": (body.answer.thinking or "").strip(),
+                        "is_correct": is_correct,
+                        "is_dont_know": is_idk,
+                    }
+                    target_turn.widget_json = json.dumps(w, ensure_ascii=False)
+                    db.add(target_turn)
+                    learner_summary = (
+                        "我选择了「不太确定」，请从直觉起点帮我搭建。"
+                        if is_idk
+                        else f"我选择了选项 {cid.upper()}（{'答对了' if is_correct else '答错了'}）"
+                        + (f"，我的思路：{body.answer.thinking.strip()}" if (body.answer.thinking or "").strip() else "")
+                    )
+                elif w.get("kind") == "explain":
+                    txt = (body.answer.text or "").strip()
+                    w["answered"] = {
+                        "text": txt,
+                        "verdict": "submitted",
+                    }
+                    target_turn.widget_json = json.dumps(w, ensure_ascii=False)
+                    db.add(target_turn)
+                    learner_summary = f"我的口述理解：{txt}"
+
+    if not learner_summary and not body.request_demo:
+        raise HTTPException(status_code=400, detail="请输入回复或作答交互卡片")
+
+    if learner_summary:
+        db.add(
+            LearningTurn(
+                session_id=session_id,
+                role="user",
+                phase=ls.phase,
+                content_md=learner_summary,
+                mode="user",
+            )
+        )
+        db.flush()
+
+    # 2. State machine transition
+    if ls.phase == "probing":
+        plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
+            cfg,
+            topic=ls.title,
+            subject=ls.subject,
+            prov_name=prov_name,
+            probe_summary=learner_summary,
+            source_excerpt=excerpt,
+        )
+        ls.phase = "teaching"
+        ls.plan_json = json.dumps(plan, ensure_ascii=False)
+        ls.current_node_id = plan["nodes"][0]["id"] if plan.get("nodes") else ""
+        ls.updated_at = utc_now()
+        db.add(ls)
+
+        db.add(
+            LearningTurn(
+                session_id=session_id,
+                role="assistant",
+                phase="teaching",
+                content_md=lesson_md,
+                widget_json=json.dumps(widget, ensure_ascii=False),
+                mode=mode,
+            )
+        )
+        if demo_brief:
+            demo_w = materialize_demo_widget(
+                cfg,
+                subject=ls.subject,
+                title=demo_brief.get("title") or ls.title,
+                brief=demo_brief.get("brief") or ls.title,
+                explanation_md=lesson_md,
+            )
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="demo_artifact",
+                    phase="teaching",
+                    content_md=f"Teacher 自动派发动态仿真：**{demo_w['title']}**",
+                    widget_json=json.dumps(demo_w, ensure_ascii=False),
+                    mode=demo_w["visual"]["mode"],
+                )
+            )
+    else:
+        plan = _safe_json(ls.plan_json, {"nodes": [], "edges": []})
+        nodes = plan.get("nodes") or []
+        cur_idx = next((i for i, n in enumerate(nodes) if n.get("id") == ls.current_node_id), 0)
+        current_node = nodes[cur_idx] if nodes else {"id": "n1", "title": ls.title, "status": "current"}
+        next_node = nodes[cur_idx + 1] if cur_idx + 1 < len(nodes) else None
+
+        prior_turns = db.exec(
+            select(LearningTurn).where(LearningTurn.session_id == session_id).order_by(LearningTurn.id.asc())
+        ).all()
+        recent_hist = [{"role": t.role if t.role in {"user", "assistant"} else "assistant", "content": t.content_md} for t in prior_turns[-6:]]
+
+        reply_md, next_widget, demo_brief, advance, mode = generate_teacher_next_step(
+            cfg,
+            topic=ls.title,
+            subject=ls.subject,
+            prov_name=prov_name,
+            plan=plan,
+            current_node=current_node,
+            next_node=next_node,
+            learner_input=learner_summary or "请为我动态演示这一步的运动/变化过程",
+            recent_history=recent_hist,
+            request_demo=body.request_demo,
+        )
+
+        if advance and nodes:
+            nodes[cur_idx]["status"] = "mastered"
+            if next_node is not None:
+                nodes[cur_idx + 1]["status"] = "current"
+                ls.current_node_id = next_node["id"]
+            else:
+                ls.phase = "completed"
+            plan["nodes"] = nodes
+            ls.plan_json = json.dumps(plan, ensure_ascii=False)
+
+        ls.updated_at = utc_now()
+        db.add(ls)
+
+        db.add(
+            LearningTurn(
+                session_id=session_id,
+                role="assistant",
+                phase=ls.phase,
+                content_md=reply_md,
+                widget_json=json.dumps(next_widget, ensure_ascii=False) if next_widget else "",
+                mode=mode,
+            )
+        )
+
+        if demo_brief:
+            demo_w = materialize_demo_widget(
+                cfg,
+                subject=ls.subject,
+                title=demo_brief.get("title") or current_node["title"],
+                brief=demo_brief.get("brief") or f"{ls.title} {learner_summary}",
+                explanation_md=reply_md,
+            )
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="demo_artifact",
+                    phase=ls.phase,
+                    content_md=f"Teacher 自动派发动态仿真：**{demo_w['title']}**",
+                    widget_json=json.dumps(demo_w, ensure_ascii=False),
+                    mode=demo_w["visual"]["mode"],
+                )
+            )
+
+        # Auto-extract propositions into the personal Constellation Graph once lesson reaches >= 2 teaching turns
+        teacher_turns = [t for t in prior_turns if t.role == "assistant" and t.phase == "teaching"]
+        if len(teacher_turns) >= 1 and ls.extracted_at is None:
+            prose = "\n\n".join([*(t.content_md for t in teacher_turns), reply_md])
+            run_extraction_pipeline(
+                db,
+                cfg,
+                user_id=user.id,
+                subject=ls.subject,
+                cluster_label=ls.title,
+                source_type="session",
+                source_ref=f"session:{session_id}",
+                prose_text=prose,
+            )
+            ls.extracted_at = utc_now()
+            db.add(ls)
+
+    db.commit()
+    turns = db.exec(
+        select(LearningTurn).where(LearningTurn.session_id == session_id).order_by(LearningTurn.id.asc())
+    ).all()
+    return _session_out(ls, turns)
+
+
+@router.post("/sessions/{session_id}/extract", summary="手动将当前课堂讲稿抽取为命题节点与推理链写入个人星图")
+def extract_session_to_graph(
+    session_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    ls = db.get(LearningSession, session_id)
+    if not ls or ls.user_id != user.id:
+        raise HTTPException(status_code=404, detail="学习会话不存在")
+    turns = db.exec(
+        select(LearningTurn)
+        .where(LearningTurn.session_id == session_id, LearningTurn.role == "assistant")
+        .order_by(LearningTurn.id.asc())
+    ).all()
+    prose = "\n\n".join(t.content_md for t in turns if t.content_md.strip()) or ls.title
+    cfg = get_effective_llm_config(db, user.id)
+    res = run_extraction_pipeline(
+        db,
+        cfg,
+        user_id=user.id,
+        subject=ls.subject,
+        cluster_label=ls.title,
+        source_type="session",
+        source_ref=f"session:{session_id}",
+        prose_text=prose,
+    )
+    ls.extracted_at = utc_now()
+    db.add(ls)
+    db.commit()
+    return res
+
+
+@router.post("/extract-file", summary="Extract files: 上传任意 PDF/DOCX/TXT/MD 课本或笔记，自动抽取命题推理链长进星图")
+async def extract_file_to_graph(
+    file: UploadFile = File(...),
+    subject: str = Form(default="physics"),
+    title: str = Form(default=""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    sub = subject.strip().lower()
+    if sub not in {"math", "physics", "chemistry"}:
+        sub = "physics"
+    _, orig_name, extracted_text = await save_and_extract_upload(file)
+    cluster_title = title.strip() or orig_name.rsplit(".", 1)[0]
+    cfg = get_effective_llm_config(db, user.id)
+    return run_extraction_pipeline(
+        db,
+        cfg,
+        user_id=user.id,
+        subject=sub,
+        cluster_label=cluster_title,
+        source_type="file",
+        source_ref=orig_name,
+        prose_text=extracted_text,
+    )
+
+
+@router.post("/extract-text", summary="粘贴文本/讲义直接抽取命题推理链到个人星图")
+def extract_text_to_graph(
+    body: ExtractTextRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    cfg = get_effective_llm_config(db, user.id)
+    return run_extraction_pipeline(
+        db,
+        cfg,
+        user_id=user.id,
+        subject=body.subject,
+        cluster_label=body.title.strip(),
+        source_type="file",
+        source_ref=body.title.strip(),
+        prose_text=body.content,
+    )
+
+
+@router.get("/graph", summary="获取融合「个人抽取命题推理链 + 高中数理化主干」的单 Canvas2D 星图数据")
+def get_constellation_graph(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    personal_nodes = db.exec(
+        select(ExtractedConceptNode).where(ExtractedConceptNode.user_id == user.id)
+    ).all()
+    personal_edges = db.exec(
+        select(ExtractedConceptEdge).where(ExtractedConceptEdge.user_id == user.id)
+    ).all()
+    chapters = db.exec(
+        select(CurriculumChapter).order_by(CurriculumChapter.subject, CurriculumChapter.chapter_no)
+    ).all()
+
+    sub_cn = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}
+    nodes: list[dict] = []
+    edges: list[dict] = []
+    clusters: dict[str, dict] = {}
+
+    # 1) Curriculum backbone clusters (math / physics / chemistry)
+    by_sub: dict[str, list[CurriculumChapter]] = {"math": [], "physics": [], "chemistry": []}
+    for ch in chapters:
+        by_sub.setdefault(ch.subject, []).append(ch)
+
+    for sub, ch_list in by_sub.items():
+        cid = f"cluster:{sub}"
+        clusters[cid] = {"id": cid, "label": sub_cn.get(sub, sub), "subject": sub, "source_type": "curriculum", "members": []}
+        for i, ch in enumerate(ch_list):
+            nid = f"cur:{ch.id}"
+            nodes.append(
+                {
+                    "id": nid,
+                    "label": ch.title,
+                    "statement": ch.exam_tips,
+                    "subject": sub,
+                    "cluster_id": cid,
+                    "source_type": "curriculum",
+                    "chapter_id": ch.id,
+                    "gaokao_weight": ch.gaokao_weight,
+                    "mastery": "learning",
+                }
+            )
+            clusters[cid]["members"].append(nid)
+            if i > 0:
+                edges.append({"from": f"cur:{ch_list[i-1].id}", "to": nid, "chain_id": f"chain:{sub}"})
+
+    # 2) User's extracted personal proposition clusters (from sessions & Extract files!)
+    for pn in personal_nodes:
+        cid = f"ext:{pn.cluster_label or pn.subject}"
+        if cid not in clusters:
+            clusters[cid] = {
+                "id": cid,
+                "label": pn.cluster_label or f"{sub_cn.get(pn.subject, '')}个人星群",
+                "subject": pn.subject,
+                "source_type": pn.source_type,
+                "members": [],
+            }
+        nid = f"p:{pn.slug}"
+        nodes.append(
+            {
+                "id": nid,
+                "label": pn.title,
+                "statement": pn.statement,
+                "subject": pn.subject,
+                "cluster_id": cid,
+                "source_type": pn.source_type,
+                "source_ref": pn.source_ref,
+                "mastery": pn.mastery,
+            }
+        )
+        clusters[cid]["members"].append(nid)
+
+    for pe in personal_edges:
+        edges.append({"from": f"p:{pe.from_slug}", "to": f"p:{pe.to_slug}", "chain_id": pe.chain_id or "personal"})
+
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "clusters": list(clusters.values()),
+        "stats": {
+            "total_nodes": len(nodes),
+            "personal_nodes": len(personal_nodes),
+            "total_edges": len(edges),
+            "cluster_count": len(clusters),
+        },
+    }

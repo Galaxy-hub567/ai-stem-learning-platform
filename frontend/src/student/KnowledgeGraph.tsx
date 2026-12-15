@@ -1,571 +1,414 @@
 import { useCallback, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { use } from 'echarts/core'
-import { LabelLayout } from 'echarts/features'
-import { GraphChart } from 'echarts/charts'
+import { useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
-  BookOpen,
+  FileUp,
   GitBranch,
-  Orbit,
-  PenLine,
+  Map,
   RotateCcw,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react'
-import { api } from '../api'
-import { palette, usePlot } from '../plot'
-import { chartLabel } from '../Charts'
-import { askCopilot } from '../CopilotDrawer'
+import { api, errorMessage } from '../api'
 import ModelSwitcher from '../ModelSwitcher'
-import { Empty, ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
-import { getOverview, type CurriculumChapterOverview } from './curriculum'
-import { subjects, useInitialSubject } from './Practice'
+import ConstellationCanvas, {
+  type ConstellationCluster,
+  type ConstellationEdge,
+  type ConstellationNode,
+} from './ConstellationGraph'
+import { ErrorNotice, Loading, Modal, useLoad, useWorkspace } from '../ui'
 import '../atlas.css'
 
-use([GraphChart, LabelLayout])
-
-type Subject = 'math' | 'physics' | 'chemistry'
-type Node = {
-  id: string
-  name: string
-  subject: Subject
-  chapter_id?: number
-  symbolSize: number
-  mastery_pct: number | null
-  node_type: 'subject' | 'chapter' | 'knowledge_point'
-}
-type Chapter = Node &
-  Pick<
-    CurriculumChapterOverview,
-    | 'book_name'
-    | 'grade_hint'
-    | 'gaokao_weight'
-    | 'key_points'
-    | 'exam_tips'
-    | 'chapter_no'
-    | 'question_count'
-    | 'resource_count'
-    | 'handbook_resource_id'
-  > & { quiz_id?: number; chapter_id: number }
-
-type Chain = {
-  id: string
-  title: string
-  subject: Subject
-  color: string
-  node_ids: string[]
-}
-type Graph = {
-  nodes: Node[]
-  links: { source: string; target: string; relation: string }[]
-  chains?: Chain[]
-  summary: {
-    total_chapters: number
-    covered_chapters: number
-    total_handbooks: number
-    mastered_chapters: number
+interface HarnessGraphResponse {
+  nodes: ConstellationNode[]
+  edges: ConstellationEdge[]
+  clusters: ConstellationCluster[]
+  stats: {
+    total_nodes: number
+    personal_nodes: number
+    total_edges: number
+    cluster_count: number
   }
 }
 
-const subjectColor: Record<Subject, string> = {
-  math: '#f5c451',
-  physics: '#f472b6',
-  chemistry: '#2dd4bf',
-}
+const subCn = { math: '高中数学', physics: '高中物理', chemistry: '高中化学' } as const
 
-function ConstellationCanvas({
-  graph,
-  searchQuery,
-  activeChain,
-  selectedId,
-  onPick,
-}: {
-  graph: Graph
-  searchQuery: string
-  activeChain: Chain | null
-  selectedId?: string
-  onPick: (n: Node) => void
-}) {
-  const ref = usePlot(
-    useCallback(
-      (w: number, h: number) => {
-        const p = palette()
-        const roots = graph.nodes.filter((n) => n.node_type === 'subject')
-        const single = roots.length === 1
-        const q = searchQuery.trim().toLowerCase()
-        const chainSet = new Set(activeChain?.node_ids ?? [])
+function ExtractFilesModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const { notify } = useWorkspace()
+  const [tab, setTab] = useState<'file' | 'text'>('file')
+  const [subject, setSubject] = useState<'math' | 'physics' | 'chemistry'>('physics')
+  const [title, setTitle] = useState('')
+  const [content, setContent] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
 
-        // Arrange subjects in organic constellation clusters like LearnHarness
-        const clusterCenters: Record<string, [number, number]> = single
-          ? { [roots[0]?.subject || 'math']: [w * 0.5, h * 0.48] }
-          : {
-              math: [w * 0.64, h * 0.34],
-              physics: [w * 0.31, h * 0.58],
-              chemistry: [w * 0.64, h * 0.74],
-            }
+  async function submitFile(form: HTMLFormElement) {
+    const fd = new FormData(form)
+    fd.set('subject', subject)
+    if (title.trim()) fd.set('title', title.trim())
+    setBusy(true)
+    setErr('')
+    try {
+      const { data } = await api.post<{ added_nodes: number; added_edges: number }>(
+        '/api/harness/extract-file',
+        fd,
+        { timeout: 180000 },
+      )
+      notify(`已抽取 ${data.added_nodes} 个命题节点与 ${data.added_edges} 条推理链写入星图`)
+      onDone()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
 
-        const chaptersBySub: Record<string, Node[]> = {}
-        graph.nodes
-          .filter((n) => n.node_type === 'chapter')
-          .forEach((n) => {
-            ;(chaptersBySub[n.subject] ||= []).push(n)
-          })
-
-        const nodes = graph.nodes.map((n) => {
-          const isRoot = n.node_type === 'subject'
-          const isLeaf = n.node_type === 'knowledge_point'
-          const [cx, cy] = clusterCenters[n.subject] || [w * 0.5, h * 0.5]
-          const subChs = chaptersBySub[n.subject] || []
-          const chIdx = subChs.findIndex((c) => c.chapter_id === n.chapter_id)
-          const totalCh = Math.max(1, subChs.length)
-
-          // Spiral chain coordinates so nodes form clean delicate constellation chains
-          const tFrac = chIdx >= 0 ? chIdx / totalCh : 0
-          const theta = tFrac * Math.PI * 2.15 - Math.PI * 0.65
-          const baseR = Math.min(w, h) * (single ? 0.31 : 0.165) * (0.58 + 0.52 * ((chIdx % 3) / 2))
-          const leafIdx = isLeaf ? Number(n.id.split(':').at(-1) || 0) : 0
-          const leafAngle = theta + (leafIdx - 1) * 0.45
-          const leafR = single ? 56 : 34
-
-          const x = isRoot
-            ? cx
-            : cx + Math.cos(theta) * baseR + (isLeaf ? Math.cos(leafAngle) * leafR : 0)
-          const y = isRoot
-            ? cy
-            : cy + Math.sin(theta) * baseR + (isLeaf ? Math.sin(leafAngle) * leafR : 0)
-
-          const title = chartLabel(n.name)
-          const matchedSearch = !q || title.toLowerCase().includes(q)
-          const inChain = !activeChain || chainSet.has(n.id) || (isLeaf && chainSet.has(`ch:${n.chapter_id}`))
-          const isSelected = selectedId === n.id
-          const tone = subjectColor[n.subject] || '#38bdf8'
-
-          // LearnHarness aesthetic: crisp small luminous star dots + soft halo on subject center
-          const dotSize = isRoot
-            ? 14
-            : isSelected
-              ? 13
-              : isLeaf
-                ? 4.5
-                : activeChain && inChain
-                  ? 9.5
-                  : 7.5
-
-          const dimmed = (q && !matchedSearch) || (activeChain && !inChain && !isRoot)
-
-          return {
-            id: n.id,
-            name: title,
-            x,
-            y,
-            symbolSize: dotSize,
-            itemStyle: {
-              color: isRoot
-                ? tone
-                : isSelected
-                  ? '#ffffff'
-                  : n.mastery_pct !== null && n.mastery_pct >= 80
-                    ? '#10b981'
-                    : isLeaf
-                      ? 'rgba(226,232,240,0.85)'
-                      : '#f8fafc',
-              borderColor: isSelected ? tone : isRoot ? '#ffffff' : tone,
-              borderWidth: isSelected ? 3 : isRoot ? 1.5 : isLeaf ? 0 : 1.2,
-              shadowBlur: isRoot ? 26 : isSelected ? 22 : activeChain && inChain ? 14 : 7,
-              shadowColor: isSelected || isRoot || (activeChain && inChain) ? tone : 'rgba(255,255,255,0.45)',
-              opacity: dimmed ? 0.16 : 1,
-            },
-            label: {
-              show: isRoot || isSelected || (!!q && matchedSearch) || (!!activeChain && inChain && !isLeaf),
-              position: isRoot ? 'inside' : 'top',
-              distance: 7,
-              formatter: isRoot ? n.name : title.split(/[，、（与]/)[0].slice(0, 9),
-              color: isRoot ? tone : '#f1f5f9',
-              fontSize: isRoot ? 13.5 : 11.5,
-              fontWeight: isRoot || isSelected ? 600 : 400,
-              backgroundColor: isRoot ? 'rgba(9,9,11,0.72)' : 'transparent',
-              padding: isRoot ? [4, 10] : 0,
-              borderRadius: isRoot ? 999 : 0,
-            },
-            emphasis: {
-              label: {
-                show: true,
-                formatter: title,
-                color: '#ffffff',
-                backgroundColor: 'rgba(9,9,11,0.88)',
-                padding: [4, 8],
-                borderRadius: 6,
-              },
-            },
-            tooltip: {
-              formatter:
-                title +
-                (isRoot
-                  ? '（点击聚焦学科星群）'
-                  : '\n' + (n.mastery_pct === null ? '待测评' : '掌握率 ' + n.mastery_pct + '%')),
-            },
-          }
-        })
-
-        // Filter out noisy root-spoke links when prerequisite chains exist so the constellation looks clean & chain-like!
-        const links = graph.links
-          .filter((l) => l.relation !== '包含章节' || single)
-          .map((l) => {
-            const isPrereq = l.relation === '前置依赖'
-            const isCross = l.relation === '跨科关联'
-            const chainHit =
-              activeChain &&
-              chainSet.has(l.source) &&
-              chainSet.has(l.target) &&
-              isPrereq
-            return {
-              ...l,
-              lineStyle: {
-                color: chainHit
-                  ? activeChain.color
-                  : isCross
-                    ? 'rgba(56,189,248,0.42)'
-                    : isPrereq
-                      ? 'rgba(241,245,249,0.34)'
-                      : 'rgba(241,245,249,0.16)',
-                width: chainHit ? 2.4 : isPrereq ? 1.25 : 0.85,
-                type: isCross ? 'dashed' : 'solid',
-                opacity: activeChain && !chainHit ? 0.14 : 1,
-                curveness: isCross ? 0.22 : 0.06,
-              },
-            }
-          })
-
-        return {
-          backgroundColor: 'transparent',
-          tooltip: {
-            ...p.tooltip,
-            backgroundColor: 'rgba(15, 23, 42, 0.94)',
-            borderColor: 'rgba(148, 163, 184, 0.25)',
-            textStyle: { color: '#f8fafc', fontSize: 12 },
-          },
-          animationDuration: 500,
-          series: [
-            {
-              type: 'graph',
-              layout: 'none',
-              data: nodes,
-              links,
-              roam: true,
-              draggable: true,
-              scaleLimit: { min: 0.45, max: 4.5 },
-              labelLayout: { hideOverlap: true },
-              emphasis: {
-                focus: 'adjacency',
-                lineStyle: { width: 2.2, opacity: 1, color: '#ffffff' },
-              },
-            },
-          ],
-        }
-      },
-      [graph, searchQuery, activeChain, selectedId],
-    ),
-    (id) => {
-      const node = graph.nodes.find((n) => n.id === id)
-      if (node) onPick(node)
-    },
-  )
+  async function submitText(e: React.FormEvent) {
+    e.preventDefault()
+    if (!title.trim() || content.trim().length < 20) return
+    setBusy(true)
+    setErr('')
+    try {
+      const { data } = await api.post<{ added_nodes: number; added_edges: number }>(
+        '/api/harness/extract-text',
+        { title: title.trim(), subject, content: content.trim() },
+        { timeout: 180000 },
+      )
+      notify(`已抽取 ${data.added_nodes} 个命题节点与 ${data.added_edges} 条推理链写入星图`)
+      onDone()
+    } catch (ex) {
+      setErr(errorMessage(ex))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
-    <div
-      className="constellation-canvas"
-      ref={ref}
-      role="img"
-      aria-label="链式网状星图：支持搜索节点、高亮前置依赖链、缩放与拖拽"
-    />
+    <Modal title="Extract files · 从文件或笔记抽取命题星图" onClose={() => !busy && onClose()}>
+      <div className="stack">
+        <p className="muted text-xs leading-6">
+          运行 LearnHarness 风格三阶段抽取流水线（Extractor → Auditor 去重合并 → Merger），把任意讲义、课本或个人笔记转化为可点击的命题与推理链，直接长进你的知识星图。
+        </p>
+        <div className="subjects self-start">
+          <button type="button" aria-pressed={tab === 'file'} onClick={() => setTab('file')}>
+            上传 PDF / DOCX / MD / TXT
+          </button>
+          <button type="button" aria-pressed={tab === 'text'} onClick={() => setTab('text')}>
+            直接粘贴笔记正文
+          </button>
+        </div>
+
+        <div className="subjects self-start">
+          {(['math', 'physics', 'chemistry'] as const).map((s) => (
+            <button key={s} type="button" aria-pressed={subject === s} onClick={() => setSubject(s)}>
+              {subCn[s]}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'file' ? (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void submitFile(e.currentTarget)
+            }}
+          >
+            <input
+              type="file"
+              name="file"
+              required
+              accept=".pdf,.docx,.txt,.md"
+              className="field w-full"
+              onChange={(e) => {
+                if (!title) setTitle(e.target.files?.[0]?.name.replace(/\.[^.]+$/, '') || '')
+              }}
+            />
+            <input
+              className="field w-full"
+              placeholder="星群名称（可选，默认取文件名）"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            {err && <ErrorNotice error={err} />}
+            <button className="btn primary" disabled={busy}>
+              <FileUp size={15} />
+              {busy ? '正在抽取命题与推理链…' : '开始抽取写入星图'}
+            </button>
+          </form>
+        ) : (
+          <form className="stack" onSubmit={submitText}>
+            <input
+              className="field w-full"
+              required
+              placeholder="星群标题（如：电磁感应双杆模型笔记）"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <textarea
+              className="field w-full"
+              rows={7}
+              required
+              minLength={20}
+              placeholder="粘贴你的笔记、公式总结或错题复盘（至少 20 字）…"
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+            />
+            {err && <ErrorNotice error={err} />}
+            <button className="btn primary" disabled={busy || content.trim().length < 20}>
+              <Sparkles size={15} />
+              {busy ? '正在抽取命题与推理链…' : '抽取并融入星图'}
+            </button>
+          </form>
+        )}
+      </div>
+    </Modal>
   )
 }
 
 export default function KnowledgeGraph() {
-  const [params, setParams] = useSearchParams()
-  const subject = useInitialSubject()
+  const navigate = useNavigate()
+  const { notify } = useWorkspace()
+  const [subjectFilter, setSubjectFilter] = useState<string>('')
   const [searchQuery, setSearchQuery] = useState('')
-  const [chainOpen, setChainOpen] = useState(false)
-  const [activeChainId, setActiveChainId] = useState<string>('')
-  const [intent, setIntent] = useState<'teach' | 'practice'>('teach')
-  const [goalInput, setGoalInput] = useState('')
-  const [rev, reset] = useState(0)
-  const { navigate } = useWorkspace()
+  const [activeChainId, setActiveChainId] = useState('')
+  const [selected, setSelected] = useState<ConstellationNode | null>(null)
+  const [goalText, setGoalText] = useState('')
+  const [mode, setMode] = useState<'teach' | 'practice'>('teach')
+  const [extractOpen, setExtractOpen] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const [resetSignal, setResetSignal] = useState(0)
 
   const { data, loading, error, reload } = useLoad(
-    async () =>
-      (await api.get<Graph>('/api/knowledge-graph', { params: { subject: subject || undefined } })).data,
-    [subject],
-  )
-  const overview = useLoad(getOverview, [])
-
-  const chapters = data?.nodes.filter((n) => n.node_type === 'chapter') as Chapter[] | undefined
-  const selected =
-    chapters?.find((n) => n.chapter_id === Number(params.get('chapter'))) ||
-    chapters?.find((n) => n.subject === 'math') ||
-    chapters?.[0]
-  const exact = overview.data?.chapters.find((c) => c.id === selected?.chapter_id)
-  const handbook = exact?.handbook_resource_id || selected?.handbook_resource_id
-  const quiz = exact?.quizzes[0]?.id || selected?.quiz_id
-  const chains = data?.chains ?? []
-  const activeChain = useMemo(
-    () => chains.find((c) => c.id === activeChainId) ?? null,
-    [chains, activeChainId],
+    async () => (await api.get<HarnessGraphResponse>('/api/harness/graph')).data,
+    [],
   )
 
-  function choose(s: string, id?: number) {
-    setParams({ ...(s ? { subject: s } : {}), ...(id ? { chapter: String(id) } : {}) }, { replace: true })
-  }
+  const filtered = useMemo(() => {
+    if (!data) return { nodes: [], edges: [], clusters: [] }
+    if (!subjectFilter) return data
+    const nodes = data.nodes.filter((n) => n.subject === subjectFilter)
+    const ids = new Set(nodes.map((n) => n.id))
+    const edges = data.edges.filter((e) => ids.has(e.from) && ids.has(e.to))
+    const clusters = data.clusters.filter((c) => c.subject === subjectFilter)
+    return { nodes, edges, clusters }
+  }, [data, subjectFilter])
 
-  function launchGoal(e: React.FormEvent) {
-    e.preventDefault()
-    const targetTitle = goalInput.trim() || selected?.name || '导数与函数'
-    if (intent === 'practice' && quiz) {
-      navigate('/exams/take/' + quiz)
-      return
+  const handleSelect = useCallback((node: ConstellationNode | null) => {
+    setSelected(node)
+  }, [])
+
+  async function startProgressiveLesson(topic: string, subject: 'math' | 'physics' | 'chemistry') {
+    if (starting) return
+    setStarting(true)
+    try {
+      const resp = await api.post<{ id: number }>('/api/harness/sessions', {
+        topic: topic.trim(),
+        subject,
+        mode,
+      })
+      navigate('/learn/' + resp.data.id)
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    } finally {
+      setStarting(false)
     }
-    askCopilot(
-      `请以「苏格拉底式精讲 + 前置概念诊断」的方式带我系统攻克：${targetTitle}（先用 1 个问题测试我的基础理解，再分步讲解核心公式与高考模型）。`,
-      selected?.subject,
-    )
-    setGoalInput('')
   }
 
   return (
-    <div className="stack">
-      <div className="row justify-between">
-        <div>
-          <h1>链式网状知识星图</h1>
-          <p className="muted text-xs mt-1">
-            参考 LearnHarness 链式星群设计：按学科星云聚类、呈现章节前置依赖链，支持节点检索与底部直接发起教学或刷题。
-          </p>
-        </div>
-        <div className="subjects">
-          {['', ...Object.keys(subjects)].map((s) => (
-            <button
-              key={s}
-              aria-pressed={subject === s}
-              onClick={() => {
-                setActiveChainId('')
-                choose(s)
-              }}
-            >
-              {s ? '高中' + subjects[s] : '全部三科星群'}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div className="constellation-fullbleed">
+      {loading && !data && <Loading />}
+      {error && <ErrorNotice error={error} retry={reload} />}
 
-      {loading && <Loading />}
-      <ErrorNotice error={error} retry={reload} />
-      {data && !selected && <Empty title="当前学科暂无章节" />}
+      {data && (
+        <section className="constellation-stage is-hero">
+          {/* Minimal Floating Top Bar (LearnHarness restraint: Search + Chains + Extract files + Map) */}
+          <div className="constellation-topbar">
+            <div className="constellation-search">
+              <Search size={14} className="opacity-65" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search nodes...（搜索星图命题或章节）"
+              />
+            </div>
 
-      {data && selected && (
-        <div className="graph-stage">
-          {/* Obsidian LearnHarness Constellation Viewport */}
-          <section className="constellation-stage">
-            <div className="constellation-nebula" aria-hidden="true" />
-
-            {/* Floating Top Toolbar: Search nodes + Chains + Reset */}
-            <div className="constellation-topbar">
-              <div className="constellation-search">
-                <Search size={14} className="opacity-65" />
-                <input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search nodes...（搜索章节或考点）"
-                />
-              </div>
-
-              <div className="constellation-top-btns">
-                <div className="relative">
+            <div className="constellation-top-btns">
+              <div className="constellation-sub-pills">
+                {[
+                  ['', '全部'],
+                  ['math', '数学'],
+                  ['physics', '物理'],
+                  ['chemistry', '化学'],
+                ].map(([k, lbl]) => (
                   <button
+                    key={k}
                     type="button"
-                    className={'lh-pill' + (activeChain ? ' is-lit' : '')}
-                    onClick={() => setChainOpen((v) => !v)}
+                    aria-pressed={subjectFilter === k}
+                    onClick={() => {
+                      setSubjectFilter(k)
+                      setSelected(null)
+                    }}
                   >
-                    <GitBranch size={13} />
-                    <span>{activeChain ? activeChain.title : `Chains (${chains.length})`}</span>
+                    {lbl}
                   </button>
-                  {chainOpen && (
-                    <div className="constellation-chain-menu">
-                      <button
-                        type="button"
-                        className={!activeChainId ? 'is-active' : ''}
-                        onClick={() => {
-                          setActiveChainId('')
-                          setChainOpen(false)
-                        }}
-                      >
-                        显示全部知识链
-                      </button>
-                      {chains.map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          className={activeChainId === c.id ? 'is-active' : ''}
-                          onClick={() => {
-                            setActiveChainId(c.id)
-                            setChainOpen(false)
-                          }}
-                        >
-                          <i style={{ background: c.color }} />
-                          <span>{c.title}</span>
-                          <small>{c.node_ids.length} 节点</small>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  className="lh-pill"
-                  onClick={() => {
-                    setSearchQuery('')
-                    setActiveChainId('')
-                    reset((r) => r + 1)
-                  }}
-                  title="重置星图视角"
-                >
-                  <RotateCcw size={13} />
-                </button>
-              </div>
-            </div>
-
-            <ConstellationCanvas
-              graph={data}
-              key={rev}
-              searchQuery={searchQuery}
-              activeChain={activeChain}
-              selectedId={`ch:${selected.chapter_id}`}
-              onPick={(n) => (n.node_type === 'subject' ? choose(n.subject) : choose(subject, n.chapter_id))}
-            />
-
-            {/* Floating Bottom LearnHarness Composer inside the Graph */}
-            <form className="constellation-composer" onSubmit={launchGoal}>
-              <div className="constellation-input-row">
-                <input
-                  value={goalInput}
-                  onChange={(e) => setGoalInput(e.target.value)}
-                  placeholder={
-                    intent === 'teach'
-                      ? `你想学什么？（当前选中：${selected.name}）`
-                      : `你想练习哪一章？（当前选中：${selected.name}）`
-                  }
-                />
-                <button type="submit" className="constellation-send" aria-label="开始学习或练习">
-                  <ArrowRight size={16} />
-                </button>
-              </div>
-              <div className="constellation-composer-foot">
-                <div className="constellation-mode-tabs">
-                  <button
-                    type="button"
-                    aria-pressed={intent === 'teach'}
-                    onClick={() => setIntent('teach')}
-                  >
-                    TEACH 精讲
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={intent === 'practice'}
-                    onClick={() => setIntent('practice')}
-                  >
-                    PRACTICE 测验
-                  </button>
-                </div>
-                <ModelSwitcher align="up" compact />
-              </div>
-            </form>
-          </section>
-
-          {/* Right Knowledge Capsule */}
-          <aside className="card capsule">
-            <div className="row justify-between">
-              <strong className="row text-brand">
-                <Orbit size={18} />
-                星图节点胶囊
-              </strong>
-              <span className="badge amber">{selected.gaokao_weight}</span>
-            </div>
-            <select
-              className="field"
-              aria-label="选择图谱章节"
-              value={selected.chapter_id}
-              onChange={(e) => choose(subject, +e.target.value)}
-            >
-              {chapters?.map((n) => (
-                <option key={n.id} value={n.chapter_id}>
-                  {subjects[n.subject]} · 第{n.chapter_no}章 {n.name}
-                </option>
-              ))}
-            </select>
-            <div>
-              <h2>
-                <MathText text={selected.name} />
-              </h2>
-              <p className="muted mt-1.5 text-xs">
-                {subjects[selected.subject]} · {selected.grade_hint} · {selected.book_name}
-              </p>
-            </div>
-            <div>
-              <h3>名师考情贴士</h3>
-              <MathText text={selected.exam_tips} />
-            </div>
-            <div>
-              <h3>核心考点节点</h3>
-              <div className="row !gap-1.5">
-                {selected.key_points.map((t) => (
-                  <span className="badge blue" key={t}>
-                    <MathText text={t} />
-                  </span>
                 ))}
               </div>
-            </div>
-            <div>
-              <div className="row justify-between text-xs mb-2">
-                <span>
-                  {selected.question_count} 题 · {selected.resource_count} 份资料
-                </span>
-                <strong>
-                  {selected.mastery_pct === null ? '待测评' : '掌握率 ' + selected.mastery_pct + '%'}
-                </strong>
-              </div>
-              <div className="h-1.5 bg-[var(--surface-2)] rounded-full overflow-hidden">
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    background: subjectColor[selected.subject],
-                    width: (selected.mastery_pct || 0) + '%',
-                  }}
-                />
-              </div>
-            </div>
-            <div className="actions">
+
               <button
-                className="btn primary"
-                onClick={() => navigate('/textbooks?subject=' + selected.subject)}
+                type="button"
+                className={'lh-pill' + (activeChainId ? ' is-lit' : '')}
+                onClick={() =>
+                  setActiveChainId((cur) =>
+                    cur ? '' : (filtered.edges[0]?.chain_id || 'chain:physics'),
+                  )
+                }
+                title="高亮推理链"
+              >
+                <GitBranch size={13} />
+                <span>Chains</span>
+              </button>
+
+              <button
+                type="button"
+                className="lh-pill"
+                onClick={() => setExtractOpen(true)}
+                title="上传文件或笔记，抽取命题推理链到个人星图"
+              >
+                <FileUp size={13} />
+                <span>Extract files...</span>
+              </button>
+
+              <button
+                type="button"
+                className="lh-pill"
+                onClick={() => navigate('/provinces')}
+                title="查看全国 31 省考情地图"
+              >
+                <Map size={13} />
+                <span>全国考情</span>
+              </button>
+
+              <button
+                type="button"
+                className="lh-pill"
+                onClick={() => {
+                  setSearchQuery('')
+                  setActiveChainId('')
+                  setSelected(null)
+                  setResetSignal((n) => n + 1)
+                }}
+                title="重置视角"
+              >
+                <RotateCcw size={13} />
+              </button>
+            </div>
+          </div>
+
+          {/* 60fps Single-Canvas2D + d3-force + d3-zoom Starfield */}
+          <ConstellationCanvas
+            nodes={filtered.nodes}
+            edges={filtered.edges}
+            clusters={filtered.clusters}
+            selectedId={selected?.id ?? null}
+            searchQuery={searchQuery}
+            activeChainId={activeChainId}
+            resetSignal={resetSignal}
+            onSelect={handleSelect}
+          />
+
+          {/* Progressive Disclosure: Node Capsule ONLY appears when a node is clicked */}
+          {selected && (
+            <aside className="constellation-node-card">
+              <div className="row justify-between">
+                <span className="badge blue">
+                  {subCn[selected.subject]} · {selected.source_type === 'curriculum' ? '课程主干' : '个人抽取命题'}
+                </span>
+                <button className="icon-btn" onClick={() => setSelected(null)} aria-label="关闭节点详情">
+                  <X size={15} />
+                </button>
+              </div>
+              <h3>{selected.label}</h3>
+              <p>{selected.statement}</p>
+              <button
+                type="button"
+                className="btn primary w-full justify-center"
+                disabled={starting}
+                onClick={() => void startProgressiveLesson(selected.label, selected.subject)}
               >
                 <Sparkles size={15} />
-                打开全屏 AI 课本精讲
+                {starting ? '正在启动摸底探针…' : '开始摸底精讲'}
               </button>
+            </aside>
+          )}
+
+          {/* Minimal Floating Bottom LearnHarness Composer (1 Primary Goal) */}
+          <form
+            className="constellation-composer"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const topic = goalText.trim() || selected?.label
+              if (!topic) return
+              const sub =
+                selected?.subject ||
+                (subjectFilter as 'math' | 'physics' | 'chemistry') ||
+                (/函数|导数|椭圆|数列|概率|向量/.test(topic)
+                  ? 'math'
+                  : /化学|平衡|滴定|电池|有机|反应/.test(topic)
+                    ? 'chemistry'
+                    : 'physics')
+              void startProgressiveLesson(topic, sub)
+            }}
+          >
+            <div className="constellation-input-row">
+              <input
+                value={goalText}
+                onChange={(e) => setGoalText(e.target.value)}
+                disabled={starting}
+                placeholder={
+                  selected
+                    ? `围绕「${selected.label}」开始摸底精讲，或输入任意题目…`
+                    : '今天想真正搞懂什么？（输入知识点或粘贴一道数理化大题，回车即开课）'
+                }
+              />
               <button
-                className="btn"
-                disabled={!handbook}
-                onClick={() => navigate('/notes?handbook=' + handbook)}
+                type="submit"
+                className="constellation-send"
+                disabled={starting || (!goalText.trim() && !selected)}
+                aria-label="开启渐进式学习"
               >
-                <BookOpen size={15} />
-                精读本章公式讲义
-              </button>
-              <button className="btn ghost" disabled={!quiz} onClick={() => navigate('/exams/take/' + quiz)}>
-                <PenLine size={15} />
-                立即做本章专题卷
+                <ArrowRight size={16} />
               </button>
             </div>
-          </aside>
-        </div>
+            <div className="constellation-composer-foot">
+              <div className="constellation-mode-tabs">
+                <button type="button" aria-pressed={mode === 'teach'} onClick={() => setMode('teach')}>
+                  TEACH 摸底精讲
+                </button>
+                <button type="button" aria-pressed={mode === 'practice'} onClick={() => setMode('practice')}>
+                  PRACTICE 实战演练
+                </button>
+              </div>
+              <div className="row">
+                <span className="text-[11px] text-slate-400">
+                  {data.stats.total_nodes} 节点 · {data.stats.personal_nodes} 个人抽取
+                </span>
+                <ModelSwitcher align="up" compact />
+              </div>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {extractOpen && (
+        <ExtractFilesModal
+          onClose={() => setExtractOpen(false)}
+          onDone={() => {
+            setExtractOpen(false)
+            reload()
+          }}
+        />
       )}
     </div>
   )

@@ -78,16 +78,19 @@ class UserProviderCredential(SQLModel, table=True):
 
 
 class ChatGPTAccount(SQLModel, table=True):
-    """Browser-authorized ChatGPT OAuth 2.0 PKCE account (no CLI binary required)."""
+    """Browser-authorized ChatGPT Dynamic Agent Client OAuth 2.0 PKCE account (no CLI binary required)."""
     __tablename__ = "chatgpt_accounts"
 
     id: Optional[int] = Field(default=None, primary_key=True)
     user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
     email: str = Field(default="", max_length=255)
     chatgpt_account_id: str = Field(default="", max_length=128)
+    oauth_client_id: str = Field(default="", max_length=255)
     plan_type: str = Field(default="plus", max_length=32)
     access_token: str = Field(default="")
     refresh_token: str = Field(default="")
+    id_token: str = Field(default="")
+    scopes: str = Field(default="")
     expires_at: datetime = Field(default_factory=utc_now)
     allow_background: bool = Field(default=False)
     is_active: bool = Field(default=True, index=True)
@@ -288,6 +291,69 @@ class TextbookLectureMessage(SQLModel, table=True):
     role: str = Field(max_length=16)  # user | assistant
     content: str
     mode: str = Field(default="live_llm", max_length=32)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class LearningSession(SQLModel, table=True):
+    """LearnHarness-style progressive teaching session: Prober -> plan_init -> Teacher."""
+    __tablename__ = "learning_sessions"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    title: str = Field(max_length=200)
+    subject: str = Field(default="physics", index=True, max_length=32)
+    mode: str = Field(default="teach", max_length=16)      # teach | practice
+    phase: str = Field(default="probing", max_length=24)   # probing | planning | teaching | completed
+    textbook_id: Optional[int] = Field(default=None, index=True)
+    chapter_index: Optional[int] = Field(default=None)
+    plan_json: str = Field(default="{}")                   # {nodes:[{id,title,status}], edges:[{from,to}]}
+    current_node_id: str = Field(default="", max_length=64)
+    extracted_at: Optional[datetime] = Field(default=None)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class LearningTurn(SQLModel, table=True):
+    """One turn inside a LearningSession, carrying prose and optional structured interactive widget."""
+    __tablename__ = "learning_turns"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    session_id: int = Field(index=True, foreign_key="learning_sessions.id")
+    role: str = Field(max_length=24)  # user | assistant | demo_artifact
+    phase: str = Field(default="probing", max_length=24)
+    content_md: str = Field(default="")
+    widget_json: str = Field(default="")  # quiz | explain | plan | demo
+    mode: str = Field(default="demo_engine", max_length=32)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ExtractedConceptNode(SQLModel, table=True):
+    """Proposition / concept node extracted from teaching sessions or uploaded files."""
+    __tablename__ = "extracted_concept_nodes"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    slug: str = Field(index=True, max_length=96)
+    title: str = Field(max_length=120)
+    statement: str = Field(default="", max_length=600)
+    subject: str = Field(default="physics", index=True, max_length=32)
+    cluster_label: str = Field(default="", max_length=120)
+    source_type: str = Field(default="session", max_length=24)  # session | file
+    source_ref: str = Field(default="", max_length=160)
+    mastery: str = Field(default="learning", max_length=24)     # new | learning | mastered
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ExtractedConceptEdge(SQLModel, table=True):
+    """Directed premise -> conclusion reasoning chain edge in the personal knowledge graph."""
+    __tablename__ = "extracted_concept_edges"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    from_slug: str = Field(index=True, max_length=96)
+    to_slug: str = Field(index=True, max_length=96)
+    chain_id: str = Field(default="", max_length=64)
+    relation: str = Field(default="implies", max_length=32)
     created_at: datetime = Field(default_factory=utc_now)
 
 
