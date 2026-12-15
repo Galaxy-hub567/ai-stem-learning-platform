@@ -148,7 +148,7 @@ export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user:
           </div>
         )}
         {error && <ErrorNotice error={error} />}
-        <div className="row province-actions sticky bottom-0 justify-end border-t border-line bg-white py-4">
+        <div className="row province-actions sticky bottom-0 justify-end border-t border-line bg-[var(--surface)] py-4">
           <button type="button" className="btn ghost" onClick={onClose}>
             取消
           </button>
@@ -163,7 +163,7 @@ export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user:
 }
 
 type ModelData = { providers: LLMProviderPreset[]; config: LLMConfigOut }
-const origins = { user_byok: '用户自定义 BYOK', server_env: '服务端 .env', unconfigured: '未配置' }
+const origins = { user_byok: '个人已启用', server_env: '服务端默认', unconfigured: '内置演示引擎' }
 
 export function ModelSettings({ onClose }: Close) {
   const [reset, setReset] = useState(false)
@@ -241,7 +241,9 @@ function ModelForm({ providers, config, reload, reset }: ModelData & { reload: (
         reload()
         return
       }
-      if (!/^https?:\/\//i.test(base.trim()) || !model.trim()) {
+      const isCodexCli = provider.id === 'codex_cli'
+      const normalizedBase = isCodexCli ? 'local://codex-cli' : base.trim()
+      if ((!isCodexCli && !/^https?:\/\//i.test(normalizedBase)) || !model.trim()) {
         setError('请填写有效的 HTTP 或 HTTPS 接口地址和模型名称。')
         return
       }
@@ -253,9 +255,9 @@ function ModelForm({ providers, config, reload, reset }: ModelData & { reload: (
       }
       const request = {
         provider: provider.id,
-        base_url: base.trim(),
+        base_url: normalizedBase,
         model_name: model.trim(),
-        api_key: key.trim() || (provider.requires_api_key ? null : 'ollama'),
+        api_key: key.trim() || (provider.requires_api_key ? null : isCodexCli ? 'codex-cli' : 'ollama'),
       } satisfies LLMTestRequest
       if (action === 'test') {
         const { data } = await api.post<LLMTestResponse>('/api/llm/test', request)
@@ -293,8 +295,9 @@ function ModelForm({ providers, config, reload, reset }: ModelData & { reload: (
         </div>
         {saved.source !== 'unconfigured' && (
           <p className="muted mt-2 break-all text-sm">
+            {saved.provider === 'codex_cli' ? 'ChatGPT 订阅（Codex CLI）· ' : ''}
             {saved.model_name}
-            {saved.masked_api_key && saved.provider !== 'ollama' && (
+            {saved.masked_api_key && saved.provider !== 'ollama' && saved.provider !== 'codex_cli' && (
               <span className="ml-3">{saved.masked_api_key}</span>
             )}
           </p>
@@ -321,22 +324,35 @@ function ModelForm({ providers, config, reload, reset }: ModelData & { reload: (
             ))}
           </select>
         </label>
-        <label className="grid gap-2">
-          接口地址（Base URL）
-          <input
-            className="field"
-            type="url"
-            autoComplete="off"
-            required
-            maxLength={255}
-            placeholder="https://example.com/v1"
-            value={base}
-            onChange={(e) => {
-              setBase(e.target.value)
-              setKey('')
-            }}
-          />
-        </label>
+        {provider.id === 'codex_cli' ? (
+          <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--mint)] p-4 text-sm leading-6">
+            <div className="font-semibold text-[var(--teal)]">ChatGPT Plus / Pro 订阅直连模式</div>
+            <p className="text-[var(--secondary)]">
+              无需单独申请 OpenAI API Key。系统会直接调用你本机已登录的官方 <code>codex</code> CLI（走您的 ChatGPT
+              订阅额度），在「AI 课本精讲」「全局伴学助教」「AI 识题」中提供完整 GPT 推理与讲解。
+            </p>
+            <p className="muted text-xs">
+              提示：此通道适用于本机与桌面端软件运行；部署到公网云服务器供多人使用时，请改选下方 API 通道或在课本讲堂使用「ChatGPT 网页联动」。
+            </p>
+          </div>
+        ) : (
+          <label className="grid gap-2">
+            接口地址（Base URL）
+            <input
+              className="field"
+              type="url"
+              autoComplete="off"
+              required
+              maxLength={255}
+              placeholder="https://example.com/v1"
+              value={base}
+              onChange={(e) => {
+                setBase(e.target.value)
+                setKey('')
+              }}
+            />
+          </label>
+        )}
         <div className="space-y-2">
           <label className="grid gap-2">
             模型名称
@@ -384,6 +400,10 @@ function ModelForm({ providers, config, reload, reset }: ModelData & { reload: (
                 : '密钥保存在服务端。更换接口地址后，请重新输入。'}
             </span>
           </label>
+        ) : provider.id === 'codex_cli' ? (
+          <p className="muted text-xs leading-5">
+            已自动复用本机 Codex CLI 登录态；首次使用请点击下方「测试连接」验证订阅状态，再点击「保存配置」生效。
+          </p>
         ) : (
           <p className="muted text-sm">本地部署无需密钥，请先启动 Ollama 服务。</p>
         )}
@@ -414,7 +434,7 @@ function ModelForm({ providers, config, reload, reset }: ModelData & { reload: (
           <div
             className={
               'rounded-lg p-3 text-sm ' +
-              (result.ok ? 'bg-teal-50 text-[var(--teal)]' : 'bg-rose-50 text-[var(--rose)]')
+              (result.ok ? 'bg-[var(--mint)] text-[var(--teal)]' : 'bg-[var(--alert)] text-[var(--rose)]')
             }
           >
             <div className="flex items-center gap-2 font-medium">

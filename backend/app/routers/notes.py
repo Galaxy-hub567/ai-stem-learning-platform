@@ -165,7 +165,10 @@ def ai_assist_note(
             sys_p = f"你是资深{sub_cn}名师，擅长编写清晰、精准、带 LaTeX 公式的 Markdown 学习笔记。"
             usr_p = f"任务：{action_map[body.action]}\n\n笔记标题：{body.title or '未命名'}\n笔记正文：\n{body.content_md}"
             result = generate_markdown_with_llm(cfg, sys_p, usr_p)
-            return NoteAIAssistResponse(result_md=result, mode="live_llm")
+            return NoteAIAssistResponse(
+                result_md=result,
+                mode="codex_cli" if cfg.provider == "codex_cli" else "live_llm",
+            )
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"AI 笔记助手调用失败：{exc}") from exc
 

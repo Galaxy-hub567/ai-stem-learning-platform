@@ -141,7 +141,7 @@ export interface LLMConfigOut {
 }
 
 export interface LLMConfigUpsert {
-  provider: "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
+  provider: "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
   base_url?: string | null
   model_name: string
   api_key?: string | null
@@ -149,7 +149,7 @@ export interface LLMConfigUpsert {
 }
 
 export interface LLMProviderPreset {
-  id: "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
+  id: "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
   name: string
   category: string
   default_base_url: string
@@ -159,7 +159,7 @@ export interface LLMProviderPreset {
 }
 
 export interface LLMTestRequest {
-  provider?: "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom" | null
+  provider?: "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom" | null
   base_url?: string | null
   model_name?: string | null
   api_key?: string | null
@@ -183,7 +183,7 @@ export interface NoteAIAssistRequest {
 
 export interface NoteAIAssistResponse {
   result_md: string
-  mode: "live_llm" | "demo_engine"
+  mode: "live_llm" | "codex_cli" | "demo_engine"
 }
 
 export interface ProvinceOut {
@@ -421,7 +421,7 @@ export interface SolveImageResponse {
   pitfalls: Array<string>
   recommended_chapter_id?: number | null
   recommended_chapter_title?: string
-  mode: "live_llm" | "demo_engine"
+  mode: "live_llm" | "codex_cli" | "demo_engine"
 }
 
 export interface StudyNoteCreate {
@@ -459,6 +459,13 @@ export interface TextbookExplainRequest {
   chapter_index: number
   question?: string
   style?: "intuitive" | "exam_sprint" | "derivation"
+}
+
+export interface TextbookImportLectureRequest {
+  chapter_index: number
+  question?: string
+  answer_md: string
+  source_label?: string
 }
 
 export interface TextbookImportTextRequest {

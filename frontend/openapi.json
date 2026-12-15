@@ -1138,6 +1138,171 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "Full-Book Textbook Analysis & Live AI Lecturer"
+        ],
+        "summary": "清空当前用户在课本指定章节的 AI 讲解对话（开启新对话）",
+        "operationId": "clear_chapter_lectures_api_textbooks__textbook_id__lectures_delete",
+        "parameters": [
+          {
+            "name": "textbook_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Textbook Id"
+            }
+          },
+          {
+            "name": "chapter_index",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Chapter Index"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/textbooks/{textbook_id}/import-lecture": {
+      "post": {
+        "tags": [
+          "Full-Book Textbook Analysis & Live AI Lecturer"
+        ],
+        "summary": "将 ChatGPT 网页订阅中的精讲内容一键回流存档到当前章节课堂",
+        "operationId": "import_chatgpt_lecture_api_textbooks__textbook_id__import_lecture_post",
+        "parameters": [
+          {
+            "name": "textbook_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Textbook Id"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextbookImportLectureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextbookLectureMessageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/textbooks/{textbook_id}/explain": {
@@ -7426,6 +7591,7 @@
           "provider": {
             "type": "string",
             "enum": [
+              "codex_cli",
               "openai",
               "deepseek",
               "qwen",
@@ -7486,6 +7652,7 @@
           "id": {
             "type": "string",
             "enum": [
+              "codex_cli",
               "openai",
               "deepseek",
               "qwen",
@@ -7543,6 +7710,7 @@
               {
                 "type": "string",
                 "enum": [
+                  "codex_cli",
                   "openai",
                   "deepseek",
                   "qwen",
@@ -7691,6 +7859,7 @@
             "type": "string",
             "enum": [
               "live_llm",
+              "codex_cli",
               "demo_engine"
             ],
             "title": "Mode"
@@ -9219,6 +9388,7 @@
             "type": "string",
             "enum": [
               "live_llm",
+              "codex_cli",
               "demo_engine"
             ],
             "title": "Mode"
@@ -9470,6 +9640,39 @@
           "chapter_index"
         ],
         "title": "TextbookExplainRequest"
+      },
+      "TextbookImportLectureRequest": {
+        "properties": {
+          "chapter_index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Chapter Index"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Question",
+            "default": ""
+          },
+          "answer_md": {
+            "type": "string",
+            "maxLength": 100000,
+            "minLength": 4,
+            "title": "Answer Md"
+          },
+          "source_label": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Source Label",
+            "default": "ChatGPT 网页订阅精讲"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chapter_index",
+          "answer_md"
+        ],
+        "title": "TextbookImportLectureRequest"
       },
       "TextbookImportTextRequest": {
         "properties": {

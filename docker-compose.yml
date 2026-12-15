@@ -1,0 +1,84 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-zhixu}
+      POSTGRES_USER: ${POSTGRES_USER:-zhixu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zhixu_change_me_2026}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zhixu} -d ${POSTGRES_DB:-zhixu}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-zhixu}:${POSTGRES_PASSWORD:-zhixu_change_me_2026}@postgres:5432/${POSTGRES_DB:-zhixu}
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:-replace_with_a_long_random_secret}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,https://localhost}
+      UPLOAD_DIR: /app/uploads
+      EXPORT_DIR: /app/exports
+      LLM_PROVIDER: ${LLM_PROVIDER:-deepseek}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+    volumes:
+      - uploads_data:/app/uploads
+      - exports_data:/app/exports
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    command: ["python", "worker.py"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-zhixu}:${POSTGRES_PASSWORD:-zhixu_change_me_2026}@postgres:5432/${POSTGRES_DB:-zhixu}
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:-replace_with_a_long_random_secret}
+      UPLOAD_DIR: /app/uploads
+      EXPORT_DIR: /app/exports
+      LLM_PROVIDER: ${LLM_PROVIDER:-deepseek}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+    volumes:
+      - uploads_data:/app/uploads
+      - exports_data:/app/exports
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pg_data:
+  uploads_data:
+  exports_data:
+  caddy_data:
+  caddy_config:

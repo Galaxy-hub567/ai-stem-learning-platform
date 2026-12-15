@@ -56,7 +56,9 @@ def upsert_llm_config(
     base_url = resolve_base_url(body.provider, body.base_url)
     if not base_url:
         raise HTTPException(status_code=400, detail="custom 提供商必须填写合法的 base_url")
-    if not (base_url.startswith("http://") or base_url.startswith("https://")):
+    if body.provider == "codex_cli":
+        base_url = "local://codex-cli"
+    elif not (base_url.startswith("http://") or base_url.startswith("https://")):
         raise HTTPException(status_code=400, detail="base_url 必须以 http:// 或 https:// 开头")
 
     existing = session.get(UserLLMConfig, user.id)
@@ -67,7 +69,7 @@ def upsert_llm_config(
     elif existing and existing.provider == body.provider:
         final_key = existing.api_key
     elif not preset.requires_api_key:
-        final_key = "ollama"
+        final_key = "codex-cli" if body.provider == "codex_cli" else "ollama"
     else:
         raise HTTPException(status_code=400, detail=f"{preset.name} 需要提供 API Key")
 

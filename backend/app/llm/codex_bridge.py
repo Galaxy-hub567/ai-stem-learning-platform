@@ -1,0 +1,242 @@
+"""
+Local bridge to OpenAI's official Codex CLI (`codex exec`), allowing users who have
+an active ChatGPT Plus / Pro subscription signed in locally to use GPT models inside
+ZhiXu AI without a separate OpenAI Platform API key.
+
+Strictly invokes the documented non-interactive `codex exec` command with
+`--ignore-user-config --ephemeral -s read-only --skip-git-repo-check`.
+Never bypasses authentication, quotas, or sandbox boundaries.
+"""
+from collections.abc import Iterator
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+from typing import Optional
+
+
+def find_codex_binary() -> Optional[str]:
+    for candidate in ("codex", "codex.cmd", "codex.exe"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
+
+
+def _build_prompt(system_prompt: str, messages: list[dict]) -> str:
+    parts: list[str] = [
+        "【重要指令】你现在作为「知序学堂」高中数理化 AI 讲师直接回答用户问题。"
+        "不要执行任何文件操作或命令行工具，直接输出面向学生的清晰回复。",
+    ]
+    if system_prompt.strip():
+        parts.append(f"【系统角色与教材上下文】\n{system_prompt.strip()}")
+    if messages:
+        parts.append("【对话记录】")
+        for msg in messages:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            if isinstance(content, list):
+                text_bits = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+                content = "\n".join(b for b in text_bits if b)
+            role_cn = "学生" if role == "user" else "AI 讲师"
+            parts.append(f"{role_cn}：{str(content).strip()}")
+    parts.append("请直接给出本轮最终回复（支持 Markdown 与 $...$ / $$...$$ LaTeX 公式）：")
+    return "\n\n".join(parts)
+
+
+def _base_cmd(binary: str, model_name: str, *, json_mode: bool = False, output_file: Optional[str] = None, image_path: Optional[str] = None) -> list[str]:
+    cmd = [
+        binary,
+        "exec",
+        "--ignore-user-config",
+        "--ephemeral",
+        "-s",
+        "read-only",
+        "--skip-git-repo-check",
+        "-m",
+        model_name or "gpt-6.3-astra",
+    ]
+    if json_mode:
+        cmd.append("--json")
+    else:
+        cmd.extend(["--color", "never"])
+    if output_file:
+        cmd.extend(["-o", output_file])
+    if image_path:
+        cmd.extend(["-i", image_path])
+    cmd.append("-")
+    return cmd
+
+
+def _friendly_cli_error(returncode: int, stderr_text: str, stdout_text: str = "") -> str:
+    combined = f"{stderr_text}\n{stdout_text}".strip()
+    low = combined.lower()
+    if "usage limit" in low or "rate limit" in low or "429" in low:
+        return "Codex CLI 提示当前 ChatGPT 订阅已触及用量限额（429），请稍后再试或切换其他模型。"
+    if "login" in low or "unauthorized" in low or "401" in low or "auth" in low:
+        return "本机 Codex CLI 未登录或登录已过期，请在终端执行 `codex login` 完成官方登录后重试。"
+    snippet = combined.splitlines()[-1][:220] if combined else f"退出码 {returncode}"
+    return f"Codex CLI 调用失败：{snippet}"
+
+
+def _clean_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env.setdefault("PYTHONUTF8", "1")
+    return env
+
+
+def run_codex_cli_chat(
+    model_name: str,
+    system_prompt: str,
+    messages: list[dict],
+    *,
+    timeout: int = 180,
+    image_path: Optional[str] = None,
+) -> str:
+    binary = find_codex_binary()
+    if not binary:
+        raise ValueError("未在本机检测到官方 OpenAI Codex CLI（codex）。请先安装并执行 `codex login` 后使用。")
+
+    prompt_text = _build_prompt(system_prompt, messages)
+    with tempfile.TemporaryDirectory(prefix="zhixu_codex_") as tmpdir:
+        out_file = str(Path(tmpdir) / "last_message.txt")
+        cmd = _base_cmd(binary, model_name, json_mode=False, output_file=out_file, image_path=image_path)
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=prompt_text,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                env=_clean_env(),
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError(f"Codex CLI 响应超时（{timeout}s），请稍后重试或简化问题。") from exc
+
+        reply = ""
+        out_path = Path(out_file)
+        if out_path.exists():
+            reply = out_path.read_text(encoding="utf-8", errors="replace").strip()
+
+        if proc.returncode != 0 and not reply:
+            raise RuntimeError(_friendly_cli_error(proc.returncode, proc.stderr, proc.stdout))
+        if not reply:
+            raise ValueError("Codex CLI 未返回有效内容，请检查模型名称与登录状态。")
+        return reply
+
+
+def stream_codex_cli_chat(
+    model_name: str,
+    system_prompt: str,
+    messages: list[dict],
+    *,
+    timeout: int = 240,
+) -> Iterator[str]:
+    """Stream agent messages from `codex exec --json` as text chunks."""
+    binary = find_codex_binary()
+    if not binary:
+        raise ValueError("未在本机检测到官方 OpenAI Codex CLI（codex）。请先安装并执行 `codex login` 后使用。")
+
+    prompt_text = _build_prompt(system_prompt, messages)
+    cmd = _base_cmd(binary, model_name, json_mode=True)
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=_clean_env(),
+    )
+    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+
+    emitted_any = False
+    error_messages: list[str] = []
+    start_ts = time.monotonic()
+
+    try:
+        proc.stdin.write(prompt_text)
+        proc.stdin.close()
+
+        for raw_line in proc.stdout:
+            if time.monotonic() - start_ts > timeout:
+                proc.kill()
+                raise TimeoutError(f"Codex CLI 流式讲解超时（{timeout}s）。")
+            line = raw_line.strip()
+            if not line or not line.startswith("{"):
+                continue
+            try:
+                evt = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+            evt_type = evt.get("type", "")
+            if evt_type in {"error", "turn.failed"}:
+                msg = evt.get("message") or (evt.get("error") or {}).get("message") or str(evt)
+                error_messages.append(str(msg))
+                continue
+
+            # Support delta events if emitted by future Codex CLI builds
+            if evt_type in {"item.delta", "agent_message.delta"}:
+                delta = evt.get("delta") or evt.get("text") or ""
+                if isinstance(delta, str) and delta:
+                    emitted_any = True
+                    yield delta
+                continue
+
+            if evt_type == "item.completed":
+                item = evt.get("item") or {}
+                if item.get("type") == "agent_message":
+                    text = str(item.get("text") or "")
+                    if text and not emitted_any:
+                        emitted_any = True
+                        # Smooth readable chunks for streaming UI
+                        step = 28
+                        for i in range(0, len(text), step):
+                            yield text[i : i + step]
+
+        stderr_text = proc.stderr.read()
+        rc = proc.wait(timeout=15)
+        if not emitted_any:
+            if error_messages:
+                raise RuntimeError(_friendly_cli_error(rc, "\n".join(error_messages), stderr_text))
+            raise RuntimeError(_friendly_cli_error(rc, stderr_text))
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
+
+
+def test_codex_cli_connection(model_name: str) -> tuple[bool, int, str, Optional[str]]:
+    t0 = time.perf_counter()
+    binary = find_codex_binary()
+    if not binary:
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        return (
+            False,
+            elapsed_ms,
+            "未在本机找到官方 OpenAI Codex CLI（codex）。如在云端服务器部署，请改用 OpenAI / DeepSeek / 自定义兼容 API。",
+            None,
+        )
+    try:
+        reply = run_codex_cli_chat(
+            model_name=model_name or "gpt-6.3-astra",
+            system_prompt="连通性测试",
+            messages=[{"role": "user", "content": "请只回复 OK"}],
+            timeout=60,
+        )
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        return True, elapsed_ms, "本机 Codex CLI（ChatGPT 订阅）连通正常", reply[:60]
+    except Exception as exc:
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        return False, elapsed_ms, str(exc), None

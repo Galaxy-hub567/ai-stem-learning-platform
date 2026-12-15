@@ -6,11 +6,21 @@ from openai import APIConnectionError, APITimeoutError, AuthenticationError, Ope
 from sqlmodel import Session
 
 from app.config import settings
+from app.llm.codex_bridge import test_codex_cli_connection
 from app.models import UserLLMConfig
 from app.schemas import LLMProviderPreset
 
 
 PROVIDER_PRESETS: dict[str, LLMProviderPreset] = {
+    "codex_cli": LLMProviderPreset(
+        id="codex_cli",
+        name="ChatGPT Plus/Pro 订阅（本机官方 Codex CLI 直连）",
+        category="GPT 订阅直连",
+        default_base_url="local://codex-cli",
+        recommended_models=["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.4", "o4-mini"],
+        requires_api_key=False,
+        notes="直接调用本机已登录的官方 OpenAI Codex CLI，使用您的 ChatGPT 订阅额度，无需单独购买 API Key（仅适用于本机/桌面版运行；云端公网服务器请使用下方 API 通道）",
+    ),
     "deepseek": LLMProviderPreset(
         id="deepseek",
         name="DeepSeek（国产大模型）",
@@ -129,13 +139,13 @@ def get_effective_llm_config(session: Session, user_id: str) -> ResolvedLLMConfi
             temperature=0.3,
         )
 
-    if settings.llm_provider == "ollama":
+    if settings.llm_provider in {"ollama", "codex_cli"}:
         return ResolvedLLMConfig(
             source="server_env",
-            provider="ollama",
-            base_url=resolve_base_url("ollama", settings.llm_base_url),
+            provider=settings.llm_provider,
+            base_url=resolve_base_url(settings.llm_provider, settings.llm_base_url),
             model_name=settings.llm_model,
-            api_key="ollama",
+            api_key=settings.llm_provider,
             temperature=0.3,
         )
 
@@ -166,6 +176,8 @@ def create_openai_client(cfg: ResolvedLLMConfig, timeout: Optional[int] = None) 
 
 def test_llm_connection(cfg: ResolvedLLMConfig) -> tuple[bool, int, str, Optional[str]]:
     """Send a minimal probe completion to verify provider, endpoint, key, and model."""
+    if cfg.provider == "codex_cli":
+        return test_codex_cli_connection(cfg.model_name)
     t0 = time.perf_counter()
     try:
         client = create_openai_client(cfg, timeout=20)

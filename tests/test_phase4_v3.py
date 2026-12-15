@@ -182,3 +182,64 @@ def test_textbook_import_whole_book_analysis_sse_lecture_and_dynamic_feed(env):
     assert len(feed["open_platforms"]) >= 2
     assert len(feed["recommended_quizzes"]) >= 5
     assert len(feed["textbooks"]) >= 1
+
+
+def test_gpt_subscription_codex_cli_and_lecture_management(env):
+    client, _ = env
+    # 1) codex_cli preset listed first without API key requirement
+    providers = client.get("/api/llm/providers", headers={"X-User-Id": "student_a"}).json()
+    codex = next((p for p in providers if p["id"] == "codex_cli"), None)
+    assert codex is not None
+    assert codex["requires_api_key"] is False
+    assert codex["default_base_url"] == "local://codex-cli"
+
+    # 2) Saving codex_cli config succeeds without API key or http URL
+    r_save = client.put(
+        "/api/llm/config",
+        headers={"X-User-Id": "student_a"},
+        json={
+            "provider": "codex_cli",
+            "base_url": "local://codex-cli",
+            "model_name": "gpt-6.3-astra",
+            "temperature": 0.3,
+        },
+    )
+    assert r_save.status_code == 200
+    assert r_save.json()["provider"] == "codex_cli"
+    assert r_save.json()["source"] == "user_byok"
+
+    # Clean up config so subsequent tests stay isolated
+    assert client.delete("/api/llm/config", headers={"X-User-Id": "student_a"}).status_code == 200
+
+    # 3) ChatGPT Web import-lecture & clear-chapter-lectures endpoints
+    books = client.get("/api/textbooks", headers={"X-User-Id": "student_a"}).json()
+    assert len(books) >= 1
+    tb_id = books[0]["id"]
+
+    r_web = client.post(
+        f"/api/textbooks/{tb_id}/import-lecture",
+        headers={"X-User-Id": "student_a"},
+        json={
+            "chapter_index": 0,
+            "question": "请用直觉讲透导数的几何意义",
+            "answer_md": "导数 $f'(x_0)$ 表示曲线在点 $(x_0, f(x_0))$ 处的切线斜率。",
+            "source_label": "ChatGPT 网页订阅精讲",
+        },
+    )
+    assert r_web.status_code == 200
+    assert r_web.json()["mode"] == "chatgpt_web"
+
+    hist = client.get(f"/api/textbooks/{tb_id}/lectures?chapter_index=0", headers={"X-User-Id": "student_a"}).json()
+    assert any(m["mode"] == "chatgpt_web" for m in hist)
+
+    r_clear = client.delete(
+        f"/api/textbooks/{tb_id}/lectures?chapter_index=0",
+        headers={"X-User-Id": "student_a"},
+    )
+    assert r_clear.status_code == 200
+    assert r_clear.json()["deleted"] >= 2
+    hist_after = client.get(
+        f"/api/textbooks/{tb_id}/lectures?chapter_index=0",
+        headers={"X-User-Id": "student_a"},
+    ).json()
+    assert hist_after == []

@@ -8,12 +8,14 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
+from app.llm.codex_bridge import run_codex_cli_chat, stream_codex_cli_chat
 from app.llm.providers import create_openai_client, get_effective_llm_config
 from app.llm.service import chat_tutor_with_llm
 from app.llm.validator import extract_and_parse_json
 from app.models import ProvinceProfile, Textbook, TextbookLectureMessage, User
 from app.schemas import (
     TextbookExplainRequest,
+    TextbookImportLectureRequest,
     TextbookImportTextRequest,
     TextbookLectureMessageOut,
 )
@@ -339,16 +341,19 @@ def analyze_whole_textbook(
         )
         usr_p = f"教材：《{tb.title}》，目标考区：{prov_name}\n目录与摘要：\n{toc}\n正文节选：\n{(tb.raw_text or '')[:6000]}"
         try:
-            client = create_openai_client(cfg)
-            resp = client.chat.completions.create(
-                model=cfg.model_name,
-                messages=[{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
-                temperature=0.2,
-            )
-            raw = (resp.choices[0].message.content or "").strip() if resp.choices else ""
+            if cfg.provider == "codex_cli":
+                raw = run_codex_cli_chat(cfg.model_name, sys_p, [{"role": "user", "content": usr_p}])
+            else:
+                client = create_openai_client(cfg)
+                resp = client.chat.completions.create(
+                    model=cfg.model_name,
+                    messages=[{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
+                    temperature=0.2,
+                )
+                raw = (resp.choices[0].message.content or "").strip() if resp.choices else ""
             parsed = extract_and_parse_json(raw)
             if isinstance(parsed, dict) and parsed.get("overview"):
-                parsed["mode"] = "live_llm"
+                parsed["mode"] = "codex_cli" if cfg.provider == "codex_cli" else "live_llm"
                 tb.analysis_json = json.dumps(parsed, ensure_ascii=False)
                 session.add(tb)
                 session.commit()
@@ -393,6 +398,75 @@ def get_chapter_lectures(
     ]
 
 
+@router.delete("/{textbook_id}/lectures", summary="清空当前用户在课本指定章节的 AI 讲解对话（开启新对话）")
+def clear_chapter_lectures(
+    textbook_id: int,
+    chapter_index: int = Query(default=0, ge=0),
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    rows = session.exec(
+        select(TextbookLectureMessage).where(
+            TextbookLectureMessage.textbook_id == textbook_id,
+            TextbookLectureMessage.chapter_index == chapter_index,
+            TextbookLectureMessage.user_id == user.id,
+        )
+    ).all()
+    count = len(rows)
+    for r in rows:
+        session.delete(r)
+    session.commit()
+    return {"deleted": count, "textbook_id": textbook_id, "chapter_index": chapter_index}
+
+
+@router.post("/{textbook_id}/import-lecture", response_model=TextbookLectureMessageOut, summary="将 ChatGPT 网页订阅中的精讲内容一键回流存档到当前章节课堂")
+def import_chatgpt_lecture(
+    textbook_id: int,
+    body: TextbookImportLectureRequest,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    tb = session.get(Textbook, textbook_id)
+    if not tb or (not tb.is_public and tb.owner_id != user.id):
+        raise HTTPException(status_code=404, detail="课本不存在或无权操作")
+    chapters = _safe_json(tb.chapters_json, [])
+    if body.chapter_index >= len(chapters):
+        raise HTTPException(status_code=400, detail="指定的章节索引超出范围")
+
+    ch = chapters[body.chapter_index]
+    q_text = body.question.strip() or f"【{body.source_label}】请为我精讲《{ch['title']}》"
+    session.add(
+        TextbookLectureMessage(
+            textbook_id=textbook_id,
+            chapter_index=body.chapter_index,
+            user_id=user.id,
+            role="user",
+            content=q_text,
+            mode="chatgpt_web",
+        )
+    )
+    ai_row = TextbookLectureMessage(
+        textbook_id=textbook_id,
+        chapter_index=body.chapter_index,
+        user_id=user.id,
+        role="assistant",
+        content=body.answer_md.strip(),
+        mode="chatgpt_web",
+    )
+    session.add(ai_row)
+    session.commit()
+    session.refresh(ai_row)
+    return TextbookLectureMessageOut(
+        id=ai_row.id,  # type: ignore[arg-type]
+        textbook_id=ai_row.textbook_id,
+        chapter_index=ai_row.chapter_index,
+        role=ai_row.role,
+        content=ai_row.content,
+        mode=ai_row.mode,
+        created_at=ai_row.created_at,
+    )
+
+
 @router.post("/{textbook_id}/explain", response_model=TextbookLectureMessageOut, summary="针对课本指定章节发起 AI 实时精讲或追问（JSON 响应）")
 def explain_textbook_chapter(
     textbook_id: int,
@@ -434,7 +508,7 @@ def explain_textbook_chapter(
         hist.append({"role": "user", "content": user_prompt})
         try:
             reply_text = chat_tutor_with_llm(cfg, sys_p, hist)
-            mode = "live_llm"
+            mode = "codex_cli" if cfg.provider == "codex_cli" else "live_llm"
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"AI 课本讲解调用失败：{exc}") from exc
     else:
@@ -491,6 +565,17 @@ def explain_textbook_chapter_stream(
     prov_name = prov.name if prov else user.province_code
     cfg = get_effective_llm_config(session, user.id)
     user_prompt = body.question.strip() or f"请用「{body.style}」风格为我系统精讲本章《{ch['title']}》的核心概念、公式推导与高考高频考法。"
+    prior_rows = session.exec(
+        select(TextbookLectureMessage)
+        .where(
+            TextbookLectureMessage.textbook_id == textbook_id,
+            TextbookLectureMessage.chapter_index == body.chapter_index,
+            TextbookLectureMessage.user_id == user.id,
+        )
+        .order_by(TextbookLectureMessage.created_at.asc(), TextbookLectureMessage.id.asc())
+    ).all()
+    prior_hist = [{"role": m.role, "content": m.content} for m in prior_rows[-6:]]
+    prior_hist.append({"role": "user", "content": user_prompt})
 
     def _event_stream():
         collected: list[str] = []
@@ -499,23 +584,30 @@ def explain_textbook_chapter_stream(
             sys_p = (
                 f"你是「知序学堂」高中数理化实时课本精讲名师（熟悉{prov_name}高考考情）。"
                 f"当前课本：《{tb.title}》，当前章节：《{ch['title']}》。"
-                "请紧扣课本原文进行清晰、深入的实时讲解，所有数理化公式严格使用 $...$ 或 $$...$$：\n\n"
+                "请紧扣课本原文进行清晰、深入、像顶级 ChatGPT 导师一样循序渐进的互动讲解，所有数理化公式严格使用 $...$ 或 $$...$$：\n\n"
                 f"{ch['content'][:6000]}"
             )
             try:
-                client = create_openai_client(cfg)
-                stream = client.chat.completions.create(
-                    model=cfg.model_name,
-                    messages=[{"role": "system", "content": sys_p}, {"role": "user", "content": user_prompt}],
-                    temperature=cfg.temperature,
-                    stream=True,
-                )
-                mode = "live_llm"
-                for chunk in stream:
-                    delta = chunk.choices[0].delta.content if chunk.choices and chunk.choices[0].delta else None
-                    if delta:
-                        collected.append(delta)
-                        yield f"data: {json.dumps({'delta': delta, 'mode': mode}, ensure_ascii=False)}\n\n"
+                if cfg.provider == "codex_cli":
+                    mode = "codex_cli"
+                    for delta in stream_codex_cli_chat(cfg.model_name, sys_p, prior_hist):
+                        if delta:
+                            collected.append(delta)
+                            yield f"data: {json.dumps({'delta': delta, 'mode': mode}, ensure_ascii=False)}\n\n"
+                else:
+                    client = create_openai_client(cfg)
+                    stream = client.chat.completions.create(
+                        model=cfg.model_name,
+                        messages=[{"role": "system", "content": sys_p}, *prior_hist],
+                        temperature=cfg.temperature,
+                        stream=True,
+                    )
+                    mode = "live_llm"
+                    for chunk in stream:
+                        delta = chunk.choices[0].delta.content if chunk.choices and chunk.choices[0].delta else None
+                        if delta:
+                            collected.append(delta)
+                            yield f"data: {json.dumps({'delta': delta, 'mode': mode}, ensure_ascii=False)}\n\n"
             except Exception as exc:
                 yield f"data: {json.dumps({'error': f'实时流式讲解失败：{exc}'}, ensure_ascii=False)}\n\n"
                 return

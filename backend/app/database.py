@@ -5,13 +5,33 @@ from sqlmodel import Session, SQLModel, create_engine
 from app.config import settings
 
 
-def _build_engine(db_url: str):
-    connect_args = {}
-    if db_url.startswith("sqlite"):
-        connect_args = {"check_same_thread": False, "timeout": 15}
-    eng = create_engine(db_url, echo=False, connect_args=connect_args)
+def _normalize_db_url(db_url: str) -> str:
+    url = (db_url or "").strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
 
-    if db_url.startswith("sqlite"):
+
+def _build_engine(db_url: str):
+    normalized = _normalize_db_url(db_url)
+    if normalized.startswith("sqlite"):
+        eng = create_engine(
+            normalized,
+            echo=False,
+            connect_args={"check_same_thread": False, "timeout": 15},
+        )
+    else:
+        eng = create_engine(
+            normalized,
+            echo=False,
+            pool_pre_ping=True,
+            pool_size=10,
+            max_overflow=20,
+        )
+
+    if normalized.startswith("sqlite"):
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()

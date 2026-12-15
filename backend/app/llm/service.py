@@ -1,5 +1,9 @@
+import base64
+from pathlib import Path
+import tempfile
 from typing import Optional
 
+from app.llm.codex_bridge import run_codex_cli_chat
 from app.llm.providers import ResolvedLLMConfig, create_openai_client
 from app.llm.validator import (
     GeneratedQuestion,
@@ -11,6 +15,11 @@ from app.llm.validator import (
 
 
 def _call_chat_json(cfg: ResolvedLLMConfig, messages: list[dict]) -> str:
+    if cfg.provider == "codex_cli":
+        sys_msg = "\n\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
+        rest = [m for m in messages if m.get("role") != "system"]
+        return run_codex_cli_chat(cfg.model_name, sys_msg, rest)
+
     client = create_openai_client(cfg)
     kwargs = {
         "model": cfg.model_name,
@@ -100,6 +109,12 @@ def generate_markdown_with_llm(
     user_prompt: str,
 ) -> str:
     """Call LLM for free-form Markdown study guide or AI tutor reply."""
+    if cfg.provider == "codex_cli":
+        return run_codex_cli_chat(
+            cfg.model_name,
+            system_prompt,
+            [{"role": "user", "content": user_prompt}],
+        )
     client = create_openai_client(cfg)
     resp = client.chat.completions.create(
         model=cfg.model_name,
@@ -119,6 +134,8 @@ def chat_tutor_with_llm(
     system_prompt: str,
     history: list[dict],
 ) -> str:
+    if cfg.provider == "codex_cli":
+        return run_codex_cli_chat(cfg.model_name, system_prompt, history)
     client = create_openai_client(cfg)
     messages = [{"role": "system", "content": system_prompt}, *history]
     resp = client.chat.completions.create(
@@ -140,8 +157,7 @@ def solve_image_with_llm(
     problem_text: str = "",
     hint: str = "",
 ) -> dict:
-    """Call OpenAI-compatible Vision/Text LLM to parse and solve a STEM problem as structured JSON."""
-    client = create_openai_client(cfg)
+    """Call OpenAI-compatible Vision/Text LLM or local Codex CLI to parse and solve a STEM problem as structured JSON."""
     sub_cn = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}.get(subject, "高中数理化")
     sys_prompt = (
         f"你是资深{sub_cn}高考名师（熟悉{province_name}考情）。请识别并分步解答学生上传或输入的题目。"
@@ -153,7 +169,6 @@ def solve_image_with_llm(
         '"pitfalls":["易错点1","易错点2"]}'
         "注意 JSON 字符串内所有 LaTeX 反斜杠必须双写（如 \\\\frac）。只输出 JSON，不要输出多余文字。"
     )
-    user_content: list[dict] = []
     prompt_parts = [f"学科：{sub_cn}，目标考区：{province_name}。"]
     if problem_text.strip():
         prompt_parts.append(f"题目文本：\n{problem_text.strip()}")
@@ -161,7 +176,38 @@ def solve_image_with_llm(
         prompt_parts.append(f"学生补充说明：{hint.strip()}")
     if image_data_url:
         prompt_parts.append("请准确识别下方图片中的题目、符号、公式或电路/受力图并分步解答。")
-    user_content.append({"type": "text", "text": "\n".join(prompt_parts)})
+
+    if cfg.provider == "codex_cli":
+        prompt_text = "\n".join(prompt_parts)
+        if image_data_url and "," in image_data_url:
+            header, b64_data = image_data_url.split(",", 1)
+            ext = ".png"
+            if "jpeg" in header or "jpg" in header:
+                ext = ".jpg"
+            elif "webp" in header:
+                ext = ".webp"
+            with tempfile.TemporaryDirectory(prefix="zhixu_snap_") as tmpdir:
+                img_path = str(Path(tmpdir) / f"problem{ext}")
+                Path(img_path).write_bytes(base64.b64decode(b64_data))
+                raw = run_codex_cli_chat(
+                    cfg.model_name,
+                    sys_prompt,
+                    [{"role": "user", "content": prompt_text}],
+                    image_path=img_path,
+                )
+        else:
+            raw = run_codex_cli_chat(
+                cfg.model_name,
+                sys_prompt,
+                [{"role": "user", "content": prompt_text}],
+            )
+        parsed = extract_and_parse_json(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("识题结果格式异常")
+        return parsed
+
+    client = create_openai_client(cfg)
+    user_content: list[dict] = [{"type": "text", "text": "\n".join(prompt_parts)}]
     if image_data_url:
         user_content.append({"type": "image_url", "image_url": {"url": image_data_url}})
 

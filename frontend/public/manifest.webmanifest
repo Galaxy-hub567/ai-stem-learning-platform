@@ -1,0 +1,19 @@
+{
+  "name": "知序学堂 · ZhiXu AI 3.0",
+  "short_name": "知序学堂",
+  "description": "面向全国 31 省的高中数理化分省个性化 AI 学习与全屏课本精讲平台",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#070B14",
+  "background_color": "#070B14",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
