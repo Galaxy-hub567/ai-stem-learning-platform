@@ -12,6 +12,7 @@ LearnHarness-inspired Progressive Teaching Engine & Graph Extraction Pipeline:
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import re
 from typing import Optional
@@ -19,7 +20,7 @@ from typing import Optional
 from sqlmodel import Session, select
 
 from app.llm.providers import ResolvedLLMConfig
-from app.llm.service import generate_markdown_with_llm
+from app.llm.service import generate_markdown_with_llm, stream_events_with_llm
 from app.llm.validator import extract_and_parse_json
 from app.models import (
     ExtractedConceptEdge,
@@ -58,16 +59,30 @@ def _llm_json_with_raw(
     sys_prompt: str,
     user_prompt: str,
     image_data_url: Optional[str] = None,
+    on_event: Optional[Callable[[str, dict], None]] = None,
 ) -> tuple[Optional[dict], str, Optional[str]]:
     """
-    Call the real configured LLM (with optional multimodal image_data_url) and return
-    (parsed_json_or_none, raw_text, error_or_none).
+    Call the real configured LLM (with optional multimodal image_data_url and live on_event streaming)
+    and return (parsed_json_or_none, raw_text, error_or_none).
     NEVER silently swallow real LLM errors into fake canned responses!
     """
     if cfg.source == "unconfigured":
         return None, "", None
     try:
-        raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
+        if on_event is not None:
+            chunks: list[str] = []
+            for kind, piece in stream_events_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url):
+                if kind == "thinking":
+                    on_event("thinking", {"delta": piece})
+                else:
+                    chunks.append(piece)
+                    # Only stream raw text visually if it doesn't look like raw JSON syntax
+                    joined_prefix = "".join(chunks[:3]).lstrip()
+                    if joined_prefix and not joined_prefix.startswith("{") and not joined_prefix.startswith("```json"):
+                        on_event("delta", {"delta": piece})
+            raw = "".join(chunks)
+        else:
+            raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
     except Exception as exc:
         return None, "", str(exc)
     try:
@@ -84,8 +99,9 @@ def _llm_json(
     sys_prompt: str,
     user_prompt: str,
     image_data_url: Optional[str] = None,
+    on_event: Optional[Callable[[str, dict], None]] = None,
 ) -> Optional[dict]:
-    parsed, _, _ = _llm_json_with_raw(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
+    parsed, _, _ = _llm_json_with_raw(cfg, sys_prompt, user_prompt, image_data_url=image_data_url, on_event=on_event)
     return parsed
 
 
@@ -151,6 +167,7 @@ def generate_prober_opening(
     prov_name: str,
     source_excerpt: str = "",
     image_data_url: Optional[str] = None,
+    on_event: Optional[Callable[[str, dict], None]] = None,
 ) -> tuple[str, dict, str]:
     """Turn 1: Prober Agent generates a concise intro + 1 diagnostic probe card (supports pasted screenshots)."""
     sub_cn = SUB_CN.get(subject, "高中数理化")
@@ -164,7 +181,7 @@ def generate_prober_opening(
         '"correct_id":"a","explanation":"一句话揭示核心直觉"}}'
     )
     usr_p = f"学习主题/说明：{topic or '请识别图片中的题目'}\n参考节选：{source_excerpt[:1400]}"
-    parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url)
+    parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
     if parsed and isinstance(parsed.get("probe"), dict):
         pr = parsed["probe"]
         opts = pr.get("options") or []
@@ -224,6 +241,7 @@ def generate_plan_and_first_lesson(
     probe_summary: str,
     source_excerpt: str = "",
     image_data_url: Optional[str] = None,
+    on_event: Optional[Callable[[str, dict], None]] = None,
 ) -> tuple[dict, str, dict, Optional[dict], str]:
     """After probe concludes: build `plan_init` dependency map + teach node 1 + optional autonomous `demo`."""
     sub_cn = SUB_CN.get(subject, "高中数理化")
@@ -234,13 +252,13 @@ def generate_plan_and_first_lesson(
         "1. `plan`: 生成 4~5 个按前置依赖递进的学习节点（`nodes`: [{id, title}], `edges`: [{from, to}]）；\n"
         "2. `lesson_md`: 仅针对第 1 个节点做凝练、直觉导向的精讲（200~380字，规范 $...$ LaTeX，不一次讲完所有节点！）；\n"
         "3. `check_card`: 紧跟第 1 节点的一道 `predict` 或 `check` 交互选择题，帮助学生立刻验证理解；\n"
-        "4. `dispatch_demo`: 如果本节点涉及物理运动/函数动态/化学变化，输出 `{\"title\":\"...\",\"brief\":\"...\"}` 触发动态交互画板，否则为 null。\n"
+        "4. `dispatch_demo`: 如果本节点涉及物理运动/函数动态/化学变化或学生明确要求交互演示，输出 `{\"title\":\"...\",\"brief\":\"...\"}` 触发动态交互画板，否则为 null。\n"
         'JSON 模板：{"plan":{"nodes":[{"id":"n1","title":"..."}],"edges":[{"from":"n1","to":"n2"}]},'
         '"lesson_md":"...","check_card":{"role":"check","question":"...","options":[{"id":"a","label":"..."},{"id":"b","label":"..."},{"id":"c","label":"..."}],"correct_id":"a","explanation":"..."},'
         '"dispatch_demo":null}'
     )
     usr_p = f"主题：{topic}\n摸底结果：{probe_summary}\n参考教材：{source_excerpt[:1800]}"
-    parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url)
+    parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
 
     mode = "demo_engine"
     if parsed and isinstance(parsed.get("plan"), dict) and parsed.get("lesson_md"):
@@ -288,7 +306,8 @@ def generate_plan_and_first_lesson(
             "allow_dont_know": True,
         }
         demo_brief = parsed.get("dispatch_demo") if isinstance(parsed.get("dispatch_demo"), dict) else None
-        if not demo_brief and _should_auto_demo(topic, subject):
+        wants_demo = any(k in (topic + " " + probe_summary) for k in ("交互", "演示", "仿真", "动画", "可视化", "画出来"))
+        if not demo_brief and (wants_demo or _should_auto_demo(topic, subject)):
             demo_brief = {"title": f"{topic} · 动态过程演示", "brief": topic}
         return plan, lesson_md, widget, demo_brief, mode
 
@@ -327,6 +346,7 @@ def generate_teacher_next_step(
     request_demo: bool = False,
     allow_offline_fallback: bool = False,
     image_data_url: Optional[str] = None,
+    on_event: Optional[Callable[[str, dict], None]] = None,
 ) -> tuple[str, Optional[dict], Optional[dict], bool, str]:
     """
     Teacher turn for an ongoing node:
@@ -369,7 +389,9 @@ def generate_teacher_next_step(
         f"近期上下文：\n{hist_snippet}\n\n学生最新输入：{learner_input or '（学生粘贴了一张题目/草稿图片，请先识图并精准解答或点评）'}\n"
         f"是否显式要求动态演示：{request_demo}"
     )
-    parsed, raw_text, err = _llm_json_with_raw(cfg, sys_prompt=sys_p, user_prompt=usr_p, image_data_url=image_data_url)
+    parsed, raw_text, err = _llm_json_with_raw(
+        cfg, sys_prompt=sys_p, user_prompt=usr_p, image_data_url=image_data_url, on_event=on_event
+    )
 
     if cfg.source != "unconfigured":
         mode = f"{cfg.provider}:{cfg.model_name}"
@@ -586,6 +608,7 @@ def materialize_demo_widget(
     explanation_md: str = "",
     allow_offline_fallback: bool = False,
     image_data_url: Optional[str] = None,
+    on_event: Optional[Callable[[str, dict], None]] = None,
 ) -> dict:
     artifact = run_interactive_sim_skill(
         cfg=cfg,
@@ -594,6 +617,7 @@ def materialize_demo_widget(
         chapter_title=title,
         allow_offline_fallback=allow_offline_fallback,
         image_data_url=image_data_url,
+        on_event=on_event,
     )
     return {
         "kind": "sandbox_demo",

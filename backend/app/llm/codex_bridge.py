@@ -183,21 +183,36 @@ def run_codex_cli_chat(
         return reply
 
 
-def stream_codex_cli_chat(
+def stream_codex_cli_events(
     model_name: str,
     system_prompt: str,
     messages: list[dict],
     *,
     timeout: int = 240,
+    image_path: Optional[str] = None,
     reasoning_effort: str = "medium",
-) -> Iterator[str]:
-    """Stream agent messages from `codex exec --json` as text chunks."""
+) -> Iterator[tuple[str, str]]:
+    """
+    Stream structured ("thinking" | "text", delta) events from `codex exec --json`.
+    Surfaces live reasoning summaries / step thoughts as they happen (ChatGPT-like thinking UX).
+    """
     binary = find_codex_binary()
     if not binary:
         raise ValueError("未在本机检测到官方 OpenAI Codex CLI（codex）。请先安装并执行 `codex login` 后使用。")
 
     prompt_text = _build_prompt(system_prompt, messages)
-    cmd = _base_cmd(binary, model_name, json_mode=True, reasoning_effort=reasoning_effort)
+    cmd = _base_cmd(
+        binary,
+        model_name,
+        json_mode=True,
+        image_path=image_path,
+        reasoning_effort=reasoning_effort,
+    )
+    # Request concise reasoning summaries so the UI can show real live thinking progress
+    cmd[1:1] = []  # keep list copy clean
+    insert_idx = cmd.index("-m")
+    cmd[insert_idx:insert_idx] = ["-c", 'model_reasoning_summary="concise"']
+
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
@@ -211,7 +226,7 @@ def stream_codex_cli_chat(
     )
     assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
 
-    emitted_any = False
+    emitted_text = False
     error_messages: list[str] = []
     start_ts = time.monotonic()
 
@@ -222,7 +237,7 @@ def stream_codex_cli_chat(
         for raw_line in proc.stdout:
             if time.monotonic() - start_ts > timeout:
                 proc.kill()
-                raise TimeoutError(f"Codex CLI 流式讲解超时（{timeout}s）。")
+                raise TimeoutError(f"Codex CLI 流式响应超时（{timeout}s）。")
             line = raw_line.strip()
             if not line or not line.startswith("{"):
                 continue
@@ -231,34 +246,43 @@ def stream_codex_cli_chat(
             except json.JSONDecodeError:
                 continue
 
-            evt_type = evt.get("type", "")
+            evt_type = str(evt.get("type") or "")
             if evt_type in {"error", "turn.failed"}:
                 msg = evt.get("message") or (evt.get("error") or {}).get("message") or str(evt)
                 error_messages.append(str(msg))
                 continue
 
-            # Support delta events if emitted by future Codex CLI builds
+            if evt_type in {"reasoning.delta", "item.reasoning.delta", "response.reasoning_summary_text.delta"}:
+                delta = evt.get("delta") or evt.get("text") or ""
+                if isinstance(delta, str) and delta:
+                    yield ("thinking", delta)
+                continue
+
             if evt_type in {"item.delta", "agent_message.delta"}:
                 delta = evt.get("delta") or evt.get("text") or ""
                 if isinstance(delta, str) and delta:
-                    emitted_any = True
-                    yield delta
+                    emitted_text = True
+                    yield ("text", delta)
                 continue
 
-            if evt_type == "item.completed":
+            if evt_type in {"item.updated", "item.completed"}:
                 item = evt.get("item") or {}
-                if item.get("type") == "agent_message":
+                itype = str(item.get("type") or "")
+                if itype == "reasoning":
+                    rtext = str(item.get("text") or "")
+                    if rtext:
+                        yield ("thinking", rtext + "\n")
+                elif itype == "agent_message" and evt_type == "item.completed":
                     text = str(item.get("text") or "")
-                    if text and not emitted_any:
-                        emitted_any = True
-                        # Smooth readable chunks for streaming UI
-                        step = 28
+                    if text and not emitted_text:
+                        emitted_text = True
+                        step = 36
                         for i in range(0, len(text), step):
-                            yield text[i : i + step]
+                            yield ("text", text[i : i + step])
 
         stderr_text = proc.stderr.read()
         rc = proc.wait(timeout=15)
-        if not emitted_any:
+        if not emitted_text:
             if error_messages:
                 raise RuntimeError(_friendly_cli_error(rc, "\n".join(error_messages), stderr_text))
             raise RuntimeError(_friendly_cli_error(rc, stderr_text))
@@ -269,6 +293,26 @@ def stream_codex_cli_chat(
                 proc.wait(timeout=3)
             except Exception:
                 proc.kill()
+
+
+def stream_codex_cli_chat(
+    model_name: str,
+    system_prompt: str,
+    messages: list[dict],
+    *,
+    timeout: int = 240,
+    reasoning_effort: str = "medium",
+) -> Iterator[str]:
+    """Stream agent messages from `codex exec --json` as text chunks."""
+    for kind, chunk in stream_codex_cli_events(
+        model_name,
+        system_prompt,
+        messages,
+        timeout=timeout,
+        reasoning_effort=reasoning_effort,
+    ):
+        if kind == "text":
+            yield chunk
 
 
 def test_codex_cli_connection(model_name: str) -> tuple[bool, int, str, Optional[str]]:

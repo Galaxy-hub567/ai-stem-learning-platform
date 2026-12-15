@@ -1,10 +1,11 @@
+from collections.abc import Iterator
 import base64
 from pathlib import Path
 import tempfile
 from typing import Optional
 
-from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses
-from app.llm.codex_bridge import run_codex_cli_chat
+from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses, stream_chatgpt_oauth_responses
+from app.llm.codex_bridge import run_codex_cli_chat, stream_codex_cli_events
 from app.llm.providers import ResolvedLLMConfig, create_openai_client
 from app.llm.validator import (
     GeneratedQuestion,
@@ -112,6 +113,87 @@ def grade_short_answer_with_llm(
                 }
             )
     raise ValueError(f"简答题批改输出格式校验失败：{last_error}")
+
+
+def stream_events_with_llm(
+    cfg: ResolvedLLMConfig,
+    system_prompt: str,
+    user_prompt: str,
+    image_data_url: Optional[str] = None,
+) -> Iterator[tuple[str, str]]:
+    """
+    Unified streaming event generator yielding ("thinking" | "text", delta) across all channels:
+      - codex_cli (with `-i` multimodal image + reasoning summary)
+      - chatgpt_oauth (OpenAI Responses API streaming)
+      - OpenAI / DeepSeek (`reasoning_content`) / Gemini / Qwen / Ollama / Custom API
+    """
+    if cfg.provider == "chatgpt_oauth":
+        for chunk in stream_chatgpt_oauth_responses(
+            user_id=cfg.user_id,
+            model_name=cfg.model_name,
+            system_prompt=system_prompt,
+            messages=[{"role": "user", "content": user_prompt}],
+            reasoning_effort=cfg.reasoning_effort,
+            image_data_url=image_data_url,
+        ):
+            if chunk:
+                yield ("text", chunk)
+        return
+
+    if cfg.provider == "codex_cli":
+        if image_data_url and "," in image_data_url:
+            header, b64_data = image_data_url.split(",", 1)
+            ext = ".png"
+            if "jpeg" in header or "jpg" in header:
+                ext = ".jpg"
+            elif "webp" in header:
+                ext = ".webp"
+            with tempfile.TemporaryDirectory(prefix="zhixu_vis_stream_") as tmpdir:
+                img_path = str(Path(tmpdir) / f"paste{ext}")
+                Path(img_path).write_bytes(base64.b64decode(b64_data))
+                yield from stream_codex_cli_events(
+                    cfg.model_name,
+                    system_prompt,
+                    [{"role": "user", "content": user_prompt}],
+                    image_path=img_path,
+                    reasoning_effort=cfg.reasoning_effort,
+                )
+            return
+        yield from stream_codex_cli_events(
+            cfg.model_name,
+            system_prompt,
+            [{"role": "user", "content": user_prompt}],
+            reasoning_effort=cfg.reasoning_effort,
+        )
+        return
+
+    client = create_openai_client(cfg)
+    if image_data_url:
+        user_content: object = [
+            {"type": "text", "text": user_prompt},
+            {"type": "image_url", "image_url": {"url": image_data_url}},
+        ]
+    else:
+        user_content = user_prompt
+    stream = client.chat.completions.create(
+        model=cfg.model_name,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},  # type: ignore[arg-type]
+        ],
+        temperature=cfg.temperature,
+        stream=True,
+    )
+    for chunk in stream:
+        if not chunk.choices:
+            continue
+        delta = chunk.choices[0].delta
+        rc = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
+        if isinstance(rc, str) and rc:
+            yield ("thinking", rc)
+        txt = getattr(delta, "content", None)
+        if isinstance(txt, str) and txt:
+            yield ("text", txt)
 
 
 def generate_markdown_with_llm(

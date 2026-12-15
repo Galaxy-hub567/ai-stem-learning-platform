@@ -308,9 +308,10 @@ export default function KnowledgeGraph() {
           topic: clean,
           subject: subject || inferSubject(clean),
           mode,
+          defer_run: true,
           image_data_url: finalImg || undefined,
         },
-        { timeout: 180000 },
+        { timeout: 30000 },
       )
       navigate('/learn/' + resp.data.id)
     } catch (e) {

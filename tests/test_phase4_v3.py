@@ -482,16 +482,27 @@ def test_agent_skills_registry_sim_builder_and_video_director(env):
     assert "class ProblemExplainerScene(Scene):" in vd["manim_code"]
     assert "__zhixuBridgeReady" in vd["html"]
 
-    # 4) Multimodal paste-image flow: image-only session creation & image-only skill request
+    # 4) Multimodal paste-image flow: defer_run instant creation + SSE stream + image-only skill request
     tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
     r_img_sess = client.post(
         "/api/harness/sessions",
         headers=h,
-        json={"topic": "", "subject": "physics", "mode": "teach", "image_data_url": tiny_png},
+        json={"topic": "", "subject": "physics", "mode": "teach", "defer_run": True, "image_data_url": tiny_png},
     )
     assert r_img_sess.status_code == 201
     turns = r_img_sess.json()["turns"]
-    assert any(t["role"] == "user" and t["widget"] and t["widget"]["kind"] == "user_image" for t in turns)
+    assert len(turns) == 1
+    assert turns[0]["role"] == "user" and turns[0]["widget"]["kind"] == "user_image"
+
+    r_stream = client.post(
+        f"/api/harness/sessions/{r_img_sess.json()['id']}/stream",
+        headers=h,
+        json={"initial_run": True},
+    )
+    assert r_stream.status_code == 200
+    assert "event: status" in r_stream.text
+    assert "event: session" in r_stream.text
+    assert "event: done" in r_stream.text
 
     r_img_sim = client.post(
         "/api/skills/sim/generate",

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import re
 import time
 from typing import Optional
 
 from app.llm.providers import ResolvedLLMConfig
-from app.llm.service import generate_markdown_with_llm
+from app.llm.service import generate_markdown_with_llm, stream_events_with_llm
 from app.services.visual_synth import _build_parametric_spec
 from app.skills.registry import skill_registry
 from app.skills.sandbox import (
@@ -473,14 +474,22 @@ def run_interactive_sim_skill(
     previous_html: str = "",
     allow_offline_fallback: bool = False,
     image_data_url: Optional[str] = None,
+    on_event: Optional[Callable[[str, dict], None]] = None,
 ) -> dict:
     """
     Execute the `interactive-sim-builder` Specialist Subagent (LearnHarness demo-builder pattern):
       1. Load `backend/skills/interactive-sim-builder/SKILL.md`
       2. Require a real configured LLM by default (NO silent fake templates!).
          Synthesizes bespoke single-file HTML5 simulation -> verifies with `node --check` & contract -> up to 2 self-heal repair passes.
-      3. Only falls back to local compiler when `allow_offline_fallback=True` is explicitly requested (e.g., deterministic offline CI).
+      3. Emits live `status` & `thinking` events via `on_event` when streaming to the UI.
     """
+    def emit(ev: str, payload: dict) -> None:
+        if on_event:
+            try:
+                on_event(ev, payload)
+            except Exception:
+                pass
+
     spec = skill_registry.get("interactive-sim-builder")
     skill_md = spec.instructions if spec else ""
     max_repairs = spec.max_repair_rounds if spec else 2
@@ -491,6 +500,7 @@ def run_interactive_sim_skill(
             "detail": f"加载技能 {spec.name if spec else 'interactive-sim-builder'} ({spec.path if spec else 'SKILL.md'})",
         }
     ]
+    emit("status", {"stage": "skill_load", "label": "已加载技能 interactive-sim-builder", "detail": spec.path if spec else "SKILL.md"})
 
     if cfg.source == "unconfigured" and not allow_offline_fallback:
         raise ValueError(
@@ -525,8 +535,33 @@ def run_interactive_sim_skill(
 
         for attempt in range(1, max_repairs + 2):
             t0 = time.perf_counter()
+            emit("status", {
+                "stage": "sim_coding",
+                "label": f"第 {attempt} 轮：调用 {cfg.model_name} {'识图并' if image_data_url else ''}编写专属交互仿真代码…",
+                "detail": f"{cfg.provider}/{cfg.model_name}",
+            })
             try:
-                raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
+                if on_event is not None:
+                    chunks: list[str] = []
+                    total_chars = 0
+                    last_kb_mark = 0
+                    for kind, piece in stream_events_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url):
+                        if kind == "thinking":
+                            emit("thinking", {"delta": piece})
+                        else:
+                            chunks.append(piece)
+                            total_chars += len(piece)
+                            kb = total_chars // 1200
+                            if kb > last_kb_mark:
+                                last_kb_mark = kb
+                                emit("status", {
+                                    "stage": "sim_coding",
+                                    "label": f"正在编写定制 HTML5/Canvas2D 仿真代码（已输出 {total_chars / 1024:.1f} KB）…",
+                                    "detail": f"{cfg.provider}/{cfg.model_name}",
+                                })
+                    raw = "".join(chunks)
+                else:
+                    raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
                 candidate = extract_html_document(raw)
                 gen_ms = int((time.perf_counter() - t0) * 1000)
                 trace.append({
@@ -534,6 +569,11 @@ def run_interactive_sim_skill(
                     "status": "ok",
                     "detail": f"模型 ({cfg.provider}/{cfg.model_name}) 生成定制 HTML5 仿真 ({len(candidate) / 1024:.1f} KB)",
                     "duration_ms": gen_ms,
+                })
+                emit("status", {
+                    "stage": "sim_verify",
+                    "label": f"正在运行 Node.js 语法校验与沙箱安全门禁（{len(candidate) / 1024:.1f} KB）…",
+                    "detail": "node --check",
                 })
                 ver = verify_html_demo(candidate)
                 trace.append({
@@ -543,6 +583,11 @@ def run_interactive_sim_skill(
                     "duration_ms": ver.duration_ms,
                 })
                 if ver.ok:
+                    emit("status", {
+                        "stage": "sim_passed",
+                        "label": "沙箱校验 PASSED · 专属交互仿真已就绪",
+                        "detail": " · ".join(c["detail"] for c in ver.checks),
+                    })
                     html = candidate
                     engine_mode = "llm_synthesized"
                     m_title = re.search(r"<title>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
@@ -551,6 +596,7 @@ def run_interactive_sim_skill(
                     notes = f"由真实模型 {cfg.provider}/{cfg.model_name} 按你的题目从零编写并经 Node 沙箱校验通过。"
                     break
                 last_err = " | ".join(ver.errors)
+                emit("thinking", {"delta": f"\n[校验未通过，触发自动修复] {last_err}\n"})
                 user_prompt = (
                     f"你刚才生成的交互仿真未通过自动沙箱校验，报错如下：\n"
                     + "\n".join(f"- {e}" for e in ver.errors)

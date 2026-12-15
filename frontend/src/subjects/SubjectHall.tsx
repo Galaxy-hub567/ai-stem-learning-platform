@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowRight,
@@ -8,12 +8,15 @@ import {
   ImagePlus,
   Layers,
   Sparkles,
+  Square,
   Video,
   Wrench,
   X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
+import { postSSE } from '../sseClient'
+import ThinkingPanel, { type ThinkingLog, type ThinkingStep } from '../ThinkingPanel'
 import ModelSwitcher from '../ModelSwitcher'
 import SandboxArtifactFrame, { type SandboxArtifact } from '../SandboxArtifactFrame'
 import { ErrorNotice, useLoad, useWorkspace } from '../ui'
@@ -117,7 +120,32 @@ export default function SubjectHall() {
   const [videoArtifact, setVideoArtifact] = useState<SandboxArtifact | null>(null)
   const [activeTab, setActiveTab] = useState<'sim' | 'video'>('sim')
   const [skillsOpen, setSkillsOpen] = useState(false)
+  const [liveLog, setLiveLog] = useState<ThinkingLog | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    if (busyMode === 'idle') return
+    const startedAt = Date.now()
+    const timer = window.setInterval(() => {
+      setLiveLog((prev) =>
+        prev && prev.running
+          ? { ...prev, elapsedSec: Number(((Date.now() - startedAt) / 1000).toFixed(1)) }
+          : prev,
+      )
+    }, 200)
+    return () => window.clearInterval(timer)
+  }, [busyMode])
+
+  useEffect(() => () => abortRef.current?.abort(), [])
+
+  function stopRun() {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setBusyMode('idle')
+    setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
+    notify('已停止当前生成')
+  }
 
   async function attachFile(file: File | null) {
     if (!file) return
@@ -148,30 +176,73 @@ export default function SubjectHall() {
     }
     setBusyMode(kind)
     setError('')
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    setLiveLog({
+      steps: [
+        {
+          stage: 'init',
+          label: kind === 'sim' ? '已启动技能 interactive-sim-builder，正在连接大模型…' : '已启动技能 explainer-video-director…',
+          elapsed_s: 0,
+        },
+      ],
+      thoughtText: '',
+      elapsedSec: 0,
+      running: true,
+    })
     try {
       if (kind === 'sim') {
-        const { data } = await api.post<SandboxArtifact>(
-          '/api/skills/sim/generate',
+        await postSSE(
+          '/api/skills/sim/stream',
           { problem_text: text, subject: subKey, image_data_url: img || undefined },
-          { timeout: 180000 },
+          {
+            signal: ctrl.signal,
+            onEvent: (ev, evData) => {
+              if (ev === 'status') {
+                const st: ThinkingStep = {
+                  stage: String(evData.stage || 'step'),
+                  label: String(evData.label || '处理中…'),
+                  detail: evData.detail ? String(evData.detail) : undefined,
+                  elapsed_s: typeof evData.elapsed_s === 'number' ? evData.elapsed_s : undefined,
+                }
+                setLiveLog((prev) => {
+                  if (!prev) return prev
+                  const arr = [...prev.steps]
+                  if (arr.length && arr[arr.length - 1].stage === st.stage) arr[arr.length - 1] = st
+                  else arr.push(st)
+                  return { ...prev, steps: arr }
+                })
+              } else if (ev === 'thinking') {
+                const delta = String(evData.delta || '')
+                if (delta) setLiveLog((prev) => (prev ? { ...prev, thoughtText: prev.thoughtText + delta } : prev))
+              } else if (ev === 'artifact') {
+                setSimArtifact(evData as unknown as SandboxArtifact)
+                setActiveTab('sim')
+                notify('技能 interactive-sim-builder 已实时编译并通过沙箱校验')
+              } else if (ev === 'error') {
+                setError(String(evData.message || '生成失败'))
+              }
+            },
+          },
         )
-        setSimArtifact(data)
-        setActiveTab('sim')
-        notify('技能 interactive-sim-builder 已实时编译并通过沙箱校验')
       } else {
         const { data } = await api.post<SandboxArtifact>(
           '/api/skills/video/generate',
           { problem_text: text, subject: subKey, image_data_url: img || undefined },
-          { timeout: 180000 },
+          { timeout: 180000, signal: ctrl.signal },
         )
         setVideoArtifact(data)
         setActiveTab('video')
         notify('技能 explainer-video-director 已生成分镜视频与 Manim 脚本')
       }
     } catch (e) {
-      setError(errorMessage(e))
+      if ((e as { name?: string })?.name !== 'AbortError') {
+        setError(errorMessage(e))
+      }
     } finally {
+      abortRef.current = null
       setBusyMode('idle')
+      setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
     }
   }
 
@@ -188,9 +259,10 @@ export default function SubjectHall() {
           topic: text,
           subject: subKey,
           mode: 'teach',
+          defer_run: true,
           image_data_url: pastedImg || undefined,
         },
-        { timeout: 180000 },
+        { timeout: 30000 },
       )
       navigate('/learn/' + data.id)
     } catch (e) {
@@ -321,9 +393,23 @@ export default function SubjectHall() {
               带本题进入递进讲堂
               <ArrowRight size={13} />
             </button>
+            {busyMode !== 'idle' && (
+              <button type="button" className="btn text-xs !border-rose-500/40 !text-rose-500" onClick={stopRun}>
+                <Square size={12} fill="currentColor" />
+                停止生成
+              </button>
+            )}
           </div>
           <ModelSwitcher align="up" compact />
         </div>
+
+        {liveLog && (
+          <ThinkingPanel
+            log={liveLog}
+            onStop={busyMode !== 'idle' ? stopRun : undefined}
+            defaultOpen={busyMode !== 'idle'}
+          />
+        )}
 
         {/* Quick authentic problem starters */}
         <div className="row flex-wrap gap-2 pt-2 border-t border-[var(--line)]">

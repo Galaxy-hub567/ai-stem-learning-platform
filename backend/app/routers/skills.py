@@ -1,6 +1,11 @@
+import json
+import queue
+import threading
+import time
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
@@ -72,6 +77,62 @@ def generate_interactive_sim(
     except ValueError as exc:
         code = 428 if cfg.source == "unconfigured" else 502
         raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+
+@router.post("/sim/stream", summary="SSE 流式调用 interactive-sim-builder（实时推送思考过程、代码字节进度与沙箱校验）")
+def stream_interactive_sim(
+    body: SimGenerateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    if len(body.problem_text.strip()) < 2 and not body.image_data_url:
+        raise HTTPException(status_code=400, detail="请输入题目描述或直接粘贴/上传一道题目图片")
+    cfg = get_effective_llm_config(db, user.id)
+
+    def _sse(event: str, data: dict) -> str:
+        return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    def generator():
+        q: queue.Queue = queue.Queue()
+        t0 = time.monotonic()
+
+        def on_event(ev: str, payload: dict) -> None:
+            q.put((ev, {**payload, "elapsed_s": round(time.monotonic() - t0, 1)}))
+
+        def worker() -> None:
+            try:
+                res = run_interactive_sim_skill(
+                    cfg=cfg,
+                    problem_text=body.problem_text,
+                    subject=body.subject,
+                    chapter_title=body.chapter_title,
+                    feedback=body.feedback,
+                    previous_html=body.previous_html,
+                    allow_offline_fallback=body.allow_offline_fallback,
+                    image_data_url=body.image_data_url,
+                    on_event=on_event,
+                )
+                q.put(("artifact", res))
+            except Exception as exc:
+                q.put(("error", {"message": str(exc)}))
+            finally:
+                q.put(("done", {"elapsed_s": round(time.monotonic() - t0, 1)}))
+
+        threading.Thread(target=worker, daemon=True).start()
+        while True:
+            try:
+                ev, payload = q.get(timeout=1.5)
+                yield _sse(ev, payload)
+                if ev == "done":
+                    break
+            except queue.Empty:
+                yield _sse("ping", {"elapsed_s": round(time.monotonic() - t0, 1)})
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/video/generate", summary="调用 explainer-video-director 技能，生成 3Blue1Brown 风格分镜讲解视频与 Manim 脚本")

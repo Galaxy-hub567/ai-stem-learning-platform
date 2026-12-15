@@ -15,11 +15,14 @@ import {
   Orbit,
   Plus,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
+import { postSSE } from '../sseClient'
+import ThinkingPanel, { type ThinkingLog, type ThinkingStep } from '../ThinkingPanel'
 import { MarkdownMath } from '../MarkdownMath'
 import ModelSwitcher from '../ModelSwitcher'
 import DynamicSimPlayer, { type DynamicVisualResult } from '../DynamicSimPlayer'
@@ -160,9 +163,10 @@ function FocusedLauncher() {
           subject: customSubject ?? subject,
           mode: 'teach',
           skip_probe: skipProbe,
+          defer_run: true,
           image_data_url: img || undefined,
         },
-        { timeout: 180000 },
+        { timeout: 30000 },
       )
       navigate('/learn/' + data.id)
     } catch (e) {
@@ -283,7 +287,7 @@ function FocusedLauncher() {
                 className="learn-go-btn"
                 disabled={busy || (topic.trim().length < 2 && !pastedImg)}
               >
-                {busy ? (pastedImg ? '正在识图并开课…' : '正在生成摸底探针…') : '开始学习'}
+                {busy ? '正在进入课堂…' : '开始学习'}
                 <ArrowUp size={15} />
               </button>
             </div>
@@ -365,8 +369,12 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   const [chatImg, setChatImg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [extracting, setExtracting] = useState(false)
+  const [liveLog, setLiveLog] = useState<ThinkingLog | null>(null)
+  const [streamDelta, setStreamDelta] = useState('')
   const feedRef = useRef<HTMLDivElement>(null)
   const chatFileRef = useRef<HTMLInputElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  const autoStartedRef = useRef(false)
 
   async function attachChatFile(file: File | null) {
     if (!file) return
@@ -382,33 +390,131 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     if (data) setSession(data)
   }, [data])
 
+  // Live 0.2s stopwatch while streaming so user always sees real-time progress
+  useEffect(() => {
+    if (!busy) return
+    const startedAt = Date.now()
+    const timer = window.setInterval(() => {
+      setLiveLog((prev) =>
+        prev && prev.running
+          ? { ...prev, elapsedSec: Number(((Date.now() - startedAt) / 1000).toFixed(1)) }
+          : prev,
+      )
+    }, 200)
+    return () => window.clearInterval(timer)
+  }, [busy])
+
+  // Cancel any in-flight SSE stream on unmount
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
+
+  // Auto-trigger streaming opening turn after instant defer_run navigation from /learn or /graph
+  useEffect(() => {
+    if (!session || autoStartedRef.current || busy) return
+    const ts = session.turns || []
+    if (ts.length > 0 && ts.every((t) => t.role === 'user')) {
+      autoStartedRef.current = true
+      void respond({ initial_run: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.id, session?.turns?.length])
+
   useEffect(() => {
     const el = feedRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [session?.turns?.length, busy])
+  }, [session?.turns?.length, busy, liveLog?.steps.length, liveLog?.thoughtText.length, streamDelta.length])
+
+  function stopStreaming() {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setBusy(false)
+    setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
+    notify('已停止当前生成')
+  }
 
   async function respond(payload: {
     message?: string
     answer?: { turn_id: number; choice_id?: string; text?: string; thinking?: string }
     request_demo?: boolean
     request_video?: boolean
+    initial_run?: boolean
     image_data_url?: string
   }) {
     if (busy) return
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
     setBusy(true)
+    setStreamDelta('')
+    setLiveLog({
+      steps: [
+        {
+          stage: 'connect',
+          label: payload.initial_run
+            ? '已进入课堂 · 正在建立大模型连接与上下文…'
+            : payload.request_demo
+              ? '正在调度技能 interactive-sim-builder…'
+              : '正在连接大模型分析你的输入…',
+          elapsed_s: 0,
+        },
+      ],
+      thoughtText: '',
+      elapsedSec: 0,
+      running: true,
+    })
+
+    if (payload.message) setInput('')
+    if (payload.image_data_url) setChatImg(null)
+
     try {
-      const resp = await api.post<SessionDetail>(
-        `/api/harness/sessions/${sessionId}/respond`,
-        payload,
-        { timeout: 180000 },
-      )
-      setSession(resp.data)
-      if (payload.message) setInput('')
-      if (payload.image_data_url) setChatImg(null)
+      await postSSE(`/api/harness/sessions/${sessionId}/stream`, payload as Record<string, unknown>, {
+        signal: ctrl.signal,
+        onEvent: (ev, evData) => {
+          if (ev === 'status') {
+            const step: ThinkingStep = {
+              stage: String(evData.stage || 'step'),
+              label: String(evData.label || '处理中…'),
+              detail: evData.detail ? String(evData.detail) : undefined,
+              elapsed_s: typeof evData.elapsed_s === 'number' ? evData.elapsed_s : undefined,
+            }
+            setLiveLog((prev) => {
+              if (!prev) return prev
+              const nextSteps = [...prev.steps]
+              // Update last step in place if same stage (e.g., KB counter)
+              if (nextSteps.length && nextSteps[nextSteps.length - 1].stage === step.stage) {
+                nextSteps[nextSteps.length - 1] = step
+              } else {
+                nextSteps.push(step)
+              }
+              return { ...prev, steps: nextSteps }
+            })
+          } else if (ev === 'thinking') {
+            const delta = String(evData.delta || '')
+            if (delta) {
+              setLiveLog((prev) => (prev ? { ...prev, thoughtText: prev.thoughtText + delta } : prev))
+            }
+          } else if (ev === 'delta') {
+            const delta = String(evData.delta || '')
+            if (delta) setStreamDelta((prev) => prev + delta)
+          } else if (ev === 'session') {
+            setSession(evData as unknown as SessionDetail)
+            setStreamDelta('')
+          } else if (ev === 'error') {
+            notify(String(evData.message || '生成失败'), 'error')
+          }
+        },
+      })
     } catch (e) {
-      notify(errorMessage(e), 'error')
+      if ((e as { name?: string })?.name !== 'AbortError') {
+        notify(errorMessage(e), 'error')
+      }
     } finally {
+      abortRef.current = null
       setBusy(false)
+      setStreamDelta('')
+      setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
     }
   }
 
@@ -644,10 +750,18 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
             )
           })}
 
-          {busy && (
-            <div className="learn-thinking">
-              <Sparkles size={15} className="text-[var(--blue)] animate-pulse" />
-              <span>正在分析你的理解并组织下一步讲解…</span>
+          {liveLog && (
+            <div className="learn-turn-wrap space-y-3">
+              <ThinkingPanel
+                log={liveLog}
+                onStop={busy ? stopStreaming : undefined}
+                defaultOpen={busy}
+              />
+              {streamDelta && (
+                <article className="learn-ai-turn">
+                  <MarkdownMath markdown={streamDelta} />
+                </article>
+              )}
             </div>
           )}
         </div>
@@ -728,14 +842,26 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
             placeholder="追问细节，或直接 Ctrl+V 粘贴题目/草稿截图让 AI 识图讲解…"
           />
           <ModelSwitcher align="up" compact />
-          <button
-            type="submit"
-            className="gpt-send-btn"
-            disabled={busy || (!input.trim() && !chatImg)}
-            aria-label="发送"
-          >
-            <ArrowUp size={17} />
-          </button>
+          {busy ? (
+            <button
+              type="button"
+              onClick={stopStreaming}
+              className="gpt-send-btn !bg-rose-600 !text-white"
+              title="停止生成"
+              aria-label="停止生成"
+            >
+              <Square size={14} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="gpt-send-btn"
+              disabled={!input.trim() && !chatImg}
+              aria-label="发送"
+            >
+              <ArrowUp size={17} />
+            </button>
+          )}
         </form>
       </div>
     </div>
