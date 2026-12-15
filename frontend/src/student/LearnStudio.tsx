@@ -28,6 +28,7 @@ import { MarkdownMath } from '../MarkdownMath'
 import ModelSwitcher from '../ModelSwitcher'
 import DynamicSimPlayer, { type DynamicVisualResult } from '../DynamicSimPlayer'
 import SandboxArtifactFrame, { type SandboxArtifact } from '../SandboxArtifactFrame'
+import PhysicsScene, { type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
 import StemScene, { type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
 import { ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
 import './learn.css'
@@ -91,6 +92,13 @@ interface StemSceneWidget {
   scene: StemSceneSpec
 }
 
+interface PhysicsSceneWidget {
+  kind: 'physics_scene'
+  title: string
+  brief?: string
+  scene: PhysicsSceneSpec
+}
+
 interface UserImageWidget {
   kind: 'user_image'
   image_data_url: string
@@ -115,7 +123,15 @@ interface LearningTurnOut {
   role: 'user' | 'assistant' | 'demo_artifact'
   phase: string
   content_md: string
-  widget: QuizWidget | ExplainWidget | DemoWidget | SandboxDemoWidget | StemSceneWidget | UserImageWidget | null
+  widget:
+    | QuizWidget
+    | ExplainWidget
+    | DemoWidget
+    | SandboxDemoWidget
+    | StemSceneWidget
+    | PhysicsSceneWidget
+    | UserImageWidget
+    | null
   usage?: TurnUsage | null
   mode: string
   created_at: string
@@ -382,9 +398,16 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
         title: string
         scene: StemSceneSpec
       }
+    | {
+        kind: 'physics_scene'
+        turnId: number
+        title: string
+        scene: PhysicsSceneSpec
+      }
     | null
   >(null)
   const [lastUsage, setLastUsage] = useState<TurnUsage | null>(null)
+  const [lastShareUrl, setLastShareUrl] = useState<string | null>(null)
   const feedRef = useRef<HTMLDivElement>(null)
   const chatFileRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -405,7 +428,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     if (data) setSession(data)
   }, [data])
 
-  // Auto-open the newest generated interactive simulation, native Mafs lab, or video in right pane
+  // Auto-open the newest generated interactive simulation, native Mafs/RK4 lab, or video in right pane
   useEffect(() => {
     if (!session?.turns?.length) return
     const latestArt = [...session.turns]
@@ -415,13 +438,22 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
           t.role === 'demo_artifact' &&
           (t.widget?.kind === 'sandbox_demo' ||
             t.widget?.kind === 'sandbox_video' ||
-            t.widget?.kind === 'stem_scene'),
+            t.widget?.kind === 'stem_scene' ||
+            t.widget?.kind === 'physics_scene'),
       )
     if (latestArt && latestArt.id !== lastOpenedTurnRef.current) {
       if (latestArt.widget?.kind === 'stem_scene') {
         lastOpenedTurnRef.current = latestArt.id
         setActiveArtifact({
           kind: 'stem_scene',
+          turnId: latestArt.id,
+          title: latestArt.widget.title,
+          scene: latestArt.widget.scene,
+        })
+      } else if (latestArt.widget?.kind === 'physics_scene') {
+        lastOpenedTurnRef.current = latestArt.id
+        setActiveArtifact({
+          kind: 'physics_scene',
           turnId: latestArt.id,
           title: latestArt.widget.title,
           scene: latestArt.widget.scene,
@@ -571,6 +603,35 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
       setBusy(false)
       setStreamDelta('')
       setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
+    }
+  }
+
+  async function shareArtifact(
+    artifactKind: 'stem_scene' | 'physics_scene' | 'sandbox_demo',
+    title: string,
+    payload: unknown,
+    verification?: unknown,
+  ) {
+    if (!session) return
+    try {
+      const { data } = await api.post<{ slug: string; share_url: string; version: number }>('/api/shares', {
+        subject: session.subject,
+        artifact_kind: artifactKind,
+        title,
+        payload,
+        verification: verification ?? null,
+        source_session_id: session.id,
+      })
+      const fullUrl = `${window.location.origin}${data.share_url}`
+      setLastShareUrl(data.share_url)
+      try {
+        await navigator.clipboard.writeText(fullUrl)
+        notify(`已生成公开实验卡片（v${data.version}）并复制链接：${data.share_url}`)
+      } catch {
+        notify(`已生成公开实验卡片（v${data.version}）：${fullUrl}`)
+      }
+    } catch (e) {
+      notify(errorMessage(e), 'error')
     }
   }
 
@@ -769,6 +830,19 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                     {((lastUsage.elapsed_ms || 0) / 1000).toFixed(1)}s
                   </div>
                 ) : null}
+                {lastShareUrl && (
+                  <div className="mt-1.5 flex items-center gap-2 text-xs">
+                    <span className="muted">公开实验卡片已生成：</span>
+                    <Link
+                      to={lastShareUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[var(--primary)] underline underline-offset-2"
+                    >
+                      {lastShareUrl}
+                    </Link>
+                  </div>
+                )}
               </div>
 
               {turns.map((turn, idx) => {
@@ -831,6 +905,45 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                                 <div className="text-sm font-medium truncate text-[var(--ink)]">{w.title}</div>
                                 <div className="text-xs muted">
                                   原生 Mafs 交互数学实验室 · {ok ? '✓ SymPy 符号演算已校验' : '待校验'}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="text-xs font-medium text-[var(--primary)] shrink-0">
+                              {isOpen ? '右侧已展开' : '打开实验'}
+                            </span>
+                          </button>
+                        )
+                      })()
+                    ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'physics_scene' ? (
+                      (() => {
+                        const w = turn.widget
+                        const isOpen = activeArtifact?.turnId === turn.id
+                        const ok = !!w.scene?.verification?.verified
+                        return (
+                          <button
+                            type="button"
+                            className={'learn-artifact-chip' + (isOpen ? ' is-open' : '')}
+                            onClick={() =>
+                              setActiveArtifact(
+                                isOpen
+                                  ? null
+                                  : {
+                                      kind: 'physics_scene',
+                                      turnId: turn.id,
+                                      title: w.title,
+                                      scene: w.scene,
+                                    },
+                              )
+                            }
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="learn-artifact-chip-icon">
+                                <Sparkles size={16} />
+                              </span>
+                              <div className="min-w-0 text-left">
+                                <div className="text-sm font-medium truncate text-[var(--ink)]">{w.title}</div>
+                                <div className="text-xs muted">
+                                  原生 RK4 物理交互实验室 · {ok ? '✓ L3 物理守恒已校验' : '待校验'}
                                 </div>
                               </div>
                             </div>
@@ -1031,7 +1144,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
           </div>
         </div>
 
-        {/* Claude Artifacts Right Panel (Native Mafs STEM Lab OR CSP Sandbox Simulation/Video) */}
+        {/* Claude Artifacts Right Panel (Native Mafs Math Lab / Native RK4 Physics Lab / CSP Sandbox) */}
         {activeArtifact && (
           <aside className="learn-artifact-pane" aria-label="交互画板">
             {activeArtifact.kind === 'stem_scene' ? (
@@ -1040,8 +1153,9 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                   key={activeArtifact.turnId}
                   scene={activeArtifact.scene}
                   onClose={() => setActiveArtifact(null)}
-                  onObserved={(summary) =>
-                    void respond({ observation_summary: summary })
+                  onObserved={(summary) => void respond({ observation_summary: summary })}
+                  onShare={(updatedScene) =>
+                    shareArtifact('stem_scene', updatedScene.title, updatedScene, updatedScene.verification)
                   }
                   onVerifyMath={async (expr, params) => {
                     const { data: res } = await api.post<StemVerificationBadge>(
@@ -1056,6 +1170,28 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                   }}
                 />
               </div>
+            ) : activeArtifact.kind === 'physics_scene' ? (
+              <div className="p-4 h-full overflow-y-auto">
+                <PhysicsScene
+                  key={activeArtifact.turnId}
+                  scene={activeArtifact.scene}
+                  onClose={() => setActiveArtifact(null)}
+                  onObserved={(summary) => void respond({ observation_summary: summary })}
+                  onShare={(updatedScene) =>
+                    shareArtifact('physics_scene', updatedScene.title, updatedScene, updatedScene.verification)
+                  }
+                  onVerifyPhysics={async (modelKind, params) => {
+                    const { data: res } = await api.post<PhysicsVerificationBadge>(
+                      '/api/harness/verify-physics',
+                      {
+                        model_kind: modelKind,
+                        params,
+                      },
+                    )
+                    return res
+                  }}
+                />
+              </div>
             ) : (
               <SandboxArtifactFrame
                 key={activeArtifact.turnId}
@@ -1063,6 +1199,12 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                 problemText={activeArtifact.problemText}
                 allowRefine={activeArtifact.allowRefine}
                 bare
+                onShare={() =>
+                  shareArtifact('sandbox_demo', activeArtifact.artifact.title, activeArtifact.artifact, {
+                    verified: !!activeArtifact.artifact.verified,
+                    label: activeArtifact.artifact.verified ? '沙箱静态校验通过' : '自定义交互仿真',
+                  })
+                }
                 onClose={() => setActiveArtifact(null)}
               />
             )}

@@ -38,6 +38,7 @@ type Props = {
   scene: StemSceneSpec
   onClose?: () => void
   onObserved?: (summary: string) => void
+  onShare?: (scene: StemSceneSpec) => void | Promise<void>
   onVerifyMath?: (expr: string, params: Values) => Promise<StemVerificationBadge>
 }
 
@@ -124,7 +125,7 @@ export function StemScene(props: Props) {
   return <Lab key={JSON.stringify(props.scene)} {...props} />
 }
 
-function Lab({ scene, onClose, onObserved, onVerifyMath }: Props) {
+function Lab({ scene, onClose, onObserved, onShare, onVerifyMath }: Props) {
   const [expr, setExpr] = useState(scene.functions[0]?.expr ?? "")
   const [params, setParams] = useState<Values>(() =>
     Object.fromEntries(scene.params.map(p => [p.name, p.value])))
@@ -199,6 +200,22 @@ function Lab({ scene, onClose, onObserved, onVerifyMath }: Props) {
     <div className="lab-row">
       <h3>{scene.title}</h3>
       <span role="status" className="lab-badge" data-valid={!!verified}>{status}</span>
+      {onShare && (
+        <button
+          type="button"
+          onClick={() =>
+            void onShare({
+              ...scene,
+              functions: [{ expr, label: scene.functions[0]?.label || 'f(x)' }, ...scene.functions.slice(1)],
+              params: scene.params.map((p) => ({ ...p, value: params[p.name] ?? p.value })),
+              verification: badge ?? scene.verification,
+            })
+          }
+          title="生成公开可交互分享链接"
+        >
+          分享实验卡
+        </button>
+      )}
       {onClose && <button type="button" aria-label="关闭实验" onClick={onClose}>×</button>}
     </div>
     <small>{badge?.scope_notice || scene.verification.scope_notice}</small>

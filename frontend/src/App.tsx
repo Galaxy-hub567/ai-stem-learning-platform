@@ -50,6 +50,7 @@ const Dashboard = lazy(() => import('./student/Dashboard'))
 const SubjectHall = lazy(() => import('./subjects/SubjectHall'))
 const TextbookStudio = lazy(() => import('./TextbookStudio'))
 const LearnStudio = lazy(() => import('./student/LearnStudio'))
+const ShareArtifactPage = lazy(() => import('./ShareArtifactPage'))
 const Classes = lazy(() => import('./Classes'))
 
 const Exams = lazy(() => import('./student/Exams'))
@@ -250,10 +251,12 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
       .reverse()
       .find(([path]) => activePath === path || activePath.startsWith(path + '/')) ?? nav[0]
   const prov = provinces.find((p) => p.code === user.province_code)
+  const isSharePage = pathname.startsWith('/share/')
   const focused =
-    !isTeacher &&
-    (/^\/exams\/take\/[1-9]\d*$/.test(pathname) || /^\/learn\/[1-9]\d*$/.test(pathname)) &&
-    !!provinces.length
+    isSharePage ||
+    (!isTeacher &&
+      (/^\/exams\/take\/[1-9]\d*$/.test(pathname) || /^\/learn\/[1-9]\d*$/.test(pathname)) &&
+      !!provinces.length)
 
   useEffect(() => {
     let live = true
@@ -767,9 +770,9 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
               </button>
             </div>
           )}
-          {health === 'loading' && !provinces.length ? (
+          {health === 'loading' && !provinces.length && !isSharePage ? (
             fallback
-          ) : health === 'failed' ? (
+          ) : health === 'failed' && !isSharePage ? (
             <>
               <ErrorNotice error={failure} retry={reload} />
               <button className="btn" onClick={() => switchUser(fallbackUsers[0])}>
@@ -788,6 +791,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                     />
                   }
                 />
+                <Route path="/share/:slug" element={<ShareArtifactPage />} />
                 <Route path="/subjects/:subject" element={<SubjectHall />} />
                 <Route path="/learn" element={<LearnStudio />} />
                 <Route path="/learn/:sessionId" element={<LearnStudio />} />

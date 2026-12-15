@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, ChevronDown, Download, Film, Loader2, Maximize2, Minimize2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUp, ChevronDown, Download, Film, Loader2, Maximize2, Minimize2, Share2, X } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { useWorkspace } from './ui'
 
@@ -24,17 +24,31 @@ export interface SandboxArtifact {
   trace?: AgentTraceStep[]
 }
 
+/** Inject strict offline CSP so arbitrary generated HTML cannot exfiltrate data or load external scripts. */
+function hardenSandboxHtml(rawHtml: string): string {
+  const cspMeta =
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src \'none\';">'
+  const html = rawHtml || ''
+  if (/http-equiv=["']Content-Security-Policy["']/i.test(html)) return html
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/<head[^>]*>/i, (m) => `${m}\n${cspMeta}`)
+  }
+  return `<!doctype html><html><head><meta charset="utf-8">${cspMeta}</head><body>${html}</body></html>`
+}
+
 export default function SandboxArtifactFrame({
   artifact: initialArtifact,
   problemText,
   allowRefine = true,
   onClose,
+  onShare,
   bare = false,
 }: {
   artifact: SandboxArtifact
   problemText?: string
   allowRefine?: boolean
   onClose?: () => void
+  onShare?: () => void | Promise<void>
   bare?: boolean
 }) {
   const { notify } = useWorkspace()
@@ -48,6 +62,8 @@ export default function SandboxArtifactFrame({
   const [refineText, setRefineText] = useState('')
   const [refining, setRefining] = useState(false)
 
+  const hardenedHtml = useMemo(() => hardenSandboxHtml(artifact.html), [artifact.html])
+
   useEffect(() => {
     setArtifact(initialArtifact)
   }, [initialArtifact])
@@ -55,7 +71,8 @@ export default function SandboxArtifactFrame({
   useEffect(() => {
     function onMessage(ev: MessageEvent) {
       if (!iframeRef.current || ev.source !== iframeRef.current.contentWindow) return
-      const msg = ev.data || {}
+      if (!ev.data || typeof ev.data !== 'object') return
+      const msg = ev.data as Record<string, unknown>
       if (msg.type === 'zhixu:resize' && typeof msg.height === 'number') {
         setHeight(Math.max(400, Math.min(820, Math.round(msg.height + 10))))
       } else if (msg.type === 'zhixu:record_done' && typeof msg.dataUrl === 'string') {
@@ -164,6 +181,12 @@ export default function SandboxArtifactFrame({
           </div>
         )}
         <div className="ml-auto flex items-center">
+          {onShare && (
+            <button type="button" className={action} onClick={() => void onShare()} title="生成公开分享链接">
+              <Share2 size={14} />
+              分享
+            </button>
+          )}
           <button type="button" className={action} disabled={recording || refining} onClick={triggerRecordVideo} title="录制并下载 WebM 视频">
             <Film size={14} />
             {recording ? '录制中…' : '导出视频'}
@@ -186,7 +209,8 @@ export default function SandboxArtifactFrame({
           title={artifact.title}
           className={scriptVisible ? 'hidden' : 'block h-full w-full border-0'}
           sandbox="allow-scripts"
-          srcDoc={artifact.html}
+          referrerPolicy="no-referrer"
+          srcDoc={hardenedHtml}
         />
         {scriptVisible && (
           <div className="flex h-full flex-col">

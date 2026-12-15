@@ -344,6 +344,26 @@ class LearningEvidence(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class SharedArtifact(SQLModel, table=True):
+    """Publicly shareable, versioned interactive STEM artifact card (growth & teacher distribution loop)."""
+    __tablename__ = "shared_artifacts"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    slug: str = Field(index=True, unique=True, max_length=24)
+    owner_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    author_name: str = Field(default="Orrery 创作者", max_length=80)
+    subject: str = Field(default="math", index=True, max_length=32)
+    artifact_kind: str = Field(default="stem_scene", max_length=32)  # stem_scene | physics_scene | sandbox_demo
+    title: str = Field(max_length=200)
+    version: int = Field(default=1)
+    source_session_id: Optional[int] = Field(default=None, index=True)
+    payload_json: str = Field(default="{}")
+    verification_json: str = Field(default="{}")
+    view_count: int = Field(default=0)
+    fork_count: int = Field(default=0)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class ExtractedConceptNode(SQLModel, table=True):
     """Proposition / concept node extracted from teaching sessions or uploaded files."""
     __tablename__ = "extracted_concept_nodes"

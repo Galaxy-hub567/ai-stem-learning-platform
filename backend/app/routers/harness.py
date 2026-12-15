@@ -79,6 +79,13 @@ class VerifyMathRequest(BaseModel):
     domain: tuple[float, float] = (-6.0, 6.0)
 
 
+class VerifyPhysicsRequest(BaseModel):
+    model_kind: Literal["charged_particle_em", "incline_block_energy"]
+    params: dict[str, float] = Field(default_factory=dict)
+    claimed_radius: Optional[float] = None
+    claimed_accel: Optional[float] = None
+
+
 @router.get("/sessions", summary="获取当前用户的递进式学习会话列表")
 def list_sessions(
     user: User = Depends(get_current_user),
@@ -327,6 +334,21 @@ def verify_math_expression(
         claimed_derivative=body.claimed_derivative,
         claimed_critical_x=body.claimed_critical_x,
         domain=body.domain,
+    )
+
+
+@router.post("/verify-physics", summary="L3 RK4 物理轨迹与守恒律残差验算")
+def verify_physics_model(
+    body: VerifyPhysicsRequest,
+    user: User = Depends(get_current_user),
+):
+    from app.services.physics_verifier import verify_physics_scene
+
+    return verify_physics_scene(
+        model_kind=body.model_kind,
+        params=body.params or None,
+        claimed_radius=body.claimed_radius,
+        claimed_accel=body.claimed_accel,
     )
 
 

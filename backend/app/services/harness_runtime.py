@@ -184,6 +184,51 @@ def materialize_native_math_scene(
     }
 
 
+def should_use_native_physics(subject: str, text: str, explicit_native: bool = False) -> bool:
+    if explicit_native and subject == "physics":
+        return True
+    if subject != "physics":
+        return False
+    low = (text or "").lower()
+    physics_markers = (
+        "磁场", "电场", "洛伦兹", "组合场", "复合场", "带电粒子", "偏转", "回旋",
+        "斜面", "滑块", "摩擦", "动能", "势能", "机械能", "功能关系", "动量", "加速度",
+    )
+    return any(k in low for k in physics_markers)
+
+
+def materialize_native_physics_scene(
+    *,
+    topic: str,
+    brief: str,
+    node_title: str,
+    usage: UsageTracker,
+) -> dict[str, Any]:
+    """
+    Build a Tier-1 Native RK4 Physics Lab pre-verified by L3 conservation & trajectory checks (<1s).
+    """
+    from app.services.physics_verifier import build_verified_physics_scene
+
+    usage.record_tool("physics_verifier")
+    usage.record_tool("rk4_physics_scene_builder")
+    combined = f"{topic}\n{brief}".strip()
+    poe_prompt = (
+        f"先在脑中预测：改变控制参数时，「{node_title}」的轨迹曲率、速度或能量转化会如何变化？"
+        "再点击播放或拖动下方参数滑块收集实时读数，点击「记录当前实验读数并进入解释」。"
+    )
+    scene = build_verified_physics_scene(
+        topic=combined,
+        title=f"{node_title} · 原生物理实验室",
+        poe_prompt=poe_prompt,
+    )
+    return {
+        "kind": "physics_scene",
+        "title": scene.get("title") or f"{node_title} · 原生物理实验室",
+        "brief": brief or topic,
+        "scene": scene,
+    }
+
+
 def _build_transfer_quiz(node_title: str, subject: str, topic: str) -> dict[str, Any]:
     """Independent POE-T transfer check required before promoting a node to mastered."""
     if subject == "math":
@@ -318,8 +363,10 @@ def execute_harness_turn(
         img_url: Optional[str],
         phase_name: str,
     ) -> None:
-        use_native = should_use_native_mafs(ls.subject, f"{ls.title} {title} {brief}", explicit_native=request_native_lab)
-        if use_native:
+        use_native_math = should_use_native_mafs(
+            ls.subject, f"{ls.title} {title} {brief}", explicit_native=request_native_lab and ls.subject == "math"
+        )
+        if use_native_math:
             emit("status", {
                 "stage": "demo",
                 "label": "正在调用 SymPy + NumPy 验算并装配原生 Mafs 函数实验室…",
@@ -342,6 +389,37 @@ def execute_harness_turn(
                     widget_json=json.dumps(scene_w, ensure_ascii=False),
                     usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
                     mode="native_mafs",
+                )
+            )
+            db.commit()
+            return
+
+        use_native_phys = should_use_native_physics(
+            ls.subject, f"{ls.title} {title} {brief}", explicit_native=request_native_lab and ls.subject == "physics"
+        )
+        if use_native_phys:
+            emit("status", {
+                "stage": "demo",
+                "label": "正在运行 RK4 数值积分与 L3 物理守恒校验，装配原生物理实验室…",
+                "detail": title,
+            })
+            phys_w = materialize_native_physics_scene(
+                topic=ls.title,
+                brief=brief or ls.title,
+                node_title=title or current_node["title"],
+                usage=usage,
+            )
+            ver = phys_w["scene"].get("verification") or {}
+            ver_tag = "✓ 物理守恒与轨迹已校验" if ver.get("verified") else "待进一步验算"
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="demo_artifact",
+                    phase=phase_name,
+                    content_md=f"已生成原生 RK4 物理实验：**{phys_w['title']}**（{ver_tag}）",
+                    widget_json=json.dumps(phys_w, ensure_ascii=False),
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                    mode="native_rk4",
                 )
             )
             db.commit()
@@ -442,7 +520,7 @@ def execute_harness_turn(
             db.commit()
             _emit_session_now()
 
-            if demo_brief or should_use_native_mafs(ls.subject, opening_text):
+            if demo_brief or should_use_native_mafs(ls.subject, opening_text) or should_use_native_physics(ls.subject, opening_text):
                 _attach_demo_or_native(
                     title=(demo_brief or {}).get("title") or ls.title,
                     brief=(demo_brief or {}).get("brief") or opening_text,
@@ -654,7 +732,7 @@ def execute_harness_turn(
         db.commit()
         _emit_session_now()
 
-        if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title):
+        if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title) or should_use_native_physics(ls.subject, ls.title):
             _attach_demo_or_native(
                 title=(demo_brief or {}).get("title") or ls.title,
                 brief=(demo_brief or {}).get("brief") or ls.title,

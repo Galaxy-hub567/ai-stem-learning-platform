@@ -19,6 +19,7 @@ from app.routers import (
     provinces,
     quizzes,
     resources,
+    shares,
     skills,
     stats_reports,
     submissions,
@@ -62,6 +63,7 @@ app.include_router(auth.router)
 app.include_router(classrooms.router)
 app.include_router(textbooks.router)
 app.include_router(skills.router)
+app.include_router(shares.router)
 app.include_router(harness.router)
 app.include_router(visuals.router)
 app.include_router(provinces.router)
