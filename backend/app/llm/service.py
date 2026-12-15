@@ -18,7 +18,7 @@ def _call_chat_json(cfg: ResolvedLLMConfig, messages: list[dict]) -> str:
     if cfg.provider == "codex_cli":
         sys_msg = "\n\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
         rest = [m for m in messages if m.get("role") != "system"]
-        return run_codex_cli_chat(cfg.model_name, sys_msg, rest)
+        return run_codex_cli_chat(cfg.model_name, sys_msg, rest, reasoning_effort=cfg.reasoning_effort)
 
     client = create_openai_client(cfg)
     kwargs = {
@@ -114,6 +114,7 @@ def generate_markdown_with_llm(
             cfg.model_name,
             system_prompt,
             [{"role": "user", "content": user_prompt}],
+            reasoning_effort=cfg.reasoning_effort,
         )
     client = create_openai_client(cfg)
     resp = client.chat.completions.create(
@@ -135,7 +136,7 @@ def chat_tutor_with_llm(
     history: list[dict],
 ) -> str:
     if cfg.provider == "codex_cli":
-        return run_codex_cli_chat(cfg.model_name, system_prompt, history)
+        return run_codex_cli_chat(cfg.model_name, system_prompt, history, reasoning_effort=cfg.reasoning_effort)
     client = create_openai_client(cfg)
     messages = [{"role": "system", "content": system_prompt}, *history]
     resp = client.chat.completions.create(

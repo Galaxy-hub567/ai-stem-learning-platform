@@ -590,7 +590,12 @@ def explain_textbook_chapter_stream(
             try:
                 if cfg.provider == "codex_cli":
                     mode = "codex_cli"
-                    for delta in stream_codex_cli_chat(cfg.model_name, sys_p, prior_hist):
+                    for delta in stream_codex_cli_chat(
+                        cfg.model_name,
+                        sys_p,
+                        prior_hist,
+                        reasoning_effort=cfg.reasoning_effort,
+                    ):
                         if delta:
                             collected.append(delta)
                             yield f"data: {json.dumps({'delta': delta, 'mode': mode}, ensure_ascii=False)}\n\n"

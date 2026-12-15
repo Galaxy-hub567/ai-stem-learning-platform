@@ -26,6 +26,40 @@ def find_codex_binary() -> Optional[str]:
     return None
 
 
+def list_codex_subscription_models() -> list[dict]:
+    """Read available GPT subscription models from local `~/.codex/models_cache.json`."""
+    defaults = [
+        {"id": "gpt-6.3-astra", "label": "gpt-6.3-astra", "tier": "旗舰订阅"},
+        {"id": "gpt-6.2-sol", "label": "gpt-6.2-sol", "tier": "深度推理"},
+        {"id": "gpt-6.2-astra", "label": "gpt-6.2-astra", "tier": "均衡高效"},
+        {"id": "gpt-6.1-sol", "label": "gpt-6.1-sol", "tier": "稳定推理"},
+        {"id": "gpt-5.4", "label": "gpt-5.4", "tier": "经典 GPT"},
+    ]
+    codex_home = Path(os.getenv("CODEX_HOME") or (Path.home() / ".codex"))
+    cache_path = codex_home / "models_cache.json"
+    if not cache_path.exists():
+        return defaults
+    try:
+        raw = json.loads(cache_path.read_text(encoding="utf-8", errors="replace"))
+        models = raw.get("models", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+        out: list[dict] = []
+        seen: set[str] = set()
+        for item in models:
+            if not isinstance(item, dict):
+                continue
+            slug = str(item.get("slug") or item.get("id") or "").strip()
+            if not slug or slug in seen or "reserve" in slug.lower():
+                continue
+            seen.add(slug)
+            disp = str(item.get("display_name") or slug).strip()
+            out.append({"id": slug, "label": disp, "tier": "ChatGPT 订阅"})
+            if len(out) >= 12:
+                break
+        return out or defaults
+    except Exception:
+        return defaults
+
+
 def _build_prompt(system_prompt: str, messages: list[dict]) -> str:
     parts: list[str] = [
         "【重要指令】你现在作为「知序学堂」高中数理化 AI 讲师直接回答用户问题。"
@@ -47,7 +81,16 @@ def _build_prompt(system_prompt: str, messages: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
-def _base_cmd(binary: str, model_name: str, *, json_mode: bool = False, output_file: Optional[str] = None, image_path: Optional[str] = None) -> list[str]:
+def _base_cmd(
+    binary: str,
+    model_name: str,
+    *,
+    json_mode: bool = False,
+    output_file: Optional[str] = None,
+    image_path: Optional[str] = None,
+    reasoning_effort: str = "medium",
+) -> list[str]:
+    effort = reasoning_effort if reasoning_effort in {"low", "medium", "high"} else "medium"
     cmd = [
         binary,
         "exec",
@@ -56,6 +99,8 @@ def _base_cmd(binary: str, model_name: str, *, json_mode: bool = False, output_f
         "-s",
         "read-only",
         "--skip-git-repo-check",
+        "-c",
+        f'model_reasoning_effort="{effort}"',
         "-m",
         model_name or "gpt-6.3-astra",
     ]
@@ -95,6 +140,7 @@ def run_codex_cli_chat(
     *,
     timeout: int = 180,
     image_path: Optional[str] = None,
+    reasoning_effort: str = "medium",
 ) -> str:
     binary = find_codex_binary()
     if not binary:
@@ -103,7 +149,14 @@ def run_codex_cli_chat(
     prompt_text = _build_prompt(system_prompt, messages)
     with tempfile.TemporaryDirectory(prefix="zhixu_codex_") as tmpdir:
         out_file = str(Path(tmpdir) / "last_message.txt")
-        cmd = _base_cmd(binary, model_name, json_mode=False, output_file=out_file, image_path=image_path)
+        cmd = _base_cmd(
+            binary,
+            model_name,
+            json_mode=False,
+            output_file=out_file,
+            image_path=image_path,
+            reasoning_effort=reasoning_effort,
+        )
         try:
             proc = subprocess.run(
                 cmd,
@@ -136,6 +189,7 @@ def stream_codex_cli_chat(
     messages: list[dict],
     *,
     timeout: int = 240,
+    reasoning_effort: str = "medium",
 ) -> Iterator[str]:
     """Stream agent messages from `codex exec --json` as text chunks."""
     binary = find_codex_binary()
@@ -143,7 +197,7 @@ def stream_codex_cli_chat(
         raise ValueError("未在本机检测到官方 OpenAI Codex CLI（codex）。请先安装并执行 `codex login` 后使用。")
 
     prompt_text = _build_prompt(system_prompt, messages)
-    cmd = _base_cmd(binary, model_name, json_mode=True)
+    cmd = _base_cmd(binary, model_name, json_mode=True, reasoning_effort=reasoning_effort)
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,

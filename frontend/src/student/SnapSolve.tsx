@@ -5,6 +5,8 @@ import { api, errorMessage } from '../api'
 import { ErrorNotice, MathText, useLoad, useWorkspace } from '../ui'
 import type { SolveImageRequest, SolveImageResponse, StudyNoteCreate, StudyNoteOut } from '../types'
 import { getOverview } from './curriculum'
+import ModelSwitcher from '../ModelSwitcher'
+import DynamicSimPlayer from '../DynamicSimPlayer'
 import Adaptive from './Adaptive'
 import { subjects, useInitialSubject } from './Practice'
 import './snap.css'
@@ -146,7 +148,9 @@ export default function SnapSolve() {
     <div className="stack">
       <div className="row justify-between">
         <h1>AI 识题与刷题</h1>
-        <div className="subjects snap-tabs">
+        <div className="row">
+          <ModelSwitcher align="down" compact />
+          <div className="subjects snap-tabs">
           <button aria-pressed={!adaptive} onClick={() => navigate('/snap?subject=' + subject)}>
             <ScanLine size={16} />
             拍照 / 截图识题
@@ -159,6 +163,7 @@ export default function SnapSolve() {
             <Target size={16} />
             Level 1~3 自适应冲刺
           </button>
+        </div>
         </div>
       </div>
       {adaptive ? (
@@ -329,6 +334,14 @@ export default function SnapSolve() {
                     <MathText text={p} />
                   </p>
                 ))}
+                <DynamicSimPlayer
+                  key={result.recognized_stem.slice(0, 48)}
+                  subject={subject}
+                  chapterTitle={result.recommended_chapter_title}
+                  problemText={problem.trim() || result.recognized_stem}
+                  explanationMd={result.steps.join('\n')}
+                  compactTriggerLabel="动态绘制本题运动/变化过程 & 导出讲解视频"
+                />
                 <div className="row mt-5">
                   <button className="btn primary" disabled={!!busy} onClick={save}>
                     <FilePlus2 />

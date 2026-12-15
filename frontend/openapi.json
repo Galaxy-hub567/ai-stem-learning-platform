@@ -1471,6 +1471,81 @@
         }
       }
     },
+    "/api/visuals/generate": {
+      "post": {
+        "tags": [
+          "Generative Dynamic Simulation & Video Studio"
+        ],
+        "summary": "为任意高中数理化题目或课本章节实时生成动态交互画板（支持参数调节与录制导出讲解视频）",
+        "operationId": "generate_visual_simulation_api_visuals_generate_post",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisualGenerateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualGenerateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/provinces": {
       "get": {
         "tags": [
@@ -1912,7 +1987,7 @@
     "/api/llm/providers": {
       "get": {
         "tags": [
-          "LLM BYOK"
+          "LLM BYOK & Relay Hub"
         ],
         "summary": "获取支持的大模型厂商预设列表",
         "operationId": "list_llm_providers_api_llm_providers_get",
@@ -1934,10 +2009,402 @@
         }
       }
     },
+    "/api/llm/catalog": {
+      "get": {
+        "tags": [
+          "LLM BYOK & Relay Hub"
+        ],
+        "summary": "中转站式统一模型目录（汇总已接入的订阅通道、API 密钥与可切换具体模型）",
+        "operationId": "get_llm_catalog_api_llm_catalog_get",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/llm/credentials/{provider}": {
+      "put": {
+        "tags": [
+          "LLM BYOK & Relay Hub"
+        ],
+        "summary": "在多源模型中转库中保存或更新某个厂商的密钥与自定义模型",
+        "operationId": "save_provider_credential_api_llm_credentials__provider__put",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "codex_cli",
+                "openai",
+                "deepseek",
+                "qwen",
+                "zhipu",
+                "gemini",
+                "ollama",
+                "custom"
+              ],
+              "type": "string",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderCredentialUpsert"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "LLM BYOK & Relay Hub"
+        ],
+        "summary": "移除多源模型中转库中指定厂商的已存密钥",
+        "operationId": "delete_provider_credential_api_llm_credentials__provider__delete",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "codex_cli",
+                "openai",
+                "deepseek",
+                "qwen",
+                "zhipu",
+                "gemini",
+                "ollama",
+                "custom"
+              ],
+              "type": "string",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/llm/credentials/{provider}/fetch-models": {
+      "post": {
+        "tags": [
+          "LLM BYOK & Relay Hub"
+        ],
+        "summary": "从中转站或官方 OpenAI 兼容端点实时拉取可用模型列表",
+        "operationId": "fetch_remote_models_api_llm_credentials__provider__fetch_models_post",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "codex_cli",
+                "openai",
+                "deepseek",
+                "qwen",
+                "zhipu",
+                "gemini",
+                "ollama",
+                "custom"
+              ],
+              "type": "string",
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/llm/switch": {
+      "post": {
+        "tags": [
+          "LLM BYOK & Relay Hub"
+        ],
+        "summary": "对话框内一键切换当前活跃模型与推理深度（订阅 / API 自由切换）",
+        "operationId": "switch_active_model_api_llm_switch_post",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-User-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-User-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LLMSwitchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMConfigOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/llm/config": {
       "get": {
         "tags": [
-          "LLM BYOK"
+          "LLM BYOK & Relay Hub"
         ],
         "summary": "查询当前用户生效的大模型配置（密钥脱敏）",
         "operationId": "get_llm_config_api_llm_config_get",
@@ -2000,7 +2467,7 @@
       },
       "put": {
         "tags": [
-          "LLM BYOK"
+          "LLM BYOK & Relay Hub"
         ],
         "summary": "保存/更新当前用户自定义模型接入配置（BYOK）",
         "operationId": "upsert_llm_config_api_llm_config_put",
@@ -2073,7 +2540,7 @@
       },
       "delete": {
         "tags": [
-          "LLM BYOK"
+          "LLM BYOK & Relay Hub"
         ],
         "summary": "清除当前用户自定义模型配置，恢复使用服务端 .env 默认配置",
         "operationId": "delete_llm_config_api_llm_config_delete",
@@ -2136,7 +2603,7 @@
     "/api/llm/test": {
       "post": {
         "tags": [
-          "LLM BYOK"
+          "LLM BYOK & Relay Hub"
         ],
         "summary": "测试当前配置或表单中模型 API 的连通性",
         "operationId": "test_llm_api_llm_test_post",
@@ -7561,6 +8028,11 @@
             "type": "number",
             "title": "Temperature"
           },
+          "reasoning_effort": {
+            "type": "string",
+            "title": "Reasoning Effort",
+            "default": "medium"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -7638,6 +8110,16 @@
             "minimum": 0.0,
             "title": "Temperature",
             "default": 0.3
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Reasoning Effort",
+            "default": "medium"
           }
         },
         "type": "object",
@@ -7702,6 +8184,46 @@
           "notes"
         ],
         "title": "LLMProviderPreset"
+      },
+      "LLMSwitchRequest": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "codex_cli",
+              "openai",
+              "deepseek",
+              "qwen",
+              "zhipu",
+              "gemini",
+              "ollama",
+              "custom"
+            ],
+            "title": "Provider"
+          },
+          "model_name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Model Name"
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Reasoning Effort",
+            "default": "medium"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "model_name"
+        ],
+        "title": "LLMSwitchRequest"
       },
       "LLMTestRequest": {
         "properties": {
@@ -7871,6 +8393,60 @@
           "mode"
         ],
         "title": "NoteAIAssistResponse"
+      },
+      "ProviderCredentialUpsert": {
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "custom_models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Custom Models"
+          },
+          "activate": {
+            "type": "boolean",
+            "title": "Activate",
+            "default": false
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          }
+        },
+        "type": "object",
+        "title": "ProviderCredentialUpsert"
       },
       "ProvinceOut": {
         "properties": {
@@ -9933,6 +10509,96 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VisualGenerateRequest": {
+        "properties": {
+          "problem_text": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 4,
+            "title": "Problem Text"
+          },
+          "subject": {
+            "type": "string",
+            "enum": [
+              "math",
+              "physics",
+              "chemistry"
+            ],
+            "title": "Subject",
+            "default": "physics"
+          },
+          "chapter_title": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Chapter Title",
+            "default": ""
+          },
+          "explanation_md": {
+            "type": "string",
+            "maxLength": 12000,
+            "title": "Explanation Md",
+            "default": ""
+          },
+          "scene_hint": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Scene Hint",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "problem_text"
+        ],
+        "title": "VisualGenerateRequest"
+      },
+      "VisualGenerateResponse": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "scene_type": {
+            "type": "string",
+            "title": "Scene Type"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "stages": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Stages"
+          },
+          "html": {
+            "type": "string",
+            "title": "Html"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "subject",
+          "scene_type",
+          "summary",
+          "stages",
+          "html",
+          "mode"
+        ],
+        "title": "VisualGenerateResponse"
       },
       "WrongMasteredToggle": {
         "properties": {

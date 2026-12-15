@@ -11,6 +11,7 @@ import {
   ClipboardPaste,
   Copy,
   ExternalLink,
+  Film,
   Library,
   Maximize2,
   Minimize2,
@@ -35,6 +36,8 @@ import {
   useWorkspace,
 } from './ui'
 import { MarkdownMath } from './MarkdownMath'
+import ModelSwitcher from './ModelSwitcher'
+import DynamicSimPlayer from './DynamicSimPlayer'
 import { SubjectFilter, subjects, useInitialSubject } from './student/Practice'
 import type {
   LLMConfigOut,
@@ -621,7 +624,6 @@ function Reader({ id, back }: { id: number; back: () => void }) {
             chapter={chapter}
             provName={provName}
             grade={user.grade}
-            llmConfig={llm.data}
             onRefreshLlm={llm.reload}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((v) => !v)}
@@ -680,7 +682,6 @@ function ChatLectureStage({
   chapter,
   provName,
   grade,
-  llmConfig,
   onRefreshLlm,
   sidebarOpen,
   onToggleSidebar,
@@ -693,7 +694,6 @@ function ChatLectureStage({
   chapter: { index: number; title: string; content: string }
   provName: string
   grade: string
-  llmConfig?: LLMConfigOut
   onRefreshLlm: () => void
   sidebarOpen: boolean
   onToggleSidebar: () => void
@@ -702,7 +702,7 @@ function ChatLectureStage({
   fullscreen: boolean
   onToggleFullscreen: () => void
 }) {
-  const { settings, notify } = useWorkspace()
+  const { notify } = useWorkspace()
   const [style, chooseStyle] = useState<LectureStyle>('intuitive')
   const [question, setQuestion] = useState('')
   const [error, fail] = useState('')
@@ -713,6 +713,7 @@ function ChatLectureStage({
   const [savingNoteId, setSavingNoteId] = useState<number | null>(null)
   const [clearing, setClearing] = useState(false)
   const [showImportWeb, setShowImportWeb] = useState(false)
+  const [autoVisual, setAutoVisual] = useState(false)
 
   const requestRef = useRef<AbortController>()
   const feedRef = useRef<HTMLDivElement>(null)
@@ -880,17 +881,7 @@ function ChatLectureStage({
           >
             <PanelLeft size={18} />
           </button>
-          <button
-            className="gpt-model-trigger"
-            onClick={() => {
-              settings('model')
-              setTimeout(onRefreshLlm, 1200)
-            }}
-            title="点击切换 GPT 订阅直连 / DeepSeek / OpenAI / Gemini"
-          >
-            <Sparkles size={15} className="text-[var(--blue)]" />
-            <span className="truncate">{engineSummary(llmConfig)}</span>
-          </button>
+          <ModelSwitcher onChanged={onRefreshLlm} align="down" />
         </div>
 
         <div className="gpt-header-right">
@@ -973,7 +964,7 @@ function ChatLectureStage({
             </div>
           ) : (
             <div className="gpt-messages">
-              {messages.map((m) =>
+              {messages.map((m, idx) =>
                 m.role === 'user' ? (
                   <div key={m.id} className="gpt-turn gpt-turn-user">
                     <div className="gpt-user-bubble">
@@ -1020,6 +1011,20 @@ function ChatLectureStage({
                           出变式检验题
                         </button>
                       </div>
+                      <DynamicSimPlayer
+                        subject={book.subject}
+                        chapterTitle={chapter.title}
+                        problemText={
+                          (idx > 0 && messages[idx - 1]?.role === 'user'
+                            ? messages[idx - 1].content
+                            : chapter.title) +
+                          '\n' +
+                          chapter.content.slice(0, 600)
+                        }
+                        explanationMd={m.content}
+                        autoStart={autoVisual && idx === messages.length - 1}
+                        compactTriggerLabel="动态演示本题过程 & 导出视频"
+                      />
                     </div>
                   </div>
                 ),
@@ -1104,15 +1109,28 @@ function ChatLectureStage({
                   {label}
                 </button>
               ))}
+              <button
+                type="button"
+                disabled={!!pendingPrompt}
+                aria-pressed={autoVisual}
+                onClick={() => setAutoVisual((v) => !v)}
+                title="开启后每次讲解自动生成本题动态交互动画"
+              >
+                <Film size={12} className="inline mr-1" />
+                自动演示
+              </button>
             </div>
-            <button
-              type="submit"
-              className={'gpt-send-btn' + (pendingPrompt ? ' is-stop' : '')}
-              aria-label={pendingPrompt ? '停止生成' : '发送消息'}
-              title={pendingPrompt ? '停止生成' : question.trim() ? '发送追问 (Enter)' : '开始精讲本章'}
-            >
-              {pendingPrompt ? <Square size={15} /> : <ArrowUp size={18} />}
-            </button>
+            <div className="row shrink-0">
+              <ModelSwitcher onChanged={onRefreshLlm} align="up" compact />
+              <button
+                type="submit"
+                className={'gpt-send-btn' + (pendingPrompt ? ' is-stop' : '')}
+                aria-label={pendingPrompt ? '停止生成' : '发送消息'}
+                title={pendingPrompt ? '停止生成' : question.trim() ? '发送追问 (Enter)' : '开始精讲本章'}
+              >
+                {pendingPrompt ? <Square size={15} /> : <ArrowUp size={18} />}
+              </button>
+            </div>
           </div>
         </form>
         <p className="gpt-composer-hint">

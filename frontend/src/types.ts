@@ -137,6 +137,7 @@ export interface LLMConfigOut {
   has_api_key: boolean
   masked_api_key: string
   temperature: number
+  reasoning_effort?: string
   updated_at?: string | null
 }
 
@@ -146,6 +147,7 @@ export interface LLMConfigUpsert {
   model_name: string
   api_key?: string | null
   temperature?: number
+  reasoning_effort?: "low" | "medium" | "high"
 }
 
 export interface LLMProviderPreset {
@@ -156,6 +158,12 @@ export interface LLMProviderPreset {
   recommended_models: Array<string>
   requires_api_key: boolean
   notes: string
+}
+
+export interface LLMSwitchRequest {
+  provider: "codex_cli" | "openai" | "deepseek" | "qwen" | "zhipu" | "gemini" | "ollama" | "custom"
+  model_name: string
+  reasoning_effort?: "low" | "medium" | "high"
 }
 
 export interface LLMTestRequest {
@@ -184,6 +192,14 @@ export interface NoteAIAssistRequest {
 export interface NoteAIAssistResponse {
   result_md: string
   mode: "live_llm" | "codex_cli" | "demo_engine"
+}
+
+export interface ProviderCredentialUpsert {
+  base_url?: string | null
+  api_key?: string | null
+  custom_models?: Array<string>
+  activate?: boolean
+  model_name?: string | null
 }
 
 export interface ProvinceOut {
@@ -520,6 +536,24 @@ export interface ValidationError {
   type: string
   input?: unknown
   ctx?: Record<string, unknown>
+}
+
+export interface VisualGenerateRequest {
+  problem_text: string
+  subject?: "math" | "physics" | "chemistry"
+  chapter_title?: string
+  explanation_md?: string
+  scene_hint?: string
+}
+
+export interface VisualGenerateResponse {
+  title: string
+  subject: string
+  scene_type: string
+  summary: string
+  stages: Array<Record<string, unknown>>
+  html: string
+  mode: string
 }
 
 export interface WrongMasteredToggle {

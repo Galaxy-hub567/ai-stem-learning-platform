@@ -23,6 +23,7 @@ from app.routers import (
     textbooks,
     tutor,
     users,
+    visuals,
     wrong_questions,
 )
 
@@ -57,6 +58,7 @@ app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(classrooms.router)
 app.include_router(textbooks.router)
+app.include_router(visuals.router)
 app.include_router(provinces.router)
 app.include_router(curriculum.router)
 app.include_router(users.router)

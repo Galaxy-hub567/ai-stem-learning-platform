@@ -52,6 +52,7 @@ class LLMConfigUpsert(BaseModel):
     model_name: str = Field(min_length=1, max_length=128)
     api_key: Optional[str] = Field(default=None, max_length=512)
     temperature: float = Field(default=0.3, ge=0.0, le=1.5)
+    reasoning_effort: Literal["low", "medium", "high"] = "medium"
 
 
 class LLMConfigOut(BaseModel):
@@ -62,7 +63,22 @@ class LLMConfigOut(BaseModel):
     has_api_key: bool
     masked_api_key: str
     temperature: float
+    reasoning_effort: str = "medium"
     updated_at: Optional[datetime] = None
+
+
+class ProviderCredentialUpsert(BaseModel):
+    base_url: Optional[str] = Field(default=None, max_length=255)
+    api_key: Optional[str] = Field(default=None, max_length=512)
+    custom_models: list[str] = Field(default_factory=list)
+    activate: bool = False
+    model_name: Optional[str] = Field(default=None, max_length=128)
+
+
+class LLMSwitchRequest(BaseModel):
+    provider: ProviderType
+    model_name: str = Field(min_length=1, max_length=128)
+    reasoning_effort: Literal["low", "medium", "high"] = "medium"
 
 
 class LLMTestRequest(BaseModel):
@@ -517,3 +533,21 @@ class TextbookImportLectureRequest(BaseModel):
     question: str = Field(default="", max_length=2000)
     answer_md: str = Field(min_length=4, max_length=100000)
     source_label: str = Field(default="ChatGPT 网页订阅精讲", max_length=64)
+
+
+class VisualGenerateRequest(BaseModel):
+    problem_text: str = Field(min_length=4, max_length=12000)
+    subject: SubjectType = "physics"
+    chapter_title: str = Field(default="", max_length=200)
+    explanation_md: str = Field(default="", max_length=12000)
+    scene_hint: str = Field(default="", max_length=128)
+
+
+class VisualGenerateResponse(BaseModel):
+    title: str
+    subject: str
+    scene_type: str
+    summary: str
+    stages: list[dict]
+    html: str
+    mode: str

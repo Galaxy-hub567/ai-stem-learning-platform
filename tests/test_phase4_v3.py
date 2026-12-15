@@ -243,3 +243,67 @@ def test_gpt_subscription_codex_cli_and_lecture_management(env):
         headers={"X-User-Id": "student_a"},
     ).json()
     assert hist_after == []
+
+
+def test_relay_catalog_constellation_chains_and_dynamic_visual_studio(env):
+    client, _ = env
+    h = {"X-User-Id": "student_a"}
+
+    # 1) Multi-provider relay vault & instant inline model switch
+    r_cred = client.put(
+        "/api/llm/credentials/deepseek",
+        headers=h,
+        json={"api_key": "sk-test-deepseek-9999", "custom_models": ["deepseek-reasoner"]},
+    )
+    assert r_cred.status_code == 200
+    assert r_cred.json()["configured"] is True
+
+    cat = client.get("/api/llm/catalog", headers=h).json()
+    assert len(cat["subscriptions"]) >= 1
+    assert any(m["provider"] == "codex_cli" for m in cat["models"])
+    assert any(m["provider"] == "deepseek" and m["available"] for m in cat["models"])
+
+    # Switch between API and Subscription inline with reasoning effort
+    r_sw1 = client.post(
+        "/api/llm/switch",
+        headers=h,
+        json={"provider": "deepseek", "model_name": "deepseek-reasoner", "reasoning_effort": "high"},
+    )
+    assert r_sw1.status_code == 200
+    assert r_sw1.json()["provider"] == "deepseek"
+    assert r_sw1.json()["reasoning_effort"] == "high"
+
+    r_sw2 = client.post(
+        "/api/llm/switch",
+        headers=h,
+        json={"provider": "codex_cli", "model_name": "gpt-6.2-sol", "reasoning_effort": "high"},
+    )
+    assert r_sw2.status_code == 200
+    assert r_sw2.json()["provider"] == "codex_cli"
+    assert r_sw2.json()["model_name"] == "gpt-6.2-sol"
+
+    # Clean up saved credential so demo mode tests stay clean
+    assert client.delete("/api/llm/credentials/deepseek", headers=h).status_code == 200
+    assert client.delete("/api/llm/config", headers=h).status_code == 200
+
+    # 2) Knowledge graph prerequisite chains
+    kg = client.get("/api/knowledge-graph", headers=h).json()
+    assert len(kg["chains"]) >= 6
+    assert any(l["relation"] == "前置依赖" for l in kg["links"])
+
+    # 3) Generative dynamic interactive physics simulation + video recorder
+    vis = client.post(
+        "/api/visuals/generate",
+        headers=h,
+        json={
+            "subject": "physics",
+            "chapter_title": "带电粒子在组合场中的运动",
+            "problem_text": "质量为m的带电粒子以初速度v0=5.0m/s进入E=2.0N/C的匀强电场，随后垂直进入B=1.5T的匀强磁场做圆周运动，求轨迹半径与偏转角。",
+        },
+    )
+    assert vis.status_code == 200
+    vdata = vis.json()
+    assert vdata["scene_type"] == "em_particle"
+    assert len(vdata["stages"]) >= 2
+    assert "MediaRecorder" in vdata["html"]
+    assert "function renderFrame" in vdata["html"]

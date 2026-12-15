@@ -50,7 +50,7 @@ class User(SQLModel, table=True):
 
 
 class UserLLMConfig(SQLModel, table=True):
-    """Per-user BYOK LLM configuration (OpenAI/GPT, domestic models, Gemini, Ollama, custom)."""
+    """Per-user active LLM configuration (Subscription CLI, OpenAI/GPT, domestic models, Gemini, Ollama, custom)."""
     __tablename__ = "user_llm_configs"
 
     user_id: str = Field(primary_key=True, foreign_key="users.id", max_length=64)
@@ -59,6 +59,21 @@ class UserLLMConfig(SQLModel, table=True):
     model_name: str = Field(max_length=128)
     api_key: str = Field(default="", max_length=512)
     temperature: float = Field(default=0.3)
+    reasoning_effort: str = Field(default="medium", max_length=16)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class UserProviderCredential(SQLModel, table=True):
+    """Multi-provider relay vault: stores per-user credentials for multiple API/subscription providers simultaneously."""
+    __tablename__ = "user_provider_credentials"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    provider: str = Field(index=True, max_length=32)
+    base_url: str = Field(default="", max_length=255)
+    api_key: str = Field(default="", max_length=512)
+    models_json: str = Field(default="[]")
+    enabled: bool = Field(default=True)
     updated_at: datetime = Field(default_factory=utc_now)
 
 

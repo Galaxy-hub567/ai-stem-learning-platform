@@ -50,19 +50,19 @@ PROVIDER_PRESETS: dict[str, LLMProviderPreset] = {
     ),
     "openai": LLMProviderPreset(
         id="openai",
-        name="OpenAI (GPT 系列)",
+        name="OpenAI (GPT 系列 API)",
         category="海外主流模型",
         default_base_url="https://api.openai.com/v1",
-        recommended_models=["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"],
+        recommended_models=["gpt-5", "gpt-5-mini", "gpt-5-nano", "o4-mini", "o3", "gpt-4.1-mini", "gpt-4o"],
         requires_api_key=True,
-        notes="需可访问 OpenAI API 的网络环境，使用 OpenAI API Key",
+        notes="支持 GPT-5 / o3 / o4-mini / GPT-4o 全系列，也可改 Base URL 接任意兼容中转站",
     ),
     "gemini": LLMProviderPreset(
         id="gemini",
         name="Google Gemini (AI Studio)",
         category="海外主流模型",
         default_base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-        recommended_models=["gemini-2.5-flash", "gemini-2.5-pro"],
+        recommended_models=["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"],
         requires_api_key=True,
         notes="通过 Gemini OpenAI 兼容端点接入，Google AI Studio 提供免费开发层额度",
     ),
@@ -95,6 +95,7 @@ class ResolvedLLMConfig:
     model_name: str
     api_key: str
     temperature: float
+    reasoning_effort: str = "medium"
 
 
 def mask_api_key(key: str) -> str:
@@ -126,6 +127,7 @@ def get_effective_llm_config(session: Session, user_id: str) -> ResolvedLLMConfi
             model_name=user_cfg.model_name,
             api_key=user_cfg.api_key,
             temperature=user_cfg.temperature,
+            reasoning_effort=getattr(user_cfg, "reasoning_effort", "medium") or "medium",
         )
 
     env_key = (settings.llm_api_key or "").strip()

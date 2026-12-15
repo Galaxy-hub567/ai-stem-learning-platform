@@ -8,21 +8,24 @@ import {
   CircleAlert,
   CircleCheck,
   FlaskConical,
+  KeyRound,
   MapPin,
+  RefreshCw,
   RotateCcw,
   Sigma,
+  Sparkles,
+  Trash2,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
 import type {
   LLMConfigOut,
-  LLMConfigUpsert,
-  LLMProviderPreset,
   LLMTestRequest,
   LLMTestResponse,
   ProvinceOut,
   UserOut,
   UserProfileUpdate,
 } from './types'
+import type { LLMCatalog } from './ModelSwitcher'
 import { ErrorNotice, Loading, Modal, ProvinceOptions, useLoad, useWorkspace } from './ui'
 import { MathText } from './MathText'
 
@@ -52,9 +55,9 @@ export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user:
     setSaving(true)
     setError('')
     try {
-      const profile: UserProfileUpdate = { province_code: code }
-      if (!teacher) profile.grade = grade
-      const { data } = await api.patch<UserOut>('/api/users/me/profile', profile)
+      const nextProfile: UserProfileUpdate = { province_code: code }
+      if (!teacher) nextProfile.grade = grade
+      const { data } = await api.patch<UserOut>('/api/users/me/profile', nextProfile)
       onSaved(data)
     } catch (e) {
       setError(errorMessage(e))
@@ -162,324 +165,420 @@ export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user:
   )
 }
 
-type ModelData = { providers: LLMProviderPreset[]; config: LLMConfigOut }
-const origins = { user_byok: '个人已启用', server_env: '服务端默认', unconfigured: '内置演示引擎' }
-
 export function ModelSettings({ onClose }: Close) {
-  const [reset, setReset] = useState(false)
-  const { data, loading, error, reload } = useLoad(async () => {
-    const [providers, config] = await Promise.all([
-      api.get<LLMProviderPreset[]>('/api/llm/providers'),
-      api.get<LLMConfigOut>('/api/llm/config'),
-    ])
-    return { providers: providers.data, config: config.data }
-  }, [])
+  const { data, loading, error, reload } = useLoad(
+    async () => (await api.get<LLMCatalog>('/api/llm/catalog')).data,
+    [],
+  )
 
   return (
-    <Modal drawer title="AI 模型设置" onClose={onClose}>
-      {loading ? (
+    <Modal drawer title="模型中转站与订阅中心" onClose={onClose}>
+      {loading && !data ? (
         <Loading />
-      ) : error ? (
+      ) : error && !data ? (
         <ErrorNotice error={error} retry={reload} />
-      ) : data?.providers.length ? (
-        <ModelForm
-          {...data}
-          reset={reset}
-          reload={() => {
-            setReset(true)
-            reload()
-          }}
-        />
+      ) : data ? (
+        <RelayHub catalog={data} reload={reload} />
       ) : (
-        <ErrorNotice error="暂无可选模型提供商" retry={reload} />
+        <ErrorNotice error="暂无模型目录" retry={reload} />
       )}
     </Modal>
   )
 }
 
-function ModelForm({ providers, config, reload, reset }: ModelData & { reload: () => void; reset: boolean }) {
-  const [saved, setSaved] = useState(config)
-  const [provider, setProvider] = useState(
-    () => providers.find((p) => p.id === config.provider) ?? providers[0],
-  )
-  const [base, setBase] = useState(config.base_url || provider.default_base_url)
-  const [model, setModel] = useState(config.model_name || provider.recommended_models[0] || '')
-  const [key, setKey] = useState('')
-  const [temperature, setTemperature] = useState(config.temperature)
-  const [result, setResult] = useState<LLMTestResponse>()
-  const [confirmation, setConfirmation] = useState(reset ? '已清除个人模型配置' : '')
-  const [error, setError] = useState('')
-  const [pending, setPending] = useState<'test' | 'save' | 'reset'>()
-  const [confirmReset, setConfirmReset] = useState(false)
-  const groups = Array.from(new Set(providers.map((p) => p.category)))
-  const sameEndpoint = provider.id === saved.provider && base.trim() === saved.base_url
-  const canKeepKey = sameEndpoint && saved.has_api_key && saved.source === 'user_byok'
+function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void }) {
+  const { notify } = useWorkspace()
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [baseUrl, setBaseUrl] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [customModel, setCustomModel] = useState('')
+  const [busy, setBusy] = useState('')
+  const [testRes, setTestRes] = useState<LLMTestResponse | null>(null)
+  const [err, setErr] = useState('')
 
-  function clearFeedback() {
-    setResult(undefined)
-    setConfirmation('')
-    setError('')
-    setConfirmReset(false)
+  const active = catalog.active
+  const sub = catalog.subscriptions[0]
+
+  function openEditor(p: LLMCatalog['api_providers'][number]) {
+    setEditingId(p.id)
+    setBaseUrl(p.base_url || '')
+    setApiKey('')
+    setCustomModel(p.models[0] || '')
+    setTestRes(null)
+    setErr('')
   }
 
-  function selectProvider(id: string) {
-    const preset = providers.find((p) => p.id === id)!
-    setProvider(preset)
-    setBase(
-      preset.id === saved.provider ? saved.base_url || preset.default_base_url : preset.default_base_url,
-    )
-    setModel(preset.id === saved.provider ? saved.model_name : (preset.recommended_models[0] ?? ''))
-    setKey('')
-  }
-
-  async function run(action: 'test' | 'save' | 'reset') {
-    clearFeedback()
-    setPending(action)
+  async function activateModel(provider: string, modelName: string, effort = active.reasoning_effort || 'medium') {
+    setBusy('switch')
+    setErr('')
     try {
-      if (action === 'reset') {
-        await api.delete('/api/llm/config')
-        reload()
-        return
-      }
-      const isCodexCli = provider.id === 'codex_cli'
-      const normalizedBase = isCodexCli ? 'local://codex-cli' : base.trim()
-      if ((!isCodexCli && !/^https?:\/\//i.test(normalizedBase)) || !model.trim()) {
-        setError('请填写有效的 HTTP 或 HTTPS 接口地址和模型名称。')
-        return
-      }
-      // The API reuses its active key when omitted. Only reuse it on the same endpoint.
-      const canTestActive = action === 'test' && sameEndpoint && saved.has_api_key
-      if (provider.requires_api_key && !key.trim() && !canKeepKey && !canTestActive) {
-        setError('请为当前接口填写自己的 API Key。')
-        return
-      }
-      const request = {
-        provider: provider.id,
-        base_url: normalizedBase,
-        model_name: model.trim(),
-        api_key: key.trim() || (provider.requires_api_key ? null : isCodexCli ? 'codex-cli' : 'ollama'),
-      } satisfies LLMTestRequest
-      if (action === 'test') {
-        const { data } = await api.post<LLMTestResponse>('/api/llm/test', request)
-        setResult(data)
-      } else {
-        const body: LLMConfigUpsert = { ...request, temperature }
-        const { data } = await api.put<LLMConfigOut>('/api/llm/config', body)
-        setSaved(data)
-        setKey('')
-        setBase(data.base_url)
-        setModel(data.model_name)
-        setConfirmation('模型配置已保存')
-      }
+      await api.post<LLMConfigOut>('/api/llm/switch', {
+        provider,
+        model_name: modelName,
+        reasoning_effort: effort,
+      })
+      notify(`已启用 ${modelName}`)
+      reload()
     } catch (e) {
-      setError(errorMessage(e))
+      setErr(errorMessage(e))
     } finally {
-      setPending(undefined)
+      setBusy('')
+    }
+  }
+
+  async function saveProvider(provider: LLMCatalog['api_providers'][number], activate: boolean) {
+    setBusy('save')
+    setErr('')
+    setTestRes(null)
+    try {
+      await api.put('/api/llm/credentials/' + provider.id, {
+        base_url: baseUrl.trim() || undefined,
+        api_key: apiKey.trim() || undefined,
+        custom_models: customModel.trim() ? [customModel.trim()] : [],
+        activate,
+        model_name: customModel.trim() || provider.models[0] || undefined,
+      })
+      notify(activate ? `已接入并启用 ${provider.name.split('（')[0]}` : `已保存 ${provider.name.split('（')[0]} 密钥`)
+      setApiKey('')
+      setEditingId(null)
+      reload()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function fetchRemote(providerId: string) {
+    setBusy('fetch:' + providerId)
+    setErr('')
+    try {
+      const { data } = await api.post<{ count: number }>(`/api/llm/credentials/${providerId}/fetch-models`)
+      notify(`已同步 ${data.count} 个远程可用模型`)
+      reload()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function testProvider(providerId: string, modelName: string, base?: string, key?: string) {
+    setBusy('test:' + providerId)
+    setErr('')
+    setTestRes(null)
+    try {
+      const payload: LLMTestRequest = {
+        provider: providerId as LLMTestRequest['provider'],
+        model_name: modelName,
+        base_url: base || undefined,
+        api_key: key || undefined,
+      }
+      const { data } = await api.post<LLMTestResponse>('/api/llm/test', payload)
+      setTestRes(data)
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function removeProvider(providerId: string) {
+    if (!confirm('确认移除此提供商的已存密钥？')) return
+    setBusy('del:' + providerId)
+    try {
+      await api.delete('/api/llm/credentials/' + providerId)
+      notify('已移除该提供商密钥')
+      reload()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function resetActive() {
+    setBusy('reset')
+    try {
+      await api.delete('/api/llm/config')
+      notify('已恢复为内置演示引擎')
+      reload()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
     }
   }
 
   return (
-    <form
-      className="stack"
-      onSubmit={(event) => {
-        event.preventDefault()
-        void run('save')
-      }}
-    >
-      <div className="rounded-lg bg-[var(--paper)] p-4">
+    <div className="stack">
+      {/* Active Model Banner */}
+      <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4">
         <div className="row justify-between">
-          <span className="font-medium">当前配置</span>
-          <span className={saved.source === 'unconfigured' ? 'badge' : 'badge teal'}>
-            {origins[saved.source]}
+          <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+            当前对话生效模型
+          </span>
+          <span className={active.source === 'unconfigured' ? 'badge' : 'badge teal'}>
+            {active.source === 'unconfigured'
+              ? '内置演示引擎'
+              : active.provider === 'codex_cli'
+                ? 'GPT 订阅直连'
+                : 'API 通道'}
           </span>
         </div>
-        {saved.source !== 'unconfigured' && (
-          <p className="muted mt-2 break-all text-sm">
-            {saved.provider === 'codex_cli' ? 'ChatGPT 订阅（Codex CLI）· ' : ''}
-            {saved.model_name}
-            {saved.masked_api_key && saved.provider !== 'ollama' && saved.provider !== 'codex_cli' && (
-              <span className="ml-3">{saved.masked_api_key}</span>
-            )}
-          </p>
-        )}
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <strong className="text-base">
+            {active.source === 'unconfigured' ? '尚未选择外部模型' : active.model_name}
+          </strong>
+          {active.source !== 'unconfigured' && (
+            <span className="badge blue">思考深度: {active.reasoning_effort || 'medium'}</span>
+          )}
+        </div>
+        <p className="muted mt-1 text-xs">
+          可以同时接入多个 API Key 与 ChatGPT 订阅；在 AI 讲堂和知识星图底部可随时像中转站一样一键切换任意具体模型。
+        </p>
       </div>
-      <fieldset className="grid min-w-0 gap-5" disabled={!!pending} onChange={clearFeedback}>
-        <label className="grid min-w-0 gap-2">
-          模型提供商
-          <select
-            className="field min-w-0"
-            value={provider.id}
-            onChange={(e) => selectProvider(e.target.value)}
-          >
-            {groups.map((group) => (
-              <optgroup label={group} key={group}>
-                {providers
-                  .filter((p) => p.category === group)
-                  .map((p) => (
-                    <option value={p.id} key={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
-        {provider.id === 'codex_cli' ? (
-          <div className="space-y-2 rounded-xl border border-[var(--line)] bg-[var(--mint)] p-4 text-sm leading-6">
-            <div className="font-semibold text-[var(--teal)]">ChatGPT Plus / Pro 订阅直连模式</div>
-            <p className="text-[var(--secondary)]">
-              无需单独申请 OpenAI API Key。系统会直接调用你本机已登录的官方 <code>codex</code> CLI（走您的 ChatGPT
-              订阅额度），在「AI 课本精讲」「全局伴学助教」「AI 识题」中提供完整 GPT 推理与讲解。
-            </p>
-            <p className="muted text-xs">
-              提示：此通道适用于本机与桌面端软件运行；部署到公网云服务器供多人使用时，请改选下方 API 通道或在课本讲堂使用「ChatGPT 网页联动」。
-            </p>
+
+      {/* SECTION 1: SUBSCRIPTIONS */}
+      {sub && (
+        <section className="space-y-3">
+          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+            SUBSCRIPTIONS · 订阅直连
           </div>
-        ) : (
-          <label className="grid gap-2">
-            接口地址（Base URL）
-            <input
-              className="field"
-              type="url"
-              autoComplete="off"
-              required
-              maxLength={255}
-              placeholder="https://example.com/v1"
-              value={base}
-              onChange={(e) => {
-                setBase(e.target.value)
-                setKey('')
-              }}
-            />
-          </label>
-        )}
-        <div className="space-y-2">
-          <label className="grid gap-2">
-            模型名称
-            <input
-              className="field"
-              required
-              maxLength={128}
-              value={model}
-              placeholder="输入模型 ID"
-              onChange={(e) => setModel(e.target.value)}
-            />
-          </label>
-          <div className="flex flex-wrap gap-1.5">
-            {provider.recommended_models.map((name) => (
+          <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-4 space-y-3">
+            <div className="row justify-between">
+              <div className="row">
+                <Sparkles size={16} className="text-[var(--teal)]" />
+                <strong>{sub.name}</strong>
+                <span className="muted text-xs">({sub.transport})</span>
+              </div>
+              <span className={sub.connected ? 'badge teal' : 'badge rose'}>
+                {sub.connected ? '本机已就绪' : '未检测到 CLI'}
+              </span>
+            </div>
+            <p className="muted text-xs leading-5">{sub.notes}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {sub.models.map((m) => {
+                const isCur = active.source !== 'unconfigured' && active.provider === 'codex_cli' && active.model_name === m.id
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    disabled={!sub.connected || !!busy}
+                    className={isCur ? 'badge teal' : 'badge'}
+                    onClick={() => void activateModel('codex_cli', m.id)}
+                  >
+                    {isCur && <Check size={12} />}
+                    {m.id}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="row justify-between pt-1">
               <button
-                key={name}
                 type="button"
-                aria-pressed={name === model}
-                className={name === model ? 'badge blue' : 'badge'}
-                onClick={() => {
-                  clearFeedback()
-                  setModel(name)
-                }}
+                className="btn text-xs"
+                disabled={!sub.connected || !!busy}
+                onClick={() => void testProvider('codex_cli', sub.models[0]?.id || 'gpt-6.3-astra', 'local://codex-cli', 'codex-cli')}
               >
-                {name}
+                <Activity size={14} />
+                {busy === 'test:codex_cli' ? '正在测试订阅…' : '测试 GPT 订阅连通性'}
               </button>
-            ))}
+              <span className="muted text-xs">无需额外 API Key</span>
+            </div>
           </div>
+        </section>
+      )}
+
+      {/* SECTION 2: MODEL API KEYS (Multi-Provider Vault) */}
+      <section className="space-y-2.5">
+        <div className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+          MODEL API KEYS · 多源 API 与中转站库
         </div>
-        {provider.requires_api_key ? (
-          <label className="grid gap-2">
-            API Key
-            <input
-              className="field"
-              type="password"
-              autoComplete="new-password"
-              maxLength={512}
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              placeholder={canKeepKey ? '留空沿用已保存的密钥' : '输入当前接口的密钥'}
-            />
-            <span className="muted text-xs leading-5">
-              {saved.source === 'server_env' && sameEndpoint
-                ? '留空可测试服务端配置，保存个人配置需填写自己的密钥。'
-                : '密钥保存在服务端。更换接口地址后，请重新输入。'}
-            </span>
-          </label>
-        ) : provider.id === 'codex_cli' ? (
-          <p className="muted text-xs leading-5">
-            已自动复用本机 Codex CLI 登录态；首次使用请点击下方「测试连接」验证订阅状态，再点击「保存配置」生效。
-          </p>
-        ) : (
-          <p className="muted text-sm">本地部署无需密钥，请先启动 Ollama 服务。</p>
-        )}
-        <label className="grid gap-2">
-          <span className="flex justify-between">
-            生成随机度（Temperature）<span className="tabular-nums">{temperature.toFixed(1)}</span>
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={1.5}
-            step={0.1}
-            value={temperature}
-            onChange={(e) => setTemperature(Number(e.target.value))}
-            className="w-full accent-[var(--blue)]"
-          />
-        </label>
-      </fieldset>
-      <div aria-live="polite" className="empty:hidden">
-        {confirmation && (
-          <p className="flex items-center gap-2 text-[var(--teal)]">
-            <CircleCheck size={17} />
-            {confirmation}
-          </p>
-        )}
-        {!!error && <ErrorNotice error={error} />}
-        {result && (
-          <div
-            className={
-              'rounded-lg p-3 text-sm ' +
-              (result.ok ? 'bg-[var(--mint)] text-[var(--teal)]' : 'bg-[var(--alert)] text-[var(--rose)]')
-            }
-          >
-            <div className="flex items-center gap-2 font-medium">
-              {result.ok ? <CircleCheck size={17} /> : <CircleAlert size={17} />}
-              {result.ok ? '连接成功' : '连接失败'}
-              <span className="ml-auto tabular-nums">{result.latency_ms} ms</span>
-            </div>
-            <p className="mt-1 break-words leading-relaxed">{result.message}</p>
+        <div className="space-y-2">
+          {catalog.api_providers.map((p) => {
+            const isEditing = editingId === p.id
+            const isCurProvider = active.source !== 'unconfigured' && active.provider === p.id
+            return (
+              <div
+                key={p.id}
+                className={
+                  'rounded-xl border p-3.5 transition-colors ' +
+                  (isCurProvider
+                    ? 'border-[var(--blue)] bg-[var(--soft)]'
+                    : 'border-[var(--line)] bg-[var(--surface-2)]')
+                }
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="row">
+                      <KeyRound size={14} className={p.configured ? 'text-[var(--teal)]' : 'text-[var(--muted)]'} />
+                      <strong className="text-sm truncate">{p.name.split('（')[0]}</strong>
+                      {p.configured && <span className="badge teal">已接入</span>}
+                    </div>
+                    <div className="muted mt-0.5 text-xs font-mono truncate">
+                      {p.masked_api_key ? `${p.masked_api_key} · ` : ''}
+                      {p.models.length} 个模型
+                    </div>
+                  </div>
+                  <div className="row shrink-0">
+                    {p.configured && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="同步远程 /models 列表"
+                        disabled={!!busy}
+                        onClick={() => void fetchRemote(p.id)}
+                      >
+                        <RefreshCw size={14} className={busy === 'fetch:' + p.id ? 'animate-spin' : ''} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn text-xs"
+                      onClick={() => (isEditing ? setEditingId(null) : openEditor(p))}
+                    >
+                      {isEditing ? '收起' : p.configured ? '管理' : '接入'}
+                    </button>
+                  </div>
+                </div>
+
+                {p.configured && !isEditing && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {p.models.slice(0, 6).map((m) => {
+                      const isActiveModel = isCurProvider && active.model_name === m
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          disabled={!!busy}
+                          className={isActiveModel ? 'badge blue' : 'badge'}
+                          onClick={() => void activateModel(p.id, m)}
+                        >
+                          {isActiveModel && <Check size={12} />}
+                          {m}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {isEditing && (
+                  <div className="mt-3 space-y-3 border-t border-[var(--line)] pt-3">
+                    <p className="muted text-xs">{p.notes}</p>
+                    <label className="grid gap-1 text-xs">
+                      接口地址（Base URL，可填官方或任意兼容中转站）
+                      <input
+                        className="field"
+                        type="url"
+                        value={baseUrl}
+                        placeholder="https://api.openai.com/v1"
+                        onChange={(e) => setBaseUrl(e.target.value)}
+                      />
+                    </label>
+                    {p.requires_api_key && (
+                      <label className="grid gap-1 text-xs">
+                        API Key
+                        <input
+                          className="field"
+                          type="password"
+                          autoComplete="new-password"
+                          value={apiKey}
+                          placeholder={p.masked_api_key ? `已保存 ${p.masked_api_key}，留空沿用` : '输入 sk-... 密钥'}
+                          onChange={(e) => setApiKey(e.target.value)}
+                        />
+                      </label>
+                    )}
+                    <label className="grid gap-1 text-xs">
+                      默认 / 自定义模型 ID
+                      <input
+                        className="field"
+                        value={customModel}
+                        placeholder={p.models[0] || '如 gpt-5 / deepseek-reasoner'}
+                        onChange={(e) => setCustomModel(e.target.value)}
+                      />
+                    </label>
+                    <div className="row justify-between pt-1">
+                      <div className="row">
+                        <button
+                          type="button"
+                          className="btn text-xs"
+                          disabled={!!busy}
+                          onClick={() =>
+                            void testProvider(
+                              p.id,
+                              customModel.trim() || p.models[0] || 'gpt-4o-mini',
+                              baseUrl.trim(),
+                              apiKey.trim(),
+                            )
+                          }
+                        >
+                          <Activity size={13} />
+                          测试
+                        </button>
+                        {p.configured && (
+                          <button
+                            type="button"
+                            className="btn ghost text-xs text-[var(--rose)]"
+                            disabled={!!busy}
+                            onClick={() => void removeProvider(p.id)}
+                          >
+                            <Trash2 size={13} />
+                            移除
+                          </button>
+                        )}
+                      </div>
+                      <div className="row">
+                        <button
+                          type="button"
+                          className="btn text-xs"
+                          disabled={!!busy}
+                          onClick={() => void saveProvider(p, false)}
+                        >
+                          仅保存密钥
+                        </button>
+                        <button
+                          type="button"
+                          className="btn primary text-xs"
+                          disabled={!!busy}
+                          onClick={() => void saveProvider(p, true)}
+                        >
+                          <Check size={13} />
+                          保存并启用
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
+      {err && <ErrorNotice error={err} />}
+      {testRes && (
+        <div
+          className={
+            'rounded-lg p-3 text-sm ' +
+            (testRes.ok ? 'bg-[var(--mint)] text-[var(--teal)]' : 'bg-[var(--alert)] text-[var(--rose)]')
+          }
+        >
+          <div className="flex items-center gap-2 font-medium">
+            {testRes.ok ? <CircleCheck size={16} /> : <CircleAlert size={16} />}
+            {testRes.ok ? '连接成功' : '连接失败'}（{testRes.model_name}）
+            <span className="ml-auto tabular-nums">{testRes.latency_ms} ms</span>
           </div>
-        )}
-      </div>
-      <div className="row border-t border-[var(--line)] pt-4">
-        <button type="button" className="btn" disabled={!!pending} onClick={() => void run('test')}>
-          <Activity size={16} />
-          {pending === 'test' ? '测试中…' : '测试连接'}
+          <p className="mt-1 break-words text-xs leading-relaxed">{testRes.message}</p>
+        </div>
+      )}
+
+      {active.source === 'user_byok' && (
+        <button type="button" className="btn ghost self-start text-xs" disabled={!!busy} onClick={() => void resetActive()}>
+          <RotateCcw size={14} />
+          切换回内置演示引擎
         </button>
-        <button className="btn primary ml-auto" disabled={!!pending}>
-          <Check size={16} />
-          {pending === 'save' ? '保存中…' : '保存配置'}
-        </button>
-      </div>
-      {saved.source === 'user_byok' &&
-        (confirmReset ? (
-          <div className="space-y-3 rounded-lg border border-[var(--line)] p-4">
-            <p>清除个人密钥和模型设置，恢复服务端默认配置？</p>
-            <div className="row justify-end">
-              <button type="button" className="btn ghost" onClick={() => setConfirmReset(false)}>
-                取消
-              </button>
-              <button type="button" className="btn danger" onClick={() => void run('reset')}>
-                确认清除
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="btn ghost self-start"
-            disabled={!!pending}
-            onClick={() => setConfirmReset(true)}
-          >
-            <RotateCcw size={15} />
-            恢复服务端默认配置
-          </button>
-        ))}
-    </form>
+      )}
+    </div>
   )
 }

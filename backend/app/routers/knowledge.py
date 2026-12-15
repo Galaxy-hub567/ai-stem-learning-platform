@@ -292,9 +292,63 @@ def get_knowledge_graph(
             )
             links.append({"source": ch_node_id, "target": kp_id, "relation": "核心考点"})
 
+    # Build LearnHarness-style prerequisite chains inside each subject & cross-subject bridges
+    chapters_by_sub: dict[str, list[CurriculumChapter]] = defaultdict(list)
+    for ch in chapters:
+        chapters_by_sub[ch.subject].append(ch)
+
+    chains: list[dict] = []
+    chain_colors = {"math": "#f5c451", "physics": "#d884a4", "chemistry": "#5eead4"}
+    for sub, sub_chs in chapters_by_sub.items():
+        ordered = sorted(sub_chs, key=lambda c: c.chapter_no)
+        # Sequential prerequisite chain links (ch[i] -> ch[i+1])
+        for i in range(len(ordered) - 1):
+            links.append(
+                {
+                    "source": f"ch:{ordered[i].id}",
+                    "target": f"ch:{ordered[i + 1].id}",
+                    "relation": "前置依赖",
+                }
+            )
+        # Split into 2 clean high-school mastery chains per subject (基础主干链 & 压轴冲刺链)
+        mid = max(2, len(ordered) // 2)
+        if ordered:
+            chains.append(
+                {
+                    "id": f"chain:{sub}:core",
+                    "title": f"{subject_labels.get(sub, sub)} · 主干概念链",
+                    "subject": sub,
+                    "color": chain_colors.get(sub, "#38bdf8"),
+                    "node_ids": [f"ch:{c.id}" for c in ordered[:mid]],
+                }
+            )
+        if len(ordered) > mid:
+            chains.append(
+                {
+                    "id": f"chain:{sub}:sprint",
+                    "title": f"{subject_labels.get(sub, sub)} · 高考压轴链",
+                    "subject": sub,
+                    "color": chain_colors.get(sub, "#38bdf8"),
+                    "node_ids": [f"ch:{c.id}" for c in ordered[mid - 1 :]],
+                }
+            )
+
+    # Cross-subject STEM synergy bridges when viewing all 3 subjects
+    if not subject and len(chapters_by_sub) >= 2:
+        math_chs = sorted(chapters_by_sub.get("math", []), key=lambda c: c.chapter_no)
+        phys_chs = sorted(chapters_by_sub.get("physics", []), key=lambda c: c.chapter_no)
+        chem_chs = sorted(chapters_by_sub.get("chemistry", []), key=lambda c: c.chapter_no)
+        if len(math_chs) >= 9 and len(phys_chs) >= 1:
+            links.append({"source": f"ch:{math_chs[8].id}", "target": f"ch:{phys_chs[0].id}", "relation": "跨科关联"})
+        if len(math_chs) >= 4 and len(phys_chs) >= 2:
+            links.append({"source": f"ch:{math_chs[3].id}", "target": f"ch:{phys_chs[1].id}", "relation": "跨科关联"})
+        if len(phys_chs) >= 6 and len(chem_chs) >= 5:
+            links.append({"source": f"ch:{phys_chs[5].id}", "target": f"ch:{chem_chs[4].id}", "relation": "跨科关联"})
+
     return {
         "nodes": nodes,
         "links": links,
+        "chains": chains,
         "summary": {
             "total_chapters": len(chapters),
             "covered_chapters": covered_chapters,
