@@ -26,12 +26,10 @@
 }
 
 .math-text .math-inline {
-  display: inline-block;
-  vertical-align: middle;
-  max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 2px 0;
+  display: inline;
+  vertical-align: baseline;
+  overflow: visible;
+  padding: 0 1px;
 }
 .math-text .katex .base {
   white-space: nowrap;

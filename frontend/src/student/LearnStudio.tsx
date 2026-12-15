@@ -28,6 +28,7 @@ import { MarkdownMath } from '../MarkdownMath'
 import ModelSwitcher from '../ModelSwitcher'
 import DynamicSimPlayer, { type DynamicVisualResult } from '../DynamicSimPlayer'
 import SandboxArtifactFrame, { type SandboxArtifact } from '../SandboxArtifactFrame'
+import StemScene, { type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
 import { ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
 import './learn.css'
 
@@ -41,7 +42,7 @@ interface PlanNode {
 
 interface QuizWidget {
   kind: 'quiz'
-  role: 'probe' | 'predict' | 'check'
+  role: 'probe' | 'predict' | 'check' | 'transfer'
   node_id: string
   question: string
   options: { id: string; label: string }[]
@@ -83,9 +84,30 @@ interface SandboxDemoWidget {
   artifact: SandboxArtifact
 }
 
+interface StemSceneWidget {
+  kind: 'stem_scene'
+  title: string
+  brief?: string
+  scene: StemSceneSpec
+}
+
 interface UserImageWidget {
   kind: 'user_image'
   image_data_url: string
+}
+
+interface TurnUsage {
+  provider?: string
+  model_name?: string
+  elapsed_ms?: number
+  est_total_tokens?: number
+  tools?: string[]
+}
+
+interface EvidenceSummary {
+  total_records: number
+  stages_done: { predict: boolean; observe: boolean; explain: boolean; transfer: boolean }
+  transfer_passed: boolean
 }
 
 interface LearningTurnOut {
@@ -93,7 +115,8 @@ interface LearningTurnOut {
   role: 'user' | 'assistant' | 'demo_artifact'
   phase: string
   content_md: string
-  widget: QuizWidget | ExplainWidget | DemoWidget | SandboxDemoWidget | UserImageWidget | null
+  widget: QuizWidget | ExplainWidget | DemoWidget | SandboxDemoWidget | StemSceneWidget | UserImageWidget | null
+  usage?: TurnUsage | null
   mode: string
   created_at: string
 }
@@ -109,6 +132,7 @@ interface SessionDetail {
   plan: { nodes: PlanNode[]; edges: { from: string; to: string }[] }
   current_node_id: string
   extracted_at: string | null
+  evidence?: EvidenceSummary
   turns?: LearningTurnOut[]
   updated_at: string
 }
@@ -344,12 +368,23 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   const [extracting, setExtracting] = useState(false)
   const [liveLog, setLiveLog] = useState<ThinkingLog | null>(null)
   const [streamDelta, setStreamDelta] = useState('')
-  const [activeArtifact, setActiveArtifact] = useState<{
-    turnId: number
-    artifact: SandboxArtifact
-    problemText: string
-    allowRefine: boolean
-  } | null>(null)
+  const [activeArtifact, setActiveArtifact] = useState<
+    | {
+        kind: 'sandbox'
+        turnId: number
+        artifact: SandboxArtifact
+        problemText: string
+        allowRefine: boolean
+      }
+    | {
+        kind: 'stem_scene'
+        turnId: number
+        title: string
+        scene: StemSceneSpec
+      }
+    | null
+  >(null)
+  const [lastUsage, setLastUsage] = useState<TurnUsage | null>(null)
   const feedRef = useRef<HTMLDivElement>(null)
   const chatFileRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -370,7 +405,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     if (data) setSession(data)
   }, [data])
 
-  // Auto-open the newest generated interactive simulation or video in Claude Artifacts right pane
+  // Auto-open the newest generated interactive simulation, native Mafs lab, or video in right pane
   useEffect(() => {
     if (!session?.turns?.length) return
     const latestArt = [...session.turns]
@@ -378,20 +413,32 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
       .find(
         (t) =>
           t.role === 'demo_artifact' &&
-          (t.widget?.kind === 'sandbox_demo' || t.widget?.kind === 'sandbox_video'),
+          (t.widget?.kind === 'sandbox_demo' ||
+            t.widget?.kind === 'sandbox_video' ||
+            t.widget?.kind === 'stem_scene'),
       )
-    if (
-      latestArt &&
-      latestArt.id !== lastOpenedTurnRef.current &&
-      (latestArt.widget?.kind === 'sandbox_demo' || latestArt.widget?.kind === 'sandbox_video')
-    ) {
-      lastOpenedTurnRef.current = latestArt.id
-      setActiveArtifact({
-        turnId: latestArt.id,
-        artifact: latestArt.widget.artifact,
-        problemText: latestArt.widget.brief || session.title,
-        allowRefine: latestArt.widget.kind === 'sandbox_demo',
-      })
+    if (latestArt && latestArt.id !== lastOpenedTurnRef.current) {
+      if (latestArt.widget?.kind === 'stem_scene') {
+        lastOpenedTurnRef.current = latestArt.id
+        setActiveArtifact({
+          kind: 'stem_scene',
+          turnId: latestArt.id,
+          title: latestArt.widget.title,
+          scene: latestArt.widget.scene,
+        })
+      } else if (
+        latestArt.widget?.kind === 'sandbox_demo' ||
+        latestArt.widget?.kind === 'sandbox_video'
+      ) {
+        lastOpenedTurnRef.current = latestArt.id
+        setActiveArtifact({
+          kind: 'sandbox',
+          turnId: latestArt.id,
+          artifact: latestArt.widget.artifact,
+          problemText: latestArt.widget.brief || session.title,
+          allowRefine: latestArt.widget.kind === 'sandbox_demo',
+        })
+      }
     }
   }, [session?.turns, session?.title])
 
@@ -443,7 +490,9 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   async function respond(payload: {
     message?: string
     answer?: { turn_id: number; choice_id?: string; text?: string; thinking?: string }
+    observation_summary?: string
     request_demo?: boolean
+    request_native_lab?: boolean
     request_video?: boolean
     initial_run?: boolean
     image_data_url?: string
@@ -503,6 +552,8 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
           } else if (ev === 'delta') {
             const delta = String(evData.delta || '')
             if (delta) setStreamDelta((prev) => prev + delta)
+          } else if (ev === 'usage') {
+            setLastUsage(evData as unknown as TurnUsage)
           } else if (ev === 'session') {
             setSession(evData as unknown as SessionDetail)
             setStreamDelta('')
@@ -675,8 +726,49 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
           <div className="learn-feed" ref={feedRef}>
             <div className="learn-feed-inner">
               <div className="learn-lesson-title">
-                <span className="muted text-xs">{subCn[session.subject]} · 递进精讲</span>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="muted text-xs">{subCn[session.subject]} · POE-T 递进精讲</span>
+                  {session.evidence && (
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      {(
+                        [
+                          ['predict', '预测'],
+                          ['observe', '观察'],
+                          ['explain', '解释'],
+                          ['transfer', '迁移验证'],
+                        ] as const
+                      ).map(([key, label]) => {
+                        const done = session.evidence?.stages_done?.[key]
+                        const verified = key === 'transfer' && session.evidence?.transfer_passed
+                        return (
+                          <span
+                            key={key}
+                            className="px-2 py-0.5 rounded-full border"
+                            style={{
+                              borderColor: verified || done ? 'var(--primary)' : 'var(--line)',
+                              background: verified
+                                ? 'var(--soft)'
+                                : done
+                                  ? 'var(--surface-2)'
+                                  : 'transparent',
+                              color: verified || done ? 'var(--primary)' : 'var(--muted)',
+                            }}
+                          >
+                            {verified ? '✓ ' : done ? '· ' : ''}
+                            {label}
+                          </span>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
                 <h2>{session.title}</h2>
+                {lastUsage?.est_total_tokens ? (
+                  <div className="muted text-[11px] mt-1">
+                    最近一轮：{lastUsage.model_name || lastUsage.provider} · 约 {lastUsage.est_total_tokens} tokens ·{' '}
+                    {((lastUsage.elapsed_ms || 0) / 1000).toFixed(1)}s
+                  </div>
+                ) : null}
               </div>
 
               {turns.map((turn, idx) => {
@@ -709,6 +801,45 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                           <MathText text={turn.content_md} />
                         </div>
                       </div>
+                    ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'stem_scene' ? (
+                      (() => {
+                        const w = turn.widget
+                        const isOpen = activeArtifact?.turnId === turn.id
+                        const ok = !!w.scene?.verification?.verified
+                        return (
+                          <button
+                            type="button"
+                            className={'learn-artifact-chip' + (isOpen ? ' is-open' : '')}
+                            onClick={() =>
+                              setActiveArtifact(
+                                isOpen
+                                  ? null
+                                  : {
+                                      kind: 'stem_scene',
+                                      turnId: turn.id,
+                                      title: w.title,
+                                      scene: w.scene,
+                                    },
+                              )
+                            }
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="learn-artifact-chip-icon">
+                                <Sparkles size={16} />
+                              </span>
+                              <div className="min-w-0 text-left">
+                                <div className="text-sm font-medium truncate text-[var(--ink)]">{w.title}</div>
+                                <div className="text-xs muted">
+                                  原生 Mafs 交互数学实验室 · {ok ? '✓ SymPy 符号演算已校验' : '待校验'}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="text-xs font-medium text-[var(--primary)] shrink-0">
+                              {isOpen ? '右侧已展开' : '打开实验'}
+                            </span>
+                          </button>
+                        )
+                      })()
                     ) : turn.role === 'demo_artifact' &&
                       (turn.widget?.kind === 'sandbox_demo' || turn.widget?.kind === 'sandbox_video') ? (
                       (() => {
@@ -723,6 +854,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                                 isOpen
                                   ? null
                                   : {
+                                      kind: 'sandbox',
                                       turnId: turn.id,
                                       artifact: w.artifact,
                                       problemText: w.brief || session.title,
@@ -899,17 +1031,41 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
           </div>
         </div>
 
-        {/* Claude Artifacts Right Panel (slides open cleanly when an interactive sim or video is active) */}
+        {/* Claude Artifacts Right Panel (Native Mafs STEM Lab OR CSP Sandbox Simulation/Video) */}
         {activeArtifact && (
           <aside className="learn-artifact-pane" aria-label="交互画板">
-            <SandboxArtifactFrame
-              key={activeArtifact.turnId}
-              artifact={activeArtifact.artifact}
-              problemText={activeArtifact.problemText}
-              allowRefine={activeArtifact.allowRefine}
-              bare
-              onClose={() => setActiveArtifact(null)}
-            />
+            {activeArtifact.kind === 'stem_scene' ? (
+              <div className="p-4 h-full overflow-y-auto">
+                <StemScene
+                  key={activeArtifact.turnId}
+                  scene={activeArtifact.scene}
+                  onClose={() => setActiveArtifact(null)}
+                  onObserved={(summary) =>
+                    void respond({ observation_summary: summary })
+                  }
+                  onVerifyMath={async (expr, params) => {
+                    const { data: res } = await api.post<StemVerificationBadge>(
+                      '/api/harness/verify-math',
+                      {
+                        expr,
+                        params,
+                        domain: activeArtifact.scene.domain,
+                      },
+                    )
+                    return res
+                  }}
+                />
+              </div>
+            ) : (
+              <SandboxArtifactFrame
+                key={activeArtifact.turnId}
+                artifact={activeArtifact.artifact}
+                problemText={activeArtifact.problemText}
+                allowRefine={activeArtifact.allowRefine}
+                bare
+                onClose={() => setActiveArtifact(null)}
+              />
+            )}
           </aside>
         )}
       </div>
@@ -932,7 +1088,13 @@ function InlineQuizCard({
   const [showThink, setShowThink] = useState(false)
   const answered = widget.answered
   const roleLabel =
-    widget.role === 'probe' ? '摸底探针' : widget.role === 'predict' ? '先做预判' : '即时检验'
+    widget.role === 'probe'
+      ? '摸底探针'
+      : widget.role === 'predict'
+        ? '先做预判'
+        : widget.role === 'transfer'
+          ? '迁移检验'
+          : '即时检验'
 
   return (
     <div className={'learn-card' + (answered ? ' is-done' : '')}>

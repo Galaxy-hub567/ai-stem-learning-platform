@@ -322,8 +322,25 @@ class LearningTurn(SQLModel, table=True):
     role: str = Field(max_length=24)  # user | assistant | demo_artifact
     phase: str = Field(default="probing", max_length=24)
     content_md: str = Field(default="")
-    widget_json: str = Field(default="")  # quiz | explain | plan | demo
+    widget_json: str = Field(default="")  # quiz | explain | plan | demo | stem_scene
+    usage_json: str = Field(default="")   # per-turn UsageTracker JSON snapshot
     mode: str = Field(default="demo_engine", max_length=32)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class LearningEvidence(SQLModel, table=True):
+    """POE-T (Predict -> Observe -> Explain -> Transfer) mastery evidence tied to a session node."""
+    __tablename__ = "learning_evidence"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    session_id: int = Field(index=True, foreign_key="learning_sessions.id")
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    node_id: str = Field(index=True, max_length=64)
+    stage: str = Field(index=True, max_length=24)  # predict | observe | explain | transfer
+    prompt_text: str = Field(default="", max_length=600)
+    learner_response: str = Field(default="", max_length=2000)
+    is_verified: bool = Field(default=False)
+    source_turn_id: Optional[int] = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now)
 
 

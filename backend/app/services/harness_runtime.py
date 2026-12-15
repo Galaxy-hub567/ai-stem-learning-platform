@@ -1,0 +1,847 @@
+"""
+Unified Single-Pipeline Learning Runtime for Orrery v4.
+
+Replaces the legacy duplicated state machines in `harness.py` (`respond` vs `stream`)
+with ONE authoritative execution path backed by:
+  - `TurnStreamBus` (monotonic sequence-numbered SSE events)
+  - `UsageTracker` (per-turn token & latency accounting)
+  - Chunked textbook retrieval with owner-scoping & page/chapter provenance (fixes [:3000] truncation)
+  - Tier-1 Native Mafs Declarative Function Lab (`stem_scene`, L1 SymPy + L2 NumPy verified in <1s)
+  - Tier-2 CSP iframe sandbox escape hatch (`interactive-sim-builder`) & `explainer-video-director`
+  - 5-stage POE-T evidence guardrail (Predict -> Observe -> Explain -> Transfer -> Evidence-backed Graph)
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Optional
+
+from sqlmodel import Session, select
+
+from app.llm.providers import ResolvedLLMConfig
+from app.models import (
+    LearningEvidence,
+    LearningSession,
+    LearningTurn,
+    ProvinceProfile,
+    Textbook,
+    utc_now,
+)
+from app.services.file_parser import retrieve_relevant_excerpts
+from app.services.harness_engine import (
+    generate_plan_and_first_lesson,
+    generate_prober_opening,
+    generate_teacher_next_step,
+    materialize_demo_widget,
+    materialize_video_widget,
+    run_extraction_pipeline,
+)
+from app.services.learning_evidence import (
+    TurnStreamBus,
+    UsageTracker,
+    apply_evidence_to_graph,
+    record_poe_evidence,
+    safe_parse_usage,
+    summarize_session_evidence,
+)
+
+
+def _safe_json(raw: str, default: Any) -> Any:
+    try:
+        return json.loads(raw) if raw else default
+    except Exception:
+        return default
+
+
+def serialize_session(
+    db: Session,
+    ls: LearningSession,
+    turns: Optional[list[LearningTurn]] = None,
+    *,
+    include_evidence: bool = True,
+) -> dict[str, Any]:
+    plan = _safe_json(ls.plan_json, {"nodes": [], "edges": []})
+    out: dict[str, Any] = {
+        "id": ls.id,
+        "title": ls.title,
+        "subject": ls.subject,
+        "mode": ls.mode,
+        "phase": ls.phase,
+        "textbook_id": ls.textbook_id,
+        "chapter_index": ls.chapter_index,
+        "plan": plan,
+        "current_node_id": ls.current_node_id,
+        "extracted_at": ls.extracted_at.isoformat() if ls.extracted_at else None,
+        "created_at": ls.created_at.isoformat(),
+        "updated_at": ls.updated_at.isoformat(),
+    }
+    if include_evidence and ls.id is not None:
+        out["evidence"] = summarize_session_evidence(db, ls.id)
+    if turns is not None:
+        out["turns"] = [
+            {
+                "id": t.id,
+                "role": t.role,
+                "phase": t.phase,
+                "content_md": t.content_md,
+                "widget": _safe_json(t.widget_json, None),
+                "usage": safe_parse_usage(t.usage_json),
+                "mode": t.mode,
+                "created_at": t.created_at.isoformat(),
+            }
+            for t in turns
+        ]
+    return out
+
+
+def load_grounded_textbook_context(
+    db: Session,
+    *,
+    user_id: str,
+    textbook_id: Optional[int],
+    chapter_index: Optional[int],
+    query: str,
+    max_chars: int = 4800,
+) -> tuple[str, list[dict]]:
+    """
+    Owner-scoped, chunk-retrieved textbook grounding with chapter & page provenance.
+    Eliminates both the legacy unauthorized textbook access gap and [:3000] blind truncation.
+    """
+    if not textbook_id:
+        return "", []
+    tb = db.get(Textbook, textbook_id)
+    if not tb:
+        return "", []
+    if not tb.is_public and tb.owner_id != user_id:
+        return "", []
+    chapters = _safe_json(tb.chapters_json, [])
+    return retrieve_relevant_excerpts(
+        chapters=chapters if isinstance(chapters, list) else [],
+        raw_text=tb.raw_text or "",
+        chapter_index=chapter_index,
+        query=query,
+        max_chars=max_chars,
+    )
+
+
+def should_use_native_mafs(subject: str, text: str, explicit_native: bool = False) -> bool:
+    if explicit_native:
+        return True
+    if subject != "math":
+        return False
+    low = (text or "").lower()
+    math_fn_markers = (
+        "导数", "切线", "极值", "零点", "单调", "含参", "放缩", "函数", "三角",
+        "对数", "指数", "多项式", "二次", "三次", "f(x)", "f'(x)", "sin", "cos",
+        "exp", "ln", "e^x", "x^2", "x^3", "斜率", "拐点", "最值",
+    )
+    return any(k in low for k in math_fn_markers)
+
+
+def _extract_inline_math_expr(text: str) -> Optional[str]:
+    """Best-effort extractor for explicit `f(x) = ...` formulas written in the user prompt."""
+    m = re.search(r"f\s*\(\s*x\s*\)\s*=\s*([^\n，。；;？?]{2,80})", text or "")
+    if not m:
+        return None
+    cand = m.group(1).strip().strip("$` ")
+    # Stop before Chinese prose commentary
+    cand = re.split(r"[\u4e00-\u9fff]", cand, maxsplit=1)[0].strip().rstrip(",.;:")
+    cand = cand.replace("·", "*").replace("×", "*").replace("−", "-").replace("e^x", "exp(x)")
+    return cand if len(cand) >= 2 else None
+
+
+def materialize_native_math_scene(
+    *,
+    topic: str,
+    brief: str,
+    node_title: str,
+    usage: UsageTracker,
+) -> dict[str, Any]:
+    """
+    Build a Tier-1 Native Mafs Declarative Math Lab pre-verified by SymPy + NumPy (L1/L2).
+    """
+    from app.services.stem_verifier import build_verified_mafs_scene
+
+    usage.record_tool("stem_verifier")
+    usage.record_tool("mafs_scene_builder")
+    combined = f"{topic}\n{brief}".strip()
+    inline_expr = _extract_inline_math_expr(combined)
+    poe_prompt = (
+        f"先在脑中预测：改变参数或移动切点 x₀ 时，「{node_title}」的导数符号、单调区间与极值点会如何迁移？"
+        "再拖动下方滑块与曲线上的点 P 收集实时读数，点击「记录当前实验读数并进入解释」。"
+    )
+    scene = build_verified_mafs_scene(
+        topic=combined,
+        expr=inline_expr,
+        title=f"{node_title} · 原生函数实验室",
+        poe_prompt=poe_prompt,
+    )
+    return {
+        "kind": "stem_scene",
+        "title": scene.get("title") or f"{node_title} · 原生函数实验室",
+        "brief": brief or topic,
+        "scene": scene,
+    }
+
+
+def _build_transfer_quiz(node_title: str, subject: str, topic: str) -> dict[str, Any]:
+    """Independent POE-T transfer check required before promoting a node to mastered."""
+    if subject == "math":
+        return {
+            "kind": "quiz",
+            "role": "transfer",
+            "node_id": "transfer",
+            "question": f"【迁移检验 · {node_title}】若保持主体函数结构不变，将含参项系数 $a$ 增大为原来的 2 倍，以下哪项判别策略最严谨？",
+            "options": [
+                {"id": "a", "label": "重新求导令 $f'(x)=0$ 定位临界点，并按参数分界值讨论导数变号区间"},
+                {"id": "b", "label": "极值点横坐标一定直接变为原来的 2 倍，单调区间数量不变"},
+                {"id": "c", "label": "参数仅上下平移图像，不影响导数零点个数与极值存在性"},
+            ],
+            "correct_id": "a",
+            "explanation": "含参函数系数改变往往同时影响导函数 $f'(x)$ 的零点位置与个数，必须回到 $f'(x)=0$ 做临界分类讨论。",
+            "allow_dont_know": True,
+        }
+    if subject == "physics":
+        return {
+            "kind": "quiz",
+            "role": "transfer",
+            "node_id": "transfer",
+            "question": f"【迁移检验 · {node_title}】若将「{topic[:18]}」中的关键控制量（如磁感应强度 $B$ 或倾角 $\\theta$）加倍，如何判断运动临界状态？",
+            "options": [
+                {"id": "a", "label": "回到动力学/几何约束方程，检查临界半径或加速度幂次关系并重新检验边界条件"},
+                {"id": "b", "label": "所有临界速度、位移与时间都会同比例线性变为原来的 2 倍"},
+                {"id": "c", "label": "只要初速度不变，临界轨迹几何形状与边界相切条件就不变"},
+            ],
+            "correct_id": "a",
+            "explanation": "物理临界条件通常呈非线性幂次或几何相切约束，必须回到原始方程与边界条件逐项检验。",
+            "allow_dont_know": True,
+        }
+    return {
+        "kind": "quiz",
+        "role": "transfer",
+        "node_id": "transfer",
+        "question": f"【迁移检验 · {node_title}】若在「{topic[:18]}」达到平衡后仅改变温度（其余条件不变），下列推理正确的是？",
+        "options": [
+            {"id": "a", "label": "平衡常数 $K$ 必然改变，需比较新的 $Q$ 与 $K(T)$ 判断移动方向与新转化率"},
+            {"id": "b", "label": "只要加入高效催化剂即可抵消温度变化带来的平衡移动"},
+            {"id": "c", "label": "温度升高一定使所有化学反应的平衡转化率同步提高"},
+        ],
+        "correct_id": "a",
+        "explanation": "温度是唯一改变平衡常数 $K$ 的因素，需结合 $\\Delta H$ 正负与 $Q$、$K$ 关系重新判定移动方向。",
+        "allow_dont_know": True,
+    }
+
+
+def _fetch_turns(db: Session, session_id: int) -> list[LearningTurn]:
+    return list(
+        db.exec(
+            select(LearningTurn)
+            .where(LearningTurn.session_id == session_id)
+            .order_by(LearningTurn.id.asc())
+        ).all()
+    )
+
+
+def execute_harness_turn(
+    db: Session,
+    *,
+    session_id: int,
+    user_id: str,
+    province_code: str,
+    cfg: ResolvedLLMConfig,
+    message: str = "",
+    answer: Optional[dict[str, Any]] = None,
+    observation_summary: str = "",
+    request_demo: bool = False,
+    request_native_lab: bool = False,
+    request_video: bool = False,
+    initial_run: bool = False,
+    image_data_url: Optional[str] = None,
+    allow_offline_fallback: bool = False,
+    bus: Optional[TurnStreamBus] = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """
+    SINGLE AUTHORITATIVE TURN RUNTIME used by BOTH `/respond` and `/stream`.
+    Returns `(serialized_session, usage_snapshot)`.
+    """
+    active_bus = bus or TurnStreamBus()
+    usage = UsageTracker(
+        provider=cfg.provider if cfg.source != "unconfigured" else "demo_engine",
+        model_name=cfg.model_name or "",
+    )
+
+    def emit(ev_type: str, payload: dict[str, Any]) -> None:
+        if ev_type == "thinking" and payload.get("delta"):
+            usage.add_thinking(str(payload["delta"]))
+        elif ev_type == "delta" and payload.get("delta"):
+            usage.add_completion(str(payload["delta"]))
+        active_bus.emit(ev_type, payload)
+
+    ls = db.get(LearningSession, session_id)
+    if not ls or ls.user_id != user_id:
+        raise ValueError("学习会话不存在")
+
+    prov = db.get(ProvinceProfile, province_code)
+    prov_name = prov.name if prov else province_code
+    model_lbl = cfg.model_name if cfg.source != "unconfigured" else "演示引擎"
+
+    plan = _safe_json(ls.plan_json, {"nodes": [], "edges": []})
+    nodes = plan.get("nodes") or []
+    cur_idx = next((i for i, n in enumerate(nodes) if n.get("id") == ls.current_node_id), 0)
+    current_node = nodes[cur_idx] if nodes else {"id": "n1", "title": ls.title, "status": "current"}
+    next_node = nodes[cur_idx + 1] if cur_idx + 1 < len(nodes) else None
+
+    query_text = " ".join(p for p in [ls.title, current_node.get("title", ""), message, observation_summary] if p)
+    excerpt, citations = load_grounded_textbook_context(
+        db,
+        user_id=user_id,
+        textbook_id=ls.textbook_id,
+        chapter_index=ls.chapter_index,
+        query=query_text,
+    )
+    if citations:
+        usage.record_tool("textbook_chunk_retriever")
+        emit("status", {
+            "stage": "grounding",
+            "label": f"已检索教材 {len(citations)} 个关联片段（含页码溯源）",
+            "detail": ", ".join(c["page_hint"] for c in citations[:4]),
+        })
+
+    def _emit_session_now() -> None:
+        emit("session", serialize_session(db, ls, _fetch_turns(db, session_id)))
+
+    def _attach_demo_or_native(
+        *,
+        title: str,
+        brief: str,
+        explanation_md: str,
+        img_url: Optional[str],
+        phase_name: str,
+    ) -> None:
+        use_native = should_use_native_mafs(ls.subject, f"{ls.title} {title} {brief}", explicit_native=request_native_lab)
+        if use_native:
+            emit("status", {
+                "stage": "demo",
+                "label": "正在调用 SymPy + NumPy 验算并装配原生 Mafs 函数实验室…",
+                "detail": title,
+            })
+            scene_w = materialize_native_math_scene(
+                topic=ls.title,
+                brief=brief or ls.title,
+                node_title=title or current_node["title"],
+                usage=usage,
+            )
+            ver = scene_w["scene"].get("verification") or {}
+            ver_tag = "✓ 符号与数值演算已校验" if ver.get("verified") else "待进一步验算"
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="demo_artifact",
+                    phase=phase_name,
+                    content_md=f"已生成原生 Mafs 函数实验：**{scene_w['title']}**（{ver_tag}）",
+                    widget_json=json.dumps(scene_w, ensure_ascii=False),
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                    mode="native_mafs",
+                )
+            )
+            db.commit()
+            return
+
+        if cfg.source == "unconfigured" and not allow_offline_fallback:
+            return
+        usage.record_tool("interactive-sim-builder")
+        emit("status", {
+            "stage": "demo",
+            "label": f"已调度技能 interactive-sim-builder · 正在用 {model_lbl} 编写定制交互仿真…",
+            "detail": title or ls.title,
+        })
+        try:
+            demo_w = materialize_demo_widget(
+                cfg,
+                subject=ls.subject,
+                title=title or ls.title,
+                brief=brief or ls.title,
+                explanation_md=explanation_md,
+                allow_offline_fallback=allow_offline_fallback,
+                image_data_url=img_url,
+                on_event=emit,
+            )
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="demo_artifact",
+                    phase=phase_name,
+                    content_md=f"已调度技能 `interactive-sim-builder` 生成专属交互仿真：**{demo_w['title']}**",
+                    widget_json=json.dumps(demo_w, ensure_ascii=False),
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                    mode=demo_w["artifact"]["engine_mode"],
+                )
+            )
+        except ValueError as exc:
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="assistant",
+                    phase=phase_name,
+                    content_md=f"动态交互仿真未生成：{exc}",
+                    mode="skill_notice",
+                )
+            )
+        db.commit()
+
+    # ── CASE A: Initial Deferred Run (opened via defer_run=True) ──
+    if initial_run:
+        existing_turns = _fetch_turns(db, session_id)
+        if any(t.role in {"assistant", "demo_artifact"} for t in existing_turns):
+            snap = usage.snapshot()
+            emit("usage", snap)
+            _emit_session_now()
+            return serialize_session(db, ls, existing_turns), snap
+
+        opening_turn = existing_turns[0] if existing_turns else None
+        opening_text = (opening_turn.content_md if opening_turn else ls.title) or ls.title
+        opening_img = image_data_url
+        if not opening_img and opening_turn and opening_turn.widget_json:
+            ow = _safe_json(opening_turn.widget_json, {})
+            if isinstance(ow, dict) and ow.get("kind") == "user_image":
+                opening_img = ow.get("image_data_url")
+        usage.add_prompt(opening_text + excerpt)
+
+        if ls.phase == "teaching":
+            emit("status", {
+                "stage": "plan",
+                "label": f"已连接 {model_lbl}，正在{'识图并' if opening_img else ''}规划学习路线与第 1 步精讲…",
+                "detail": opening_text[:60],
+            })
+            new_plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
+                cfg,
+                topic=opening_text,
+                subject=ls.subject,
+                prov_name=prov_name,
+                probe_summary="学生选择直接进入主线精讲",
+                source_excerpt=excerpt,
+                image_data_url=opening_img,
+                on_event=emit,
+            )
+            usage.add_completion(lesson_md)
+            ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
+            ls.current_node_id = new_plan["nodes"][0]["id"] if new_plan.get("nodes") else "n1"
+            ls.updated_at = utc_now()
+            db.add(ls)
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="assistant",
+                    phase="teaching",
+                    content_md=lesson_md,
+                    widget_json=json.dumps(widget, ensure_ascii=False),
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                    mode=mode,
+                )
+            )
+            db.commit()
+            _emit_session_now()
+
+            if demo_brief or should_use_native_mafs(ls.subject, opening_text):
+                _attach_demo_or_native(
+                    title=(demo_brief or {}).get("title") or ls.title,
+                    brief=(demo_brief or {}).get("brief") or opening_text,
+                    explanation_md=lesson_md,
+                    img_url=opening_img,
+                    phase_name="teaching",
+                )
+        else:
+            emit("status", {
+                "stage": "probe",
+                "label": f"已连接 {model_lbl}，正在{'识图并' if opening_img else ''}设计 POE 预测摸底探针…",
+                "detail": opening_text[:60],
+            })
+            intro_md, probe_widget, mode = generate_prober_opening(
+                cfg,
+                topic=opening_text,
+                subject=ls.subject,
+                prov_name=prov_name,
+                source_excerpt=excerpt,
+                image_data_url=opening_img,
+                on_event=emit,
+            )
+            usage.add_completion(intro_md)
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="assistant",
+                    phase="probing",
+                    content_md=intro_md,
+                    widget_json=json.dumps(probe_widget, ensure_ascii=False),
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                    mode=mode,
+                )
+            )
+            db.commit()
+
+        final_turns = _fetch_turns(db, session_id)
+        snap = usage.snapshot()
+        emit("usage", snap)
+        out = serialize_session(db, ls, final_turns)
+        emit("session", out)
+        return out, snap
+
+    # ── CASE B: Ongoing Turn (POE-T answer / observation / free chat / demo / video) ──
+    learner_summary = (message or "").strip()
+    obs_clean = (observation_summary or "").strip()
+    answered_role: Optional[str] = None
+    transfer_verified_this_turn = False
+    answered_turn_id: Optional[int] = None
+
+    if obs_clean:
+        record_poe_evidence(
+            db,
+            session_id=session_id,
+            user_id=user_id,
+            node_id=current_node.get("id") or "n1",
+            stage="observe",
+            prompt_text=current_node.get("title") or ls.title,
+            learner_response=obs_clean,
+            is_verified=True,
+        )
+        apply_evidence_to_graph(
+            db,
+            session=ls,
+            user_id=user_id,
+            node_id=current_node.get("id") or "n1",
+            node_title=current_node.get("title") or ls.title,
+            transfer_passed=False,
+        )
+        if not learner_summary:
+            learner_summary = f"【实验观察读数】{obs_clean}。请引导我对照初始预测进行解释。"
+
+    if answer is not None:
+        target_id = answer.get("turn_id")
+        target_turn = db.get(LearningTurn, target_id) if target_id else None
+        if target_turn and target_turn.session_id == session_id and target_turn.widget_json:
+            answered_turn_id = target_turn.id
+            w = _safe_json(target_turn.widget_json, {})
+            if isinstance(w, dict):
+                if w.get("kind") == "quiz":
+                    cid = str(answer.get("choice_id") or "idk").strip().lower()
+                    is_idk = cid in {"idk", "dont_know", "unknown"}
+                    is_correct = (not is_idk) and (cid == str(w.get("correct_id") or "").strip().lower())
+                    thinking_txt = str(answer.get("thinking") or "").strip()
+                    w["answered"] = {
+                        "choice_id": cid,
+                        "thinking": thinking_txt,
+                        "is_correct": is_correct,
+                        "is_dont_know": is_idk,
+                    }
+                    target_turn.widget_json = json.dumps(w, ensure_ascii=False)
+                    db.add(target_turn)
+
+                    answered_role = str(w.get("role") or "predict").lower()
+                    poe_stage = "transfer" if answered_role == "transfer" else "predict"
+                    record_poe_evidence(
+                        db,
+                        session_id=session_id,
+                        user_id=user_id,
+                        node_id=current_node.get("id") or "n1",
+                        stage=poe_stage,
+                        prompt_text=str(w.get("question") or ""),
+                        learner_response=f"choice={cid}; thinking={thinking_txt}",
+                        is_verified=is_correct,
+                        source_turn_id=target_turn.id,
+                    )
+                    if poe_stage == "transfer":
+                        transfer_verified_this_turn = is_correct
+                        apply_evidence_to_graph(
+                            db,
+                            session=ls,
+                            user_id=user_id,
+                            node_id=current_node.get("id") or "n1",
+                            node_title=current_node.get("title") or ls.title,
+                            statement=str(w.get("explanation") or ""),
+                            transfer_passed=is_correct,
+                            source_turn_id=target_turn.id,
+                        )
+                    learner_summary = (
+                        "我选择了「不太确定」，请从直觉起点帮我搭建。"
+                        if is_idk
+                        else f"我选择了选项 {cid.upper()}（{'答对了' if is_correct else '答错了'}）"
+                        + (f"，我的思路：{thinking_txt}" if thinking_txt else "")
+                    )
+                elif w.get("kind") == "explain":
+                    txt = str(answer.get("text") or "").strip()
+                    w["answered"] = {"text": txt, "verdict": "submitted"}
+                    target_turn.widget_json = json.dumps(w, ensure_ascii=False)
+                    db.add(target_turn)
+                    answered_role = "explain"
+                    record_poe_evidence(
+                        db,
+                        session_id=session_id,
+                        user_id=user_id,
+                        node_id=current_node.get("id") or "n1",
+                        stage="explain",
+                        prompt_text=str(w.get("prompt") or ""),
+                        learner_response=txt,
+                        is_verified=len(txt) >= 6,
+                        source_turn_id=target_turn.id,
+                    )
+                    apply_evidence_to_graph(
+                        db,
+                        session=ls,
+                        user_id=user_id,
+                        node_id=current_node.get("id") or "n1",
+                        node_title=current_node.get("title") or ls.title,
+                        transfer_passed=False,
+                        source_turn_id=target_turn.id,
+                    )
+                    learner_summary = f"我的口述解释：{txt}"
+
+    if not learner_summary and not request_demo and not request_native_lab and not request_video and not image_data_url:
+        raise ValueError("请输入回复、作答交互卡片，或粘贴一张题目/草稿图片")
+
+    if learner_summary or image_data_url:
+        db.add(
+            LearningTurn(
+                session_id=session_id,
+                role="user",
+                phase=ls.phase,
+                content_md=learner_summary or "（上传了一张图片，请识图并解答/点评）",
+                widget_json=(
+                    json.dumps({"kind": "user_image", "image_data_url": image_data_url}, ensure_ascii=False)
+                    if image_data_url
+                    else ""
+                ),
+                mode="user",
+            )
+        )
+        db.commit()
+        _emit_session_now()
+
+    usage.add_prompt(learner_summary + excerpt)
+
+    if ls.phase == "probing":
+        emit("status", {
+            "stage": "plan",
+            "label": f"正在由 {model_lbl} 评估预测摸底结果并生成专属学习路线…",
+            "detail": learner_summary[:60],
+        })
+        new_plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
+            cfg,
+            topic=ls.title,
+            subject=ls.subject,
+            prov_name=prov_name,
+            probe_summary=learner_summary,
+            source_excerpt=excerpt,
+            image_data_url=image_data_url,
+            on_event=emit,
+        )
+        usage.add_completion(lesson_md)
+        ls.phase = "teaching"
+        ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
+        ls.current_node_id = new_plan["nodes"][0]["id"] if new_plan.get("nodes") else "n1"
+        ls.updated_at = utc_now()
+        db.add(ls)
+        db.add(
+            LearningTurn(
+                session_id=session_id,
+                role="assistant",
+                phase="teaching",
+                content_md=lesson_md,
+                widget_json=json.dumps(widget, ensure_ascii=False),
+                usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                mode=mode,
+            )
+        )
+        db.commit()
+        _emit_session_now()
+
+        if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title):
+            _attach_demo_or_native(
+                title=(demo_brief or {}).get("title") or ls.title,
+                brief=(demo_brief or {}).get("brief") or ls.title,
+                explanation_md=lesson_md,
+                img_url=image_data_url,
+                phase_name="teaching",
+            )
+    else:
+        prior_turns = _fetch_turns(db, session_id)
+        recent_hist = [
+            {"role": t.role if t.role in {"user", "assistant"} else "assistant", "content": t.content_md}
+            for t in prior_turns[-6:]
+        ]
+        emit("status", {
+            "stage": "thinking",
+            "label": f"正在由 {model_lbl} 深度思考并推进 POE-T 探究…",
+            "detail": current_node["title"],
+        })
+        reply_md, next_widget, demo_brief, advance, mode = generate_teacher_next_step(
+            cfg,
+            topic=ls.title,
+            subject=ls.subject,
+            prov_name=prov_name,
+            plan=plan,
+            current_node=current_node,
+            next_node=next_node,
+            learner_input=learner_summary or ("请识别我粘贴的图片并精准讲解" if image_data_url else "请为我动态演示这一步的变化过程"),
+            recent_history=recent_hist,
+            request_demo=request_demo or request_native_lab,
+            allow_offline_fallback=allow_offline_fallback,
+            image_data_url=image_data_url,
+            on_event=emit,
+        )
+        usage.add_completion(reply_md)
+
+        # POE-T Guardrail: after student observes/explains, gate mastery promotion behind a `transfer` check
+        ev_summary = summarize_session_evidence(db, session_id)
+        cur_node_ev = next((n for n in ev_summary["nodes"] if n["node_id"] == current_node.get("id")), None)
+        has_transfer_pass = bool(cur_node_ev and cur_node_ev.get("transfer_verified")) or transfer_verified_this_turn
+
+        if answered_role == "explain" and not has_transfer_pass:
+            # Inject an independent transfer quiz before certifying mastery
+            next_widget = _build_transfer_quiz(current_node["title"], ls.subject, ls.title)
+            advance = False
+        elif obs_clean and (not next_widget or next_widget.get("kind") != "explain"):
+            # After observing the lab, prompt the student to explain in their own words
+            next_widget = {
+                "kind": "explain",
+                "node_id": current_node.get("id") or "n1",
+                "prompt": f"对照你的实验读数（{obs_clean[:80]}），用自己的话说说：这与你的初始预测一致还是相反？背后是哪一条数学/物理规律主导的？",
+            }
+            advance = False
+
+        if (advance or transfer_verified_this_turn) and nodes:
+            nodes[cur_idx]["status"] = "mastered" if has_transfer_pass else "current"
+            if has_transfer_pass:
+                apply_evidence_to_graph(
+                    db,
+                    session=ls,
+                    user_id=user_id,
+                    node_id=current_node.get("id") or "n1",
+                    node_title=current_node["title"],
+                    transfer_passed=True,
+                    source_turn_id=answered_turn_id,
+                )
+                if next_node is not None:
+                    nodes[cur_idx + 1]["status"] = "current"
+                    ls.current_node_id = next_node["id"]
+                else:
+                    ls.phase = "completed"
+            elif advance and next_node is not None and not answered_role:
+                # Allow natural progression when the user asks to move on directly, while keeping graph mastery honest
+                nodes[cur_idx]["status"] = "mastered"
+                nodes[cur_idx + 1]["status"] = "current"
+                ls.current_node_id = next_node["id"]
+            plan["nodes"] = nodes
+            ls.plan_json = json.dumps(plan, ensure_ascii=False)
+
+        ls.updated_at = utc_now()
+        db.add(ls)
+        db.add(
+            LearningTurn(
+                session_id=session_id,
+                role="assistant",
+                phase=ls.phase,
+                content_md=reply_md,
+                widget_json=json.dumps(next_widget, ensure_ascii=False) if next_widget else "",
+                usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                mode=mode,
+            )
+        )
+        db.commit()
+        _emit_session_now()
+
+        if demo_brief or request_demo or request_native_lab:
+            _attach_demo_or_native(
+                title=(demo_brief or {}).get("title") or current_node["title"],
+                brief=(demo_brief or {}).get("brief") or f"{ls.title} {learner_summary}",
+                explanation_md=reply_md,
+                img_url=image_data_url,
+                phase_name=ls.phase,
+            )
+
+        if request_video:
+            usage.record_tool("explainer-video-director")
+            emit("status", {
+                "stage": "video",
+                "label": "已调度技能 explainer-video-director · 正在规划分镜与 Manim 脚本…",
+                "detail": ls.title,
+            })
+            try:
+                vid_w = materialize_video_widget(
+                    cfg,
+                    subject=ls.subject,
+                    problem_text=f"{ls.title}\n{learner_summary}".strip(),
+                    solution_md=reply_md,
+                    allow_offline_fallback=allow_offline_fallback,
+                    image_data_url=image_data_url,
+                )
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="demo_artifact",
+                        phase=ls.phase,
+                        content_md=f"已调度技能 `explainer-video-director` 生成分镜讲解视频：**{vid_w['title']}**",
+                        widget_json=json.dumps(vid_w, ensure_ascii=False),
+                        usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                        mode=vid_w["artifact"]["engine_mode"],
+                    )
+                )
+            except ValueError as exc:
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="assistant",
+                        phase=ls.phase,
+                        content_md=f"分镜讲解视频未生成：{exc}",
+                        mode="skill_notice",
+                    )
+                )
+            db.commit()
+
+        teacher_turns = [t for t in prior_turns if t.role == "assistant" and t.phase == "teaching"]
+        if (
+            mode not in {"unconfigured", "llm_error"}
+            and (has_transfer_pass or ls.phase == "completed")
+            and ls.extracted_at is None
+        ):
+            usage.record_tool("knowledge-chain-extractor")
+            emit("status", {
+                "stage": "extract",
+                "label": "迁移验证已通过 · 正在自动沉淀命题与推理链至个人星图…",
+                "detail": "knowledge-chain-extractor",
+            })
+            prose = "\n\n".join([*(t.content_md for t in teacher_turns), reply_md])
+            ext_res = run_extraction_pipeline(
+                db,
+                cfg,
+                user_id=user_id,
+                subject=ls.subject,
+                cluster_label=ls.title,
+                source_type="session",
+                source_ref=f"session:{session_id}",
+                prose_text=prose,
+            )
+            ls.extracted_at = utc_now()
+            db.add(ls)
+            if ext_res.get("added_nodes", 0) > 0:
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="assistant",
+                        phase=ls.phase,
+                        content_md=(
+                            f"已基于 POE-T 迁移证据自动调用 `knowledge-chain-extractor`，"
+                            f"将 **{ext_res['added_nodes']} 个命题节点** 与 **{ext_res['added_edges']} 条推理链** "
+                            f"沉淀点亮至你的个人知识星图。"
+                        ),
+                        usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                        mode="knowledge-chain-extractor",
+                    )
+                )
+            db.commit()
+
+    final_turns = _fetch_turns(db, session_id)
+    snap = usage.snapshot()
+    emit("usage", snap)
+    out = serialize_session(db, ls, final_turns)
+    emit("session", out)
+    return out, snap

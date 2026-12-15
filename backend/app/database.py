@@ -61,6 +61,7 @@ def _ensure_additive_columns(target_engine) -> None:
         ("chatgpt_accounts", "oauth_client_id", "VARCHAR(255) DEFAULT ''"),
         ("chatgpt_accounts", "id_token", "TEXT DEFAULT ''"),
         ("chatgpt_accounts", "scopes", "TEXT DEFAULT ''"),
+        ("learning_turns", "usage_json", "TEXT DEFAULT ''"),
     ]
     with target_engine.begin() as conn:
         for table_name, col_name, col_def in migrations:
