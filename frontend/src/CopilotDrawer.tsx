@@ -100,7 +100,7 @@ export default function CopilotDrawer({ page }: { page: string }) {
     if (draft.trim()) void run('send', draft, subject)
   }
   return (
-    <Modal title="知序 AI 伴学助教" drawer onClose={() => setOpen(false)}>
+    <Modal title="Orrery 伴学助教" drawer onClose={() => setOpen(false)}>
       <div className="copilot">
         <div className="row justify-between">
           <button
@@ -136,7 +136,7 @@ export default function CopilotDrawer({ page }: { page: string }) {
               <small>
                 {m.role === 'user'
                   ? '我'
-                  : '知序 AI · ' + (m.mode === 'demo_engine' ? '演示引擎' : '实时大模型')}
+                  : 'Orrery · ' + (m.mode === 'demo_engine' ? '演示引擎' : '实时大模型')}
               </small>
               <MarkdownMath markdown={m.content} />
             </article>

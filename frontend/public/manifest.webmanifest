@@ -1,13 +1,13 @@
 {
-  "name": "知序学堂 · ZhiXu AI 3.0",
-  "short_name": "知序学堂",
-  "description": "面向全国 31 省的高中数理化分省个性化 AI 学习与全屏课本精讲平台",
-  "start_url": "/",
+  "name": "Orrery — 高中数理化交互式智能体讲堂",
+  "short_name": "Orrery",
+  "description": "面向全国 31 省的高中数理化交互式智能体学习空间：动态仿真推演、沉浸讲堂与个人知识星图",
+  "start_url": "/learn",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#070B14",
-  "background_color": "#070B14",
+  "theme_color": "#FAF9F5",
+  "background_color": "#FAF9F5",
   "icons": [
     {
       "src": "/favicon.svg",

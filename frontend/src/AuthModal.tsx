@@ -46,7 +46,7 @@ export default function AuthModal({
   }
   return (
     <Modal
-      title="知序学堂"
+      title="Orrery"
       onClose={() => {
         if (!busy) onClose()
       }}

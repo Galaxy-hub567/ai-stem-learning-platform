@@ -325,7 +325,7 @@ function ChatGPTOAuthModal({
         </select>
 
         <p className="muted text-xs leading-6">
-          知序学堂将您的 ChatGPT OAuth 授权凭据保存在本机数据库中，<strong>无需安装任何 CLI</strong>。
+          Orrery 将您的 ChatGPT OAuth 授权凭据保存在本机数据库中，<strong>无需安装任何 CLI</strong>。
           启用此连接后，相关对话上下文与教材内容将通过官方加密通道直接发送至 OpenAI，用量遵循您的
           ChatGPT Plus / Pro 订阅计划限额。
         </p>

@@ -271,22 +271,28 @@ export default function SubjectHall() {
   }
 
   return (
-    <div className="stack max-w-5xl mx-auto">
-      {/* Clean focused header */}
+    <div className="stack max-w-4xl mx-auto py-4">
+      {/* Claude Editorial Header — quiet serif title, zero admin badges */}
       <header className="row justify-between flex-wrap gap-3">
         <div>
-          <div className="row gap-2 mb-1">
-            <span className="badge blue">Skill 驱动实时生成</span>
-            <span className="muted text-xs">拒绝预设静态样板 · 输入任意题即时编写交互沙箱与讲解视频</span>
-          </div>
-          <h1>AI 实时仿真与讲解视频工坊 · {meta.name}</h1>
+          <h1 style={{ fontFamily: 'var(--font-serif)', fontWeight: 500, fontSize: '28px' }}>
+            仿真与视频工坊 · {meta.name}
+          </h1>
+          <p className="muted text-xs mt-1">
+            粘贴任意数理化题目或截图，由大模型现场编写可交互仿真画板或分镜讲解视频。
+          </p>
         </div>
-        <div className="row gap-2">
+        <div className="subjects">
           {(['physics', 'math', 'chemistry'] as SubjectKey[]).map((k) => (
             <Link
               key={k}
               to={'/subjects/' + k}
-              className={'btn text-xs' + (k === subKey ? ' primary' : '')}
+              className="px-3 py-1 rounded-md text-xs font-medium"
+              style={
+                k === subKey
+                  ? { background: 'var(--surface)', color: 'var(--ink)', boxShadow: '0 1px 2px rgba(0,0,0,0.06)' }
+                  : { color: 'var(--muted)' }
+              }
             >
               {subMeta[k].name}
             </Link>
@@ -478,27 +484,24 @@ export default function SubjectHall() {
         </section>
       )}
 
-      {/* Inspectable Agent Skill Registry (SKILL.md transparency) */}
-      <section className="card p-3.5">
+      {/* Quiet footer link to inspect loaded Agent Skills (hidden by default so student stays focused) */}
+      <section className="pt-1">
         <button
           type="button"
-          className="row justify-between w-full text-left"
+          className="inline-flex items-center gap-1.5 text-xs muted hover:text-[var(--ink)]"
           onClick={() => setSkillsOpen((v) => !v)}
         >
-          <span className="row gap-2 text-sm font-semibold">
-            <Layers size={15} className="text-[var(--blue)]" />
-            已挂载的专业 Agent Skills（`backend/skills/*/SKILL.md`）
-            <span className="badge blue">{loadedSkills.data?.count ?? 4} 个</span>
-          </span>
-          {skillsOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          <Layers size={13} />
+          <span>查看底层已挂载的 {loadedSkills.data?.count ?? 4} 个专业技能（SKILL.md）</span>
+          {skillsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
 
         {skillsOpen && loadedSkills.data && (
-          <div className="grid md:grid-cols-2 gap-3 mt-3 pt-3 border-t border-[var(--line)]">
+          <div className="grid md:grid-cols-2 gap-3 mt-3">
             {loadedSkills.data.skills.map((sk) => (
-              <div key={sk.name} className="p-3 rounded-xl border border-[var(--line)] bg-[var(--surface-2)]/60 stack gap-1.5">
+              <div key={sk.name} className="p-3.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] stack gap-1.5">
                 <div className="row justify-between">
-                  <strong className="text-xs font-mono text-[var(--blue)]">{sk.name}</strong>
+                  <strong className="text-xs font-mono text-[var(--primary)]">{sk.name}</strong>
                   <span className="muted text-[11px]">{sk.skill_file}</span>
                 </div>
                 <div className="text-xs font-medium">{sk.title}</div>
@@ -507,7 +510,7 @@ export default function SubjectHall() {
                   <span>校验门禁：{sk.verifier}</span>
                 </div>
                 {sk.inspired_by.length > 0 && (
-                  <div className="text-[11px] muted">参考开源架构：{sk.inspired_by.join(' · ')}</div>
+                  <div className="text-[11px] muted">参考架构：{sk.inspired_by.join(' · ')}</div>
                 )}
               </div>
             ))}

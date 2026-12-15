@@ -985,7 +985,7 @@ function ChatLectureStage({
                     </div>
                     <div className="gpt-ai-body">
                       <div className="gpt-ai-meta">
-                        <span className="gpt-ai-name">知序 AI 讲师</span>
+                        <span className="gpt-ai-name">Orrery 讲师</span>
                         <span className={'gpt-mode-tag ' + m.mode}>{modeLabel(m.mode)}</span>
                       </div>
                       <MarkdownMath markdown={m.content} />
@@ -1045,7 +1045,7 @@ function ChatLectureStage({
                     </div>
                     <div className="gpt-ai-body">
                       <div className="gpt-ai-meta">
-                        <span className="gpt-ai-name">知序 AI 讲师</span>
+                        <span className="gpt-ai-name">Orrery 讲师</span>
                         <span className="gpt-mode-tag">
                           {liveMode ? modeLabel(liveMode) : '正在思考与组织板书…'}
                         </span>

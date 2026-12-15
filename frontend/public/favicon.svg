@@ -1,1 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-5 -5 34 34" fill="none" stroke="white" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-book-open-text" aria-hidden="true"><rect x="-5" y="-5" width="34" height="34" fill="#0075de" rx="9" stroke="none"/><path d="M12 7v14"></path><path d="M16 12h2"></path><path d="M16 8h2"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path><path d="M6 12h2"></path><path d="M6 8h2"></path></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <rect width="1024" height="1024" rx="224" fill="#FAF9F5"/>
+  <defs>
+    <mask id="jm" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="white"/>
+      <path d="M 119.0 449.4 A 416 186 0 0 1 353.7 353.2" transform="rotate(-45 496 528)" stroke="black" stroke-width="156" stroke-linecap="butt"/>
+    </mask>
+    <mask id="tm" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="white"/>
+      <path d="M 500.1 851.8 A 340 340 0 0 1 284.5 764.7" stroke="black" stroke-width="156" stroke-linecap="butt"/>
+      <circle cx="790" cy="234" r="126" fill="black"/>
+    </mask>
+  </defs>
+  <g transform="translate(512 512) scale(0.84) translate(-512 -512)">
+    <path d="M 512 172 A 340 340 0 1 0 852 512" stroke="#2D6A5B" stroke-width="78" stroke-linecap="butt" mask="url(#jm)"/>
+    <ellipse cx="496" cy="528" rx="416" ry="186" transform="rotate(-45 496 528)" stroke="#C96A42" stroke-width="78" mask="url(#tm)"/>
+    <circle cx="790" cy="234" r="82" fill="#D49A3A"/>
+  </g>
+</svg>

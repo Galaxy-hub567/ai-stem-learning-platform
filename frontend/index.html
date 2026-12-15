@@ -3,17 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#070B14" />
+    <meta name="theme-color" content="#FAF9F5" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="知序学堂" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Orrery" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       const savedTheme = localStorage.getItem('study.theme')
-      document.documentElement.dataset.theme = ['light', 'paper'].includes(savedTheme) ? savedTheme : 'aurora'
+      document.documentElement.dataset.theme = ['aurora', 'light', 'paper'].includes(savedTheme) ? savedTheme : 'paper'
     </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>知序学堂 · ZhiXu AI 3.0</title>
+    <title>Orrery</title>
   </head>
   <body>
     <div id="root"></div>

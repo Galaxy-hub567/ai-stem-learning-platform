@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import BrandMark from '../BrandMark'
 import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
 import { postSSE } from '../sseClient'
 import ThinkingPanel, { type ThinkingLog, type ThinkingStep } from '../ThinkingPanel'
@@ -138,7 +139,6 @@ function FocusedLauncher() {
   const [skipProbe, setSkipProbe] = useState(false)
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
-  const sessions = useLoad(async () => (await api.get<SessionDetail[]>('/api/harness/sessions')).data, [])
 
   async function attachFile(file: File | null) {
     if (!file) return
@@ -179,12 +179,14 @@ function FocusedLauncher() {
   return (
     <div className="learn-launcher">
       <div className="learn-launcher-inner">
-        <div className="learn-mark">
-          <Sparkles size={22} />
+        <div className="learn-greeting-row">
+          <span className="learn-claude-glyph">
+            <BrandMark size={36} />
+          </span>
+          <h1>今天想弄懂什么？</h1>
         </div>
-        <h1>今天想真正搞懂什么？</h1>
         <p className="learn-sub">
-          支持直接 <strong>Ctrl+V 粘贴题目截图</strong> 或输入知识点——先用 1 道摸底探针定位起点，再逐阶精讲并实时生成交互仿真。
+          输入一道数理化题目，或直接 <strong>Ctrl+V</strong> 粘贴截图——先诊断起点，再逐阶精讲与实时仿真。
         </p>
 
         <form
@@ -211,12 +213,12 @@ function FocusedLauncher() {
                   type="button"
                   onClick={() => setPastedImg(null)}
                   aria-label="移除图片"
-                  className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-900 text-white grid place-items-center border border-white/20"
+                  className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[var(--ink)] text-[var(--surface)] grid place-items-center"
                 >
                   <X size={11} />
                 </button>
               </div>
-              <span className="muted text-xs">已粘贴题目图片，大模型将自动识图读题并讲解（可补充要求或直接开始）</span>
+              <span className="muted text-xs">已粘贴题目截图，可直接回车开始识图精讲</span>
             </div>
           )}
           <textarea
@@ -237,7 +239,7 @@ function FocusedLauncher() {
                 void launch()
               }
             }}
-            placeholder="输入知识点、章节名称，或直接 Ctrl+V 粘贴一道高中物理/数学/化学大题截图…"
+            placeholder="输入高中物理、数学或化学问题，或直接 Ctrl+V 粘贴一道题的截图…"
           />
           <input
             ref={fileRef}
@@ -250,8 +252,18 @@ function FocusedLauncher() {
             }}
           />
           <div className="learn-box-bar">
-            <div className="row">
-              {(['math', 'physics', 'chemistry'] as Subject[]).map((s) => (
+            <div className="row gap-1.5">
+              <button
+                type="button"
+                className="learn-sub-chip inline-flex items-center gap-1"
+                disabled={busy}
+                onClick={() => fileRef.current?.click()}
+                title="上传或 Ctrl+V 粘贴题目截图"
+              >
+                <ImagePlus size={14} />
+                识图
+              </button>
+              {(['physics', 'math', 'chemistry'] as Subject[]).map((s) => (
                 <button
                   key={s}
                   type="button"
@@ -261,94 +273,55 @@ function FocusedLauncher() {
                   {subCn[s]}
                 </button>
               ))}
-              <button
-                type="button"
-                className="learn-sub-chip inline-flex items-center gap-1"
-                disabled={busy}
-                onClick={() => fileRef.current?.click()}
-                title="上传或直接 Ctrl+V 粘贴题目截图"
-              >
-                <ImagePlus size={13} />
-                识图
-              </button>
               <label className="learn-skip-toggle">
                 <input
                   type="checkbox"
                   checked={skipProbe}
                   onChange={(e) => setSkipProbe(e.target.checked)}
                 />
-                跳过摸底直接精讲
+                直接精讲
               </label>
             </div>
-            <div className="row">
+            <div className="row gap-2">
               <ModelSwitcher align="up" compact />
               <button
                 type="submit"
                 className="learn-go-btn"
                 disabled={busy || (topic.trim().length < 2 && !pastedImg)}
+                aria-label="开始学习"
+                title="开始学习"
               >
-                {busy ? '正在进入课堂…' : '开始学习'}
-                <ArrowUp size={15} />
+                <ArrowUp size={16} />
               </button>
             </div>
           </div>
         </form>
 
-        <div className="learn-quick-grid">
+        <div className="learn-quick-pills">
           {quickTopics.map((item) => (
             <button
               key={item.label}
               type="button"
               disabled={busy}
-              className="learn-quick-card"
+              className="learn-quick-pill"
               onClick={() => void launch(item.prompt, item.subject)}
             >
-              <span className="badge blue">{subCn[item.subject]}</span>
-              <strong>{item.label}</strong>
+              <span>{subCn[item.subject]}</span>
+              {item.label}
             </button>
           ))}
         </div>
 
         <div className="learn-foot-links">
-          <Link to="/textbooks" className="link text-xs">
-            <BookOpen size={14} />
-            从整本课本目录选章精讲
+          <Link to="/textbooks" className="inline-flex items-center gap-1.5">
+            <BookOpen size={13} />
+            从课本目录选章精讲
           </Link>
-          <Link to="/graph" className="link text-xs">
-            <Orbit size={14} />
-            回到知识星图挑节点
+          <Link to="/graph" className="inline-flex items-center gap-1.5">
+            <Orbit size={13} />
+            查看个人知识星图
           </Link>
         </div>
-
-        {sessions.data && sessions.data.length > 0 && (
-          <div className="learn-recent">
-            <div className="learn-recent-label">继续上次的递进课堂</div>
-            <div className="learn-recent-list">
-              {sessions.data.slice(0, 6).map((s) => {
-                const doneCount = s.plan?.nodes?.filter((n) => n.status === 'mastered').length || 0
-                const totalCount = s.plan?.nodes?.length || 0
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className="learn-recent-item"
-                    onClick={() => navigate('/learn/' + s.id)}
-                  >
-                    <span className="badge">{subCn[s.subject]}</span>
-                    <span className="truncate flex-1 text-left font-medium">{s.title}</span>
-                    <span className="muted text-xs">
-                      {s.phase === 'probing'
-                        ? '待摸底'
-                        : totalCount > 0
-                          ? `${doneCount}/${totalCount} 步`
-                          : '进行中'}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   )
@@ -371,10 +344,17 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   const [extracting, setExtracting] = useState(false)
   const [liveLog, setLiveLog] = useState<ThinkingLog | null>(null)
   const [streamDelta, setStreamDelta] = useState('')
+  const [activeArtifact, setActiveArtifact] = useState<{
+    turnId: number
+    artifact: SandboxArtifact
+    problemText: string
+    allowRefine: boolean
+  } | null>(null)
   const feedRef = useRef<HTMLDivElement>(null)
   const chatFileRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const autoStartedRef = useRef(false)
+  const lastOpenedTurnRef = useRef<number>(0)
 
   async function attachChatFile(file: File | null) {
     if (!file) return
@@ -389,6 +369,31 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   useEffect(() => {
     if (data) setSession(data)
   }, [data])
+
+  // Auto-open the newest generated interactive simulation or video in Claude Artifacts right pane
+  useEffect(() => {
+    if (!session?.turns?.length) return
+    const latestArt = [...session.turns]
+      .reverse()
+      .find(
+        (t) =>
+          t.role === 'demo_artifact' &&
+          (t.widget?.kind === 'sandbox_demo' || t.widget?.kind === 'sandbox_video'),
+      )
+    if (
+      latestArt &&
+      latestArt.id !== lastOpenedTurnRef.current &&
+      (latestArt.widget?.kind === 'sandbox_demo' || latestArt.widget?.kind === 'sandbox_video')
+    ) {
+      lastOpenedTurnRef.current = latestArt.id
+      setActiveArtifact({
+        turnId: latestArt.id,
+        artifact: latestArt.widget.artifact,
+        problemText: latestArt.widget.brief || session.title,
+        allowRefine: latestArt.widget.kind === 'sandbox_demo',
+      })
+    }
+  }, [session?.turns, session?.title])
 
   // Live 0.2s stopwatch while streaming so user always sees real-time progress
   useEffect(() => {
@@ -664,205 +669,249 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
         </div>
       </header>
 
-      {/* Single-column generous reading narrative stream */}
-      <div className="learn-feed" ref={feedRef}>
-        <div className="learn-feed-inner">
-          <div className="learn-lesson-title">
-            <span className="badge blue">{subCn[session.subject]}</span>
-            <h2>{session.title}</h2>
-          </div>
-
-          {turns.map((turn, idx) => {
-            const prevPhase = idx > 0 ? turns[idx - 1].phase : null
-            const showDivider = prevPhase && prevPhase !== turn.phase
-            return (
-              <div key={turn.id} className="learn-turn-wrap">
-                {showDivider && (
-                  <div className="learn-phase-divider">
-                    <span>
-                      {turn.phase === 'teaching'
-                        ? '摸底完成 · 进入路线图逐阶精讲'
-                        : turn.phase === 'completed'
-                          ? '本课主干已打通 · 命题已写入星图'
-                          : turn.phase}
-                    </span>
-                  </div>
-                )}
-
-                {turn.role === 'user' ? (
-                  <div className="learn-user-row">
-                    <div className="learn-user-pill">
-                      {turn.widget?.kind === 'user_image' && turn.widget.image_data_url && (
-                        <img
-                          src={turn.widget.image_data_url}
-                          alt="学生粘贴的图片"
-                          className="max-h-56 max-w-full rounded-lg mb-2 border border-black/10 block"
-                        />
-                      )}
-                      <MathText text={turn.content_md} />
-                    </div>
-                  </div>
-                ) : turn.role === 'demo_artifact' &&
-                  (turn.widget?.kind === 'sandbox_demo' || turn.widget?.kind === 'sandbox_video') ? (
-                  <div className="learn-demo-inline">
-                    <SandboxArtifactFrame
-                      artifact={turn.widget.artifact}
-                      problemText={turn.widget.brief || session.title}
-                      allowRefine={turn.widget.kind === 'sandbox_demo'}
-                    />
-                  </div>
-                ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'demo' ? (
-                  <div className="learn-demo-inline">
-                    <div className="learn-demo-tag">
-                      <Film size={13} />
-                      <span>Teacher 自主构建动态交互仿真（支持调参与录制导出视频）</span>
-                    </div>
-                    <EmbeddedDemo visual={turn.widget.visual} />
-                  </div>
-                ) : (
-                  <article className="learn-ai-turn">
-                    <MarkdownMath markdown={turn.content_md} />
-
-                    {turn.widget?.kind === 'quiz' && (
-                      <InlineQuizCard
-                        turnId={turn.id}
-                        widget={turn.widget}
-                        busy={busy}
-                        onAnswer={(choiceId, thinking) =>
-                          void respond({ answer: { turn_id: turn.id, choice_id: choiceId, thinking } })
-                        }
-                      />
-                    )}
-
-                    {turn.widget?.kind === 'explain' && (
-                      <InlineExplainCard
-                        turnId={turn.id}
-                        widget={turn.widget}
-                        busy={busy}
-                        onAnswer={(text) =>
-                          void respond({ answer: { turn_id: turn.id, text } })
-                        }
-                      />
-                    )}
-                  </article>
-                )}
+      {/* Claude Artifacts 46:54 Split-Pane Workspace */}
+      <div className={'learn-workspace' + (activeArtifact ? ' has-artifact' : '')}>
+        <div className="learn-chat-pane">
+          <div className="learn-feed" ref={feedRef}>
+            <div className="learn-feed-inner">
+              <div className="learn-lesson-title">
+                <span className="muted text-xs">{subCn[session.subject]} · 递进精讲</span>
+                <h2>{session.title}</h2>
               </div>
-            )
-          })}
 
-          {liveLog && (
-            <div className="learn-turn-wrap space-y-3">
-              <ThinkingPanel
-                log={liveLog}
-                onStop={busy ? stopStreaming : undefined}
-                defaultOpen={busy}
-              />
-              {streamDelta && (
-                <article className="learn-ai-turn">
-                  <MarkdownMath markdown={streamDelta} />
-                </article>
+              {turns.map((turn, idx) => {
+                const prevPhase = idx > 0 ? turns[idx - 1].phase : null
+                const showDivider = prevPhase && prevPhase !== turn.phase
+                return (
+                  <div key={turn.id} className="learn-turn-wrap">
+                    {showDivider && (
+                      <div className="learn-phase-divider">
+                        <span>
+                          {turn.phase === 'teaching'
+                            ? '摸底完成 · 进入路线图逐阶精讲'
+                            : turn.phase === 'completed'
+                              ? '本课主干已打通 · 命题已沉淀至个人星图'
+                              : turn.phase}
+                        </span>
+                      </div>
+                    )}
+
+                    {turn.role === 'user' ? (
+                      <div className="learn-user-row">
+                        <div className="learn-user-pill">
+                          {turn.widget?.kind === 'user_image' && turn.widget.image_data_url && (
+                            <img
+                              src={turn.widget.image_data_url}
+                              alt="学生粘贴的图片"
+                              className="max-h-56 max-w-full rounded-lg mb-2 border border-black/10 block"
+                            />
+                          )}
+                          <MathText text={turn.content_md} />
+                        </div>
+                      </div>
+                    ) : turn.role === 'demo_artifact' &&
+                      (turn.widget?.kind === 'sandbox_demo' || turn.widget?.kind === 'sandbox_video') ? (
+                      (() => {
+                        const w = turn.widget
+                        const isOpen = activeArtifact?.turnId === turn.id
+                        return (
+                          <button
+                            type="button"
+                            className={'learn-artifact-chip' + (isOpen ? ' is-open' : '')}
+                            onClick={() =>
+                              setActiveArtifact(
+                                isOpen
+                                  ? null
+                                  : {
+                                      turnId: turn.id,
+                                      artifact: w.artifact,
+                                      problemText: w.brief || session.title,
+                                      allowRefine: w.kind === 'sandbox_demo',
+                                    },
+                              )
+                            }
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="learn-artifact-chip-icon">
+                                <Film size={16} />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium truncate text-[var(--ink)]">{w.title}</div>
+                                <div className="text-xs muted">
+                                  {w.kind === 'sandbox_video' ? '分镜讲解视频与 Manim 脚本' : '可交互动态仿真画板'}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="text-xs font-medium text-[var(--primary)] shrink-0">
+                              {isOpen ? '右侧已展开' : '打开画板'}
+                            </span>
+                          </button>
+                        )
+                      })()
+                    ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'demo' ? (
+                      <div className="learn-demo-inline">
+                        <EmbeddedDemo visual={turn.widget.visual} />
+                      </div>
+                    ) : (
+                      <article className="learn-ai-turn">
+                        <MarkdownMath markdown={turn.content_md} />
+
+                        {turn.widget?.kind === 'quiz' && (
+                          <InlineQuizCard
+                            turnId={turn.id}
+                            widget={turn.widget}
+                            busy={busy}
+                            onAnswer={(choiceId, thinking) =>
+                              void respond({ answer: { turn_id: turn.id, choice_id: choiceId, thinking } })
+                            }
+                          />
+                        )}
+
+                        {turn.widget?.kind === 'explain' && (
+                          <InlineExplainCard
+                            turnId={turn.id}
+                            widget={turn.widget}
+                            busy={busy}
+                            onAnswer={(text) =>
+                              void respond({ answer: { turn_id: turn.id, text } })
+                            }
+                          />
+                        )}
+                      </article>
+                    )}
+                  </div>
+                )
+              })}
+
+              {liveLog && (
+                <div className="learn-turn-wrap space-y-3">
+                  <ThinkingPanel
+                    log={liveLog}
+                    onStop={busy ? stopStreaming : undefined}
+                    defaultOpen={busy}
+                  />
+                  {streamDelta && (
+                    <article className="learn-ai-turn">
+                      <MarkdownMath markdown={streamDelta} />
+                    </article>
+                  )}
+                </div>
               )}
             </div>
-          )}
-        </div>
-      </div>
+          </div>
 
-      {/* Minimal Calm Bottom Composer (supports Ctrl+V screenshot paste & image upload) */}
-      <div
-        className="learn-composer-wrap"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault()
-          void attachChatFile(getDroppedImageFile(e))
-        }}
-      >
-        {chatImg && (
-          <div className="max-w-[760px] mx-auto mb-2 flex items-center gap-2.5 px-2">
-            <div className="relative inline-block">
-              <img
-                src={chatImg}
-                alt="待发送图片"
-                className="h-14 max-w-[140px] object-cover rounded-lg border border-[var(--line)]"
+          {/* Minimal Calm Bottom Composer (supports Ctrl+V screenshot paste & image upload) */}
+          <div
+            className="learn-composer-wrap"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault()
+              void attachChatFile(getDroppedImageFile(e))
+            }}
+          >
+            {chatImg && (
+              <div className="max-w-[720px] mx-auto mb-2 flex items-center gap-2.5 px-2">
+                <div className="relative inline-block">
+                  <img
+                    src={chatImg}
+                    alt="待发送图片"
+                    className="h-14 max-w-[140px] object-cover rounded-lg border border-[var(--line)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setChatImg(null)}
+                    aria-label="移除图片"
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[var(--ink)] text-[var(--surface)] grid place-items-center"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+                <span className="muted text-xs">已粘贴图片，按回车或点击发送即可识图讲解</span>
+              </div>
+            )}
+            <form
+              className="learn-composer"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (input.trim() || chatImg) {
+                  void respond({
+                    message: input.trim(),
+                    image_data_url: chatImg || undefined,
+                  })
+                }
+              }}
+            >
+              <input
+                ref={chatFileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  void attachChatFile(e.target.files?.[0] || null)
+                  e.target.value = ''
+                }}
               />
               <button
                 type="button"
-                onClick={() => setChatImg(null)}
-                aria-label="移除图片"
-                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-900 text-white grid place-items-center border border-white/20"
+                className="icon-btn shrink-0"
+                disabled={busy}
+                onClick={() => chatFileRef.current?.click()}
+                title="上传图片（或直接 Ctrl+V 粘贴截图）"
+                aria-label="上传图片"
               >
-                <X size={11} />
+                <ImagePlus size={16} />
               </button>
-            </div>
-            <span className="muted text-xs">已粘贴图片，按回车或点击发送即可让大模型识图讲解</span>
+              <input
+                value={input}
+                disabled={busy}
+                onChange={(e) => setInput(e.target.value)}
+                onPaste={(e) => {
+                  const f = getPastedImageFile(e)
+                  if (f) {
+                    e.preventDefault()
+                    void attachChatFile(f)
+                  }
+                }}
+                placeholder={activeArtifact ? '追问细节，或 Ctrl+V 贴图…' : '追问细节，或直接 Ctrl+V 粘贴题目/草稿截图…'}
+              />
+              <ModelSwitcher align="up" compact />
+              {busy ? (
+                <button
+                  type="button"
+                  onClick={stopStreaming}
+                  className="gpt-send-btn !bg-[var(--ink)] !text-[var(--surface)]"
+                  title="停止生成"
+                  aria-label="停止生成"
+                >
+                  <Square size={12} fill="currentColor" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="gpt-send-btn"
+                  disabled={!input.trim() && !chatImg}
+                  aria-label="发送"
+                >
+                  <ArrowUp size={16} />
+                </button>
+              )}
+            </form>
           </div>
+        </div>
+
+        {/* Claude Artifacts Right Panel (slides open cleanly when an interactive sim or video is active) */}
+        {activeArtifact && (
+          <aside className="learn-artifact-pane" aria-label="交互画板">
+            <SandboxArtifactFrame
+              key={activeArtifact.turnId}
+              artifact={activeArtifact.artifact}
+              problemText={activeArtifact.problemText}
+              allowRefine={activeArtifact.allowRefine}
+              bare
+              onClose={() => setActiveArtifact(null)}
+            />
+          </aside>
         )}
-        <form
-          className="learn-composer"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (input.trim() || chatImg) {
-              void respond({
-                message: input.trim(),
-                image_data_url: chatImg || undefined,
-              })
-            }
-          }}
-        >
-          <input
-            ref={chatFileRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              void attachChatFile(e.target.files?.[0] || null)
-              e.target.value = ''
-            }}
-          />
-          <button
-            type="button"
-            className="icon-btn shrink-0"
-            disabled={busy}
-            onClick={() => chatFileRef.current?.click()}
-            title="上传图片（或直接在输入框 Ctrl+V 粘贴截图）"
-            aria-label="上传图片"
-          >
-            <ImagePlus size={16} />
-          </button>
-          <input
-            value={input}
-            disabled={busy}
-            onChange={(e) => setInput(e.target.value)}
-            onPaste={(e) => {
-              const f = getPastedImageFile(e)
-              if (f) {
-                e.preventDefault()
-                void attachChatFile(f)
-              }
-            }}
-            placeholder="追问细节，或直接 Ctrl+V 粘贴题目/草稿截图让 AI 识图讲解…"
-          />
-          <ModelSwitcher align="up" compact />
-          {busy ? (
-            <button
-              type="button"
-              onClick={stopStreaming}
-              className="gpt-send-btn !bg-rose-600 !text-white"
-              title="停止生成"
-              aria-label="停止生成"
-            >
-              <Square size={14} fill="currentColor" />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="gpt-send-btn"
-              disabled={!input.trim() && !chatImg}
-              aria-label="发送"
-            >
-              <ArrowUp size={17} />
-            </button>
-          )}
-        </form>
       </div>
     </div>
   )

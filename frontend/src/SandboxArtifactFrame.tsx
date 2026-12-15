@@ -1,18 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Code2,
-  Download,
-  Film,
-  Maximize2,
-  Minimize2,
-  RefreshCw,
-  Sparkles,
-  Video,
-  Wrench,
-} from 'lucide-react'
+import { ArrowUp, ChevronDown, Download, Film, Loader2, Maximize2, Minimize2, X } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { useWorkspace } from './ui'
 
@@ -41,10 +28,14 @@ export default function SandboxArtifactFrame({
   artifact: initialArtifact,
   problemText,
   allowRefine = true,
+  onClose,
+  bare = false,
 }: {
   artifact: SandboxArtifact
   problemText?: string
   allowRefine?: boolean
+  onClose?: () => void
+  bare?: boolean
 }) {
   const { notify } = useWorkspace()
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -124,8 +115,9 @@ export default function SandboxArtifactFrame({
         { timeout: 180000 },
       )
       setArtifact(data)
+      setShowCode(false)
       setRefineText('')
-      notify('已根据你的修改意见重新生成并通过沙箱校验')
+      notify('已根据你的建议更新作品')
     } catch (err) {
       notify(errorMessage(err), 'error')
     } finally {
@@ -145,135 +137,117 @@ export default function SandboxArtifactFrame({
             ? '参数化数理化仿真引擎'
             : '规则分镜渲染引擎'
 
+  const scriptVisible = showCode && !!artifact.manim_code
+  const action = 'inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)] hover:text-[var(--ink)]'
+
   return (
-    <div className={'sim-card' + (expanded ? ' is-expanded' : '')}>
-      <div className="sim-card-head">
-        <div className="min-w-0 flex items-center gap-2 flex-wrap">
-          <span className={isVideo ? 'badge amber' : 'badge blue'}>
-            {isVideo ? <Video size={12} /> : <Sparkles size={12} />}
-            {artifact.skill}
-          </span>
-          <strong className="text-sm truncate">{artifact.title}</strong>
-          {artifact.verified !== false && (
-            <span className="badge teal text-[11px]">
-              <CheckCircle2 size={11} />
-              沙箱校验 PASSED
-            </span>
-          )}
-        </div>
-
-        <div className="row gap-1.5 shrink-0">
-          <button
-            type="button"
-            className="btn text-xs"
-            disabled={recording}
-            onClick={triggerRecordVideo}
-            title="从当前画布实时录制并导出 WebM 视频文件"
-          >
-            <Film size={13} />
-            {recording ? '录制中…' : '导出 WebM 视频'}
+    <div className={`flex min-w-0 flex-col overflow-hidden bg-[var(--surface)] text-xs text-[var(--secondary)] ${
+      expanded ? 'fixed inset-0 z-[90] overflow-y-auto' : bare ? '' : 'mt-3 rounded-2xl border border-[var(--line)]'
+    }`}>
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--line)] px-3 py-2">
+        <h3 className="min-w-0 flex-[1_1_9rem] truncate pl-1 text-sm font-medium text-[var(--ink)]" title={artifact.title}>
+          {artifact.title}
+        </h3>
+        {artifact.manim_code && (
+          <div role="group" aria-label="作品视图" className="flex rounded-lg bg-[var(--surface-2)] p-0.5">
+            {[false, true].map(code => (
+              <button
+                key={String(code)}
+                type="button"
+                aria-pressed={scriptVisible === code}
+                onClick={() => setShowCode(code)}
+                className="rounded-md px-3 py-1 aria-pressed:bg-[var(--surface)] aria-pressed:text-[var(--ink)] aria-pressed:shadow-sm"
+              >
+                {code ? '脚本' : '预览'}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="ml-auto flex items-center">
+          <button type="button" className={action} disabled={recording || refining} onClick={triggerRecordVideo} title="录制并下载 WebM 视频">
+            <Film size={14} />
+            {recording ? '录制中…' : '导出视频'}
           </button>
-
-          {artifact.manim_code && (
-            <button
-              type="button"
-              className="btn text-xs"
-              onClick={() => setShowCode((v) => !v)}
-              title="查看或下载已通过 Python AST 校验的 ManimCE 脚本"
-            >
-              <Code2 size={13} />
-              Manim 脚本
+          <button type="button" className={action} onClick={() => setExpanded(v => !v)}>
+            {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            {expanded ? '退出全屏' : '全屏'}
+          </button>
+          {onClose && (
+            <button type="button" className={action} aria-label="关闭作品" onClick={onClose}>
+              <X size={16} />
             </button>
           )}
-
-          <button
-            type="button"
-            className="btn text-xs !px-2"
-            onClick={() => setExpanded((v) => !v)}
-            title={expanded ? '收起' : '全屏查看'}
-          >
-            {expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-          </button>
         </div>
+      </header>
+
+      <div className={expanded ? 'min-h-48 flex-1' : ''} style={{ height: expanded ? undefined : height }}>
+        <iframe
+          ref={iframeRef}
+          title={artifact.title}
+          className={scriptVisible ? 'hidden' : 'block h-full w-full border-0'}
+          sandbox="allow-scripts"
+          srcDoc={artifact.html}
+        />
+        {scriptVisible && (
+          <div className="flex h-full flex-col">
+            <div className="flex items-center justify-between gap-2 px-4 py-2">
+              <span className="truncate">problem_explainer_scene.py</span>
+              <button type="button" className={action + ' shrink-0'} onClick={downloadManimScript}>
+                <Download size={14} /> 下载脚本
+              </button>
+            </div>
+            <pre className="flex-1 overflow-auto px-4 pb-4 font-mono leading-5 text-[var(--ink)]">
+              <code>{artifact.manim_code}</code>
+            </pre>
+          </div>
+        )}
       </div>
 
-      {/* Collapsible Agent Execution Trace */}
-      <div className="px-3.5 py-2 border-b border-[var(--line)] bg-[var(--surface-2)]/60 flex items-center justify-between gap-2 flex-wrap text-xs">
+      <footer className="shrink-0 border-t border-[var(--line)] px-3 py-1">
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 text-[var(--secondary)] hover:text-[var(--ink)]"
-          onClick={() => setShowTrace((v) => !v)}
+          className={action}
+          aria-expanded={showTrace}
+          onClick={() => setShowTrace(v => !v)}
         >
-          {showTrace ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          <Wrench size={12} />
-          <span>执行引擎：{engineLabel}</span>
-          {artifact.trace && <span className="muted">· {artifact.trace.length} 步校验轨迹</span>}
+          运行信息
+          <ChevronDown size={13} className={showTrace ? 'rotate-180' : ''} />
         </button>
-        {artifact.notes && <span className="muted truncate max-w-[460px]">{artifact.notes}</span>}
-      </div>
-
-      {showTrace && artifact.trace && artifact.trace.length > 0 && (
-        <ol className="px-4 py-2.5 border-b border-[var(--line)] bg-[#0b1120] text-slate-300 text-xs space-y-1 font-mono">
-          {artifact.trace.map((st, idx) => (
-            <li key={idx} className="flex items-start gap-2">
-              <span className={st.status === 'ok' ? 'text-emerald-400' : st.status === 'warn' ? 'text-amber-400' : 'text-rose-400'}>
-                [{st.status.toUpperCase()}]
-              </span>
-              <span className="text-sky-300">{st.step}</span>
-              <span className="flex-1 text-slate-300">{st.detail}</span>
-              {typeof st.duration_ms === 'number' && <span className="text-slate-500">{st.duration_ms}ms</span>}
-            </li>
-          ))}
-        </ol>
-      )}
-
-      {/* Sandboxed live interactive iframe */}
-      <iframe
-        ref={iframeRef}
-        title={artifact.title}
-        className="w-full border-0 block bg-[#070c18]"
-        style={{ height: expanded ? 'calc(100dvh - 180px)' : `${height}px` }}
-        sandbox="allow-scripts"
-        srcDoc={artifact.html}
-      />
-
-      {/* Optional Manim CE Script viewer */}
-      {showCode && artifact.manim_code && (
-        <div className="p-3.5 border-t border-[var(--line)] bg-[#070b14] text-slate-200">
-          <div className="row justify-between mb-2">
-            <span className="text-xs font-mono text-sky-300">
-              problem_explainer_scene.py（已通过 Python AST 校验 · 运行命令：manim -pqh problem_explainer_scene.py ProblemExplainerScene）
-            </span>
-            <button type="button" className="btn text-xs" onClick={downloadManimScript}>
-              <Download size={13} />
-              下载 .py 脚本
-            </button>
+        {showTrace && (
+          <div className="max-h-40 space-y-1 overflow-y-auto px-2 pb-2 leading-5 [overflow-wrap:anywhere]">
+            <p>{engineLabel}{artifact.verified != null && (artifact.verified ? ' · 校验通过' : ' · 校验未通过')}</p>
+            {artifact.notes && <p>{artifact.notes}</p>}
+            <ol>
+              {artifact.trace?.map((step, index) => (
+                <li key={index}>
+                  {{ ok: '通过', warn: '提醒', error: '错误' }[step.status]} · {step.step}　{step.detail}
+                  {typeof step.duration_ms === 'number' && <span className="ml-2 tabular-nums">{step.duration_ms} ms</span>}
+                </li>
+              ))}
+            </ol>
           </div>
-          <pre className="text-xs font-mono overflow-x-auto max-h-60 p-3 rounded-lg bg-black/50 border border-white/10">
-            {artifact.manim_code}
-          </pre>
-        </div>
-      )}
-
-      {/* Iterative refinement bar for interactive simulations */}
-      {allowRefine && !isVideo && (
-        <form
-          onSubmit={submitRefine}
-          className="px-3.5 py-2.5 border-t border-[var(--line)] bg-[var(--surface)] flex items-center gap-2"
-        >
-          <input
-            className="field flex-1 text-xs"
-            disabled={refining}
-            value={refineText}
-            onChange={(e) => setRefineText(e.target.value)}
-            placeholder="对这个仿真不满意？直接提修改要求（如：把磁场改为垂直向外、增加动能曲线、显示临界圆弧半径）…"
-          />
-          <button type="submit" className="btn text-xs" disabled={refining || refineText.trim().length < 2}>
-            <RefreshCw size={13} className={refining ? 'animate-spin' : ''} />
-            {refining ? '重构并校验中…' : '迭代微调'}
-          </button>
-        </form>
-      )}
+        )}
+        {allowRefine && !isVideo && (
+          <form onSubmit={submitRefine} className="mb-2 flex items-center gap-2 rounded-2xl bg-[var(--surface-2)] py-2 pl-4 pr-2 text-sm text-[var(--ink)]">
+            <input
+              aria-label="微调作品"
+              className="flex-1 border-0 bg-transparent py-1"
+              disabled={refining}
+              value={refineText}
+              onChange={e => setRefineText(e.target.value)}
+              placeholder={refining ? '正在更新作品…' : '想怎么调整？例如，增加一条动能曲线'}
+            />
+            <button
+              type="submit"
+              aria-label={refining ? '正在更新作品' : '发送修改建议'}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[var(--accent)] text-white enabled:hover:brightness-95"
+              disabled={recording || refining || refineText.trim().length < 2}
+            >
+              {refining ? <Loader2 size={16} className="motion-safe:animate-spin" /> : <ArrowUp size={18} />}
+            </button>
+          </form>
+        )}
+      </footer>
     </div>
   )
 }
