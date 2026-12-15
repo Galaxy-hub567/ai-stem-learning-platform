@@ -20,7 +20,20 @@ from sqlmodel import Session, select
 
 from app.config import settings
 from app.database import create_db_and_tables, engine
-from app.models import CurriculumChapter, ProvinceProfile, Question, Quiz, Resource, StudyNote, User
+from app.models import (
+    Classroom,
+    ClassroomMember,
+    CurriculumChapter,
+    ProvinceProfile,
+    Question,
+    Quiz,
+    Resource,
+    StudyNote,
+    Textbook,
+    User,
+)
+from app.routers.textbooks import _build_local_book_analysis, parse_textbook_chapters
+from app.security import hash_password
 from app.seed_content import RICH_LECTURES, RICH_QUIZZES
 from app.seed_curriculum import CURRICULUM_CHAPTERS
 from app.seed_handbooks_30 import EXTRA_CHAPTER_HANDBOOKS
@@ -29,6 +42,7 @@ from app.seed_provinces import PROVINCES
 from app.seed_quizzes_chem_extra import CHEM_EXTRA_QUIZZES
 from app.seed_quizzes_math_extra import MATH_EXTRA_QUIZZES
 from app.seed_quizzes_phys_extra import PHYSICS_EXTRA_QUIZZES
+from app.seed_textbooks import BUILTIN_TEXTBOOKS
 
 
 SEED_USERS = [
@@ -125,10 +139,15 @@ def seed_all(target_engine=None) -> None:
                 chapter_map[(ch["subject"], ch["chapter_no"])] = existing_ch.id  # type: ignore[assignment]
         session.commit()
 
-        # 3. Users
+        # 3. Users (with default demo password 123456 for real login flow)
+        default_pw_hash = hash_password("123456")
         for u in SEED_USERS:
-            if not session.get(User, u["id"]):
-                session.add(User(**u))
+            existing_u = session.get(User, u["id"])
+            if not existing_u:
+                session.add(User(**u, password_hash=default_pw_hash))
+            elif not existing_u.password_hash:
+                existing_u.password_hash = default_pw_hash
+                session.add(existing_u)
         session.commit()
 
         # 4. Seed Sample Markdown Files + Rich Study Guides + Authoritative External Links (idempotent by title)
@@ -334,6 +353,53 @@ def seed_all(target_engine=None) -> None:
                         content_md=sn["content_md"],
                     )
                 )
+        session.commit()
+
+        # 7. Seed default Demo Classroom (invite code ZX2026) under teacher_1
+        cls = session.exec(select(Classroom).where(Classroom.invite_code == "ZX2026")).first()
+        if not cls:
+            cls = Classroom(
+                name="高三(1)班 · 新高考数理化冲刺班",
+                invite_code="ZX2026",
+                teacher_id="teacher_1",
+                subject="all",
+                province_code="GD",
+                grade="高三",
+                description="内置示范班级（邀请码 ZX2026），支持学生加入、班级成绩统计与高频薄弱点讲评。",
+            )
+            session.add(cls)
+            session.commit()
+            session.refresh(cls)
+        for sid in ("student_a", "student_b", "student_c"):
+            has_mem = session.exec(
+                select(ClassroomMember).where(
+                    ClassroomMember.classroom_id == cls.id,
+                    ClassroomMember.student_id == sid,
+                )
+            ).first()
+            if not has_mem:
+                session.add(ClassroomMember(classroom_id=cls.id, student_id=sid))  # type: ignore[arg-type]
+        session.commit()
+
+        # 8. Seed 3 Built-in Full High-School STEM Textbooks (Math / Physics / Chemistry)
+        for tb_spec in BUILTIN_TEXTBOOKS:
+            exists_tb = session.exec(select(Textbook).where(Textbook.title == tb_spec["title"])).first()
+            if not exists_tb:
+                chapters = parse_textbook_chapters(tb_spec["raw_text"])
+                tb = Textbook(
+                    owner_id="teacher_1",
+                    is_public=True,
+                    title=tb_spec["title"],
+                    subject=tb_spec["subject"],
+                    province_code=tb_spec["province_code"],
+                    grade_hint=tb_spec["grade_hint"],
+                    source_origin=tb_spec["source_origin"],
+                    raw_text=tb_spec["raw_text"],
+                    chapters_json=json.dumps(chapters, ensure_ascii=False),
+                )
+                analysis = _build_local_book_analysis(tb, chapters, "全国通用（新课标）")
+                tb.analysis_json = json.dumps(analysis, ensure_ascii=False)
+                session.add(tb)
         session.commit()
 
 

@@ -3,17 +3,40 @@ from sqlmodel import Session
 
 from app.database import get_session
 from app.models import User
+from app.security import decode_access_token
 
 
 def get_current_user(
+    authorization: str | None = Header(default=None, alias="Authorization"),
     x_user_id: str | None = Header(default=None, alias="X-User-Id"),
     session: Session = Depends(get_session),
 ) -> User:
-    """Resolve active test user strictly from X-User-Id header (never global state)."""
+    """
+    Resolve active user from either:
+    1) `Authorization: Bearer <token>` (real registered / logged-in account)
+    2) `X-User-Id` header (demo quick-switch & automated concurrency tests)
+    Never relies on global mutable state.
+    """
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+        payload = decode_access_token(token)
+        if not payload:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="登录凭证无效或已过期，请重新登录",
+            )
+        user = session.get(User, str(payload["sub"]))
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="账号不存在或已被删除，请重新登录",
+            )
+        return user
+
     if not x_user_id or not x_user_id.strip():
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="缺少请求头 X-User-Id，请先选择测试用户（如 teacher_1 / student_a）",
+            detail="请先登录账号，或通过请求头 X-User-Id 指定演示用户",
         )
     user = session.get(User, x_user_id.strip())
     if not user:

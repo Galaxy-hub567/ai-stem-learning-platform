@@ -1,8 +1,9 @@
+import { memo } from 'react'
 import { MathText } from './MathText'
 
 // Consume escaped characters and complete formulas before looking for cell boundaries.
 function tableCells(line: string) {
-  const row = line.slice(1, -1)
+  const row = line.trim().replace(/^\||\|$/g, '')
   const tokens = /\$\$(?:\\.|[^\\])*?\$\$|\$(?:\\.|[^\\$])+\$|\\\(.+?\\\)|\\\[.+?\\\]|\\.|\|/g
   const cells: string[] = []
   let start = 0
@@ -16,18 +17,25 @@ function tableCells(line: string) {
 }
 
 export function renderMarkdownBlocks(markdown: string) {
-  const lines = markdown.split(/\r?\n/).map((line) => line.trimEnd())
+  const lines = markdown
+    .replace(/^[ \t]*(?:- +)?(?=\|)/gm, '')
+    .replace(/^\x60{3}(?:math|latex)\s*\n([\s\S]*?)\n\x60{3}/gm, (_, tex: string) => '$$\n' + tex + '\n$$')
+    .replace(/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]/g, (block) => block.replace(/\r?\n/g, ' '))
+    .replace(/^[ \t]*\x60{3}(?:markdown|md|latex)?[ \t]*$/gim, '')
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
   const blocks = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if (!line.trim()) continue
-    if (line.startsWith('|') && lines[i + 1] && /^\|[- |:]+\|$/.test(lines[i + 1])) {
+    if (line.includes('|') && lines[i + 1] && /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?$/.test(lines[i + 1])) {
       const header = tableCells(line)
       const rows = []
       i++ // Skip the Markdown alignment row.
-      while (lines[i + 1]?.startsWith('|')) rows.push(tableCells(lines[++i]))
+      while (lines[i + 1]?.includes('|') && (!line.startsWith('|') || lines[i + 1].startsWith('|')))
+        rows.push(tableCells(lines[++i]))
       blocks.push(
-        <div key={i} className="overflow-x-auto my-3">
+        <div key={i} className="math-table overflow-x-auto my-3">
           <table>
             <thead>
               <tr>
@@ -43,6 +51,9 @@ export function renderMarkdownBlocks(markdown: string) {
                 <tr key={j}>
                   {row.map((cell, k) => (
                     <td key={k}>
+                      <span className="cell-heading" aria-hidden="true">
+                        <MathText text={header[k] ?? ''} />
+                      </span>
                       <MathText text={cell} />
                     </td>
                   ))}
@@ -54,19 +65,6 @@ export function renderMarkdownBlocks(markdown: string) {
       )
       continue
     }
-    if (line.trim() === '$$' || line.trim() === '\\[') {
-      const end = line.trim() === '$$' ? '$$' : '\\]'
-      const j = lines.findIndex((l, n) => n > i && l.trim() === end)
-      if (j > i) {
-        blocks.push(
-          <p key={i}>
-            <MathText text={lines.slice(i, j + 1).join('\n')} />
-          </p>,
-        )
-        i = j
-        continue
-      }
-    }
     if (line.startsWith('> ')) {
       blocks.push(
         <blockquote key={i}>
@@ -75,7 +73,7 @@ export function renderMarkdownBlocks(markdown: string) {
       )
       continue
     }
-    const heading = line.match(/^(#{1,4})\s+/)
+    const heading = line.match(/^(#{1,6})\s+/)
     if (heading) {
       const level = Math.min(heading[1].length, 3)
       const Tag = (['h1', 'h2', 'h3'] as const)[level - 1]
@@ -108,6 +106,49 @@ export function renderMarkdownBlocks(markdown: string) {
   return blocks
 }
 
-export function MarkdownMath({ markdown, className = '' }: { markdown: string; className?: string }) {
-  return <div className={'markdown-body ' + className}>{renderMarkdownBlocks(markdown)}</div>
+// Withhold an open formula or table row until the next SSE packet completes it.
+export function stableMarkdown(text: string) {
+  let start = -1,
+    close = ''
+  for (const m of text.matchAll(/\\\$|\$\$?|\\[()[\]]|\*\*/g)) {
+    const mark = m[0]
+    if (mark === '\\$') continue
+    if (close) {
+      if (mark === close) {
+        close = ''
+        start = -1
+      }
+    } else if (mark !== '\\)' && mark !== '\\]') {
+      start = m.index
+      close = mark === '\\(' ? '\\)' : mark === '\\[' ? '\\]' : mark
+    }
+  }
+  const ready = start < 0 ? text : text.slice(0, start)
+  const fence = ready.lastIndexOf('\x60\x60\x60')
+  if (
+    fence >= 0 &&
+    (ready.match(/\x60{3}/g)?.length ?? 0) % 2 &&
+    /^\x60{3}(?:math|latex)?\s*$/i.test(ready.slice(fence).split('\n')[0])
+  )
+    return ready.slice(0, fence)
+  return ready
+    .replace(/(?:^|\n)[ \t]*\|[^\n]*$/, '')
+    .replace(/(?:^|\n)[ \t]*\|[^\n]*\n?$/, '')
+    .replace(/[\\*]$/, '')
 }
+
+export const MarkdownMath = memo(function MarkdownMath({
+  markdown,
+  className = '',
+  streaming = false,
+}: {
+  markdown: string
+  className?: string
+  streaming?: boolean
+}) {
+  return (
+    <div className={'markdown-body ' + className}>
+      {renderMarkdownBlocks(streaming ? stableMarkdown(markdown) : markdown)}
+    </div>
+  )
+})

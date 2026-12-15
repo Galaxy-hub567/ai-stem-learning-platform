@@ -1,3 +1,4 @@
+import { Feed, Halls } from '../subjects/Feed'
 import { useState, useEffect } from 'react'
 import {
   ArrowRight,
@@ -17,7 +18,7 @@ import {
   Sparkles,
   MapPin,
   NotebookPen,
-  PenLine,
+  LibraryBig,
   Printer,
   Radar,
   Sigma,
@@ -288,13 +289,13 @@ export default function Dashboard({ offline }: { offline: boolean }) {
               </button>
             </div>
             <div className="row quick">
-              <button className="btn primary" onClick={() => navigate('/snap' + query)}>
-                <ScanLine />
-                拍照/截图识题
+              <button className="btn primary" onClick={() => navigate('/textbooks' + query)}>
+                <LibraryBig />
+                AI 课本精讲
               </button>
-              <button className="btn" onClick={() => navigate('/exams' + query)}>
-                <PenLine />
-                开始专题测验
+              <button className="btn" onClick={() => navigate('/snap' + query)}>
+                <ScanLine />
+                拍照识题
               </button>
               <button className="btn" onClick={() => navigate('/graph' + query)}>
                 <Orbit />
@@ -308,31 +309,20 @@ export default function Dashboard({ offline }: { offline: boolean }) {
           </div>
           {countdown && <Countdown date={countdown} />}
         </div>
-        {cockpit.data && (
-          <div className="telemetry">
-            <span>
-              <b>{provinces.filter((p) => p.code !== 'ALL').length}</b> 省考情
-            </span>
-            <span>
-              <b>
-                {cockpit.data.chapters.filter((ch) => ch.handbook_resource_id && ch.quizzes.length).length}/
-                {cockpit.data.total_chapters}
-              </b>{' '}
-              章覆盖
-            </span>
-            <span>
-              <b>{cockpit.data.total_published_quizzes}</b> 套专题卷
-            </span>
-            <span>
-              <b>{cockpit.data.total_pool_questions}</b> 道精选题
-            </span>
-            <span>
-              <b>{cockpit.data.total_resources}</b> 份可溯源资料
-            </span>
-          </div>
-        )}
       </section>
-
+      <Halls />
+      {!offline && (
+        <div>
+          <div className="subjects mb-3">
+            {subjectMeta.map(({ id, label }) => (
+              <button key={id} aria-pressed={id === matrixSubject} onClick={() => setMatrixSubject(id)}>
+                {label.slice(2)}
+              </button>
+            ))}
+          </div>
+          <Feed compact key={matrixSubject} subject={matrixSubject} />
+        </div>
+      )}
       {cockpit.error && <ErrorNotice error={cockpit.error} retry={cockpit.reload} />}
       {cockpit.loading && !cockpit.data && !offline && (
         <section className="grid grid-cols-1 gap-4 md:grid-cols-3" aria-hidden="true">

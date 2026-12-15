@@ -2,6 +2,12 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useState, useRef } fr
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import {
   BookOpenText,
+  Sigma,
+  Atom,
+  FlaskConical,
+  Users,
+  LibraryBig,
+  LogIn,
   BookMarked,
   Bot,
   Check,
@@ -36,8 +42,13 @@ import { api, errorMessage, selectUser } from './api'
 import { DashboardSkeleton, ErrorNotice, Empty, Loading, Modal, useLoad, WorkspaceContext } from './ui'
 import type { AsyncTaskOut, ProvinceOut, UserOut } from './types'
 import CopilotDrawer, { askCopilot } from './CopilotDrawer'
-import Dashboard from './student/Dashboard'
+import AuthModal from './AuthModal'
 import { ModelSettings, ProvinceSettings } from './Settings'
+
+const Dashboard = lazy(() => import('./student/Dashboard'))
+const SubjectHall = lazy(() => import('./subjects/SubjectHall'))
+const TextbookStudio = lazy(() => import('./TextbookStudio'))
+const Classes = lazy(() => import('./Classes'))
 
 const Exams = lazy(() => import('./student/Exams'))
 const KnowledgeGraph = lazy(() => import('./student/KnowledgeGraph'))
@@ -57,22 +68,31 @@ const Review = lazy(() => import('./teacher/Review'))
 const ProvincesHub = lazy(() => import('./ProvincesHub'))
 
 type NavItem = [string, string, LucideIcon]
+const textbookItem: NavItem = ['/textbooks', 'AI 课本精讲', LibraryBig]
 const student: NavItem[] = [
   ['/', '备考总控台', LayoutDashboard],
+  ['/subjects/math', '数学馆', Sigma],
+  ['/subjects/physics', '物理馆', Atom],
+  ['/subjects/chemistry', '化学馆', FlaskConical],
+  textbookItem,
   ['/provinces', '全国考情地图', Map],
   ['/graph', '交互知识图谱', Orbit],
-  ['/exams', '真题与专题测验', NotebookPen],
+  ['/notes', '讲义与笔记', BookOpenText],
+  ['/exams', '真题测验', NotebookPen],
   ['/snap', 'AI 识题与刷题', ScanLine],
   ['/wrong', '智能错题本', BookMarked],
-  ['/notes', '讲义与笔记工作台', BookOpenText],
+  ['/classes', '我的班级', Users],
 ]
 const teacher: NavItem[] = [
   ['/teacher', '教研总览', LayoutDashboard],
-  ['/teacher/provinces', '全国考情地图', Map],
-  ['/teacher/resources', '多通道资源库', Files],
+  ['/teacher/classes', '班级管理', Users],
+  ['/teacher/resources', 'AI 课本与资源', Files],
   ['/teacher/studio', '试卷工坊', PenLine],
   ['/teacher/review', '答卷复核', FileCheck2],
+  ['/teacher/provinces', '全国考情地图', Map],
+  ['/subjects/math', '三科演示实验室', FlaskConical],
 ]
+const authItem: NavItem = ['/auth', '登录 / 注册', LogIn]
 const taskNames: Record<string, string> = {
   generate_quiz: '智能出题',
   generate_guide: 'AI 专题讲义',
@@ -177,21 +197,23 @@ const fallbackUsers: UserOut[] = [
 export const shortName = (name: string) => name.split(/[（(]/)[0]
 
 export default function App({ initialUser }: { initialUser: string }) {
-  const [id, setId] = useState(initialUser)
+  const [{ id, revision }, setSession] = useState({ id: initialUser, revision: 0 })
   const go = useNavigate()
-  function switchUser(user: UserOut) {
-    if (user.id === id) return
+  function switchUser(user: UserOut, token?: string) {
+    if (token) localStorage.setItem('study.token', token)
+    else localStorage.removeItem('study.token')
     selectUser(user.id)
     localStorage.setItem('study.user', user.id)
-    setId(user.id)
+    setSession({ id: user.id, revision: revision + 1 })
     go(user.role === 'teacher' ? '/teacher' : '/', { replace: true })
   }
-  return <Session key={id} id={id} switchUser={switchUser} />
+  return <Session key={revision} id={id} switchUser={switchUser} />
 }
 
-function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) => void }) {
+function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, token?: string) => void }) {
   const [user, setUser] = useState<UserOut>(() => fallbackUsers.find((u) => u.id === id) ?? fallbackUsers[0])
-  const [users, setUsers] = useState(fallbackUsers)
+  const [auth, showAuth] = useState(false)
+  const signedIn = !!localStorage.getItem('study.token')
   const [provinces, setProvinces] = useState<ProvinceOut[]>([])
   const [health, setHealth] = useState<'loading' | 'offline' | 'ready' | 'failed'>('loading')
   const [failure, setFailure] = useState('')
@@ -214,9 +236,18 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
   const fallback =
     pathname === '/' || pathname === '/teacher' ? <DashboardSkeleton teacher={isTeacher} /> : <Loading />
   const nav = isTeacher ? teacher : student
-  const activePath = pathname === '/adaptive' ? '/snap' : pathname === '/knowledge' ? '/notes' : pathname
+  const activePath =
+    isTeacher && pathname.startsWith('/subjects/')
+      ? '/subjects/math'
+      : pathname === '/adaptive'
+        ? '/snap'
+        : pathname === '/knowledge'
+          ? '/notes'
+          : pathname
   const current =
-    [...nav].reverse().find(([path]) => activePath === path || activePath.startsWith(path + '/')) ?? nav[0]
+    [...nav, textbookItem, authItem]
+      .reverse()
+      .find(([path]) => activePath === path || activePath.startsWith(path + '/')) ?? nav[0]
   const prov = provinces.find((p) => p.code === user.province_code)
   const focused = !isTeacher && /^\/exams\/take\/[1-9]\d*$/.test(pathname) && !!provinces.length
 
@@ -229,13 +260,11 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
         if (!live) return
         if (boot) {
           try {
-            const [me, list, regions] = await Promise.all([
-              api.get<UserOut>('/api/users/me'),
-              api.get<UserOut[]>('/api/users'),
+            const [me, regions] = await Promise.all([
+              api.get<UserOut>('/api/auth/me'),
               api.get<ProvinceOut[]>('/api/provinces'),
             ])
             if (!live) return
-            setUsers(list.data)
             setUser(me.data)
             setProvinces(regions.data)
           } catch (e) {
@@ -299,7 +328,6 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
   const updateProfile = useCallback(
     (next: UserOut) => {
       setUser(next)
-      setUsers((all) => all.map((u) => (u.id === id ? next : u)))
     },
     [id],
   )
@@ -328,7 +356,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                   <BookOpenText size={23} />
                 </span>
                 <b>
-                  知序学堂<small>ZhiXu AI 2.0</small>
+                  知序学堂<small>ZhiXu AI 3.0</small>
                 </b>
                 <button
                   className="icon-btn mobile-only ml-auto"
@@ -339,11 +367,11 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                 </button>
               </div>
               <nav aria-label="主要导航">
-                <div className="nav-label">{isTeacher ? '教学与教研' : '核心学习区'}</div>
+                <div className="nav-label">{isTeacher ? '教学与教研' : '学科学习'}</div>
                 {nav.map(([path, label, Icon], i) => (
                   <Fragment key={path}>
-                    {!isTeacher && (i === 3 || i === 6) && (
-                      <div className="nav-label">{i === 3 ? '实战提分区' : '知识沉淀区'}</div>
+                    {!isTeacher && (i === 4 || i === 8) && (
+                      <div className="nav-label">{i === 4 ? '讲解与知识' : '实战与组织'}</div>
                     )}
                     <NavLink
                       to={path}
@@ -443,6 +471,15 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                   <Sparkles size={16} />
                   AI 助教<kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} K</kbd>
                 </button>
+                <button
+                  title="登录 / 注册"
+                  className="link auth-open"
+                  aria-label="登录 / 注册"
+                  onClick={() => showAuth(true)}
+                >
+                  <LogIn size={16} />
+                  <span>登录 / 注册</span>
+                </button>
                 <div className="account" ref={account}>
                   <button
                     className="top-btn"
@@ -456,8 +493,20 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
                   </button>
                   {menu && (
                     <div className="user-list pop-menu">
-                      <p>切换用户</p>
-                      {users.map((u) => (
+                      <p>{signedIn ? user.username : '演示模式'}</p>
+                      <button
+                        onClick={() => {
+                          showMenu(false)
+                          showAuth(true)
+                        }}
+                      >
+                        登录 / 注册
+                      </button>
+                      {signedIn && (
+                        <button onClick={() => switchUser(fallbackUsers[0])}>退出登录并返回演示</button>
+                      )}
+                      <p>切换演示账号</p>
+                      {fallbackUsers.map((u) => (
                         <button
                           key={u.id}
                           onClick={() => {
@@ -501,10 +550,27 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
           {health === 'loading' && !provinces.length ? (
             fallback
           ) : health === 'failed' ? (
-            <ErrorNotice error={failure} retry={reload} />
+            <>
+              <ErrorNotice error={failure} retry={reload} />
+              <button className="btn" onClick={() => switchUser(fallbackUsers[0])}>
+                返回演示账号
+              </button>
+            </>
           ) : (
             <Suspense fallback={fallback}>
               <Routes key={String(Boolean(provinces.length))}>
+                <Route
+                  path="/auth"
+                  element={
+                    <AuthModal
+                      onSuccess={switchUser}
+                      onClose={() => navigate(nav[0][0], { replace: true })}
+                    />
+                  }
+                />
+                <Route path="/subjects/:subject" element={<SubjectHall />} />
+                <Route path="/textbooks" element={<TextbookStudio />} />
+                <Route path={isTeacher ? '/teacher/classes' : '/classes'} element={<Classes />} />
                 {isTeacher ? (
                   <>
                     <Route path="/teacher" element={<Teacher />} />
@@ -536,6 +602,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut) =
             </Suspense>
           )}
         </main>
+        {auth && pathname !== '/auth' && <AuthModal onClose={() => showAuth(false)} onSuccess={switchUser} />}
         <CopilotDrawer page={current[1]} />
         {panel === 'model' && <ModelSettings onClose={() => settings(null)} />}
         {panel === 'province' && (

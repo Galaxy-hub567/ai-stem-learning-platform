@@ -7,7 +7,7 @@
 
 .math-text .katex {
   font-size: 1.1em;
-  white-space: nowrap;
+  white-space: normal;
   overflow-wrap: normal;
 }
 
@@ -26,6 +26,55 @@
 }
 
 .math-text .math-inline {
-  display: inline;
-  vertical-align: baseline;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+.math-text .katex .base {
+  white-space: nowrap;
+}
+
+.math-table {
+  container-type: inline-size;
+}
+.math-table .cell-heading {
+  display: none;
+}
+@container (max-width: 540px) {
+  .math-table table,
+  .math-table tbody,
+  .math-table tr,
+  .math-table td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .math-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .math-table tr {
+    border-block-start: 1px solid var(--line);
+    padding-block: 10px;
+  }
+  .markdown-body .math-table td {
+    border: none;
+    padding: 3px 0;
+  }
+  .math-table .cell-heading {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  .math-table td:first-child {
+    color: var(--blue);
+    font-weight: 600;
+  }
 }

@@ -6,6 +6,8 @@ from app.config import settings
 from app.database import create_db_and_tables
 from app.routers import (
     adaptive,
+    auth,
+    classrooms,
     copilot,
     curriculum,
     health,
@@ -18,6 +20,7 @@ from app.routers import (
     stats_reports,
     submissions,
     tasks,
+    textbooks,
     tutor,
     users,
     wrong_questions,
@@ -51,6 +54,9 @@ app.add_middleware(
 )
 
 app.include_router(health.router)
+app.include_router(auth.router)
+app.include_router(classrooms.router)
+app.include_router(textbooks.router)
 app.include_router(provinces.router)
 app.include_router(curriculum.router)
 app.include_router(users.router)

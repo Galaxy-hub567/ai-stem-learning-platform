@@ -1,0 +1,181 @@
+.shelf,
+.roadmap {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
+  gap: 20px;
+}
+.book-cover {
+  --tone: var(--blue);
+  padding: 26px 22px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  background:
+    linear-gradient(90deg, var(--tone) 0 6px, transparent 6px 15px, var(--line) 15px 16px, transparent 16px),
+    linear-gradient(140deg, color-mix(in srgb, var(--tone) 12%, var(--surface)), var(--surface));
+  border-radius: 4px 14px 14px 4px;
+  border: 1px solid var(--line);
+  min-height: 285px;
+}
+.physics {
+  --tone: var(--teal);
+}
+.chemistry {
+  --tone: var(--amber);
+}
+.book-cover h2 {
+  font-size: 20px;
+  line-height: 1.65;
+  flex: 1;
+}
+.book-cover > div:first-child {
+  color: var(--tone);
+}
+.book-cover small,
+.lecture small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.book-title {
+  font-size: clamp(18px, 1.6vw, 25px);
+}
+.classroom {
+  display: grid;
+  grid-template-columns: minmax(155px, 18%) minmax(0, 1fr) minmax(325px, 34%);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  align-items: start;
+  background: var(--surface);
+}
+.toc,
+.book-page,
+.lecture {
+  min-width: 0;
+  padding: 20px;
+}
+.toc {
+  padding: 20px 12px;
+  position: sticky;
+  top: 72px;
+  max-height: calc(100dvh - 96px);
+  overflow: auto;
+}
+.toc h2 {
+  margin: 0 8px 12px;
+}
+.toc button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 8px;
+  color: var(--secondary);
+  border-radius: 8px;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.toc button:is(:hover, [aria-pressed='true']) {
+  color: var(--blue);
+  background: var(--soft);
+}
+.book-page {
+  padding: clamp(18px, 2vw, 36px);
+  border-inline: 1px solid var(--line);
+  align-self: stretch;
+  font-size: 16px;
+  line-height: 2;
+}
+.book-page h2 {
+  font-size: 21px;
+  margin: 0 0 22px;
+}
+.book-page .markdown-body p {
+  line-height: 2.1;
+  margin: 12px 0;
+}
+.lecture.stack {
+  gap: 14px;
+  position: sticky;
+  top: 68px;
+  max-height: calc(100dvh - 88px);
+}
+.lecture h2 {
+  font-size: 16px;
+}
+.lecture-feed {
+  overflow: auto;
+  min-height: 100px;
+  flex: 1;
+}
+.lecture-feed article {
+  margin: 12px 0;
+}
+.lecture .chatbox {
+  background: var(--surface);
+}
+.lecture .markdown-body :is(h1, h2, h3) {
+  font-size: 16px;
+}
+.ratio {
+  display: flex;
+  gap: 3px;
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 0 0 10px;
+}
+.ratio i {
+  height: 12px;
+  background: var(--teal);
+}
+.ratio i:nth-child(2) {
+  background: var(--blue);
+}
+.ratio i:nth-child(3) {
+  background: var(--amber);
+}
+.formula-tile,
+.roadmap > div {
+  padding: 12px 16px;
+  background: var(--surface-2);
+  border-radius: 8px;
+}
+.roadmap > div {
+  border-top: 3px solid var(--blue);
+}
+@media (max-width: 1200px) {
+  .classroom {
+    grid-template-columns: minmax(0, 1fr) minmax(310px, 40%);
+  }
+  .toc {
+    grid-column: 1/-1;
+    position: static;
+    max-height: 180px;
+    border-bottom: 1px solid var(--line);
+  }
+  .toc button {
+    display: inline-block;
+    width: auto;
+  }
+  .book-page {
+    border-left: 0;
+  }
+}
+@media (max-width: 820px) {
+  .classroom {
+    display: block;
+  }
+  .book-page {
+    border: 0;
+    border-block: 1px solid var(--line);
+  }
+  .lecture.stack {
+    position: static;
+    max-height: none;
+  }
+  .lecture-feed {
+    flex: auto;
+    max-height: 60vh;
+  }
+  .toc {
+    max-height: 155px;
+  }
+}

@@ -36,6 +36,7 @@ def _ensure_additive_columns(target_engine) -> None:
         ("quizzes", "chapter_id", "INTEGER"),
         ("quizzes", "grade_hint", "VARCHAR(16) DEFAULT '高三'"),
         ("quizzes", "source_origin", "VARCHAR(128) DEFAULT '教师自建试卷'"),
+        ("users", "password_hash", "VARCHAR(255) DEFAULT ''"),
     ]
     with target_engine.begin() as conn:
         for table_name, col_name, col_def in migrations:

@@ -436,3 +436,77 @@ class SolveImageResponse(BaseModel):
     recommended_chapter_id: Optional[int] = None
     recommended_chapter_title: str = ""
     mode: Literal["live_llm", "demo_engine"]
+
+
+# ---------- Auth (Register / Login) ----------
+class AuthRegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[a-zA-Z0-9_]+$")
+    password: str = Field(min_length=6, max_length=64)
+    display_name: str = Field(min_length=1, max_length=40)
+    role: Literal["student", "teacher"] = "student"
+    province_code: str = Field(default="GD", max_length=16)
+    grade: Literal["高一", "高二", "高三"] = "高三"
+
+
+class AuthLoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=64)
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+# ---------- Classrooms ----------
+class ClassroomCreateRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=128)
+    subject: Literal["all", "math", "physics", "chemistry"] = "all"
+    province_code: str = Field(default="ALL", max_length=16)
+    grade: Literal["高一", "高二", "高三"] = "高三"
+    description: str = Field(default="", max_length=500)
+
+
+class ClassroomJoinRequest(BaseModel):
+    invite_code: str = Field(min_length=4, max_length=16)
+
+
+class ClassroomOut(BaseModel):
+    id: int
+    name: str
+    invite_code: str
+    teacher_id: str
+    teacher_name: str
+    subject: str
+    province_code: str
+    grade: str
+    description: str
+    member_count: int
+    avg_accuracy_pct: Optional[float] = None
+    created_at: datetime
+
+
+# ---------- Textbooks & Live AI Lecturer ----------
+class TextbookImportTextRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
+    subject: SubjectType = "math"
+    province_code: str = Field(default="ALL", max_length=16)
+    grade_hint: str = Field(default="高一至高三", max_length=32)
+    content_text: str = Field(min_length=50, max_length=300000)
+
+
+class TextbookExplainRequest(BaseModel):
+    chapter_index: int = Field(ge=0)
+    question: str = Field(default="", max_length=2000)
+    style: Literal["intuitive", "exam_sprint", "derivation"] = "intuitive"
+
+
+class TextbookLectureMessageOut(BaseModel):
+    id: int
+    textbook_id: int
+    chapter_index: int
+    role: str
+    content: str
+    mode: str
+    created_at: datetime

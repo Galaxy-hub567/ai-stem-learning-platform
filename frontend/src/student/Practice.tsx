@@ -166,7 +166,7 @@ export function ShortAnswer({ value, onChange }: { value: string; onChange: (v: 
       <div className="border-t bg-stone-50 p-4">
         <div className="muted mb-2 text-xs">实时预览</div>
         {value.trim() ? (
-          <MathText text={value} className="stem" showRawError />
+          <MathText text={value} className="stem" />
         ) : (
           <span className="muted">公式与解题过程将在这里显示</span>
         )}

@@ -10,17 +10,11 @@ type Question = Omit<QuestionTeacherOut, 'rubric'> & { rubric: RubricStepSchema[
 type Quiz = QuizSummaryOut & { questions: Question[] }
 type Props = { id: number; close: () => void }
 
-function Preview({
-  question: q,
-  live = false,
-}: {
-  question: Required<QuestionCreate> | Question
-  live?: boolean
-}) {
+function Preview({ question: q }: { question: Required<QuestionCreate> | Question }) {
   return (
     <div className="space-y-4 min-w-0">
       <div className="stem">
-        <MathText showRawError={live} text={q.stem || '填写题干后可在这里预览。'} />
+        <MathText text={q.stem || '填写题干后可在这里预览。'} />
       </div>
       {q.q_type === 'mcq' && (
         <div className="grid sm:grid-cols-2 gap-x-5 gap-y-3">
@@ -30,7 +24,7 @@ function Preview({
                 {'ABCD'[i]}.
               </strong>
               <div className="min-w-0">
-                <MathText showRawError={live} text={stripOptionPrefix(text, 'ABCD'[i]) || '—'} />
+                <MathText text={stripOptionPrefix(text, 'ABCD'[i]) || '—'} />
               </div>
             </div>
           ))}
@@ -38,14 +32,14 @@ function Preview({
       )}
       <div className="leading-7">
         <strong className="mr-3 text-[var(--teal)]">参考答案</strong>
-        <MathText showRawError={live} text={q.answer || '—'} />
+        <MathText text={q.answer || '—'} />
       </div>
       {q.q_type === 'short' && !!q.rubric.length && (
         <div>
           <strong>评分标准</strong>
           {q.rubric.map((s, i) => (
             <div key={i} className="flex justify-between items-start mt-2 gap-4">
-              <MathText showRawError={live} text={s.step || '—'} />
+              <MathText text={s.step || '—'} />
               <span className="muted shrink-0">{s.points} 分</span>
             </div>
           ))}
@@ -54,7 +48,7 @@ function Preview({
       {q.explanation && (
         <div className="text-sm leading-7">
           <strong className="mr-3">解析</strong>
-          <MathText showRawError={live} text={q.explanation} />
+          <MathText text={q.explanation} />
         </div>
       )}
     </div>
@@ -270,7 +264,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
           <Eye size={15} />
           实时预览
         </div>
-        <Preview question={question} live />
+        <Preview question={question} />
       </div>
       {error && <ErrorNotice error={error} />}
       <div className="row justify-end">

@@ -1,0 +1,184 @@
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_DIR = PROJECT_ROOT / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.database import _build_engine, get_session
+from app.main import app
+from init_db import seed_all
+
+
+@pytest.fixture()
+def env(tmp_path):
+    db_url = f"sqlite:///{(tmp_path / 'phase4_v3_test.db').as_posix()}"
+    eng = _build_engine(db_url)
+    seed_all(eng)
+
+    def _override_session():
+        with Session(eng) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = _override_session
+    with TestClient(app) as tc:
+        yield tc, eng
+    app.dependency_overrides.clear()
+    eng.dispose()
+
+
+def test_real_auth_register_login_and_bearer_isolation(env):
+    client, _ = env
+
+    # Demo user login works with default password 123456
+    r_demo = client.post("/api/auth/login", json={"username": "student_a", "password": "123456"})
+    assert r_demo.status_code == 200
+    demo_tok = r_demo.json()["access_token"]
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {demo_tok}"}).json()["id"] == "student_a"
+
+    # Wrong password rejected
+    assert client.post("/api/auth/login", json={"username": "student_a", "password": "wrong"}).status_code == 401
+
+    # Register new teacher & new student
+    r_reg_t = client.post(
+        "/api/auth/register",
+        json={
+            "username": "new_teacher_li",
+            "password": "password123",
+            "display_name": "李老师",
+            "role": "teacher",
+            "province_code": "ZJ",
+            "grade": "高三",
+        },
+    )
+    assert r_reg_t.status_code == 201
+    t_token = r_reg_t.json()["access_token"]
+
+    # Duplicate username rejected 409
+    assert (
+        client.post(
+            "/api/auth/register",
+            json={
+                "username": "new_teacher_li",
+                "password": "password123",
+                "display_name": "重复",
+                "role": "teacher",
+            },
+        ).status_code
+        == 409
+    )
+
+    r_reg_s = client.post(
+        "/api/auth/register",
+        json={
+            "username": "new_stu_zhou",
+            "password": "password123",
+            "display_name": "周同学",
+            "role": "student",
+            "province_code": "ZJ",
+            "grade": "高二",
+        },
+    )
+    assert r_reg_s.status_code == 201
+    s_token = r_reg_s.json()["access_token"]
+    s_id = r_reg_s.json()["user"]["id"]
+
+    # Bearer auth works across business endpoints (e.g. classrooms)
+    r_cls = client.post(
+        "/api/classrooms",
+        headers={"Authorization": f"Bearer {t_token}"},
+        json={"name": "浙江物理尖子班", "subject": "physics", "province_code": "ZJ", "grade": "高二"},
+    )
+    assert r_cls.status_code == 201
+    cls_id = r_cls.json()["id"]
+    invite_code = r_cls.json()["invite_code"]
+    assert len(invite_code) == 6
+
+    r_join = client.post(
+        "/api/classrooms/join",
+        headers={"Authorization": f"Bearer {s_token}"},
+        json={"invite_code": invite_code},
+    )
+    assert r_join.status_code == 200 and r_join.json()["member_count"] == 1
+
+    r_det = client.get(f"/api/classrooms/{cls_id}", headers={"Authorization": f"Bearer {t_token}"})
+    assert r_det.status_code == 200
+    assert r_det.json()["members"][0]["student_id"] == s_id
+
+    # Student leaves classroom cleanly
+    assert (
+        client.delete(
+            f"/api/classrooms/{cls_id}/members/{s_id}",
+            headers={"Authorization": f"Bearer {s_token}"},
+        ).status_code
+        == 200
+    )
+
+
+def test_textbook_import_whole_book_analysis_sse_lecture_and_dynamic_feed(env):
+    client, _ = env
+
+    # 3 built-in STEM textbooks seeded
+    tbs = client.get("/api/textbooks", headers={"X-User-Id": "student_a"}).json()
+    assert len(tbs) >= 3
+    assert {t["subject"] for t in tbs} >= {"math", "physics", "chemistry"}
+
+    # Student imports a custom textbook text -> auto chapter splitting
+    r_imp = client.post(
+        "/api/textbooks/import-text",
+        headers={"X-User-Id": "student_a"},
+        json={
+            "title": "自定义电磁学精读课本",
+            "subject": "physics",
+            "province_code": "GD",
+            "grade_hint": "高二",
+            "content_text": (
+                "# 第1章 洛伦兹力与带电粒子圆周运动\n"
+                "带电粒子以速度 $v$ 垂直进入磁感应强度 $B$ 的匀强磁场，轨道半径 $R=\\frac{mv}{qB}$。\n\n"
+                "# 第2章 法拉第电磁感应定律\n"
+                "感应电动势 $E=n\\frac{\\Delta\\Phi}{\\Delta t}$，导体棒切割磁感线满足 $E=BLv$。"
+            ),
+        },
+    )
+    assert r_imp.status_code == 201
+    tb_id = r_imp.json()["id"]
+    assert len(r_imp.json()["chapters"]) == 2
+
+    # Whole-book deep analysis
+    r_ana = client.post(f"/api/textbooks/{tb_id}/analyze", headers={"X-User-Id": "student_a"})
+    assert r_ana.status_code == 200
+    assert len(r_ana.json()["chapter_weights"]) == 2
+    assert len(r_ana.json()["study_roadmap"]) == 3
+
+    # Real-time SSE streaming AI textbook lecture
+    with client.stream(
+        "POST",
+        f"/api/textbooks/{tb_id}/explain-stream",
+        headers={"X-User-Id": "student_a"},
+        json={"chapter_index": 0, "style": "intuitive", "question": "为什么半径公式和速度成正比？"},
+    ) as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+        assert '"delta"' in body and '"done": true' in body
+
+    # Lecture history persisted & isolated per user
+    hist_a = client.get(f"/api/textbooks/{tb_id}/lectures?chapter_index=0", headers={"X-User-Id": "student_a"}).json()
+    assert len(hist_a) == 2
+    assert client.get(f"/api/textbooks/{tb_id}", headers={"X-User-Id": "student_b"}).status_code == 404
+
+    # Deleting a textbook WITH existing lecture history must succeed cleanly (no FK error!)
+    r_del_tb = client.delete(f"/api/textbooks/{tb_id}", headers={"X-User-Id": "student_a"})
+    assert r_del_tb.status_code == 200 and r_del_tb.json()["deleted"] is True
+
+    # Dynamic Resource Push Feed per subject
+    feed = client.get("/api/resources/feed?subject=physics", headers={"X-User-Id": "student_a"}).json()
+    assert feed["subject"] == "physics"
+    assert len(feed["handbooks"]) >= 5
+    assert len(feed["open_platforms"]) >= 2
+    assert len(feed["recommended_quizzes"]) >= 5
+    assert len(feed["textbooks"]) >= 1

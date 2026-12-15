@@ -1,3 +1,4 @@
+import { MarkdownMath } from './MarkdownMath'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Bot, MessageCircleQuestion, Send, Settings2, Sparkles, Trash2 } from 'lucide-react'
 import { api, errorMessage } from './api'
@@ -105,7 +106,7 @@ export function TutorPanel({
   const busy = sending || clearing || history.loading
   const needsApiKey = /api[\s_-]?key|模型设置|未配置|密钥|401|鉴权/i.test(sendError)
   const trimmedWrong = (wrongAnswer?.trim() || '').slice(0, 2000)
-  const displayWrong = trimmedWrong.length > 48 ? trimmedWrong.slice(0, 48) + '…' : trimmedWrong
+  const displayWrong = trimmedWrong
 
   async function ask(raw: string) {
     const text = raw.trim()
@@ -236,7 +237,7 @@ export function TutorPanel({
                         AI 数理化导师
                       </div>
                     )}
-                    <MathText text={m.content} />
+                    <MarkdownMath markdown={m.content} />
                   </div>
                 </div>
               )

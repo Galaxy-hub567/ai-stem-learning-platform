@@ -45,6 +45,26 @@ export interface AsyncTaskOut {
   finished_at?: string | null
 }
 
+export interface AuthLoginRequest {
+  username: string
+  password: string
+}
+
+export interface AuthRegisterRequest {
+  username: string
+  password: string
+  display_name: string
+  role?: "student" | "teacher"
+  province_code?: string
+  grade?: "高一" | "高二" | "高三"
+}
+
+export interface AuthTokenResponse {
+  access_token: string
+  token_type?: string
+  user: UserOut
+}
+
 export interface Body_upload_file_resource_api_resources_upload_post {
   file: File
   title: string
@@ -53,6 +73,41 @@ export interface Body_upload_file_resource_api_resources_upload_post {
   province_code?: string
   knowledge_tags?: string
   description?: string
+}
+
+export interface Body_upload_textbook_api_textbooks_upload_post {
+  file: File
+  title: string
+  subject?: string
+  province_code?: string
+  grade_hint?: string
+}
+
+export interface ClassroomCreateRequest {
+  name: string
+  subject?: "all" | "math" | "physics" | "chemistry"
+  province_code?: string
+  grade?: "高一" | "高二" | "高三"
+  description?: string
+}
+
+export interface ClassroomJoinRequest {
+  invite_code: string
+}
+
+export interface ClassroomOut {
+  id: number
+  name: string
+  invite_code: string
+  teacher_id: string
+  teacher_name: string
+  subject: string
+  province_code: string
+  grade: string
+  description: string
+  member_count: number
+  avg_accuracy_pct?: number | null
+  created_at: string
 }
 
 export interface CopilotChatRequest {
@@ -398,6 +453,30 @@ export interface StudyNoteUpdate {
   content_md?: string | null
   tags?: Array<string> | null
   pinned?: boolean | null
+}
+
+export interface TextbookExplainRequest {
+  chapter_index: number
+  question?: string
+  style?: "intuitive" | "exam_sprint" | "derivation"
+}
+
+export interface TextbookImportTextRequest {
+  title: string
+  subject?: "math" | "physics" | "chemistry"
+  province_code?: string
+  grade_hint?: string
+  content_text: string
+}
+
+export interface TextbookLectureMessageOut {
+  id: number
+  textbook_id: number
+  chapter_index: number
+  role: string
+  content: string
+  mode: string
+  created_at: string
 }
 
 export interface TutorAskRequest {

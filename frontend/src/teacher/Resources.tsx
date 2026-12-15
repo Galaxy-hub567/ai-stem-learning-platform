@@ -590,7 +590,7 @@ function ResourceDownload({ id, filename }: { id: number; filename: string }) {
 }
 
 export default function Resources() {
-  const { notify, user, provinces } = useWorkspace()
+  const { navigate, notify, user, provinces } = useWorkspace()
   const [params, setParams] = useSearchParams()
   const [subject, setSubject] = useState('')
   const [province, setProvince] = useState('ALL')
@@ -630,9 +630,12 @@ export default function Resources() {
   return (
     <div className="stack">
       <PageTitle
-        title="教学资源库"
+        title="AI 课本与资源"
         description="支持上传文件、公开网页一键抓取、AI 按考纲生成讲义、权威平台一键收录，全部可溯源并直连 AI 出题。"
       >
+        <button className="btn primary" onClick={() => navigate('/textbooks')}>
+          AI 课本精讲与导入
+        </button>
         <button className="btn" onClick={() => setOpenPicker(true)}>
           <Globe2 size={16} />
           权威库一键收录

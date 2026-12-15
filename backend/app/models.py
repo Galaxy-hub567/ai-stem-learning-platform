@@ -45,6 +45,7 @@ class User(SQLModel, table=True):
     role: str = Field(index=True, max_length=16)        # teacher | student
     province_code: str = Field(default="GD", foreign_key="province_profiles.code", max_length=16)
     grade: str = Field(default="高三", max_length=16)
+    password_hash: str = Field(default="", max_length=255)
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -195,6 +196,64 @@ class CopilotMessage(SQLModel, table=True):
     content: str
     page_context: str = Field(default="", max_length=128)
     mode: str = Field(default="live_llm", max_length=32)  # live_llm | demo_engine
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class Classroom(SQLModel, table=True):
+    """Teacher-organized class with invite code for student enrollment and analytics."""
+    __tablename__ = "classrooms"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=128)
+    invite_code: str = Field(index=True, unique=True, max_length=16)
+    teacher_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    subject: str = Field(default="all", max_length=32)  # all | math | physics | chemistry
+    province_code: str = Field(default="ALL", foreign_key="province_profiles.code", max_length=16)
+    grade: str = Field(default="高三", max_length=16)
+    description: str = Field(default="", max_length=500)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ClassroomMember(SQLModel, table=True):
+    __tablename__ = "classroom_members"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    classroom_id: int = Field(index=True, foreign_key="classrooms.id")
+    student_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    joined_at: datetime = Field(default_factory=utc_now)
+
+
+class Textbook(SQLModel, table=True):
+    """Imported or built-in full high-school STEM textbook for whole-book analysis & live AI lecturing."""
+    __tablename__ = "textbooks"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    owner_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    is_public: bool = Field(default=True, index=True)
+    title: str = Field(max_length=200)
+    subject: str = Field(index=True, max_length=32)  # math | physics | chemistry
+    province_code: str = Field(default="ALL", foreign_key="province_profiles.code", max_length=16)
+    grade_hint: str = Field(default="高一至高三", max_length=32)
+    source_origin: str = Field(default="用户导入课本", max_length=128)
+    original_filename: Optional[str] = Field(default=None, max_length=255)
+    file_path: Optional[str] = Field(default=None, max_length=500)
+    raw_text: str = Field(default="")
+    chapters_json: str = Field(default="[]")       # JSON list of {index, title, summary, content}
+    analysis_json: str = Field(default="")         # JSON full-book deep analysis
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class TextbookLectureMessage(SQLModel, table=True):
+    """Per-user real-time AI textbook lecture & Q&A conversation history per chapter."""
+    __tablename__ = "textbook_lecture_messages"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    textbook_id: int = Field(index=True, foreign_key="textbooks.id")
+    chapter_index: int = Field(index=True, default=0)
+    user_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    role: str = Field(max_length=16)  # user | assistant
+    content: str
+    mode: str = Field(default="live_llm", max_length=32)
     created_at: datetime = Field(default_factory=utc_now)
 
 

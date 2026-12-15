@@ -312,7 +312,7 @@
 }
 
 .dashboard .welcome {
-  padding: 32px 30px 0;
+  padding: 28px 30px;
   background:
     radial-gradient(ellipse at 69% 70%, var(--glow), transparent 65%),
     linear-gradient(117deg, var(--surface), var(--surface-2));
@@ -391,28 +391,6 @@
   font-size: 22px;
   color: var(--muted);
 }
-.telemetry {
-  display: flex;
-  align-items: center;
-  gap: 10px 22px;
-  flex-wrap: wrap;
-  color: var(--secondary);
-  font-size: 13px;
-  padding: 14px 30px;
-  margin: 28px -30px 0;
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 73%, transparent);
-  backdrop-filter: blur(12px);
-}
-.telemetry b {
-  color: var(--ink);
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
-}
-.telemetry span + span {
-  padding-left: 22px;
-  border-left: 1px solid var(--contrast);
-}
 .plan-step {
   --tone: var(--blue);
   background:
@@ -449,19 +427,13 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     max-width: 380px;
   }
-  .telemetry {
-    gap: 9px 12px;
-  }
-  .telemetry span + span {
-    padding-left: 12px;
-  }
 }
 @media (max-width: 760px) {
   .welcome-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .dashboard .welcome {
-    padding: 20px 16px 0;
+    padding: 20px 16px;
   }
   .dashboard .geometry {
     opacity: 0.54;
@@ -476,18 +448,6 @@
   .quick .btn {
     font-size: 12px;
     padding: 8px 5px;
-  }
-  .telemetry {
-    padding: 12px 16px;
-    margin: 16px -16px 0;
-    font-size: 12px;
-  }
-  .telemetry span + span {
-    padding: 0;
-    border: none;
-  }
-  .telemetry b {
-    font-size: 13px;
   }
   .digits {
     margin: 10px 0;

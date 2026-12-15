@@ -8,7 +8,17 @@ from sqlmodel import Session, select
 from app.config import PROJECT_ROOT
 from app.database import get_session
 from app.deps import get_current_user, require_teacher
-from app.models import AsyncTask, CurriculumChapter, ProvinceProfile, Resource, User
+from app.models import (
+    AsyncTask,
+    CurriculumChapter,
+    ProvinceProfile,
+    Question,
+    Quiz,
+    Resource,
+    Textbook,
+    User,
+    WrongQuestion,
+)
 from app.schemas import (
     ResourceAIGuideRequest,
     ResourceDetailOut,
@@ -142,6 +152,109 @@ def list_open_resource_directory(
             or any(kw in t.lower() for t in it["knowledge_tags"])
         ]
     return items
+
+
+@router.get("/feed", summary="按学科、目标考区与个人薄弱点动态推送个性化学习资源、讲义、公开课与专题卷")
+def get_dynamic_resource_feed(
+    subject: Optional[str] = Query(default=None, description="math | physics | chemistry"),
+    province_code: Optional[str] = Query(default=None),
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    sub = subject.strip().lower() if subject and subject.strip() else None
+    prov = (province_code or user.province_code or "ALL").strip().upper()
+    prov_profile = session.get(ProvinceProfile, prov)
+    prov_name = prov_profile.name if prov_profile else prov
+
+    weak_kps: list[str] = []
+    if user.role == "student":
+        w_rows = session.exec(
+            select(WrongQuestion, Question, Quiz)
+            .join(Question, WrongQuestion.question_id == Question.id)
+            .join(Quiz, Question.quiz_id == Quiz.id)
+            .where(WrongQuestion.student_id == user.id, WrongQuestion.mastered == False)  # noqa: E712
+        ).all()
+        for _w, q, qz in w_rows:
+            if sub and qz.subject != sub:
+                continue
+            if q.knowledge_point not in weak_kps:
+                weak_kps.append(q.knowledge_point)
+
+    r_stmt = select(Resource).order_by(Resource.created_at.desc())
+    if sub:
+        r_stmt = r_stmt.where(Resource.subject == sub)
+    all_res = session.exec(r_stmt).all()
+    pushed_resources = []
+    for r in all_res:
+        tags_low = (r.knowledge_tags or "").lower()
+        reason = "课标同步精讲"
+        score = 1
+        if any(kp.lower() in tags_low for kp in weak_kps):
+            reason = "薄弱考点靶向推送"
+            score = 4
+        elif r.province_code == prov and prov != "ALL":
+            reason = f"{prov_name.split('（')[0]}高频专推"
+            score = 3
+        elif r.extracted_text:
+            reason = "站内公式讲义"
+            score = 2
+        pushed_resources.append((score, reason, r))
+    pushed_resources.sort(key=lambda x: (-x[0], -(x[2].id or 0)))
+
+    open_items = [
+        it
+        for it in OPEN_RESOURCE_DIRECTORY
+        if (not sub or it["subject"] == sub) and (prov == "ALL" or it["province_code"] in (prov, "ALL"))
+    ][:8]
+
+    q_stmt = select(Quiz).where(Quiz.status == "published").order_by(Quiz.id.desc())
+    if sub:
+        q_stmt = q_stmt.where(Quiz.subject == sub)
+    quizzes = session.exec(q_stmt).all()
+    quizzes.sort(key=lambda qz: (0 if qz.province_code == prov else 1, -(qz.id or 0)))
+
+    tb_stmt = select(Textbook).order_by(Textbook.is_public.desc(), Textbook.created_at.desc())
+    if sub:
+        tb_stmt = tb_stmt.where(Textbook.subject == sub)
+    tbs = [t for t in session.exec(tb_stmt).all() if t.is_public or t.owner_id == user.id]
+
+    return {
+        "subject": sub or "all",
+        "province_code": prov,
+        "province_name": prov_name,
+        "weak_knowledge_points": weak_kps[:6],
+        "handbooks": [
+            {
+                **_to_summary(r).model_dump(),
+                "push_reason": reason,
+            }
+            for _s, reason, r in pushed_resources[:12]
+        ],
+        "open_platforms": open_items,
+        "recommended_quizzes": [
+            {
+                "id": qz.id,
+                "title": qz.title,
+                "subject": qz.subject,
+                "province_code": qz.province_code,
+                "grade_hint": qz.grade_hint,
+                "source_origin": qz.source_origin,
+            }
+            for qz in quizzes[:8]
+        ],
+        "textbooks": [
+            {
+                "id": t.id,
+                "title": t.title,
+                "subject": t.subject,
+                "grade_hint": t.grade_hint,
+                "source_origin": t.source_origin,
+                "chapter_count": len(json.loads(t.chapters_json or "[]")),
+                "has_analysis": bool(t.analysis_json),
+            }
+            for t in tbs[:6]
+        ],
+    }
 
 
 @router.post(

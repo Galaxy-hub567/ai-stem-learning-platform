@@ -1,13 +1,16 @@
 import { createRoot } from 'react-dom/client'
-import { HashRouter } from 'react-router-dom'
+import { BrowserRouter } from 'react-router-dom'
 import { selectUser } from './api'
 import App from './App'
 import './styles.css'
 
+// Keep bookmarks created by the previous hash router working.
+if (location.hash.startsWith('#/'))
+  history.replaceState(null, '', '/' + location.hash.slice(2).replace(/^\/+/, ''))
 const initialUser = localStorage.getItem('study.user') || 'student_a'
 selectUser(initialUser)
 createRoot(document.getElementById('root')!).render(
-  <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+  <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
     <App initialUser={initialUser} />
-  </HashRouter>,
+  </BrowserRouter>,
 )

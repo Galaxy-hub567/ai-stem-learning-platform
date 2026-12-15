@@ -5,11 +5,21 @@ export const api = axios.create({
   timeout: 90000,
 })
 
+export function identityHeaders(
+  id = localStorage.getItem('study.user') || 'student_a',
+): Record<string, string> {
+  const token = localStorage.getItem('study.token')
+  return token ? { Authorization: 'Bearer ' + token } : { 'X-User-Id': id }
+}
+
 let controller = new AbortController()
 export function selectUser(id: string) {
   controller.abort()
   controller = new AbortController()
-  api.defaults.headers.common['X-User-Id'] = id
+  const headers = api.defaults.headers.common
+  delete headers.Authorization
+  delete headers['X-User-Id']
+  Object.assign(headers, identityHeaders(id))
   api.defaults.signal = controller.signal
 }
 

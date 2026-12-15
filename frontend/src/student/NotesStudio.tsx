@@ -309,7 +309,7 @@ function Editor({ note, sync, removed }: { note: StudyNoteOut; sync: () => void;
   const [saved, mark] = useState(JSON.stringify(initial))
   const [updated, stamp] = useState(note.updated_at)
   const dirty = JSON.stringify(draft) !== saved
-  const [mode, view] = useState(window.innerWidth < 1150 ? '编辑' : '分屏')
+  const [editing, edit] = useState(false)
   const [busy, wait] = useState('')
   const [error, fail] = useState('')
   const editor = useRef<HTMLTextAreaElement>(null)
@@ -330,7 +330,6 @@ function Editor({ note, sync, removed }: { note: StudyNoteOut; sync: () => void;
       fail('笔记已达到 100,000 字上限。')
       return
     }
-    if (mode === '预览') view('编辑')
     set({ ...draft, content_md: content_md.slice(0, start) + value + content_md.slice(end) })
     requestAnimationFrame(() => {
       editor.current?.focus({ preventScroll: true })
@@ -378,6 +377,7 @@ function Editor({ note, sync, removed }: { note: StudyNoteOut; sync: () => void;
         set(next)
         mark(JSON.stringify(next))
         stamp(data.updated_at)
+        edit(false)
         sync()
         return
       }
@@ -404,14 +404,20 @@ function Editor({ note, sync, removed }: { note: StudyNoteOut; sync: () => void;
         <small role="status" className="muted">
           {busy ? '处理中…' : dirty ? '草稿未保存' : '已保存'}
         </small>
-        <button
-          className="btn primary"
-          disabled={!!busy || !dirty || !title.trim()}
-          onClick={() => perform('save')}
-        >
-          <Save />
-          保存
+        <button className="btn" disabled={!!busy} onClick={() => edit(!editing)}>
+          <PenLine />
+          {editing ? '返回精读' : '编辑原文'}
         </button>
+        {(editing || dirty) && (
+          <button
+            className="btn primary"
+            disabled={!!busy || !dirty || !title.trim()}
+            onClick={() => perform('save')}
+          >
+            <Save />
+            保存
+          </button>
+        )}
         <button className="btn" onClick={download}>
           <Download />
           导出 .md
@@ -425,85 +431,96 @@ function Editor({ note, sync, removed }: { note: StudyNoteOut; sync: () => void;
           <Trash2 />
         </button>
       </header>
-      <fieldset disabled={!!busy} className="note-edit stack">
-        <input
-          className="note-title"
-          aria-label="笔记标题"
-          placeholder="未命名笔记"
-          maxLength={200}
-          value={title}
-          onChange={(e) => set({ ...draft, title: e.target.value })}
-        />
-        <div className="row">
-          <SubjectFilter
-            all={false}
-            value={subject}
-            onChange={(s) => set({ ...draft, subject: s as Subject })}
-          />
-          <input
-            className="field flex-1"
-            aria-label="标签"
-            placeholder="标签，用逗号分隔"
-            value={tags}
-            onChange={(e) => set({ ...draft, tags: e.target.value })}
-          />
-          <button
-            className="icon-btn"
-            title="置顶笔记"
-            aria-label="置顶笔记"
-            aria-pressed={pinned}
-            onClick={() => set({ ...draft, pinned: !pinned })}
-          >
-            <Star fill={pinned ? 'currentColor' : 'none'} />
-          </button>
+      <ErrorNotice error={error} />
+      {!editing ? (
+        <div className="handbook">
+          <h1 className="note-title">
+            <MathText text={title} />
+          </h1>
+          <div className="row muted my-4">
+            <span>{subjects[subject]}</span>
+            <MathText text={tags} />
+            <button
+              className="link"
+              onClick={() => askCopilot('请检查笔记的推导和易错点。\n' + content_md.slice(0, 2300), subject)}
+            >
+              <Sparkles size={15} />问 AI 助教
+            </button>
+          </div>
+          <MarkdownMath markdown={content_md || '点击「编辑原文」开始写笔记。'} />
         </div>
-        <div className="row justify-between">
-          <div className="subjects">
-            {['分屏', '编辑', '预览'].map((t) => (
-              <button key={t} aria-pressed={t === mode} onClick={() => view(t)}>
-                {t}
+      ) : (
+        <fieldset disabled={!!busy} className="note-edit stack">
+          <input
+            className="note-title"
+            aria-label="笔记标题"
+            placeholder="未命名笔记"
+            maxLength={200}
+            value={title}
+            onChange={(e) => set({ ...draft, title: e.target.value })}
+          />
+          <div className="row">
+            <SubjectFilter
+              all={false}
+              value={subject}
+              onChange={(s) => set({ ...draft, subject: s as Subject })}
+            />
+            <input
+              className="field flex-1"
+              aria-label="标签"
+              placeholder="标签，用逗号分隔"
+              value={tags}
+              onChange={(e) => set({ ...draft, tags: e.target.value })}
+            />
+            <button
+              className="icon-btn"
+              title="置顶笔记"
+              aria-label="置顶笔记"
+              aria-pressed={pinned}
+              onClick={() => set({ ...draft, pinned: !pinned })}
+            >
+              <Star fill={pinned ? 'currentColor' : 'none'} />
+            </button>
+          </div>
+          <div className="row justify-between">
+            <strong>Markdown / LaTeX 源码编辑</strong>
+            <button
+              className="link text-xs"
+              onClick={() =>
+                askCopilot(
+                  '请帮我检查笔记《' + title + '》的推导和易错点。\n' + content_md.slice(0, 2300),
+                  subject,
+                )
+              }
+            >
+              <Sparkles size={15} />问 AI 助教
+            </button>
+          </div>
+          <div className="row !gap-1.5">
+            {blocks.map(([label, value]) => (
+              <button key={label} className="chip" onClick={() => insert(value)}>
+                {label}
               </button>
             ))}
           </div>
-          <button
-            className="link text-xs"
-            onClick={() =>
-              askCopilot(
-                '请帮我检查笔记《' + title + '》的推导和易错点。\n' + content_md.slice(0, 2300),
-                subject,
-              )
-            }
-          >
-            <Sparkles size={15} />问 AI 助教
-          </button>
-        </div>
-        <div className="row !gap-1.5">
-          {blocks.map(([label, value]) => (
-            <button key={label} className="chip" onClick={() => insert(value)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="row ai-notes">
-          <strong className="row text-brand">
-            <Sparkles size={15} />
-            AI 笔记助手
-          </strong>
-          {actions.map(([id, label]) => (
-            <button
-              key={id}
-              disabled={content_md.trim().length < 5 || content_md.length > 50000}
-              className="link text-xs"
-              onClick={() => perform(id)}
-            >
-              {label}
-            </button>
-          ))}
-          <small className="muted">正文 5 至 50,000 字可用</small>
-        </div>
-        <ErrorNotice error={error} />
-        <div className={'editor-grid ' + (mode === '分屏' ? 'split' : '')}>
-          {mode !== '预览' && (
+          <div className="row ai-notes">
+            <strong className="row text-brand">
+              <Sparkles size={15} />
+              AI 笔记助手
+            </strong>
+            {actions.map(([id, label]) => (
+              <button
+                key={id}
+                disabled={content_md.trim().length < 5 || content_md.length > 50000}
+                className="link text-xs"
+                onClick={() => perform(id)}
+              >
+                {label}
+              </button>
+            ))}
+            <small className="muted">正文 5 至 50,000 字可用</small>
+          </div>
+          <div className="editor-grid">
             <textarea
               placeholder="从一道错题、一条公式开始…"
               ref={editor}
@@ -512,10 +529,11 @@ function Editor({ note, sync, removed }: { note: StudyNoteOut; sync: () => void;
               value={content_md}
               onChange={(e) => set({ ...draft, content_md: e.target.value })}
             />
-          )}
-          {mode !== '编辑' && <MarkdownMath markdown={content_md} />}
-        </div>
-      </fieldset>
+            <h2>排版预览</h2>
+            <MarkdownMath markdown={content_md} />
+          </div>
+        </fieldset>
+      )}
     </>
   )
 }

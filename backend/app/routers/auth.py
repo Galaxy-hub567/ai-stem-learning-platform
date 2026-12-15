@@ -1,0 +1,75 @@
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlmodel import Session, select
+
+from app.database import get_session
+from app.deps import get_current_user
+from app.models import ProvinceProfile, User
+from app.schemas import AuthLoginRequest, AuthRegisterRequest, AuthTokenResponse, UserOut
+from app.security import create_access_token, hash_password, verify_password
+
+router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+
+def _user_out(u: User) -> UserOut:
+    return UserOut(
+        id=u.id,
+        username=u.username,
+        display_name=u.display_name,
+        role=u.role,
+        province_code=u.province_code,
+        grade=u.grade,
+    )
+
+
+@router.post("/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED, summary="注册新账号（学生或教师角色）")
+def register_user(
+    body: AuthRegisterRequest,
+    session: Session = Depends(get_session),
+):
+    uname = body.username.strip().lower()
+    exists = session.exec(select(User).where(User.username == uname)).first()
+    if exists:
+        raise HTTPException(status_code=409, detail="该用户名已被注册，请更换用户名或直接登录")
+
+    prov_code = body.province_code.strip().upper() or "GD"
+    if not session.get(ProvinceProfile, prov_code):
+        raise HTTPException(status_code=400, detail=f"不支持的省份考区代码：{prov_code}")
+
+    uid = f"{body.role}_{uuid.uuid4().hex[:10]}"
+    user = User(
+        id=uid,
+        username=uname,
+        display_name=body.display_name.strip(),
+        role=body.role,
+        province_code=prov_code,
+        grade=body.grade,
+        password_hash=hash_password(body.password),
+    )
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    token = create_access_token(user.id, user.role)
+    return AuthTokenResponse(access_token=token, user=_user_out(user))
+
+
+@router.post("/login", response_model=AuthTokenResponse, summary="用户名密码登录（支持新注册账号与演示账号，演示账号默认密码 123456）")
+def login_user(
+    body: AuthLoginRequest,
+    session: Session = Depends(get_session),
+):
+    ident = body.username.strip().lower()
+    user = session.exec(select(User).where(User.username == ident)).first()
+    if not user:
+        # Also allow login via demo user id (e.g. student_a / teacher_1)
+        user = session.get(User, body.username.strip())
+    if not user or not verify_password(body.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="用户名或密码错误（演示账号默认密码为 123456）")
+    token = create_access_token(user.id, user.role)
+    return AuthTokenResponse(access_token=token, user=_user_out(user))
+
+
+@router.get("/me", response_model=UserOut, summary="获取当前已认证用户信息")
+def auth_me(user: User = Depends(get_current_user)):
+    return _user_out(user)

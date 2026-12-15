@@ -135,7 +135,7 @@ export default function SnapSolve() {
         tags: result.knowledge_points,
       }
       const { data } = await api.post<StudyNoteOut>('/api/notes', body)
-      if (here.current && location.hash.startsWith('#/snap')) navigate('/notes?note=' + data.id)
+      if (here.current && location.pathname === '/snap') navigate('/notes?note=' + data.id)
     } catch (e) {
       fail(errorMessage(e))
     } finally {
