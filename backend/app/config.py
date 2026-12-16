@@ -18,7 +18,8 @@ class Settings(BaseSettings):
     upload_dir: str = str(PROJECT_ROOT / "uploads")
     export_dir: str = str(PROJECT_ROOT / "exports")
     vault_dir: str = str(PROJECT_ROOT / "data" / "vaults")
-    max_upload_mb: int = 10
+    # 0 表示不限制上传文件大小（支持数十至数百 MB）；如需限额可通过环境变量 MAX_UPLOAD_MB 设置正整数（MB）
+    max_upload_mb: int = 0
 
     # Default fallback LLM settings (overridable per-user via BYOK /api/llm/config)
     llm_provider: str = "deepseek"

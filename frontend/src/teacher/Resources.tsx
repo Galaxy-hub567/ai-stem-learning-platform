@@ -238,7 +238,7 @@ function ResourceForm({
       Object.entries({ ...meta, knowledge_tags: meta.knowledge_tags.join(','), resource_type: kind }).forEach(
         ([key, value]) => form.append(key, value),
       )
-      await api.post('/api/resources/upload', form)
+      await api.post('/api/resources/upload', form, { timeout: 0 })
     } else if (mode === 'text') {
       if (body.trim().length < 20) throw new Error('资料正文至少需要 20 个字符。')
       await api.post('/api/resources/text', {

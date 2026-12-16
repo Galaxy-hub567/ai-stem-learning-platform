@@ -70,8 +70,8 @@ def download_backup(export_id: str, user: User = Depends(get_current_user)):
 @router.post("/imports/preview", response_model=VaultImportPreviewOut)
 def preview_import(file: UploadFile, user: User = Depends(get_current_user), db: Session = Depends(get_session)):
     limit = portability.max_import_bytes()
-    raw = file.file.read(limit + 1)
-    if not raw or len(raw) > limit:
+    raw = file.file.read() if limit is None else file.file.read(limit + 1)
+    if not raw or (limit is not None and len(raw) > limit):
         raise HTTPException(413 if raw else 400, "上传文件为空或超过大小限制")
     return portability.preview(db, user.id, file.filename or "", raw)
 
@@ -96,32 +96,43 @@ def upload(file: UploadFile, title: str = Form(""), subject: str | None = Form(N
     if ext not in vault.UPLOAD_EXTENSIONS:
         raise HTTPException(415, "仅支持 PDF、DOCX、MD、TXT 或常见图片")
     limit = portability.max_upload_bytes()
-    raw = file.file.read(limit + 1)
-    if not raw or len(raw) > limit:
-        raise HTTPException(413 if raw else 400, "上传文件为空或超过大小限制")
-    digest = sha256(raw).hexdigest()
-    prior = db.exec(vault.items_for(user.id).where(Item.source_type == "upload", Item.content_sha256 == digest)).first()
-    if prior:
-        return vault.item_out(db, prior)
-    if ext in vault.IMAGE_EXTENSIONS:
-        text = ""
-    elif ext == ".pdf":
-        text = file_parser._extract_pdf_text(raw)
-    elif ext == ".docx":
-        text = file_parser._extract_docx_text(raw)
-    else:
-        text = file_parser._decode_text_bytes(raw).strip()
     folder = user_dir(user.id) / "originals"
     folder.mkdir(exist_ok=True)
     key = new_id()
     dest = folder / (key + ext)
-    item = Item(user_id=user.id, kind="document", source_type="upload", source_key=key,
-                title=title.strip() or name, subject=subject, mime_type=mimetypes.guess_type(name)[0] or file.content_type,
-                storage_key=dest.name, content_sha256=digest, index_status="indexed" if text else "pending_ocr",
-                allow_ai=allow_ai, offline_allowed=offline_allowed,
-                metadata_json=json.dumps({"filename": name, "size_bytes": len(raw)}, ensure_ascii=False))
+    hasher = sha256()
+    size_bytes = 0
     try:
-        dest.write_bytes(raw)
+        with dest.open("wb") as out:
+            while True:
+                chunk = file.file.read(4 * 1024 * 1024)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                if limit is not None and size_bytes > limit:
+                    raise HTTPException(413, "上传文件为空或超过大小限制")
+                hasher.update(chunk)
+                out.write(chunk)
+        if size_bytes == 0:
+            raise HTTPException(400, "上传文件为空或超过大小限制")
+        digest = hasher.hexdigest()
+        prior = db.exec(vault.items_for(user.id).where(Item.source_type == "upload", Item.content_sha256 == digest)).first()
+        if prior:
+            dest.unlink(missing_ok=True)
+            return vault.item_out(db, prior)
+        if ext in vault.IMAGE_EXTENSIONS:
+            text = ""
+        elif ext == ".pdf":
+            text = file_parser._extract_pdf_text(dest)
+        elif ext == ".docx":
+            text = file_parser._extract_docx_text(dest)
+        else:
+            text = file_parser._decode_text_bytes(dest.read_bytes()).strip()
+        item = Item(user_id=user.id, kind="document", source_type="upload", source_key=key,
+                    title=title.strip() or name, subject=subject, mime_type=mimetypes.guess_type(name)[0] or file.content_type,
+                    storage_key=dest.name, content_sha256=digest, index_status="indexed" if text else "pending_ocr",
+                    allow_ai=allow_ai, offline_allowed=offline_allowed,
+                    metadata_json=json.dumps({"filename": name, "size_bytes": size_bytes}, ensure_ascii=False))
         vault.replace_chunks(db, item, text or item.title)
         db.commit()
     except Exception:

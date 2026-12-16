@@ -884,7 +884,9 @@ export default function PersonalVaultPage() {
         formData.append('allow_ai', String(addAllowAi))
         formData.append('offline_allowed', 'true')
 
-        const { data: uploaded } = await api.post<PersonalVaultItemOut>('/api/vault/upload', formData)
+        const { data: uploaded } = await api.post<PersonalVaultItemOut>('/api/vault/upload', formData, {
+          timeout: 0,
+        })
         if (uploaded.index_status === 'pending_ocr') {
           notify('图片原件已保存（文字待识别，当前可按标题检索）')
         } else {
@@ -937,9 +939,11 @@ export default function PersonalVaultPage() {
     if (exporting) return
     setExporting(true)
     try {
-      const { data } = await api.post<VaultExportOut>('/api/vault/exports', {
-        format: exportFormat,
-      })
+      const { data } = await api.post<VaultExportOut>(
+        '/api/vault/exports',
+        { format: exportFormat },
+        { timeout: 0 },
+      )
       setLastExport(data)
       if (data.download_url) {
         await download(data.download_url, data.filename)
@@ -963,7 +967,9 @@ export default function PersonalVaultPage() {
     try {
       const formData = new FormData()
       formData.append('file', file)
-      const { data } = await api.post<VaultImportPreviewOut>('/api/vault/imports/preview', formData)
+      const { data } = await api.post<VaultImportPreviewOut>('/api/vault/imports/preview', formData, {
+        timeout: 0,
+      })
       setImportPreview(data)
     } catch (err) {
       notify(errorMessage(err), 'error')
@@ -979,6 +985,7 @@ export default function PersonalVaultPage() {
       const { data } = await api.post<VaultImportCommitOut>(
         `/api/vault/imports/${encodeURIComponent(importPreview.import_id)}/commit`,
         { strategy: 'merge' },
+        { timeout: 0 },
       )
       setImportCommitResult(data)
       notify(data.message || '个人知识库恢复完成')

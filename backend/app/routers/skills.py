@@ -26,7 +26,7 @@ class SimGenerateRequest(BaseModel):
     chapter_title: str = Field(default="", max_length=160)
     feedback: str = Field(default="", max_length=1000)
     previous_html: str = Field(default="", max_length=60000)
-    image_data_url: Optional[str] = Field(default=None, max_length=12_000_000)
+    image_data_url: Optional[str] = Field(default=None)
     allow_offline_fallback: bool = False
 
 
@@ -34,7 +34,7 @@ class VideoGenerateRequest(BaseModel):
     problem_text: str = Field(default="", max_length=4000)
     subject: Literal["math", "physics", "chemistry"] = "physics"
     solution_md: str = Field(default="", max_length=6000)
-    image_data_url: Optional[str] = Field(default=None, max_length=12_000_000)
+    image_data_url: Optional[str] = Field(default=None)
     allow_offline_fallback: bool = False
 
 

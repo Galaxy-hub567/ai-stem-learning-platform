@@ -166,8 +166,8 @@ export default function SnapSolve() {
   function upload(file?: File) {
     if (!file || busy || reader.current?.readyState === FileReader.LOADING) return
     reset()
-    if (!/^image\/(png|jpeg|webp)$/i.test(file.type) || file.size > 5999900) {
-      fail('请使用小于 6 MB 的 PNG、JPEG 或 WebP 图片。')
+    if (!/^image\/(png|jpeg|webp)$/i.test(file.type)) {
+      fail('请使用 PNG、JPEG 或 WebP 格式的图片。')
       return
     }
     const fr = new FileReader()
@@ -291,7 +291,7 @@ export default function SnapSolve() {
                     <ImagePlus size={30} />
                     <strong>上传题图或拖到这里</strong>
                     <span>按 Ctrl + V 或 ⌘ + V 粘贴截图</span>
-                    <small>PNG、JPEG、WebP · 6 MB 以内</small>
+                    <small>支持 PNG、JPEG、WebP（不限大小）</small>
                   </>
                 )}
               </button>

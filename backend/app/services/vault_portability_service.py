@@ -154,11 +154,15 @@ class _Item(_WithPermissions):
     updated_at: _Timestamp
 
 
-def max_upload_bytes() -> int:
+def max_upload_bytes() -> int | None:
+    if settings.max_upload_mb <= 0:
+        return None
     return settings.max_upload_mb * 1024 * 1024
 
 
-def max_import_bytes() -> int:
+def max_import_bytes() -> int | None:
+    if settings.max_upload_mb <= 0:
+        return None
     # Backups also contain overlapping chunks, SQLite pages or base64 data.
     return max(settings.max_upload_mb * 4, 64) * 1024 * 1024
 
@@ -243,10 +247,10 @@ class _Bundle(BaseModel):
             if (not item or Path(name).suffix.lower() not in vault.UPLOAD_EXTENSIONS
                     or any(char in name for char in "/\\:\x00\r\n")):
                 raise ValueError("Invalid or duplicate original attachment")
-            if len(original.data_b64) > 4 * ((limit + 2) // 3):
+            if limit is not None and len(original.data_b64) > 4 * ((limit + 2) // 3):
                 raise ValueError("Original attachment too large")
             raw = original.decode()
-            if (not raw or len(raw) > limit or sha256(raw).hexdigest() != original.sha256
+            if (not raw or (limit is not None and len(raw) > limit) or sha256(raw).hexdigest() != original.sha256
                     or (item.content_sha256 and item.content_sha256 != original.sha256)):
                 raise ValueError("Invalid original content")
         return self
@@ -263,22 +267,23 @@ def _originals(uid, items):
         if path.name != item.storage_key or path.suffix.lower() not in vault.UPLOAD_EXTENSIONS:
             continue
         try:
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+            if path.is_symlink() or not path.is_file() or (limit is not None and path.stat().st_size > limit):
                 continue
             with path.open("rb") as file:
-                raw = file.read(limit + 1)
+                raw = file.read() if limit is None else file.read(limit + 1)
         except OSError:
             continue  # Preview reports every missing upload, including unavailable files.
         digest = sha256(raw).hexdigest()
-        if not raw or len(raw) > limit or (item.content_sha256 and digest != item.content_sha256):
+        if not raw or (limit is not None and len(raw) > limit) or (item.content_sha256 and digest != item.content_sha256):
             continue
         name = json.loads(item.metadata_json).get("filename")
         if (not isinstance(name, str) or Path(name).suffix.lower() != path.suffix.lower()
                 or any(char in name for char in "/\\:\x00\r\n")):
             name = "原件" + path.suffix
-        remaining -= len(raw)
-        if remaining < 0:
-            raise HTTPException(413, "备份超过导入大小限制，无法完整导出。")
+        if remaining is not None:
+            remaining -= len(raw)
+            if remaining < 0:
+                raise HTTPException(413, "备份超过导入大小限制，无法完整导出。")
         yield _Original(item_id=item.id, filename=name, mime_type=item.mime_type,
                         sha256=digest, data_b64=b64encode(raw).decode("ascii"))
 
@@ -441,10 +446,11 @@ def _read_sqlite(path):
             if not {"item_id", "filename", "mime_type", "sha256", "data"} <= stored:
                 raise ValueError("Missing original attachment columns")
             data["vault_originals"] = []
+            upload_limit = max_upload_bytes()
             for item_id, filename, mime, digest, raw in conn.execute(
                 "SELECT item_id, filename, mime_type, sha256, data FROM vault_originals"
             ):
-                if not isinstance(raw, bytes) or len(raw) > max_upload_bytes():
+                if not isinstance(raw, bytes) or (upload_limit is not None and len(raw) > upload_limit):
                     raise ValueError("Invalid original attachment BLOB")
                 data["vault_originals"].append(dict(item_id=item_id, filename=filename, mime_type=mime,
                                                     sha256=digest, data_b64=b64encode(raw).decode("ascii")))
@@ -475,7 +481,8 @@ def export_vault(db: Session, user: User, fmt: Format):
         else:
             path.write_text(bundle.model_dump_json(), encoding="utf-8")
         # Never issue a download that cannot be restored or silently drop files to fit.
-        if path.stat().st_size > max_import_bytes():
+        import_limit = max_import_bytes()
+        if import_limit is not None and path.stat().st_size > import_limit:
             raise HTTPException(413, "备份超过导入大小限制，无法完整导出。")
     except Exception:
         path.unlink(missing_ok=True)

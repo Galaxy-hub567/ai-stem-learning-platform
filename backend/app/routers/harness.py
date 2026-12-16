@@ -61,7 +61,7 @@ class SessionCreateRequest(VaultAttachment):
     chapter_index: Optional[int] = None
     skip_probe: bool = False
     defer_run: bool = False
-    image_data_url: Optional[str] = Field(default=None, max_length=12_000_000)
+    image_data_url: Optional[str] = Field(default=None)
 
 
 class AnswerPayload(BaseModel):
@@ -80,7 +80,7 @@ class SessionRespondRequest(VaultAttachment):
     request_native_lab: bool = False
     request_video: bool = False
     initial_run: bool = False
-    image_data_url: Optional[str] = Field(default=None, max_length=12_000_000)
+    image_data_url: Optional[str] = Field(default=None)
     allow_offline_fallback: bool = False
 
 

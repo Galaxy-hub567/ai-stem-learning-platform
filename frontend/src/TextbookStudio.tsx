@@ -130,7 +130,7 @@ function ImportBook({
     fail('')
     try {
       const { data } = await api.post<Book>(root + (paste ? '/import-text' : '/upload'), paste ? body : fd, {
-        timeout: 240000,
+        timeout: 0,
       })
       done(data)
     } catch (e) {

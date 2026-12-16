@@ -25,9 +25,9 @@ def _decode_text_bytes(raw: bytes) -> str:
     )
 
 
-def _extract_pdf_text(raw: bytes) -> str:
+def _extract_pdf_text(raw: bytes | Path) -> str:
     try:
-        reader = PdfReader(io.BytesIO(raw))
+        reader = PdfReader(raw if isinstance(raw, Path) else io.BytesIO(raw))
         pages = []
         for idx, page in enumerate(reader.pages, start=1):
             body = (page.extract_text() or "").strip()
@@ -184,9 +184,9 @@ def retrieve_relevant_excerpts(
     return "\n\n".join(out_blocks), citations
 
 
-def _extract_docx_text(raw: bytes) -> str:
+def _extract_docx_text(raw: bytes | Path) -> str:
     try:
-        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        with zipfile.ZipFile(raw if isinstance(raw, Path) else io.BytesIO(raw)) as zf:
             xml_bytes = zf.read("word/document.xml")
         root = ET.fromstring(xml_bytes)
         ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
@@ -219,33 +219,42 @@ async def save_and_extract_upload(file: UploadFile) -> tuple[str, str, str]:
             detail=f"不支持的文件格式 {ext}，仅支持：{', '.join(sorted(ALLOWED_EXTENSIONS))}",
         )
 
-    raw = await file.read()
-    max_bytes = settings.max_upload_mb * 1024 * 1024
-    if not raw:
-        raise HTTPException(status_code=400, detail="上传文件内容为空")
-    if len(raw) > max_bytes:
-        raise HTTPException(
-            status_code=400,
-            detail=f"文件体积超过限制（最大 {settings.max_upload_mb} MB）",
-        )
-
-    if ext in {".txt", ".md"}:
-        extracted = _decode_text_bytes(raw).strip()
-    elif ext == ".pdf":
-        extracted = _extract_pdf_text(raw)
-    else:
-        extracted = _extract_docx_text(raw)
-
-    if len(extracted) < 20:
-        raise HTTPException(
-            status_code=400,
-            detail="未能从文件中提取到足够的有效文本（至少 20 字，扫描版图片 PDF 暂不支持直接提取）",
-        )
-
     upload_dir = settings.upload_path
     upload_dir.mkdir(parents=True, exist_ok=True)
     safe_name = f"{uuid.uuid4().hex}{ext}"
     dest = upload_dir / safe_name
-    dest.write_bytes(raw)
+    max_bytes = settings.max_upload_mb * 1024 * 1024 if settings.max_upload_mb > 0 else None
+    total_bytes = 0
+    try:
+        with dest.open("wb") as out:
+            while True:
+                chunk = await file.read(4 * 1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if max_bytes is not None and total_bytes > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=f"文件体积超过限制（最大 {settings.max_upload_mb} MB）",
+                    )
+                out.write(chunk)
+        if total_bytes == 0:
+            raise HTTPException(status_code=400, detail="上传文件内容为空")
+
+        if ext in {".txt", ".md"}:
+            extracted = _decode_text_bytes(dest.read_bytes()).strip()
+        elif ext == ".pdf":
+            extracted = _extract_pdf_text(dest)
+        else:
+            extracted = _extract_docx_text(dest)
+
+        if len(extracted) < 20:
+            raise HTTPException(
+                status_code=400,
+                detail="未能从文件中提取到足够的有效文本（至少 20 字，扫描版图片 PDF 暂不支持直接提取）",
+            )
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
 
     return f"uploads/{safe_name}", original_name, extracted

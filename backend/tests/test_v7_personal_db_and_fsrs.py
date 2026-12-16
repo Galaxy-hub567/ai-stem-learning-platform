@@ -1116,3 +1116,17 @@ def test_personal_context_and_citations_follow_consent(users, revoke):
         else:
             ok(a.delete(url))
         assert citations_for(db, uid(a), [turn_id]) == {}
+
+
+def test_default_unlimited_large_file_upload_and_download(users):
+    a, _ = users
+    assert settings.max_upload_mb == 0
+    assert portability.max_upload_bytes() is None
+    assert portability.max_import_bytes() is None
+    # Verify multi-tens-of-MB uploads (32 MiB) succeed without 413 and round-trip byte-for-byte.
+    big_png = b"\x89PNG\r\n\x1a\n" + (b"\x5a" * (32 * 1024 * 1024))
+    item = ok(a.post("/api/vault/upload", files={"file": ("large_board.png", big_png)}))
+    assert item["metadata"]["size_bytes"] == len(big_png)
+    downloaded = a.get(f"/api/vault/items/{item['id']}/original")
+    assert downloaded.status_code == 200 and len(downloaded.content) == len(big_png)
+    assert downloaded.content[:16] == big_png[:16] and downloaded.content[-16:] == big_png[-16:]

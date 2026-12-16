@@ -1113,7 +1113,7 @@ function FocusedLauncher({
         fd,
         {
           headers: { 'Content-Type': 'multipart/form-data' },
-          timeout: 120000,
+          timeout: 0,
         },
       )
       setOcrQuestions(data.questions || [])

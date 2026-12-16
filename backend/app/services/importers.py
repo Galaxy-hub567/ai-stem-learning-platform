@@ -119,8 +119,9 @@ def fetch_url_article(url: str) -> tuple[str, str]:
             if resp.is_redirect:
                 raise HTTPException(status_code=400, detail="目标网页重定向次数过多，已中止抓取")
             resp.raise_for_status()
-            if len(resp.content) > 5 * 1024 * 1024:
-                raise HTTPException(status_code=400, detail="目标网页体积超过 5MB，请精简后导入")
+            from app.config import settings as _settings
+            if _settings.max_upload_mb > 0 and len(resp.content) > _settings.max_upload_mb * 1024 * 1024:
+                raise HTTPException(status_code=413, detail=f"目标网页体积超过 {_settings.max_upload_mb} MB，请精简后导入")
             content_type = (resp.headers.get("content-type") or "").lower()
             text_body = resp.text
     except HTTPException:

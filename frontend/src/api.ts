@@ -3,6 +3,8 @@ import axios from 'axios'
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '',
   timeout: 90000,
+  maxContentLength: Infinity,
+  maxBodyLength: Infinity,
 })
 
 export function identityHeaders(
@@ -59,7 +61,7 @@ api.interceptors.response.use(
 )
 
 export async function download(path: string, filename: string, params?: object) {
-  const { data } = await api.get<Blob>(path, { params, responseType: 'blob' })
+  const { data } = await api.get<Blob>(path, { params, responseType: 'blob', timeout: 0 })
   const url = URL.createObjectURL(data)
   const anchor = Object.assign(document.createElement('a'), { href: url, download: filename })
   document.body.appendChild(anchor)

@@ -255,7 +255,7 @@ function ExtractFilesModal({
       const { data } = await api.post<{ added_nodes: number; added_edges: number }>(
         '/api/harness/extract-file',
         fd,
-        { timeout: 180000 },
+        { timeout: 0 },
       )
       notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条关联，已收录至星图`)
       setTitle('')

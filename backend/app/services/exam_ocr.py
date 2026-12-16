@@ -112,8 +112,9 @@ async def ocr_exam_upload(
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="上传文件为空")
-    if len(raw) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="文件体积超过 15 MB 限制")
+    from app.config import settings as _settings
+    if _settings.max_upload_mb > 0 and len(raw) > _settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"文件体积超过 {_settings.max_upload_mb} MB 限制")
 
     # Path A: PDF upload (native pypdf -> optional external MinerU adapter)
     if ext == ".pdf":
