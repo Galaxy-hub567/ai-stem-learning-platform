@@ -437,6 +437,7 @@ p {
 .shell {
   min-height: 100dvh;
   padding-left: var(--sidebar);
+  transition: padding-left 0.18s ease;
 }
 .sidebar {
   width: var(--sidebar);
@@ -449,6 +450,8 @@ p {
   background: var(--rail);
   border-right: 1px solid var(--line);
   overflow-y: auto;
+  overflow-x: hidden;
+  transition: width 0.18s ease, padding 0.18s ease;
 }
 .brand {
   display: flex;
@@ -748,26 +751,79 @@ p {
 }
 @media (min-width: 961px) {
   .compact {
-    --sidebar: 76px;
+    --sidebar: 62px;
   }
   .compact .sidebar {
-    padding-inline: 12px;
+    padding: 12px 0;
+    align-items: center;
+    overflow: hidden;
   }
   .compact .brand {
+    flex-direction: column;
     justify-content: center;
-    padding: 0;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 0 12px;
+    min-height: auto;
+    width: 100%;
+  }
+  .compact .brand .desktop-only {
+    margin-left: 0 !important;
+    width: 34px !important;
+    height: 34px !important;
+    border-radius: 9px;
   }
   .compact .brand b,
   .compact .side-link span,
-  .compact .nav-label {
+  .compact .nav-label,
+  .compact .claude-new-btn span,
+  .compact .side-history,
+  .compact .claude-account-btn > span:not(.avatar),
+  .compact .claude-account-btn > svg {
     display: none;
   }
+  .compact .claude-new-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    margin: 0 auto 10px;
+    justify-content: center;
+    border-radius: 10px;
+  }
   .compact nav {
-    margin-top: 29px;
+    margin-top: 2px;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
   }
   .compact .side-link {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
     justify-content: center;
     padding: 0;
+    margin: 0;
+    border-radius: 9px;
+  }
+  .compact .sidebar-foot {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 10px;
+  }
+  .compact .claude-account-btn {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .compact .claude-account-menu {
+    left: 70px !important;
+    bottom: 14px !important;
   }
 }
 @media (max-width: 960px) {

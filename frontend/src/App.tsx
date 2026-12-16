@@ -416,6 +416,8 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                 <button
                   type="button"
                   className="claude-new-btn"
+                  title="新讲堂"
+                  aria-label="新讲堂"
                   onClick={() => {
                     setMobile(false)
                     navigate('/learn')
@@ -498,6 +500,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                     <button
                       type="button"
                       className="claude-account-btn"
+                      title={name}
                       aria-expanded={menu}
                       onClick={() => showMenu(!menu)}
                     >

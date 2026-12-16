@@ -190,10 +190,54 @@ export default function LearnStudio() {
   return <FocusedLauncher />
 }
 
+function pickRandomGreeting(displayName: string): string {
+  const short = (displayName || '').split(/[（(]/)[0].trim()
+  const hour = new Date().getHours()
+  const timeGreeting =
+    hour < 6
+      ? short ? `夜深了，${short}` : '夜深了，还在攻克哪一题？'
+      : hour < 11
+        ? short ? `早上好，${short}` : '早上好，今天从哪开始？'
+        : hour < 14
+          ? short ? `中午好，${short}` : '午间片刻，聊一道题？'
+          : hour < 18
+            ? short ? `下午好，${short}` : '下午好，想推演什么？'
+            : short ? `晚上好，${short}` : '晚上好，今晚想弄懂什么？'
+
+  const pool = [
+    timeGreeting,
+    '今天想弄懂什么？',
+    '想一起推演什么？',
+    '哪道题卡住了？发来聊聊',
+    '随时发一道题，我们边画边推',
+    '有什么数理化疑惑，直接问',
+    '准备从哪个原理切入？',
+    '贴一道题，或聊一个直觉',
+    '思路卡在哪一步，我们拆开看',
+    ...(short ? [`${short}，今天从哪一题开始？`] : []),
+  ]
+
+  let last = ''
+  try {
+    last = sessionStorage.getItem('orrery.lastGreeting') || ''
+  } catch {
+    /* ignore storage issues */
+  }
+  const candidates = pool.filter((g) => g !== last)
+  const chosen = candidates[Math.floor(Math.random() * candidates.length)] || pool[0]
+  try {
+    sessionStorage.setItem('orrery.lastGreeting', chosen)
+  } catch {
+    /* ignore */
+  }
+  return chosen
+}
+
 /** Layer 1: Ultra-clean Progressive Entry — 1 single primary action, supports Ctrl+V image paste */
 function FocusedLauncher() {
   const navigate = useNavigate()
-  const { notify } = useWorkspace()
+  const { user, notify } = useWorkspace()
+  const [greeting] = useState(() => pickRandomGreeting(user.display_name))
   const [subject, setSubject] = useState<Subject>('physics')
   const [topic, setTopic] = useState('')
   const [pastedImg, setPastedImg] = useState<string | null>(null)
@@ -279,7 +323,7 @@ function FocusedLauncher() {
           <span className="learn-claude-glyph">
             <BrandMark size={36} />
           </span>
-          <h1>今天想弄懂什么？</h1>
+          <h1>{greeting}</h1>
         </div>
 
         <form
