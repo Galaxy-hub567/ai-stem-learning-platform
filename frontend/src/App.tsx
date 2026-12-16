@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { toast } from 'sonner'
@@ -35,6 +35,7 @@ import {
   RefreshCw,
   ScanLine,
   School,
+  Search,
   Sparkles,
   Sun,
   Users,
@@ -70,11 +71,7 @@ const ShareArtifactPage = lazy(() => import('./ShareArtifactPage'))
 const GalleryPage = lazy(() => import('./GalleryPage'))
 const Classes = lazy(() => import('./Classes'))
 const Exams = lazy(() => import('./student/Exams'))
-const KnowledgeGraph = lazy(() => import('./student/KnowledgeGraph'))
 const SnapSolve = lazy(() => import('./student/SnapSolve'))
-const NotesStudio = lazy(() => import('./student/NotesStudio'))
-const FlashcardsDeck = lazy(() => import('./student/FlashcardsDeck'))
-const WrongBook = lazy(() => import('./student/WrongBook'))
 const Knowledge = lazy(() => import('./student/Knowledge'))
 const Teacher = lazy(() => import('./teacher/Dashboard'))
 const Resources = lazy(() => import('./teacher/Resources'))
@@ -117,14 +114,14 @@ const studentSpaces: ReadonlyArray<FolioTabItem<StudentSpace>> = [
 
 const spacePathMap: Record<StudentSpace, string> = {
   learn: '/learn',
-  explore: '/gallery',
+  explore: '/explore',
   me: '/me',
 }
 
 const teacherNav: NavItem[] = [
   ['/teacher', '教研总览', LayoutDashboard],
   ['/teacher/classes', '班级管理', Users],
-  ['/gallery', '科学展馆', Compass],
+  ['/explore', '科学展馆', Compass],
   ['/teacher/resources', 'AI 课本与资源', Files],
   ['/teacher/studio', '试卷工坊', PenLine],
   ['/teacher/review', '答卷复核', FileCheck2],
@@ -136,6 +133,13 @@ const subjectCn: Record<string, string> = {
   math: '数学',
   physics: '物理',
   chemistry: '化学',
+}
+
+const accountInk = {
+  background: 'color-mix(in srgb, var(--indigo) 8%, var(--surface))',
+  color: 'color-mix(in srgb, var(--ink) 65%, var(--indigo))',
+  borderColor: 'color-mix(in srgb, var(--brass) 40%, var(--line))',
+  boxShadow: 'none',
 }
 
 const taskNames: Record<string, string> = {
@@ -257,15 +261,45 @@ const fallbackUsers: UserOut[] = [
 
 export const shortName = (name: string) => name.split(/[（(]/)[0]
 
-function resolveStudentSpace(pathname: string): StudentSpace {
-  if (pathname === '/' || pathname === '/learn' || pathname.startsWith('/learn/')) return 'learn'
-  if (
-    pathname === '/gallery' ||
-    pathname === '/explore' ||
-    pathname.startsWith('/subjects/')
-  ) {
-    return 'explore'
+const studyPaths = new Set(['/me', '/me/review', '/me/notes', '/me/classes'])
+const legacyStudyTabs: Record<string, string> = {
+  graph: '/me',
+  flashcards: '/me/review?kind=cards',
+  wrong: '/me/review?kind=wrong',
+  notes: '/me/notes',
+  classes: '/me/classes',
+  archive: '/explore',
+}
+
+function LegacyRedirect({ to, removeTab = false }: { to: string; removeTab?: boolean }) {
+  const { search, hash, state } = useLocation()
+  const [pathname, fixed] = to.split('?')
+  const params = new URLSearchParams(search)
+  if (removeTab) params.delete('tab')
+  new URLSearchParams(fixed).forEach((value, key) => params.set(key, value))
+  return <Navigate replace state={state} to={{ pathname, search: params.toString(), hash }} />
+}
+
+function StudyRoute() {
+  const { pathname, search } = useLocation()
+  const path = pathname.replace(/\/+$/, '')
+  if (!studyPaths.has(path)) return <Navigate replace to="/me" />
+  if (path === '/me') {
+    const params = new URLSearchParams(search)
+    const tab = params.get('tab') ?? ''
+    if (Object.hasOwn(legacyStudyTabs, tab)) {
+      return <LegacyRedirect to={legacyStudyTabs[tab]} removeTab />
+    }
+    if (['bank', 'directory', 'resources'].includes(tab) || params.has('note') || params.has('handbook')) {
+      return <LegacyRedirect to="/me/notes" />
+    }
   }
+  return <MyStudyHub />
+}
+
+function resolveStudentSpace(pathname: string): StudentSpace {
+  if (/^\/(learn|snap|adaptive|exams)(\/|$)/.test(pathname) || pathname === '/') return 'learn'
+  if (/^\/(explore|gallery|subjects|textbooks|provinces|knowledge)(\/|$)/.test(pathname)) return 'explore'
   return 'me'
 }
 
@@ -281,12 +315,10 @@ function resolvePageTitle(pathname: string, isTeacher: boolean): string {
   if (pathname === '/' || pathname === '/learn' || pathname.startsWith('/learn/')) return '学习'
   if (pathname === '/gallery' || pathname === '/explore') return '探索 · 科学展馆'
   if (pathname.startsWith('/subjects/')) return '探索 · 学科实验室'
-  if (pathname === '/me') return '我的 · 个人书斋'
-  if (pathname === '/graph') return '知识星图'
-  if (pathname === '/flashcards') return '每日复习闪卡'
-  if (pathname === '/wrong' || pathname === '/wrong-book') return '智能错题本'
-  if (pathname === '/notes') return '讲义与笔记'
-  if (pathname === '/classes') return '我的班级'
+  if (pathname === '/me') return '知识星图'
+  if (pathname === '/me/review') return '复习'
+  if (pathname === '/me/notes') return '讲义与笔记'
+  if (pathname === '/me/classes') return '我的班级'
   if (pathname === '/textbooks') return 'AI 课本精讲'
   if (pathname === '/provinces') return '全国考情地图'
   if (pathname.startsWith('/exams')) return '真题与专题测验'
@@ -345,7 +377,10 @@ function Session({
   const [failure, setFailure] = useState('')
   const [attempt, retry] = useState(0)
   const [panel, settings] = useState<'model' | 'province' | 'tasks' | null>(null)
-  const [cmdkOpen, setCmdkOpen] = useState(false)
+  const lessonCommands = useRef<CommandPaletteItem[] | null>(null)
+  const paletteOrigin = useRef<HTMLElement | null>(null)
+  const [contextCommands, setContextCommands] = useState<CommandPaletteItem[] | null>(null)
+  const cmdkOpen = contextCommands !== null
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
   const [mobileAccountOpen, setMobileAccountOpen] = useState(false)
@@ -451,7 +486,8 @@ function Session({
   // Sync page title & close transient menus on navigation
   useEffect(() => {
     document.title = `${pageTitle} · Orrery`
-    window.scrollTo(0, 0)
+    // Each retained study page restores its own reading position.
+    if (!studyPaths.has(pathname.replace(/\/+$/, ''))) window.scrollTo(0, 0)
     setTeacherMobileNav(false)
     closeAccounts()
   }, [pathname, pageTitle, closeAccounts])
@@ -473,28 +509,60 @@ function Session({
     }
   }, [isTeacher, health, pathname, id])
 
-  // Capture-phase ⌘K / Ctrl+K shortcut so CommandPalette owns ⌘K cleanly without conflicting with CopilotDrawer
+  const openCommands = useCallback(() => {
+    if (isExamFocus) return
+    paletteOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const commands = [...(lessonCommands.current ?? [])]
+    const search = document.querySelector<HTMLInputElement>(
+      '[data-study-page]:not([hidden]) input:is([type="search"], [placeholder*="检索"], [placeholder*="搜索"])',
+    )
+    if (search) {
+      commands.push({
+        id: 'find-here',
+        group: '当前页面',
+        label: '在当前栏目查找',
+        icon: <Search size={15} />,
+        onSelect: () => {
+          search.focus()
+          search.select()
+        },
+      })
+    }
+    if (!isTeacher && !isSharePage) {
+      commands.push({
+        id: 'open-history',
+        group: '当前页面',
+        label: '打开最近研习手稿',
+        icon: <History size={15} />,
+        onSelect: () => setHistoryDrawerOpen(true),
+      })
+    }
+    setContextCommands(commands)
+    feedback.thunk()
+  }, [feedback, isExamFocus, isSharePage, isTeacher])
+
+  const dismissCommands = useCallback(() => {
+    setContextCommands(null)
+    const origin = paletteOrigin.current
+    window.requestAnimationFrame(() => {
+      if (origin?.isConnected && document.activeElement === document.body) origin.focus({ preventScroll: true })
+    })
+  }, [])
+
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        if (!event.repeat) {
-          setCmdkOpen((prev) => {
-            const next = !prev
-            if (next) feedback.thunk()
-            return next
-          })
-        }
-      } else if (event.key === 'Escape' && cmdkOpen) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        setCmdkOpen(false)
-      }
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
+      const shortcut = (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k'
+      if (!shortcut && !(cmdkOpen && event.key === 'Escape')) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (event.repeat) return
+      if (cmdkOpen) dismissCommands()
+      else if (!document.querySelector('[aria-modal="true"]')) openCommands()
     }
     window.addEventListener('keydown', handleKey, { capture: true })
     return () => window.removeEventListener('keydown', handleKey, { capture: true })
-  }, [cmdkOpen, feedback])
+  }, [cmdkOpen, openCommands, dismissCommands])
 
   const updateProfile = useCallback((next: UserOut) => {
     setUser(next)
@@ -526,7 +594,6 @@ function Session({
           label: '开启新的学科探究',
           description: '在棉纸案头直接提问、贴图或手绘草图',
           icon: <Plus size={15} strokeWidth={1.9} />,
-          shortcut: ['N'],
           keywords: ['new', 'ask', 'study', 'xinjian', '新建', '提问', '探究'],
           onSelect: () => navigate('/learn'),
         },
@@ -536,7 +603,6 @@ function Session({
           label: '学习 · 研习案头',
           description: '分步推演、识图答疑与交互实验',
           icon: <BookOpenText size={15} strokeWidth={1.8} />,
-          shortcut: ['G', 'L'],
           keywords: ['learn', 'study', 'xuexi', '学习', '案头'],
           onSelect: () => navigate('/learn'),
         },
@@ -546,46 +612,35 @@ function Session({
           label: '探索 · 科学展馆',
           description: '浏览数理化可交互仪器标本与公开作品',
           icon: <Compass size={15} strokeWidth={1.8} />,
-          shortcut: ['G', 'E'],
           keywords: ['explore', 'gallery', 'tansuo', 'zhanguan', '探索', '展馆', '作品'],
-          onSelect: () => navigate('/gallery'),
-        },
-        {
-          id: 'space-me',
-          group: '§ 02 · 三大书房空间',
-          label: '我的 · 个人书斋',
-          description: '知识星图、每日闪卡、错题本、笔记与班级档案',
-          icon: <FolderKanban size={15} strokeWidth={1.8} />,
-          shortcut: ['G', 'M'],
-          keywords: ['me', 'hub', 'wode', 'shuzhai', '我的', '书斋', '档案'],
-          onSelect: () => navigate('/me'),
+          onSelect: () => navigate('/explore'),
         },
         {
           id: 'mod-graph',
-          group: '§ 03 · 研习档案与工具',
-          label: '知识星图',
+          group: '§ 02 · 三大书房空间',
+          label: '我的 · 知识星图',
           description: '漫游概念关联脉络与掌握度星图',
           icon: <Orbit size={15} strokeWidth={1.8} />,
-          keywords: ['graph', 'constellation', 'xingtu', '星图', '图谱'],
-          onSelect: () => navigate('/graph'),
+          keywords: ['me', '我的', '书房', 'graph', 'constellation', 'xingtu', '星图', '图谱'],
+          onSelect: () => navigate('/me'),
         },
         {
           id: 'mod-flashcards',
           group: '§ 03 · 研习档案与工具',
-          label: '每日复习闪卡',
+          label: '今日闪卡',
           description: '基于间隔记忆巩固关键定理与模型',
           icon: <Layers size={15} strokeWidth={1.8} />,
           keywords: ['flashcards', 'review', 'shanka', '闪卡', '复习'],
-          onSelect: () => navigate('/flashcards'),
+          onSelect: () => navigate('/me/review?kind=cards'),
         },
         {
           id: 'mod-wrong',
           group: '§ 03 · 研习档案与工具',
-          label: '智能错题本',
+          label: '错题重做',
           description: '错因归纳与举一反三变式巩固',
           icon: <BookMarked size={15} strokeWidth={1.8} />,
           keywords: ['wrong', 'mistake', 'cuoti', '错题'],
-          onSelect: () => navigate('/wrong-book'),
+          onSelect: () => navigate('/me/review?kind=wrong'),
         },
         {
           id: 'mod-notes',
@@ -594,7 +649,7 @@ function Session({
           description: '整理专题讲义与数学推导笔记',
           icon: <NotebookPen size={15} strokeWidth={1.8} />,
           keywords: ['notes', 'biji', '笔记', '讲义'],
-          onSelect: () => navigate('/notes'),
+          onSelect: () => navigate('/me/notes'),
         },
         {
           id: 'mod-textbooks',
@@ -630,7 +685,7 @@ function Session({
           description: '查看老师布置的练习与讲义',
           icon: <Users size={15} strokeWidth={1.8} />,
           keywords: ['classes', 'banji', '班级'],
-          onSelect: () => navigate('/classes'),
+          onSelect: () => navigate('/me/classes'),
         },
         {
           id: 'mod-provinces',
@@ -735,7 +790,7 @@ function Session({
   const accountPopoverBody = (
     <div>
       <div className="orrery-account-pop__head">
-        <span className="avatar shrink-0">{name[0]}</span>
+        <span style={accountInk} className="avatar shrink-0">{name[0]}</span>
         <div className="min-w-0 flex-1">
           <div className="orrery-account-pop__name truncate">{name}</div>
           <div className="orrery-account-pop__meta truncate">
@@ -839,7 +894,7 @@ function Session({
             switchUser(u)
           }}
         >
-          <span className="avatar !w-6 !h-6 !text-[11px] shrink-0">{u.display_name[0]}</span>
+          <span style={accountInk} className="avatar !w-6 !h-6 !text-[11px] shrink-0">{u.display_name[0]}</span>
           <span className="flex-1 truncate text-[12.5px]">
             {shortName(u.display_name)}
             <span className="ml-1.5 text-[11px] text-[var(--muted)]">
@@ -865,17 +920,18 @@ function Session({
           }
         />
         <Route path="/share/:slug" element={<ShareArtifactPage />} />
-        <Route path="/gallery" element={<GalleryPage />} />
+        <Route path="/gallery" element={<LegacyRedirect to="/explore" />} />
         <Route path="/explore" element={<GalleryPage />} />
         <Route path="/subjects/:subject" element={<SubjectHall />} />
         <Route path="/learn" element={<LearnStudio />} />
-        <Route path="/learn/:sessionId" element={<LearnStudio />} />
+        <Route path="/learn/:sessionId" element={<LearnStudio commandsRef={lessonCommands} />} />
         <Route path="/textbooks" element={<TextbookStudio />} />
-        <Route path={isTeacher ? '/teacher/classes' : '/classes'} element={<Classes />} />
         {isTeacher ? (
           <>
             <Route path="/" element={<Navigate to="/teacher" replace />} />
             <Route path="/teacher" element={<Teacher />} />
+            <Route path="/teacher/classes" element={<Classes />} />
+            <Route path="/classes" element={<LegacyRedirect to="/teacher/classes" />} />
             <Route path="/teacher/resources" element={<Resources />} />
             <Route path="/teacher/studio" element={<Studio />} />
             <Route path="/teacher/review" element={<Review />} />
@@ -888,12 +944,13 @@ function Session({
         ) : (
           <>
             <Route path="/" element={<Navigate to="/learn" replace />} />
-            <Route path="/me" element={<MyStudyHub />} />
-            <Route path="/graph" element={<KnowledgeGraph />} />
-            <Route path="/flashcards" element={<FlashcardsDeck />} />
-            <Route path="/wrong" element={<WrongBook />} />
-            <Route path="/wrong-book" element={<WrongBook />} />
-            <Route path="/notes" element={<NotesStudio />} />
+            <Route path="/me/*" element={<StudyRoute />} />
+            <Route path="/graph" element={<LegacyRedirect to="/me" />} />
+            <Route path="/flashcards" element={<LegacyRedirect to="/me/review?kind=cards" />} />
+            <Route path="/wrong" element={<LegacyRedirect to="/me/review?kind=wrong" />} />
+            <Route path="/wrong-book" element={<LegacyRedirect to="/me/review?kind=wrong" />} />
+            <Route path="/notes" element={<LegacyRedirect to="/me/notes" />} />
+            <Route path="/classes" element={<LegacyRedirect to="/me/classes" />} />
             <Route path="/provinces" element={<ProvincesHub onProfileSaved={updateProfile} />} />
             <Route path="/snap" element={<SnapSolve />} />
             <Route path="/adaptive" element={<SnapSolve />} />
@@ -1031,7 +1088,7 @@ function Session({
                   <button
                     type="button"
                     className="top-btn"
-                    onClick={() => setCmdkOpen(true)}
+                    onClick={openCommands}
                     title="指令面板 (⌘K)"
                   >
                     <CommandIcon size={15} />
@@ -1066,7 +1123,7 @@ function Session({
                       ariaLabel="教师账户与切换"
                       trigger={
                         <button type="button" className="top-btn" aria-label="账户与身份切换">
-                          <span className="avatar">{name[0]}</span>
+                          <span style={accountInk} className="avatar">{name[0]}</span>
                           <span className="hidden sm:inline text-[13px] font-medium text-[var(--ink)]">
                             {name}
                           </span>
@@ -1146,10 +1203,7 @@ function Session({
                     className="orrery-rail__btn"
                     title="书房指令面板 (⌘K)"
                     aria-label="打开指令面板"
-                    onClick={() => {
-                      feedback.thunk()
-                      setCmdkOpen(true)
-                    }}
+                    onClick={openCommands}
                   >
                     <CommandIcon size={16} strokeWidth={1.8} />
                   </button>
@@ -1169,7 +1223,10 @@ function Session({
                   <button
                     type="button"
                     className="orrery-rail__btn"
-                    data-active={feedback.enabled ? 'true' : undefined}
+                    style={{
+                      color: feedback.enabled ? 'color-mix(in srgb, var(--brass) 70%, var(--ink))' : 'var(--ink-2)',
+                      background: feedback.enabled ? 'var(--brass-soft)' : undefined,
+                    }}
                     title={feedback.enabled ? '关闭机械触感音效' : '开启机械触感音效'}
                     aria-label={feedback.enabled ? '关闭机械触感音效' : '开启机械触感音效'}
                     aria-pressed={feedback.enabled}
@@ -1194,6 +1251,7 @@ function Session({
                       <button
                         type="button"
                         className="orrery-rail__avatar-btn"
+                        style={accountInk}
                         title={`${name} · 账户与设置`}
                         aria-label="账户与设置"
                       >
@@ -1223,10 +1281,7 @@ function Session({
                       type="button"
                       className="icon-btn"
                       aria-label="打开指令面板"
-                      onClick={() => {
-                        feedback.thunk()
-                        setCmdkOpen(true)
-                      }}
+                      onClick={openCommands}
                     >
                       <CommandIcon size={17} />
                     </button>
@@ -1250,6 +1305,7 @@ function Session({
                         <button
                           type="button"
                           className="orrery-rail__avatar-btn !mt-0 !w-8 !h-8 !text-xs"
+                          style={accountInk}
                           aria-label="账户与设置"
                         >
                           {name[0]}
@@ -1288,11 +1344,12 @@ function Session({
 
       {/* Global Command Palette (⌘K) */}
       <CommandPalette
+        key={cmdkOpen ? 'open' : 'closed'}
         open={cmdkOpen}
-        onOpenChange={setCmdkOpen}
+        onOpenChange={(open) => open ? openCommands() : dismissCommands()}
         enableShortcut={false}
         includeDefaults={false}
-        items={commandItems}
+        items={contextCommands ? [...contextCommands, ...commandItems] : commandItems}
         theme={theme}
         placeholder="搜索书房空间、学科档案、最近研习、夜读台灯或设置…"
       />

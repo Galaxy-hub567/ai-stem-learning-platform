@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Pause,
   Pin,
   PinOff,
@@ -190,6 +192,13 @@ const PARAM_META: Record<string, { symbol: string; accent: BrassRulerSliderAccen
   g: { symbol: "g", accent: "brass" },
 }
 
+const PRIMARY_EM = ["v0", "E", "B"]
+const PRIMARY_SLOPE = ["theta_deg", "mu", "v0"]
+
+function cleanPrompt(text: string): string {
+  return text.replace(/\bPOE-?T\b\s*[:：·\-—]?\s*/gi, "").trim()
+}
+
 function valuesEqual(a: Values | null, b: Values): boolean {
   if (!a) return false
   return Object.keys(b).every((k) => Math.abs((a[k] ?? NaN) - b[k]) < 1e-9)
@@ -259,8 +268,12 @@ function drawPhysics(
     const top = baselineSim ? Math.max(sim.top, baselineSim.top) : sim.top
     const bottom = baselineSim ? Math.min(sim.bottom, baselineSim.bottom) : sim.bottom
 
-    const pad = Math.min(62, w * 0.16)
-    const scale = Math.min((w - 2 * pad) / Math.max(1e-4, right - left), (h - 110) / Math.max(1e-4, top - bottom || 1))
+    const pad = Math.min(h < 270 ? 44 : 62, w * 0.14)
+    const vPad = h < 270 ? 70 : 110
+    const scale = Math.min(
+      (w - 2 * pad) / Math.max(1e-4, right - left),
+      (h - vPad) / Math.max(1e-4, top - bottom || 1),
+    )
     const X = (x: number) => w / 2 + (x - (left + right) / 2) * scale
     const Y = (y: number) => h / 2 - (y - (top + bottom) / 2) * scale
     const split = X(p.x_split)
@@ -399,9 +412,11 @@ function drawPhysics(
     // Incline Plane Copperplate Diagram
     const c = Math.cos(theta),
       s = Math.sin(theta)
-    const length = Math.min((w - 148) / Math.max(0.1, c), (h - 144) / Math.max(0.1, s))
+    const hPad = w < 480 ? 96 : 148
+    const vPad = h < 270 ? 84 : 144
+    const length = Math.min((w - hPad) / Math.max(0.1, c), (h - vPad) / Math.max(0.1, s))
     const x = (w - length * c) / 2,
-      y = (h - length * s) / 2 + 8
+      y = (h - length * s) / 2 + (h < 270 ? 4 : 8)
 
     // Incline body
     ctx.beginPath()
@@ -459,10 +474,11 @@ function drawPhysics(
 
     // Force vectors: mg (vermilion), N (brass), f (emerald)
     const f = z.vx <= 0 && !sim.end ? s : p.mu * c
+    const vecLen = h < 270 ? 36 : 48
     ctx.font = "italic 600 13px 'Source Serif 4', Georgia, serif"
-    arrow(bx, by, 0, 48, vermilion, "mg")
-    arrow(bx, by, 48 * c * s, -48 * c * c, brass, "N")
-    arrow(bx, by, -48 * f * c, -48 * f * s, emerald, "f")
+    arrow(bx, by, 0, vecLen, vermilion, "mg")
+    arrow(bx, by, vecLen * c * s, -vecLen * c * c, brass, "N")
+    arrow(bx, by, -vecLen * f * c, -vecLen * f * s, emerald, "f")
   }
 }
 
@@ -491,6 +507,8 @@ function Lab({
   const [error, setError] = useState("")
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
+  const [showMoreParams, setShowMoreParams] = useState(false)
+  const [showDetailTable, setShowDetailTable] = useState(false)
 
   // Share popover state (private by default)
   const [shareOpen, setShareOpen] = useState(false)
@@ -698,7 +716,51 @@ function Lab({
     () => scene.params.filter((p) => p.min < p.max),
     [scene.params],
   )
+  const primaryOrder = em ? PRIMARY_EM : PRIMARY_SLOPE
+  const primaryParams = useMemo(() => {
+    const picked = adjustableParams.filter((p) => primaryOrder.includes(p.name))
+    const ordered = [...picked].sort(
+      (a, b) => primaryOrder.indexOf(a.name) - primaryOrder.indexOf(b.name),
+    )
+    return ordered.length > 0 ? ordered : adjustableParams.slice(0, 3)
+  }, [adjustableParams, primaryOrder])
+  const secondaryParams = useMemo(() => {
+    const set = new Set(primaryParams.map((p) => p.name))
+    return adjustableParams.filter((p) => !set.has(p.name))
+  }, [adjustableParams, primaryParams])
+
   const paramsDifferFromInitial = !valuesEqual(initialValues, params)
+  const inquiryNote = cleanPrompt(scene.poe_prompt || "")
+
+  const baselineSpeed = useMemo(() => {
+    if (!baselineSim || !hasBaselineDiff) return null
+    const bz = baselineSim.at(Math.min(time, baselineSim.end))
+    return Math.hypot(bz.vx, bz.vy)
+  }, [baselineSim, hasBaselineDiff, time])
+
+  const speedChanged = baselineSpeed !== null && Math.abs(speed - baselineSpeed) > 0.01
+  const radiusChanged =
+    em &&
+    baselineSim !== null &&
+    hasBaselineDiff &&
+    baselineSim.radius !== null &&
+    radius !== null &&
+    Math.abs(radius - baselineSim.radius) >= 1e-3
+  const accelChanged =
+    !em &&
+    baselineSim !== null &&
+    hasBaselineDiff &&
+    Math.abs(sim.a - baselineSim.a) >= 1e-3
+
+  const resetAllParams = () => {
+    request.current++
+    setDirty(true)
+    setBadge(null)
+    setPending(false)
+    setError("")
+    seek(0)
+    setParams({ ...initialValues })
+  }
 
   return (
     <section
@@ -735,471 +797,676 @@ function Lab({
         </header>
       )}
 
-      {embedded && scene.subtitle && (
-        <p className="orrery-inst-subtitle--embedded">
-          <MathText text={scene.subtitle} />
-        </p>
-      )}
-
       <div className="orrery-desk">
-        {/* LEFT STAGE: Copperplate Trajectory Plate + Playback + Energy Bar + Monograph Table */}
-        <div className="orrery-desk__stage">
-          <figure className="orrery-plate">
-            <figcaption className="orrery-plate__bar">
-              <div className="orrery-plate__legend">
-                <span className="orrery-legend-item">
-                  <span className="orrery-legend-swatch" style={{ background: "var(--indigo)" }} />
-                  {em ? "实时轨迹" : "滑块运动"}
-                </span>
-                <span className="orrery-legend-item">
-                  <span className="orrery-legend-swatch" style={{ background: "var(--vermilion)" }} />
-                  {em ? "速度 v" : "重力 mg"}
-                </span>
-                <span className="orrery-legend-item">
-                  <span className="orrery-legend-swatch" style={{ background: "var(--brass)" }} />
-                  {em ? "受力 F / 回旋圆" : "支持力 N"}
-                </span>
-                {hasBaselineDiff && (
-                  <span className="orrery-legend-item" style={{ color: "var(--muted)" }}>
-                    <span className="orrery-legend-swatch orrery-legend-swatch--dashed" />
-                    参考轨迹
-                  </span>
-                )}
-              </div>
-
-              <div className="orrery-plate__actions">
-                {baselineValues ? (
-                  <>
-                    {hasBaselineDiff && (
-                      <TactileButton
-                        variant="outline"
-                        size="xs"
-                        sound="toggle"
-                        onClick={() => setBaselineValues({ ...params })}
-                        iconLeft={<Pin size={12} />}
-                      >
-                        锁定当前轨迹
-                      </TactileButton>
-                    )}
+        <div className="orrery-desk__left">
+          {/* SLOT 1: Compact 1-Row Transport/Baseline Bar + Crisp Canvas + Time Rail + Live Telemetry */}
+          <div className="orrery-slot--plate">
+            <figure className="orrery-plate">
+              <figcaption className="orrery-cond-bar">
+                <div className="orrery-cond-bar__main">
+                  <div className="orrery-transport-btns">
+                    <TactileButton
+                      variant={playing ? "vermilion" : "primary"}
+                      size="xs"
+                      disabled={!end}
+                      onClick={() => {
+                        if (time >= end) seek(0)
+                        setPlaying((p) => !p)
+                      }}
+                      iconLeft={playing ? <Pause size={12} /> : <Play size={12} />}
+                    >
+                      {playing ? "暂停" : "播放"}
+                    </TactileButton>
+                    <TactileButton
+                      variant="outline"
+                      size="xs"
+                      disabled={!end}
+                      onClick={() => seek(Math.min(end, time + Math.max(0.02, end / 40)))}
+                      iconLeft={<SkipForward size={12} />}
+                      aria-label="单步前进"
+                      title="单步前进"
+                    >
+                      <span className="orrery-btn-label-wide">单步</span>
+                    </TactileButton>
                     <TactileButton
                       variant="ghost"
                       size="xs"
-                      sound="toggle"
-                      onClick={() => setBaselineValues(null)}
-                      iconLeft={<PinOff size={12} />}
+                      onClick={() => seek(0)}
+                      iconLeft={<RotateCcw size={12} />}
+                      aria-label="时间归零"
+                      title="时间归零"
                     >
-                      清除参考
+                      <span className="orrery-btn-label-wide">归零</span>
                     </TactileButton>
-                  </>
-                ) : (
-                  <TactileButton
-                    variant="outline"
-                    size="xs"
-                    sound="toggle"
-                    onClick={() => setBaselineValues({ ...params })}
-                    iconLeft={<Pin size={12} />}
-                  >
-                    锁定参考轨迹
-                  </TactileButton>
-                )}
-              </div>
-            </figcaption>
+                  </div>
 
-            <div className="orrery-plate__canvas-wrap">
-              <canvas
-                ref={canvas}
-                role="img"
-                className="orrery-plate__canvas"
-                aria-label={em ? "电场与磁场中的粒子轨迹、速度和受力" : "滑块沿斜面运动与受力"}
-              />
-            </div>
-
-            {!em && (
-              <div className="orrery-energy-wrap">
-                <div className="orrery-energy-bar" aria-label="能量转化分布">
-                  {energies.map((e) => (
-                    <div
-                      key={e.label}
-                      style={{
-                        width: `${Math.max(0, Math.min(100, (100 * e.value) / total))}%`,
-                        background: e.color,
-                      }}
-                    />
-                  ))}
-                </div>
-                <div className="orrery-energy-legend">
-                  {energies.map((e) => (
-                    <span key={e.label} className="orrery-probe-chip">
-                      <span className="orrery-probe-dot" style={{ background: e.color }} />
-                      <span>{e.label}</span>
-                      <strong style={{ color: "var(--ink)" }}>
-                        <NumberTicker
-                          value={e.value}
-                          format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
-                          suffix=" J"
-                        />
-                      </strong>
+                  <div className="orrery-plate__legend orrery-wide-only-flex">
+                    <span className="orrery-legend-item">
+                      <span className="orrery-legend-swatch" style={{ background: "var(--indigo)" }} />
+                      {em ? "轨迹" : "滑块"}
                     </span>
-                  ))}
+                    <span className="orrery-legend-item">
+                      <span className="orrery-legend-swatch" style={{ background: "var(--vermilion)" }} />
+                      {em ? "v" : "mg"}
+                    </span>
+                    <span className="orrery-legend-item">
+                      <span className="orrery-legend-swatch" style={{ background: "var(--brass)" }} />
+                      {em ? "F / R" : "N"}
+                    </span>
+                    {hasBaselineDiff && (
+                      <span className="orrery-legend-item" style={{ color: "var(--muted)" }}>
+                        <span className="orrery-legend-swatch orrery-legend-swatch--dashed" />
+                        基线
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
 
-            {/* Playback Controls + Brass Time Scrub Slider */}
-            <div className="orrery-playback-bar">
-              <div className="orrery-playback-btns">
-                <TactileButton
-                  variant={playing ? "vermilion" : "primary"}
-                  size="xs"
-                  disabled={!end}
-                  onClick={() => {
-                    if (time >= end) seek(0)
-                    setPlaying((p) => !p)
-                  }}
-                  iconLeft={playing ? <Pause size={12} /> : <Play size={12} />}
-                >
-                  {playing ? "暂停" : "播放"}
-                </TactileButton>
-                <TactileButton
-                  variant="outline"
-                  size="xs"
-                  disabled={!end}
-                  onClick={() => seek(Math.min(end, time + Math.max(0.02, end / 40)))}
-                  iconLeft={<SkipForward size={12} />}
-                  title="单步前进"
-                >
-                  单步
-                </TactileButton>
-                <TactileButton
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => seek(0)}
-                  iconLeft={<RotateCcw size={12} />}
-                >
-                  归零
-                </TactileButton>
+                <div className="orrery-cond-bar__actions">
+                  {baselineValues ? (
+                    <>
+                      {hasBaselineDiff && (
+                        <TactileButton
+                          variant="outline"
+                          size="xs"
+                          sound="toggle"
+                          onClick={() => setBaselineValues({ ...params })}
+                          iconLeft={<Pin size={12} />}
+                          title="以当前状态锁定为参考轨迹"
+                        >
+                          锁定基线
+                        </TactileButton>
+                      )}
+                      <TactileButton
+                        variant="ghost"
+                        size="xs"
+                        sound="toggle"
+                        onClick={() => setBaselineValues(null)}
+                        iconLeft={<PinOff size={12} />}
+                        title="清除参考轨迹"
+                      >
+                        清除基线
+                      </TactileButton>
+                    </>
+                  ) : (
+                    <TactileButton
+                      variant="outline"
+                      size="xs"
+                      sound="toggle"
+                      onClick={() => setBaselineValues({ ...params })}
+                      iconLeft={<Pin size={12} />}
+                    >
+                      锁定基线
+                    </TactileButton>
+                  )}
+                  {paramsDifferFromInitial && (
+                    <TactileButton
+                      variant="ghost"
+                      size="xs"
+                      onClick={resetAllParams}
+                      iconLeft={<RotateCcw size={12} />}
+                      aria-label="恢复初始参数"
+                      title="恢复初始参数"
+                    >
+                      <span className="orrery-btn-label-wide">重置</span>
+                    </TactileButton>
+                  )}
+                  <ScholarCitation
+                    marker="§ 内核"
+                    title={em ? "RK4 电磁场动力学积分" : "斜面动力学功能守恒模型"}
+                    variant="vermilion"
+                    side="bottom"
+                    align="end"
+                    source="4th-Order Runge-Kutta · dt = 0.002 s"
+                    quote={scene.verification.scope_notice}
+                  />
+                </div>
+              </figcaption>
+
+              <div className="orrery-plate__canvas-wrap">
+                <canvas
+                  ref={canvas}
+                  role="img"
+                  className="orrery-plate__canvas orrery-plate__canvas--phys"
+                  aria-label={em ? "电场与磁场中的粒子轨迹、速度和受力" : "滑块沿斜面运动与受力"}
+                />
               </div>
-              <div className="orrery-playback-scrub">
-                <BrassRulerSlider
-                  label="演进时刻"
-                  symbol="t"
-                  unit="s"
-                  value={time}
+
+              {/* Incline energy ribbon (ultra-slim 5px in narrow mode; full bar with legend in wide mode) */}
+              {!em && (
+                <>
+                  <div className="orrery-narrow-only">
+                    <div className="orrery-energy-ribbon" aria-label="能量转化分布">
+                      {energies.map((e) => (
+                        <div
+                          key={e.label}
+                          style={{
+                            width: `${Math.max(0, Math.min(100, (100 * e.value) / total))}%`,
+                            background: e.color,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="orrery-wide-only">
+                    <div className="orrery-energy-wrap">
+                      <div className="orrery-energy-bar" aria-label="能量转化分布">
+                        {energies.map((e) => (
+                          <div
+                            key={e.label}
+                            style={{
+                              width: `${Math.max(0, Math.min(100, (100 * e.value) / total))}%`,
+                              background: e.color,
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <div className="orrery-energy-legend">
+                        {energies.map((e) => (
+                          <span key={e.label} className="orrery-probe-chip">
+                            <span className="orrery-probe-dot" style={{ background: e.color }} />
+                            <span>{e.label}</span>
+                            <strong style={{ color: "var(--ink)" }}>
+                              <NumberTicker
+                                value={e.value}
+                                format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                                suffix=" J"
+                              />
+                            </strong>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Slim Integrated Brass Time Scrubber Rail (~26px) */}
+              <div className="orrery-time-rail">
+                <span className="orrery-time-rail__label">
+                  t = {time.toFixed(2)} / {end.toFixed(2)} s
+                </span>
+                <input
+                  type="range"
+                  className="orrery-time-rail__range"
+                  aria-label="演进时刻 t"
                   min={0}
                   max={end > 0 ? end : 1}
                   step={end > 0 ? Math.max(0.001, Number((end / 300).toFixed(4))) : 0.01}
-                  precision={3}
-                  accent="brass"
+                  value={time}
                   disabled={!end}
-                  showTicks={false}
-                  editable={false}
-                  onChange={seek}
+                  onChange={(e) => seek(Number(e.target.value))}
                 />
               </div>
-            </div>
 
-            <div className="orrery-plate__caption">
-              <span>
-                {em
-                  ? "调节参数，观察 RK4 轨迹相对虚线参考轨迹的偏移。"
-                  : "对照动能、重力势能与摩擦生热，检验能量守恒。"}
-              </span>
-              <ScholarCitation
-                marker="§ 数值内核"
-                title={em ? "RK4 电磁场动力学积分" : "斜面动力学功能守恒模型"}
-                variant="vermilion"
-                side="top"
-                align="end"
-                source="4th-Order Runge-Kutta · dt = 0.002 s"
-                quote={scene.verification.scope_notice}
-              />
-            </div>
-          </figure>
-
-          {/* Monograph Three-Line Readout Table */}
-          <div className="orrery-monograph-wrap">
-            <NumberTickerGroup>
-              <table className="orrery-monograph-table">
-                <thead>
-                  <tr>
-                    <th>物理量</th>
-                    <th data-numeric="true">实时读数</th>
-                    <th data-numeric="true">参考轨迹对比</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>瞬时速率 v(t)</td>
-                    <td data-numeric="true" className="orrery-mono-val">
-                      <NumberTicker
-                        value={speed}
-                        format={{ minimumFractionDigits: 3, maximumFractionDigits: 3 }}
-                        suffix=" m/s"
-                      />
-                    </td>
-                    <td data-numeric="true">
-                      {!baselineSim ? (
-                        <span className="orrery-delta orrery-delta--muted">未锁定参考</span>
-                      ) : !hasBaselineDiff ? (
-                        <span className="orrery-delta orrery-delta--muted">当前参考态</span>
-                      ) : (
-                        (() => {
-                          const bz = baselineSim.at(Math.min(time, baselineSim.end))
-                          const bv = Math.hypot(bz.vx, bz.vy)
-                          return (
-                            <span className="orrery-delta orrery-delta--changed">
-                              {bv.toFixed(2)} → {speed.toFixed(2)} m/s
-                            </span>
-                          )
-                        })()
-                      )}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>{em ? "磁场回旋半径 R" : "沿斜面加速度 a"}</td>
-                    <td data-numeric="true" className="orrery-mono-val">
-                      {em ? (
-                        radius === null ? (
-                          "未入场"
-                        ) : (
-                          <NumberTicker
-                            value={radius}
-                            format={{ minimumFractionDigits: 3, maximumFractionDigits: 3 }}
-                            suffix=" m"
-                          />
-                        )
-                      ) : (
-                        <NumberTicker
-                          value={sim.a}
-                          format={{ minimumFractionDigits: 3, maximumFractionDigits: 3 }}
-                          suffix=" m/s²"
-                        />
-                      )}
-                    </td>
-                    <td data-numeric="true">
-                      {!baselineSim ? (
-                        <span className="orrery-delta orrery-delta--muted">未锁定参考</span>
-                      ) : !hasBaselineDiff ? (
-                        <span className="orrery-delta orrery-delta--muted">当前参考态</span>
-                      ) : em ? (
-                        baselineSim.radius === null || radius === null ? (
-                          <span className="orrery-delta orrery-delta--muted">边界未入场</span>
-                        ) : Math.abs(radius - baselineSim.radius) < 1e-3 ? (
-                          <span className="orrery-delta orrery-delta--invariant">无变化</span>
-                        ) : (
-                          <span className="orrery-delta orrery-delta--changed">
-                            {baselineSim.radius.toFixed(3)} → {radius.toFixed(3)} m
+              {/* Narrow-mode Compact Single-Row Live Telemetry Strip (~40px) */}
+              <div className="orrery-narrow-only">
+                <NumberTickerGroup>
+                  <div className="orrery-telemetry-strip" aria-live="polite">
+                    {em ? (
+                      <>
+                        <div className="orrery-telemetry-cell">
+                          <span className="orrery-telemetry-cell__label">坐标 (x, y)</span>
+                          <span className="orrery-telemetry-cell__val">
+                            ({z.x.toFixed(2)}, {z.y.toFixed(2)}) m
                           </span>
-                        )
-                      ) : Math.abs(sim.a - baselineSim.a) < 1e-3 ? (
-                        <span className="orrery-delta orrery-delta--invariant">无变化</span>
-                      ) : (
-                        <span className="orrery-delta orrery-delta--changed">
-                          {baselineSim.a.toFixed(2)} → {sim.a.toFixed(2)} m/s²
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>能量守恒残差</td>
-                    <td data-numeric="true" className="orrery-mono-val">
-                      {residual.toExponential(1)}
-                    </td>
-                    <td data-numeric="true">
-                      <span className="orrery-delta orrery-delta--invariant">
-                        总时长 {end.toFixed(2)} s
-                      </span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </NumberTickerGroup>
+                        </div>
+                        <div className="orrery-telemetry-cell">
+                          <span className="orrery-telemetry-cell__label">
+                            <span>速率 v(t)</span>
+                            {hasBaselineDiff && speedChanged && baselineSpeed !== null && (
+                              <span className="orrery-telemetry-badge orrery-telemetry-badge--changed">
+                                基线 {baselineSpeed.toFixed(1)}
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`orrery-telemetry-cell__val ${
+                              speedChanged ? "orrery-telemetry-cell__val--changed" : ""
+                            }`}
+                          >
+                            <NumberTicker
+                              value={speed}
+                              format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                              suffix=" m/s"
+                            />
+                          </span>
+                        </div>
+                        <div className="orrery-telemetry-cell">
+                          <span className="orrery-telemetry-cell__label">
+                            <span>回旋半径 R</span>
+                            {hasBaselineDiff && baselineSim?.radius !== null && radius !== null && (
+                              <span
+                                className={`orrery-telemetry-badge ${
+                                  radiusChanged
+                                    ? "orrery-telemetry-badge--changed"
+                                    : "orrery-telemetry-badge--invariant"
+                                }`}
+                              >
+                                {radiusChanged ? `基线 ${baselineSim.radius.toFixed(2)}` : "不变"}
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`orrery-telemetry-cell__val ${
+                              radiusChanged ? "orrery-telemetry-cell__val--changed" : ""
+                            }`}
+                          >
+                            {radius === null ? (
+                              "未入场"
+                            ) : (
+                              <NumberTicker
+                                value={radius}
+                                format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                                suffix=" m"
+                              />
+                            )}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="orrery-telemetry-cell">
+                          <span className="orrery-telemetry-cell__label">
+                            <span>速率 v · a</span>
+                            <span
+                              className={`orrery-telemetry-badge ${
+                                accelChanged
+                                  ? "orrery-telemetry-badge--changed"
+                                  : "orrery-telemetry-badge--muted"
+                              }`}
+                            >
+                              a={sim.a.toFixed(2)}
+                            </span>
+                          </span>
+                          <span
+                            className={`orrery-telemetry-cell__val ${
+                              speedChanged ? "orrery-telemetry-cell__val--changed" : ""
+                            }`}
+                          >
+                            <NumberTicker
+                              value={speed}
+                              format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                              suffix=" m/s"
+                            />
+                          </span>
+                        </div>
+                        <div className="orrery-telemetry-cell">
+                          <span className="orrery-telemetry-cell__label">
+                            <span className="orrery-probe-chip">
+                              <span className="orrery-probe-dot" style={{ background: "var(--emerald)" }} />
+                              动能 Eₖ
+                            </span>
+                          </span>
+                          <span className="orrery-telemetry-cell__val">
+                            <NumberTicker
+                              value={kinetic}
+                              format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                              suffix=" J"
+                            />
+                          </span>
+                        </div>
+                        <div className="orrery-telemetry-cell">
+                          <span className="orrery-telemetry-cell__label">
+                            <span>势能 Eₚ · 热 Q</span>
+                          </span>
+                          <span className="orrery-telemetry-cell__val">
+                            {potential.toFixed(1)} / {heat.toFixed(1)} J
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </NumberTickerGroup>
+              </div>
+
+              {/* Wide-only Caption */}
+              <div className="orrery-wide-only">
+                <div className="orrery-plate__caption">
+                  <span>
+                    {em
+                      ? "调节参数或拖动时间滑轨，观察 RK4 轨迹相对虚线基线的偏移。"
+                      : "对照动能、重力势能与摩擦生热，检验斜面动力学功能守恒。"}
+                  </span>
+                </div>
+              </div>
+            </figure>
+          </div>
+
+          {/* SLOT 4: 3-Row Monograph Readout Table (Left col in wide; collapsible below actions in narrow) */}
+          <div className="orrery-slot--monograph">
+            <button
+              type="button"
+              className="orrery-narrow-only orrery-disclosure__trigger"
+              aria-expanded={showDetailTable}
+              onClick={() => setShowDetailTable((v) => !v)}
+            >
+              <span>{showDetailTable ? "收起详细对照表" : "展开详细对照表"}</span>
+              {showDetailTable ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+
+            <div className="orrery-narrow-collapsible" data-open={showDetailTable ? "true" : "false"}>
+              <div className="orrery-monograph-wrap">
+                <NumberTickerGroup>
+                  <table className="orrery-monograph-table">
+                    <thead>
+                      <tr>
+                        <th>物理量</th>
+                        <th data-numeric="true">实时读数</th>
+                        <th data-numeric="true">参考轨迹对比</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>瞬时速率 v(t)</td>
+                        <td data-numeric="true" className="orrery-mono-val">
+                          <NumberTicker
+                            value={speed}
+                            format={{ minimumFractionDigits: 3, maximumFractionDigits: 3 }}
+                            suffix=" m/s"
+                          />
+                        </td>
+                        <td data-numeric="true">
+                          {!baselineSim ? (
+                            <span className="orrery-delta orrery-delta--muted">未锁定参考</span>
+                          ) : !hasBaselineDiff ? (
+                            <span className="orrery-delta orrery-delta--muted">当前参考态</span>
+                          ) : (
+                            <span className="orrery-delta orrery-delta--changed">
+                              {(baselineSpeed ?? speed).toFixed(2)} → {speed.toFixed(2)} m/s
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>{em ? "磁场回旋半径 R" : "沿斜面加速度 a"}</td>
+                        <td data-numeric="true" className="orrery-mono-val">
+                          {em ? (
+                            radius === null ? (
+                              "未入场"
+                            ) : (
+                              <NumberTicker
+                                value={radius}
+                                format={{ minimumFractionDigits: 3, maximumFractionDigits: 3 }}
+                                suffix=" m"
+                              />
+                            )
+                          ) : (
+                            <NumberTicker
+                              value={sim.a}
+                              format={{ minimumFractionDigits: 3, maximumFractionDigits: 3 }}
+                              suffix=" m/s²"
+                            />
+                          )}
+                        </td>
+                        <td data-numeric="true">
+                          {!baselineSim ? (
+                            <span className="orrery-delta orrery-delta--muted">未锁定参考</span>
+                          ) : !hasBaselineDiff ? (
+                            <span className="orrery-delta orrery-delta--muted">当前参考态</span>
+                          ) : em ? (
+                            baselineSim.radius === null || radius === null ? (
+                              <span className="orrery-delta orrery-delta--muted">边界未入场</span>
+                            ) : !radiusChanged ? (
+                              <span className="orrery-delta orrery-delta--invariant">无变化</span>
+                            ) : (
+                              <span className="orrery-delta orrery-delta--changed">
+                                {baselineSim.radius.toFixed(3)} → {radius.toFixed(3)} m
+                              </span>
+                            )
+                          ) : !accelChanged ? (
+                            <span className="orrery-delta orrery-delta--invariant">无变化</span>
+                          ) : (
+                            <span className="orrery-delta orrery-delta--changed">
+                              {baselineSim.a.toFixed(2)} → {sim.a.toFixed(2)} m/s²
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>能量守恒残差</td>
+                        <td data-numeric="true" className="orrery-mono-val">
+                          {residual.toExponential(1)}
+                        </td>
+                        <td data-numeric="true">
+                          <span className="orrery-delta orrery-delta--invariant">
+                            总时长 {end.toFixed(2)} s
+                          </span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </NumberTickerGroup>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* RIGHT PANEL: Stacked BrassRulerSliders + Proof Popover + Actions */}
-        <div className="orrery-desk__panel">
-          <div className="orrery-panel-section">
-            <div className="orrery-panel-head">
-              <h3 className="orrery-panel-heading">
-                <span className="orrery-section-num">§ 01</span>
-                实验参数调控
-              </h3>
-              {paramsDifferFromInitial && (
-                <TactileButton
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => {
-                    request.current++
-                    setDirty(true)
-                    setBadge(null)
-                    setPending(false)
-                    setError("")
-                    seek(0)
-                    setParams({ ...initialValues })
-                  }}
-                  iconLeft={<RotateCcw size={12} />}
-                >
-                  恢复初始
-                </TactileButton>
-              )}
-            </div>
+        <div className="orrery-desk__right">
+          {/* SLOT 2: Primary BrassRulerSliders Immediately Below Telemetry */}
+          <div className="orrery-slot--controls">
+            <div className="orrery-panel-section">
+              <div className="orrery-panel-head orrery-wide-only-flex">
+                <h3 className="orrery-panel-heading">
+                  <span className="orrery-section-num">§ 01</span>
+                  实验参数调控
+                </h3>
+                {paramsDifferFromInitial && (
+                  <TactileButton
+                    variant="ghost"
+                    size="xs"
+                    onClick={resetAllParams}
+                    iconLeft={<RotateCcw size={12} />}
+                  >
+                    恢复初始
+                  </TactileButton>
+                )}
+              </div>
 
-            <div className="orrery-slider-stack">
-              {adjustableParams.map((p) => {
-                const meta = PARAM_META[p.name]
-                return (
-                  <BrassRulerSlider
-                    key={p.name}
-                    label={p.label}
-                    symbol={meta?.symbol}
-                    unit={p.unit}
-                    value={params[p.name] ?? p.value}
-                    min={p.min}
-                    max={p.max}
-                    step={p.step}
-                    accent={meta?.accent ?? "brass"}
-                    showTicks
-                    onChange={(nextVal) => updateParam(p.name, nextVal)}
-                  />
-                )
-              })}
+              <div className="orrery-slider-stack">
+                {primaryParams.map((p) => {
+                  const meta = PARAM_META[p.name]
+                  return (
+                    <BrassRulerSlider
+                      key={p.name}
+                      label={p.label}
+                      symbol={meta?.symbol}
+                      unit={p.unit}
+                      value={params[p.name] ?? p.value}
+                      min={p.min}
+                      max={p.max}
+                      step={p.step}
+                      accent={meta?.accent ?? "brass"}
+                      showTicks
+                      onChange={(nextVal) => updateParam(p.name, nextVal)}
+                    />
+                  )
+                })}
+              </div>
+
+              {secondaryParams.length > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    className="orrery-narrow-only orrery-disclosure__trigger"
+                    aria-expanded={showMoreParams}
+                    onClick={() => setShowMoreParams((v) => !v)}
+                  >
+                    <span>
+                      更多装置参数 ({secondaryParams.map((p) => p.label).join(" / ")})
+                    </span>
+                    {showMoreParams ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+                  <div
+                    className="orrery-narrow-collapsible"
+                    data-open={showMoreParams ? "true" : "false"}
+                  >
+                    <div className="orrery-slider-stack orrery-slider-stack--continued">
+                      {secondaryParams.map((p) => {
+                        const meta = PARAM_META[p.name]
+                        return (
+                          <BrassRulerSlider
+                            key={p.name}
+                            label={p.label}
+                            symbol={meta?.symbol}
+                            unit={p.unit}
+                            value={params[p.name] ?? p.value}
+                            min={p.min}
+                            max={p.max}
+                            step={p.step}
+                            accent={meta?.accent ?? "indigo"}
+                            showTicks
+                            onChange={(nextVal) => updateParam(p.name, nextVal)}
+                          />
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Verification Status + Proof OriginPopover */}
-          <div className="orrery-verify-bar">
-            <OriginPopover
-              side="top"
-              align="start"
-              ariaLabel="科学验算依据"
-              contentClassName="orrery-proof-slip"
-              trigger={
-                <button type="button" className={statusPillClass} role="status">
-                  {isVerified ? <Check size={13} /> : <span aria-hidden="true">○</span>}
-                  <span>
-                    {isVerified
-                      ? "科学验算依据 ▾"
-                      : dirty
-                        ? "参数已变更 · 待验算 ▾"
-                        : "验算未通过 ▾"}
-                  </span>
-                </button>
-              }
-            >
-              <div className="orrery-proof-slip">
-                <h4 className="orrery-proof-slip__title">
-                  <span>
-                    <MathText text={effectiveBadge.label} />
-                  </span>
-                  <span className="orrery-section-num">§ 守恒核验</span>
-                </h4>
-                <p className="orrery-proof-slip__scope">
-                  <MathText text={effectiveBadge.scope_notice} />
-                </p>
-                <div className="orrery-proof-metrics">
-                  <span>守恒残差 {residual.toExponential(1)}</span>
-                  <span>总历时 {end.toFixed(3)} s</span>
-                </div>
-                {effectiveBadge.checks.length > 0 ? (
-                  <div className="orrery-proof-checks">
-                    {effectiveBadge.checks.map((c) => (
-                      <div key={c.name} className="orrery-proof-check">
-                        <span
-                          className={`orrery-proof-check__mark ${
-                            c.passed ? "orrery-proof-check__mark--ok" : "orrery-proof-check__mark--fail"
-                          }`}
-                        >
-                          {c.passed ? "✓" : "×"}
-                        </span>
-                        <span>
-                          <strong>{c.name}</strong>　<MathText text={c.detail} />
-                        </span>
+          {/* SLOT 3: Single Calm Action Footer */}
+          <div className="orrery-slot--actions">
+            <footer className="orrery-action-footer">
+              <div className="orrery-action-footer__status">
+                <OriginPopover
+                  side="top"
+                  align="start"
+                  ariaLabel="科学验算依据"
+                  contentClassName="orrery-proof-slip"
+                  trigger={
+                    <button type="button" className={statusPillClass} role="status">
+                      {isVerified ? <Check size={12} /> : <span aria-hidden="true">○</span>}
+                      <span>
+                        {isVerified
+                          ? "已核验 ▾"
+                          : dirty
+                            ? "待同步验算 ▾"
+                            : "验算未通过 ▾"}
+                      </span>
+                    </button>
+                  }
+                >
+                  <div className="orrery-proof-slip">
+                    <h4 className="orrery-proof-slip__title">
+                      <span>
+                        <MathText text={effectiveBadge.label} />
+                      </span>
+                      <span className="orrery-section-num">§ 守恒核验</span>
+                    </h4>
+                    <p className="orrery-proof-slip__scope">
+                      <MathText text={effectiveBadge.scope_notice} />
+                    </p>
+                    <div className="orrery-proof-metrics">
+                      <span>守恒残差 {residual.toExponential(1)}</span>
+                      <span>总历时 {end.toFixed(3)} s</span>
+                    </div>
+                    {effectiveBadge.checks.length > 0 ? (
+                      <div className="orrery-proof-checks">
+                        {effectiveBadge.checks.map((c) => (
+                          <div key={c.name} className="orrery-proof-check">
+                            <span
+                              className={`orrery-proof-check__mark ${
+                                c.passed ? "orrery-proof-check__mark--ok" : "orrery-proof-check__mark--fail"
+                              }`}
+                            >
+                              {c.passed ? "✓" : "×"}
+                            </span>
+                            <span>
+                              <strong>{c.name}</strong>　<MathText text={c.detail} />
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    ) : (
+                      <p className="orrery-marginalia" style={{ margin: 0 }}>
+                        参数调整后点击「同步验算」以更新实时 RK4 守恒核验记录。
+                      </p>
+                    )}
                   </div>
-                ) : (
-                  <p className="orrery-marginalia" style={{ margin: 0 }}>
-                    参数调整后需点击「同步验算」以更新实时 RK4 守恒核验记录。
-                  </p>
+                </OriginPopover>
+
+                {onVerifyPhysics && (
+                  <TactileButton
+                    variant={dirty ? "primary" : "outline"}
+                    size="xs"
+                    loading={pending}
+                    onClick={() => void verify()}
+                    iconLeft={<RefreshCw size={12} />}
+                  >
+                    {pending ? "验算中…" : dirty ? "同步验算" : "重新验算"}
+                  </TactileButton>
                 )}
               </div>
-            </OriginPopover>
 
-            {onVerifyPhysics && (
-              <TactileButton
-                variant="primary"
-                size="xs"
-                loading={pending}
-                onClick={() => void verify()}
-                iconLeft={<RefreshCw size={12} />}
-              >
-                {pending ? "验算中…" : dirty ? "同步验算" : "重新验算"}
-              </TactileButton>
+              {(onObserved || (!embedded && onShare)) && (
+                <div className="orrery-action-footer__cta">
+                  {onObserved && (
+                    <TactileButton variant="primary" size="sm" onClick={() => onObserved(summary)}>
+                      记录当前读数并解释
+                    </TactileButton>
+                  )}
+
+                  {!embedded && onShare && (
+                    <OriginPopover
+                      open={shareOpen}
+                      onOpenChange={setShareOpen}
+                      side="top"
+                      align="end"
+                      ariaLabel="分享实验卡选项"
+                      trigger={
+                        <TactileButton variant="outline" size="sm" iconLeft={<Share2 size={13} />}>
+                          分享实验卡
+                        </TactileButton>
+                      }
+                    >
+                      <div className="orrery-share-popover">
+                        <h4 className="orrery-share-popover__title">生成交互实验链接</h4>
+                        <p className="orrery-share-popover__desc">
+                          保留当前物理参数快照。默认仅持链接者可访问，不会自动公开至展馆。
+                        </p>
+                        <label className="orrery-share-check">
+                          <input
+                            type="checkbox"
+                            checked={sharePublic}
+                            onChange={(e) => setSharePublic(e.target.checked)}
+                          />
+                          <span>
+                            同时公开至科学展馆
+                            <small>勾选后其他同学可在「探索 · 科学展馆」检索并复刻</small>
+                          </span>
+                        </label>
+                        <TactileButton
+                          variant="primary"
+                          size="sm"
+                          loading={sharing}
+                          onClick={() => void handleShareSubmit()}
+                        >
+                          {sharing ? "正在生成…" : "生成分享链接"}
+                        </TactileButton>
+                      </div>
+                    </OriginPopover>
+                  )}
+                </div>
+              )}
+            </footer>
+
+            {(error || effectiveBadge.error) && (
+              <p className="orrery-alert" role="alert">
+                {error || effectiveBadge.error}
+              </p>
             )}
           </div>
 
-          {(error || effectiveBadge.error) && (
-            <p className="orrery-alert" role="alert">
-              {error || effectiveBadge.error}
-            </p>
-          )}
-
-          {scene.poe_prompt && (
-            <div className="orrery-marginalia">
-              <MathText text={scene.poe_prompt} />
+          {/* SLOT 5: Quiet sepia inquiry marginalia */}
+          {inquiryNote && (
+            <div className="orrery-slot--marginalia">
+              <div className="orrery-marginalia">
+                <MathText text={inquiryNote} />
+              </div>
             </div>
-          )}
-
-          {(onObserved || onShare) && (
-            <footer className="orrery-inst-footer">
-              {onObserved && (
-                <TactileButton variant="primary" size="sm" onClick={() => onObserved(summary)}>
-                  记录当前实验读数并进入解释
-                </TactileButton>
-              )}
-
-              {onShare && (
-                <OriginPopover
-                  open={shareOpen}
-                  onOpenChange={setShareOpen}
-                  side="top"
-                  align="end"
-                  ariaLabel="分享实验卡选项"
-                  trigger={
-                    <TactileButton variant="outline" size="sm" iconLeft={<Share2 size={13} />}>
-                      分享实验卡
-                    </TactileButton>
-                  }
-                >
-                  <div className="orrery-share-popover">
-                    <h4 className="orrery-share-popover__title">生成交互实验链接</h4>
-                    <p className="orrery-share-popover__desc">
-                      保留当前物理参数快照。默认仅持链接者可访问，不会自动公开至展馆。
-                    </p>
-                    <label className="orrery-share-check">
-                      <input
-                        type="checkbox"
-                        checked={sharePublic}
-                        onChange={(e) => setSharePublic(e.target.checked)}
-                      />
-                      <span>
-                        同时公开至科学展馆
-                        <small>勾选后其他同学可在「探索 · 科学展馆」检索并复刻</small>
-                      </span>
-                    </label>
-                    <TactileButton
-                      variant="primary"
-                      size="sm"
-                      loading={sharing}
-                      onClick={() => void handleShareSubmit()}
-                    >
-                      {sharing ? "正在生成…" : "生成分享链接"}
-                    </TactileButton>
-                  </div>
-                </OriginPopover>
-              )}
-            </footer>
           )}
         </div>
       </div>

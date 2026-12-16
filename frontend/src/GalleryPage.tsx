@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { motion } from 'motion/react'
 import {
   Award,
   Check,
-  ChevronDown,
+  ArrowUpRight,
   ExternalLink,
   Eye,
   GitFork,
@@ -17,6 +17,7 @@ import { api, errorMessage } from './api'
 import {
   FolioTabs,
   SPRING_CARD,
+  SelectField,
   SpatialModal,
   TactileButton,
   useHoverCapable,
@@ -232,22 +233,35 @@ export default function GalleryPage() {
   }
 
   const items = gallery.data?.items ?? []
+  const destinations = [
+    ['/explore', '实验展馆'],
+    ['/textbooks', '课本精读'],
+    [isTeacher ? '/teacher/provinces' : '/provinces', '考情图册'],
+    [isTeacher ? '/teacher/studio' : '/exams', '专题测验'],
+    [isTeacher ? '/teacher/resources' : '/knowledge', '公开文库'],
+  ]
 
   return (
     <div className="max-w-6xl mx-auto px-1 pb-12 space-y-7">
-      {/* Serene Style C Editorial Exhibition Masthead */}
-      <header className="pt-2 space-y-5">
-        <div className="space-y-2 max-w-2xl">
-          <div className="orrery-section-num">§ 探索 · 科学展馆</div>
-          <h1
-            className="m-0 text-[28px] sm:text-[32px] font-semibold tracking-[-0.02em] leading-tight text-[var(--ink,#1B1A17)]"
-            style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
-          >
-            可触碰的数理化实验手稿
-          </h1>
-          <p className="m-0 text-[15px] leading-relaxed text-[var(--ink-2,#4A443A)]">
-            每一件展品都可以直接打开拖动参数、对比基线，或复刻进自己的书房继续推演。
-          </p>
+      <header className="space-y-5">
+        <nav aria-label="探索导览" className="orrery-no-scrollbar flex items-center gap-5 sm:gap-8 overflow-x-auto border-b border-[var(--line)]">
+          {destinations.map(([path, label]) => (
+            <Link
+              key={path}
+              to={path}
+              aria-current={path === '/explore' ? 'page' : undefined}
+              className="shrink-0 border-b-2 border-transparent py-2 text-sm text-[var(--muted)] hover:text-[var(--ink)] aria-[current=page]:border-[var(--indigo)] aria-[current=page]:text-[var(--indigo)] aria-[current=page]:font-semibold focus-visible:outline-offset-[-2px]"
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+        <div className="row justify-between">
+          <h1 className="m-0">实验展馆</h1>
+          <Link className="link text-sm" to={'/subjects/' + (subject === 'all' ? 'physics' : subject)}>
+            进入{subject === 'all' ? '学科' : SUBJECT_META[subject].label}实验室
+            <ArrowUpRight size={15} />
+          </Link>
         </div>
 
         {/* Filter & Search Bar */}
@@ -285,7 +299,7 @@ export default function GalleryPage() {
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="检索展品、概念或作者…"
-                aria-label="检索科学展馆展品"
+                aria-label="检索实验展品"
                 className="w-full h-[34px] pl-8 pr-7 text-[13px] leading-none text-[var(--ink,#1B1A17)] placeholder:text-[var(--muted,#7B7263)] bg-[var(--surface-2,#EFE8D9)]/70 border border-[var(--line,#DFD7C5)] rounded-[var(--radius-sm,6px)] outline-none transition-colors focus:bg-[var(--surface,#FCF9F2)] focus:border-[var(--indigo,#23486A)]"
               />
               {searchInput && (
@@ -318,27 +332,20 @@ export default function GalleryPage() {
             </TactileButton>
 
             <div className="relative w-full sm:w-auto shrink-0">
-              <select
-                aria-label="展品排序方式"
+              <SelectField
+                ariaLabel="展品排序方式"
+                size="sm"
+                align="end"
                 value={sort}
-                onChange={(e) => {
-                  const nextSort = e.target.value as SortKey
-                  updateParam((next) => {
-                    if (nextSort === 'featured') next.delete('sort')
-                    else next.set('sort', nextSort)
-                  })
-                }}
-                style={{ appearance: 'none', WebkitAppearance: 'none', backgroundImage: 'none' }}
-                className="w-full sm:w-auto appearance-none h-[34px] pl-3 pr-7 py-0 text-[12.5px] leading-[32px] text-[var(--ink-2,#4A443A)] bg-[var(--surface,#FCF9F2)] border border-[var(--line-strong,#C5B9A1)] rounded-[var(--radius-sm,6px)] outline-none cursor-pointer focus:border-[var(--indigo,#23486A)]"
-              >
-                <option value="featured">精选排序</option>
-                <option value="popular">复刻热度</option>
-                <option value="newest">最新发布</option>
-              </select>
-              <ChevronDown
-                size={13}
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted,#7B7263)]"
+                options={[
+                  { value: 'featured', label: '精选排序' },
+                  { value: 'popular', label: '复刻热度' },
+                  { value: 'newest', label: '最新发布' },
+                ]}
+                onChange={(key) => updateParam((next) => {
+                  if (key === 'featured') next.delete('sort')
+                  else next.set('sort', key)
+                })}
               />
             </div>
           </div>
@@ -514,6 +521,7 @@ export default function GalleryPage() {
               </div>
             </div>
 
+            <ErrorNotice error={classrooms.error} retry={classrooms.reload} />
             {classrooms.data && classrooms.data.length === 0 ? (
               <div className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] p-4 text-[13px] text-[var(--muted,#7B7263)] space-y-3">
                 <p className="m-0">你还没有创建班级，请先前往「班级管理」创建班级并生成邀请码。</p>
@@ -532,18 +540,18 @@ export default function GalleryPage() {
               <>
                 <label className="grid gap-1.5 text-[13.5px] font-medium text-[var(--ink,#1B1A17)]">
                   选择目标班级
-                  <select
-                    className="field w-full"
-                    required
+                  <SelectField
+                    ariaLabel="选择目标班级"
                     value={targetClassroomId}
-                    onChange={(e) => setTargetClassroomId(e.target.value)}
-                  >
-                    {(classrooms.data ?? []).map((c) => (
-                      <option key={c.id} value={String(c.id)}>
-                        {c.name}（{c.member_count} 人 · 邀请码 {c.invite_code}）
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setTargetClassroomId}
+                    disabled={assignBusy || classrooms.loading}
+                    placeholder={classrooms.loading ? '正在读取班级…' : '请选择班级'}
+                    options={(classrooms.data ?? []).map((c) => ({
+                      value: String(c.id),
+                      label: c.name,
+                      hint: `${c.member_count} 人 · 邀请码 ${c.invite_code}`,
+                    }))}
+                  />
                 </label>
 
                 <label className="grid gap-1.5 text-[13.5px] font-medium text-[var(--ink,#1B1A17)]">

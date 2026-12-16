@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   BookOpen,
@@ -7,6 +7,7 @@ import {
   ClipboardPaste,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   FileUp,
   Globe,
@@ -22,23 +23,41 @@ import {
 } from 'lucide-react'
 import { api, download, errorMessage } from '../api'
 import {
+  confirmAction,
+  FolioTabs,
+  SearchCombobox,
+  SelectField,
+  SpatialDrawer,
+  SpatialModal,
+  TactileButton,
+  type SearchComboboxOption,
+  type SelectFieldOption,
+} from '../design'
+import { MarkdownMath } from '../MarkdownMath'
+import {
   Empty,
   ErrorNotice,
   Loading,
   MathText,
-  Modal,
-  PageTitle,
   TaskProgress,
   useLoad,
   useWorkspace,
 } from '../ui'
-import { ResourcePreview } from '../ResourcePreview'
 import type {
   ResourceAIGuideRequest,
+  ResourceDetailOut,
   ResourceFetchUrlRequest,
   ResourceSummaryOut as Resource,
 } from '../types'
-import { ConfirmDelete, Field, localDate, Provinces, Subjects, subjects, useAction } from './shared'
+import {
+  compactDate,
+  Field,
+  localDate,
+  Provinces,
+  Subjects,
+  SubjectTag,
+  useAction,
+} from './shared'
 
 type ChapterItem = {
   id: number
@@ -70,6 +89,7 @@ const kinds: Record<string, string> = {
   blog: '博客',
   video: '视频',
 }
+
 const modes = [
   { id: 'upload', label: '上传文件', icon: FileUp },
   { id: 'fetch_url', label: '网页一键抓取', icon: Globe },
@@ -77,6 +97,8 @@ const modes = [
   { id: 'text', label: '粘贴文本', icon: ClipboardPaste },
   { id: 'link', label: '录入外链', icon: Link2 },
 ] as const
+
+type IngestionMode = (typeof modes)[number]['id']
 
 function ResourceForm({
   item,
@@ -89,7 +111,7 @@ function ResourceForm({
   done: () => void
   onGuideQueued: (taskId: string) => void
 }) {
-  const [mode, setMode] = useState<(typeof modes)[number]['id']>(item?.source_url ? 'link' : 'upload')
+  const [mode, setMode] = useState<IngestionMode>(item?.source_url ? 'link' : 'upload')
   const [file, setFile] = useState<File>()
   const [drag, setDrag] = useState(false)
   const [title, setTitle] = useState(item?.title ?? '')
@@ -109,6 +131,37 @@ function ResourceForm({
       (await api.get<ChapterItem[]>('/api/curriculum/chapters', { params: { subject } })).data,
     [subject],
   )
+
+  const kindOptions = useMemo<SelectFieldOption[]>(() => {
+    return Object.entries(kinds)
+      .filter(([k]) => {
+        if (mode === 'link') return k === 'blog' || k === 'video'
+        if (mode === 'fetch_url') return k !== 'video'
+        return k !== 'blog' && k !== 'video'
+      })
+      .map(([value, label]) => ({ value, label }))
+  }, [mode])
+
+  const chapterOptions = useMemo<SearchComboboxOption[]>(() => {
+    const list: SearchComboboxOption[] = [
+      {
+        value: '',
+        label: '不限定具体章节（通用专题）',
+        hint: '适用于跨章节综合讲义或复习资料',
+        keywords: ['通用', '不限', '全部'],
+      },
+    ]
+    for (const ch of chapters.data ?? []) {
+      list.push({
+        value: String(ch.id),
+        label: `第 ${ch.chapter_no} 章 ${ch.title}`,
+        group: ch.book_name,
+        hint: ch.grade_hint || undefined,
+        keywords: [ch.book_name, ch.grade_hint, `第${ch.chapter_no}章`],
+      })
+    }
+    return list
+  }, [chapters.data])
 
   function choose(next?: File) {
     if (!next) return
@@ -205,9 +258,53 @@ function ResourceForm({
     done()
   }
 
+  const submitLabel = busy
+    ? mode === 'fetch_url'
+      ? '抓取解析中…'
+      : '提交中…'
+    : item
+      ? '保存修改'
+      : mode === 'fetch_url'
+        ? '一键抓取入库'
+        : mode === 'ai_guide'
+          ? '提交 AI 生成讲义'
+          : '添加资源'
+
   return (
-    <Modal wide title={item ? '编辑资料信息' : '多通道添加教学资源'} onClose={() => !busy && close()}>
+    <SpatialModal
+      open
+      onOpenChange={(next) => {
+        if (!next && !busy) close()
+      }}
+      size="lg"
+      sectionMarker={item ? '§ 编辑资料' : '§ 多通道入库'}
+      title={item ? '编辑资料信息' : '多通道添加教学资源'}
+      description={
+        item
+          ? '更新资料标题、所属学科、目标考区、知识点标签与简介。'
+          : '支持上传本地文件、抓取公开教学网页、AI 按新课标生成讲义、粘贴正文与录入外链。'
+      }
+      disablePointerDismissal={busy}
+      footer={
+        <div className="flex items-center justify-end gap-2 w-full">
+          <TactileButton variant="ghost" size="sm" disabled={busy} onClick={close}>
+            取消
+          </TactileButton>
+          <TactileButton
+            type="submit"
+            form="tw-resource-form"
+            variant="primary"
+            size="sm"
+            loading={busy}
+            iconLeft={mode === 'ai_guide' ? <Bot size={14} /> : undefined}
+          >
+            {submitLabel}
+          </TactileButton>
+        </div>
+      }
+    >
       <form
+        id="tw-resource-form"
         className="teacher-form"
         onSubmit={(e) => {
           e.preventDefault()
@@ -215,34 +312,34 @@ function ResourceForm({
         }}
       >
         {!item && (
-          <div className="teacher-tabs">
-            {modes.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                disabled={busy}
-                aria-pressed={mode === id}
-                onClick={() => {
-                  setMode(id)
-                  if (id === 'link') setKind('blog')
-                  else if (id === 'fetch_url') setKind('blog')
-                  else setKind('lecture')
-                  setError('')
-                }}
-              >
-                <Icon size={16} />
-                {label}
-              </button>
-            ))}
+          <div className="overflow-x-auto -mx-1 px-1" data-scroll-area="true">
+            <FolioTabs<IngestionMode>
+              variant="underline"
+              accent="vermilion"
+              size="sm"
+              ariaLabel="教学资源录入方式"
+              value={mode}
+              onChange={(next) => {
+                if (busy) return
+                setMode(next)
+                if (next === 'link' || next === 'fetch_url') setKind('blog')
+                else setKind('lecture')
+                setError('')
+              }}
+              items={modes.map(({ id, label, icon: Icon }) => ({
+                id,
+                label,
+                icon: <Icon size={14} />,
+                disabled: busy,
+              }))}
+            />
           </div>
         )}
 
         {!item && mode === 'upload' && (
           <label
-            className={
-              'relative flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-center text-sm focus-within:ring-2 ' +
-              (drag ? 'border-blue-500 bg-blue-50' : 'border-stone-300 bg-stone-50')
-            }
+            className="tw-dropzone"
+            data-drag={drag ? 'true' : undefined}
             onDragOver={(e) => {
               e.preventDefault()
               setDrag(true)
@@ -254,13 +351,20 @@ function ResourceForm({
               choose(e.dataTransfer.files[0])
             }}
           >
-            <FileUp size={23} color="var(--blue)" />
-            <span className="break-all">{file ? file.name : '点击选择文件，或拖放到这里'}</span>
-            <span className="muted text-xs">支持 TXT、MD、PDF、DOCX，上传后自动提取全文用于 AI 出题</span>
+            <span className="tw-dropzone__icon" aria-hidden="true">
+              <FileUp size={19} />
+            </span>
+            <span className="font-medium break-all">
+              {file ? file.name : '点击选择本地文件，或直接拖放到此处'}
+            </span>
+            <span className="muted text-xs">
+              支持 TXT、MD、PDF、DOCX；入库后自动抽取全文与公式供 AI 出题调用
+            </span>
             <input
               type="file"
               aria-label="选择资料文件"
               className="sr-only"
+              disabled={busy}
               accept=".txt,.md,.pdf,.docx"
               onChange={(e) => {
                 choose(e.target.files?.[0])
@@ -271,17 +375,16 @@ function ResourceForm({
         )}
 
         {!item && mode === 'fetch_url' && (
-          <div className="rounded-lg bg-paper p-3.5 text-xs leading-6 muted">
-            输入任意公开教学博客、知识百科或历年题解网页 URL，后端自动安全抓取并清洗正文入库（已拦截内网与非法协议），抓取后可直接用于“AI
-            出题”。
+          <div className="tw-callout">
+            输入任意公开教学博客、知识百科或历年题解网页 URL，后端将自动安全抓取并清洗正文入库（已拦截内网与非法协议），完成后可直接直连「AI
+            出题」。
           </div>
         )}
 
         {!item && mode === 'ai_guide' && (
-          <div className="rounded-lg bg-blue-50 p-3.5 text-xs leading-6 text-ink">
-            <strong className="text-brand">零手头资料按考纲生成讲义：</strong>
-            选择目标省份考情与新课标教材章节，后台 Worker
-            将调用你配置的大模型自动撰写含公式、典型例题与易错提醒的 Markdown 高考专题讲义。
+          <div className="tw-callout tw-callout--brass">
+            <strong className="text-[var(--ink)]">零手头资料按考纲生成专题讲义：</strong>
+            选定目标考区与新课标教材章节，后台 Worker 将调用已配置的大模型生成含 LaTeX 公式、典型例题与易错提醒的 Markdown 讲义。
           </div>
         )}
 
@@ -290,9 +393,10 @@ function ResourceForm({
             <input
               required
               type="url"
+              disabled={busy}
               minLength={mode === 'fetch_url' ? 10 : 8}
               maxLength={mode === 'fetch_url' ? 600 : 500}
-              className="field"
+              className="field font-mono text-[13px]"
               value={link}
               onChange={(e) => setLink(e.target.value)}
               placeholder="https://..."
@@ -300,10 +404,15 @@ function ResourceForm({
           </Field>
         )}
 
-        <Field label={mode === 'fetch_url' || mode === 'ai_guide' ? '资料标题（留空可自动生成）' : '资料标题'}>
+        <Field
+          label={
+            mode === 'fetch_url' || mode === 'ai_guide' ? '资料标题（留空可自动生成）' : '资料标题'
+          }
+        >
           <input
             required={mode !== 'fetch_url' && mode !== 'ai_guide'}
             maxLength={200}
+            disabled={busy}
             className="field"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -317,9 +426,15 @@ function ResourceForm({
           />
         </Field>
 
-        <div className={'grid grid-cols-2 gap-3 ' + (!item && mode !== 'ai_guide' ? 'sm:grid-cols-3' : '')}>
-          <Field label="学科">
+        <div
+          className={
+            'grid grid-cols-1 gap-3 sm:grid-cols-2 ' +
+            (!item && mode !== 'ai_guide' ? 'md:grid-cols-3' : '')
+          }
+        >
+          <Field label="学科" as="div">
             <Subjects
+              disabled={busy}
               value={subject}
               change={(s) => {
                 setSubject(s)
@@ -327,38 +442,34 @@ function ResourceForm({
               }}
             />
           </Field>
-          <Field label="目标考区">
-            <Provinces value={province} change={setProvince} />
+          <Field label="目标考区" as="div">
+            <Provinces disabled={busy} value={province} change={setProvince} />
           </Field>
           {!item && mode !== 'ai_guide' && (
-            <Field label="资料类型">
-              <select className="field" value={kind} onChange={(e) => setKind(e.target.value)}>
-                {Object.entries(kinds)
-                  .filter(([k]) => {
-                    if (mode === 'link') return k === 'blog' || k === 'video'
-                    if (mode === 'fetch_url') return k !== 'video'
-                    return k !== 'blog' && k !== 'video'
-                  })
-                  .map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-              </select>
+            <Field label="资料类型" as="div">
+              <SelectField
+                ariaLabel="资料类型"
+                disabled={busy}
+                value={kind}
+                onChange={setKind}
+                options={kindOptions}
+              />
             </Field>
           )}
         </div>
 
         {!item && mode !== 'upload' && (
-          <Field label="关联教材章节（30 章新课标）">
-            <select className="field" value={chapterId} onChange={(e) => setChapterId(e.target.value)}>
-              <option value="">不限定具体章节（通用专题）</option>
-              {(chapters.data ?? []).map((ch) => (
-                <option key={ch.id} value={ch.id}>
-                  {ch.book_name} · 第 {ch.chapter_no} 章 {ch.title}（{ch.grade_hint}）
-                </option>
-              ))}
-            </select>
+          <Field label="关联教材章节（30 章新课标）" as="div">
+            <SearchCombobox
+              disabled={busy}
+              ariaLabel="关联教材章节"
+              value={chapterId}
+              onChange={setChapterId}
+              options={chapterOptions}
+              placeholder="不限定具体章节（通用专题）"
+              searchPlaceholder="搜索教材册次或章节名…"
+              emptyText="未找到匹配章节"
+            />
           </Field>
         )}
 
@@ -367,6 +478,7 @@ function ResourceForm({
             <textarea
               className="field"
               rows={3}
+              disabled={busy}
               maxLength={1000}
               value={extraNotes}
               onChange={(e) => setExtraNotes(e.target.value)}
@@ -381,6 +493,7 @@ function ResourceForm({
               className="field"
               rows={6}
               required
+              disabled={busy}
               minLength={20}
               maxLength={100000}
               value={body}
@@ -395,46 +508,29 @@ function ResourceForm({
             <Field label="知识点标签">
               <input
                 className="field"
+                disabled={busy}
                 value={tags}
                 onChange={(e) => setTags(e.target.value)}
                 placeholder="多个知识点用逗号分隔，例如：导数，函数单调性，含参讨论"
               />
             </Field>
-            <Field label="简介">
+            <Field label="简介（可选）">
               <textarea
                 className="field"
                 rows={2}
+                disabled={busy}
                 maxLength={1000}
                 value={desc}
                 onChange={(e) => setDesc(e.target.value)}
-                placeholder="简述适用场景或重点内容（可选）"
+                placeholder="简述适用场景或核心考点"
               />
             </Field>
           </>
         )}
 
         {error && <ErrorNotice error={error} />}
-        <div className="row justify-end">
-          <button type="button" className="btn" disabled={busy} onClick={close}>
-            取消
-          </button>
-          <button className="btn primary" disabled={busy}>
-            {mode === 'ai_guide' && <Bot size={16} />}
-            {busy
-              ? mode === 'fetch_url'
-                ? '抓取解析中…'
-                : '提交中…'
-              : item
-                ? '保存修改'
-                : mode === 'fetch_url'
-                  ? '一键抓取入库'
-                  : mode === 'ai_guide'
-                    ? '提交 AI 生成讲义'
-                    : '添加资源'}
-          </button>
-        </div>
       </form>
-    </Modal>
+    </SpatialModal>
   )
 }
 
@@ -463,7 +559,10 @@ function OpenDirectoryPicker({ close, onImported }: { close: () => void; onImpor
     [subject],
   )
 
-  const existingSet = new Set([...(existing.data ?? []), ...importedUrls])
+  const existingSet = useMemo(
+    () => new Set([...(existing.data ?? []), ...importedUrls]),
+    [existing.data, importedUrls],
+  )
 
   async function importItem(item: OpenDirectoryItem) {
     if (importingIds.includes(item.id) || existingSet.has(item.source_url)) return
@@ -492,74 +591,230 @@ function OpenDirectoryPicker({ close, onImported }: { close: () => void; onImpor
   }
 
   return (
-    <Modal wide title="从权威公开资源库一键收录" onClose={close}>
-      <div className="stack">
-        <div className="row justify-between">
-          <p className="muted text-xs">
-            精选国家中小学智慧教育平台、人教社、B 站名师专题与公开真题检索，点击即可纳入本校资源库供学生同步学习。
-          </p>
-          <Subjects all value={subject} change={setSubject} />
+    <SpatialModal
+      open
+      onOpenChange={(next) => {
+        if (!next) close()
+      }}
+      size="lg"
+      sectionMarker="§ 权威收录"
+      title="权威公开资源库一键收录"
+      description="精选国家中小学智慧教育平台、人教社、名师专题与公开真题库，收录后立即同步给学生端。"
+      headerExtra={
+        <div className="w-[120px]">
+          <Subjects all size="sm" value={subject} change={setSubject} />
         </div>
+      }
+    >
+      <div className="space-y-3">
         {error && <ErrorNotice error={error} />}
         {dir.loading && !dir.data && <Loading />}
         {dir.error && <ErrorNotice error={dir.error} retry={dir.reload} />}
         {dir.data && !dir.data.length && (
           <Empty title="暂无可收录的公开资源" description="请切换学科查看其他权威免费公开平台与名师课程。" />
         )}
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {(dir.data ?? []).map((item) => {
             const added = existingSet.has(item.source_url)
             const busyItem = importingIds.includes(item.id)
             return (
-              <div
-                key={item.id}
-                className="flex flex-col gap-3 rounded-xl border border-line bg-paper p-4 sm:flex-row sm:items-center"
-              >
+              <div key={item.id} className="tw-dir-row">
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="row gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="badge teal">{item.platform}</span>
                     <span className="badge blue">{item.category}</span>
-                    <span className="badge">{subjects[item.subject]}</span>
+                    <SubjectTag subject={item.subject} />
                   </div>
-                  <h3 className="text-sm font-semibold text-ink">{item.title}</h3>
+                  <h3 className="text-[13.5px] font-semibold text-[var(--ink)]">{item.title}</h3>
                   <p className="muted text-xs leading-5">{item.description}</p>
                 </div>
-                <div className="row shrink-0 gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   {/^https?:\/\//i.test(item.source_url) && (
                     <a
-                      className="btn ghost text-xs"
+                      className="orrery-btn orrery-btn--ghost orrery-btn--xs"
                       href={item.source_url}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
                       原站
-                      <ExternalLink size={13} />
+                      <ExternalLink size={12} />
                     </a>
                   )}
-                  <button
-                    type="button"
-                    className={added ? 'btn' : 'btn primary'}
-                    disabled={added || busyItem}
+                  <TactileButton
+                    variant={added ? 'outline' : 'primary'}
+                    size="xs"
+                    disabled={added}
+                    loading={busyItem}
+                    iconLeft={added ? <Check size={13} /> : undefined}
                     onClick={() => void importItem(item)}
                   >
-                    {added ? (
-                      <>
-                        <Check size={14} />
-                        已收录
-                      </>
-                    ) : busyItem ? (
-                      '收录中…'
-                    ) : (
-                      '一键收录'
-                    )}
-                  </button>
+                    {added ? '已收录' : busyItem ? '收录中…' : '一键收录'}
+                  </TactileButton>
                 </div>
               </div>
             )
           })}
         </div>
       </div>
-    </Modal>
+    </SpatialModal>
+  )
+}
+
+function ResourcePreviewDrawer({
+  id,
+  canEdit,
+  onClose,
+  onEdit,
+  onCreateQuiz,
+}: {
+  id: number
+  canEdit: boolean
+  onClose: () => void
+  onEdit?: () => void
+  onCreateQuiz: () => void
+}) {
+  const { provinces, notify } = useWorkspace()
+  const { data, loading, error, reload } = useLoad(
+    async () => (await api.get<ResourceDetailOut>('/api/resources/' + id)).data,
+    [id],
+  )
+  const [downloading, setDownloading] = useState(false)
+
+  const provinceLabel = useMemo(() => {
+    if (!data) return ''
+    return (
+      provinces.find((p) => p.code === data.province_code)?.name ??
+      (data.province_code === 'ALL' ? '全国通用' : data.province_code)
+    )
+  }, [data, provinces])
+
+  async function handleDownload() {
+    if (!data?.original_filename) return
+    setDownloading(true)
+    try {
+      await download('/api/resources/' + id + '/download', data.original_filename)
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return (
+    <SpatialDrawer
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+      direction="right"
+      sectionMarker="§ 资源阅览"
+      title={data ? <MathText text={data.title} /> : '加载资料详情…'}
+      description={
+        data
+          ? `${kinds[data.resource_type] ?? data.resource_type} · ${provinceLabel} · 收录于 ${localDate(data.created_at)}`
+          : undefined
+      }
+      className="orrery-drawer-content--wide"
+      footer={
+        data ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+            <div className="flex items-center gap-2">
+              {canEdit && onEdit && (
+                <TactileButton
+                  variant="outline"
+                  size="sm"
+                  iconLeft={<Pencil size={14} />}
+                  onClick={onEdit}
+                >
+                  编辑信息
+                </TactileButton>
+              )}
+              {data.original_filename && (
+                <TactileButton
+                  variant="outline"
+                  size="sm"
+                  loading={downloading}
+                  iconLeft={<Download size={14} />}
+                  onClick={() => void handleDownload()}
+                >
+                  {downloading ? '下载中…' : '下载原文件'}
+                </TactileButton>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {data.source_url && /^https?:\/\//i.test(data.source_url) && (
+                <a
+                  className="orrery-btn orrery-btn--outline orrery-btn--sm"
+                  href={data.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <ExternalLink size={14} />
+                  打开原站
+                </a>
+              )}
+              <TactileButton
+                variant="primary"
+                size="sm"
+                iconLeft={<Bot size={14} />}
+                onClick={onCreateQuiz}
+              >
+                以此 AI 出题
+              </TactileButton>
+            </div>
+          </div>
+        ) : undefined
+      }
+    >
+      {loading && !data ? (
+        <Loading />
+      ) : error ? (
+        <ErrorNotice error={error} retry={reload} />
+      ) : (
+        data && (
+          <article className="space-y-4">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <SubjectTag subject={data.subject} />
+              <span className="badge">{kinds[data.resource_type] ?? data.resource_type}</span>
+              {data.source_origin && <span className="badge teal">来源：{data.source_origin}</span>}
+              {data.text_length > 0 && (
+                <span className="badge font-mono">{data.text_length.toLocaleString()} 字</span>
+              )}
+              {data.knowledge_tags.map((t) => (
+                <span key={t} className="badge">
+                  <MathText text={t} />
+                </span>
+              ))}
+            </div>
+
+            {data.description && (
+              <div className="tw-callout">
+                <MathText text={data.description} />
+              </div>
+            )}
+
+            {data.source_url && !/^https?:\/\//i.test(data.source_url) && (
+              <ErrorNotice error="该资源的外链协议无效，已被安全拦截。" />
+            )}
+
+            {data.extracted_text || data.text_preview ? (
+              <div className="pt-4 border-t border-[var(--line)]">
+                <MarkdownMath markdown={data.extracted_text || data.text_preview} />
+              </div>
+            ) : (
+              <Empty
+                title="暂无可预览的正文内容"
+                description={
+                  data.source_url
+                    ? '该条目为外部网页或视频资源，请点击下方「打开原站」浏览。'
+                    : '原文件未提取到文本正文，可点击「下载原文件」本地查看。'
+                }
+              />
+            )}
+          </article>
+        )
+      )}
+    </SpatialDrawer>
   )
 }
 
@@ -577,17 +832,23 @@ function ResourceDownload({ id, filename }: { id: number; filename: string }) {
     }
   }
   return (
-    <button
-      className="btn ghost"
+    <TactileButton
+      variant="ghost"
+      size="xs"
       title={busy ? '下载中…' : '下载原文件'}
       aria-label={'下载原文件 ' + filename}
-      disabled={busy}
-      onClick={save}
+      loading={busy}
+      onClick={() => void save()}
     >
-      <Download size={16} />
-    </button>
+      <Download size={14} />
+    </TactileButton>
   )
 }
+
+const FILTER_KIND_OPTIONS: SelectFieldOption[] = [
+  { value: '', label: '全部类型' },
+  ...Object.entries(kinds).map(([value, label]) => ({ value, label })),
+]
 
 export default function Resources() {
   const { navigate, notify, user, provinces } = useWorkspace()
@@ -600,19 +861,22 @@ export default function Resources() {
   const [edit, setEdit] = useState<Resource | 'new'>()
   const [openPicker, setOpenPicker] = useState(false)
   const [guideTaskId, setGuideTaskId] = useState('')
+  const [deletingId, setDeletingId] = useState<number | null>(null)
   const [preview, setPreview] = useState<number | undefined>(() => {
     const p = Number(params.get('preview'))
     return Number.isInteger(p) && p > 0 ? p : undefined
   })
-  const [remove, setRemove] = useState<Resource>()
+
   useEffect(() => {
     const p = Number(params.get('preview'))
     if (Number.isInteger(p) && p > 0) setPreview(p)
   }, [params])
+
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(query.trim()), 300)
     return () => clearTimeout(timer)
   }, [query])
+
   const { data, loading, error, reload } = useLoad(
     async () =>
       (
@@ -627,157 +891,290 @@ export default function Resources() {
       ).data,
     [subject, province, kind, search],
   )
+
+  const provinceName = useMemo(() => {
+    const map = new Map(provinces.map((p) => [p.code, p.name]))
+    return (code: string) => map.get(code) ?? (code === 'ALL' ? '全国通用' : code)
+  }, [provinces])
+
+  const previewResource = useMemo(
+    () => (preview ? data?.find((r) => r.id === preview) : undefined),
+    [data, preview],
+  )
+
+  function closePreview() {
+    setPreview(undefined)
+    if (params.has('preview')) {
+      const next = new URLSearchParams(params)
+      next.delete('preview')
+      setParams(next, { replace: true })
+    }
+  }
+
+  async function handleDeleteResource(r: Resource) {
+    const ok = await confirmAction({
+      title: '删除教学资源',
+      description: (
+        <>
+          确定删除《<MathText text={r.title} />》吗？上传的原文件与抽取正文都将一并永久删除，无法恢复。
+        </>
+      ),
+      confirmLabel: '确认删除',
+      cancelLabel: '取消',
+      tone: 'danger',
+      icon: <Trash2 size={17} strokeWidth={1.9} />,
+    })
+    if (!ok) return
+    setDeletingId(r.id)
+    try {
+      await api.delete('/api/resources/' + r.id)
+      if (preview === r.id) closePreview()
+      notify('资料已删除')
+      reload()
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
   return (
-    <div className="stack">
-      <PageTitle
-        title="AI 课本与资源"
-        description="支持上传文件、公开网页一键抓取、AI 按考纲生成讲义、权威平台一键收录，全部可溯源并直连 AI 出题。"
-      >
-        <button className="btn primary" onClick={() => navigate('/textbooks')}>
-          AI 课本精讲与导入
-        </button>
-        <button className="btn" onClick={() => setOpenPicker(true)}>
-          <Globe2 size={16} />
-          权威库一键收录
-        </button>
-        <button className="btn primary" onClick={() => setEdit('new')}>
-          <Plus size={17} />
-          添加 / 抓取 / AI 生成
-        </button>
-      </PageTitle>
+    <div className="tw-page">
+      <header className="tw-masthead">
+        <div className="tw-masthead__copy">
+          <div className="tw-masthead__kicker">
+            <span className="orrery-section-num">§ 教研资料库</span>
+          </div>
+          <h1 className="tw-masthead__title">AI 课本与资源</h1>
+          <p className="tw-masthead__desc">
+            支持文件上传、公开网页抓取、AI 按考纲生成讲义与权威平台收录；点击任意条目即在右侧抽屉即时阅览。
+          </p>
+        </div>
+        <div className="tw-masthead__actions">
+          <TactileButton
+            variant="outline"
+            size="sm"
+            iconLeft={<BookOpen size={14} />}
+            onClick={() => navigate('/textbooks')}
+          >
+            AI 课本精讲
+          </TactileButton>
+          <TactileButton
+            variant="outline"
+            size="sm"
+            iconLeft={<Globe2 size={14} />}
+            onClick={() => setOpenPicker(true)}
+          >
+            权威库收录
+          </TactileButton>
+          <TactileButton
+            variant="primary"
+            size="sm"
+            iconLeft={<Plus size={15} />}
+            onClick={() => setEdit('new')}
+          >
+            添加 / 抓取 / AI 生成
+          </TactileButton>
+        </div>
+      </header>
 
       {guideTaskId && (
-        <section className="card stack">
-          <div className="row justify-between">
-            <h2 className="section-title">AI 专题讲义生成进度</h2>
-            <button
-              className="btn ghost"
+        <section className="tw-panel">
+          <div className="tw-panel__header">
+            <div className="tw-section-head__title-row">
+              <span className="orrery-section-num">§ 队列</span>
+              <h2 className="tw-section-head__title">AI 专题讲义生成进度</h2>
+            </div>
+            <TactileButton
+              variant="ghost"
+              size="xs"
               onClick={() => setGuideTaskId('')}
               aria-label="隐藏进度"
             >
-              <X size={16} />
-            </button>
+              <X size={15} />
+            </TactileButton>
           </div>
-          <TaskProgress
-            id={guideTaskId}
-            onSuccess={(task) => {
-              notify('AI 专题讲义已生成并入库')
-              reload()
-              const rid = Number(task.result?.resource_id)
-              if (rid) setPreview(rid)
-            }}
-          />
+          <div className="tw-panel__body">
+            <TaskProgress
+              id={guideTaskId}
+              onSuccess={(task) => {
+                notify('AI 专题讲义已生成并入库')
+                reload()
+                const rid = Number(task.result?.resource_id)
+                if (rid) setPreview(rid)
+              }}
+            />
+          </div>
         </section>
       )}
 
-      <section className="card min-w-0">
-        <div className="teacher-filters grid grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-[minmax(220px,1fr)_repeat(3,minmax(110px,auto))]">
-          <label className="relative col-span-3 lg:col-span-1">
-            <Search className="muted absolute left-3 top-1/2 -translate-y-1/2" size={16} />
-            <input
-              className="field w-full"
-              style={{ paddingLeft: 36 }}
-              aria-label="搜索资料"
-              type="search"
-              placeholder="搜索标题、简介或知识点"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          <Subjects all value={subject} change={setSubject} />
-          <Provinces all value={province} change={setProvince} />
-          <select
-            className="field"
-            aria-label="资料类型"
-            value={kind}
-            onChange={(e) => setKind(e.target.value)}
-          >
-            <option value="">全部类型</option>
-            {Object.entries(kinds).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
+      <section className="tw-panel">
+        <div className="tw-toolbar">
+          <div className="tw-toolbar__controls">
+            <div className="tw-search-input">
+              <Search size={14} className="tw-search-input__icon" />
+              <input
+                aria-label="搜索资料"
+                type="search"
+                placeholder="搜索标题、简介或知识点…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <div className="tw-filter-chip">
+              <Subjects all size="sm" value={subject} change={setSubject} />
+            </div>
+            <div className="tw-filter-chip--wide">
+              <Provinces all size="sm" value={province} change={setProvince} />
+            </div>
+            <div className="tw-filter-chip">
+              <SelectField
+                size="sm"
+                ariaLabel="资料类型"
+                value={kind}
+                onChange={setKind}
+                options={FILTER_KIND_OPTIONS}
+              />
+            </div>
+          </div>
+          {data && (
+            <span className="font-mono text-xs muted orrery-tabular shrink-0">
+              共 {data.length} 条资源
+            </span>
+          )}
         </div>
+
         {loading && !data ? (
           <Loading />
         ) : error ? (
-          <ErrorNotice error={error} retry={reload} />
+          <div className="p-4">
+            <ErrorNotice error={error} retry={reload} />
+          </div>
         ) : !data?.length ? (
-          <Empty title="没有找到资料" description="可调整筛选条件，或点击上方按钮上传/抓取/AI 生成资料。" />
+          <div className="p-4">
+            <Empty
+              title="没有找到匹配的教学资源"
+              description="可调整筛选条件，或点击右上角按钮上传文件、抓取网页或 AI 生成讲义。"
+            />
+          </div>
         ) : (
-          <ul className="teacher-list mt-3">
-            {data.map((r) => {
-              const Icon =
-                r.resource_type === 'video'
-                  ? Video
-                  : r.resource_type === 'blog'
-                    ? Link2
-                    : r.resource_type === 'lecture'
-                      ? BookOpen
-                      : FileText
-              return (
-                <li key={r.id} className="flex flex-col items-start gap-2 sm:flex-row sm:gap-4">
-                  <span className="hidden h-10 w-10 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-600 sm:grid">
-                    <Icon size={20} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <button className="teacher-title" onClick={() => setPreview(r.id)}>
-                      <MathText text={r.title} />
-                    </button>
-                    <div className="muted mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                      {r.source_origin && <span className="badge teal">{r.source_origin}</span>}
-                      <span>
-                        {subjects[r.subject]} · {kinds[r.resource_type]}
-                      </span>
-                      <span>
-                        {provinces.find((p) => p.code === r.province_code)?.name ?? r.province_code}
-                      </span>
-                      <span>{localDate(r.created_at)}</span>
-                    </div>
-                    {!!r.knowledge_tags.length && (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {r.knowledge_tags.map((t) => (
-                          <span key={t} className="badge">
-                            <MathText text={t} />
+          <div className="tw-table-wrap" data-scroll-area="true">
+            <table className="tw-table">
+              <thead>
+                <tr>
+                  <th>资料名称与知识点</th>
+                  <th>类型 · 来源</th>
+                  <th>学科 · 考区</th>
+                  <th>入库日期</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.map((r) => {
+                  const Icon =
+                    r.resource_type === 'video'
+                      ? Video
+                      : r.resource_type === 'blog'
+                        ? Link2
+                        : r.resource_type === 'lecture'
+                          ? BookOpen
+                          : FileText
+                  const visibleTags = r.knowledge_tags.slice(0, 3)
+                  const extraTagCount = r.knowledge_tags.length - visibleTags.length
+                  return (
+                    <tr key={r.id}>
+                      <td className="max-w-[420px]">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="tw-resource-icon mt-0.5 hidden sm:inline-flex" aria-hidden="true">
+                            <Icon size={15} />
                           </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="teacher-actions">
-                    <button className="btn ghost" onClick={() => setPreview(r.id)}>
-                      预览
-                    </button>
-                    {r.original_filename && <ResourceDownload id={r.id} filename={r.original_filename} />}
-                    {r.teacher_id === user.id && (
-                      <>
-                        <button
-                          className="btn ghost"
-                          title="编辑资料"
-                          aria-label="编辑资料"
-                          onClick={() => setEdit(r)}
-                        >
-                          <Pencil size={16} />
-                        </button>
-                        <button
-                          className="btn ghost"
-                          title="删除资料"
-                          aria-label="删除资料"
-                          onClick={() => setRemove(r)}
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
+                          <div className="min-w-0 flex-1">
+                            <button
+                              type="button"
+                              className="teacher-title"
+                              onClick={() => setPreview(r.id)}
+                            >
+                              <MathText text={r.title} />
+                            </button>
+                            {!!visibleTags.length && (
+                              <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                                {visibleTags.map((t) => (
+                                  <span key={t} className="badge text-[11px] !py-0">
+                                    <MathText text={t} />
+                                  </span>
+                                ))}
+                                {extraTagCount > 0 && (
+                                  <span className="text-[11px] muted font-mono">+{extraTagCount}</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="badge">{kinds[r.resource_type] ?? r.resource_type}</span>
+                          {r.source_origin && (
+                            <span className="badge teal text-[11px]">{r.source_origin}</span>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <SubjectTag subject={r.subject} />
+                          <span className="text-xs muted">{provinceName(r.province_code)}</span>
+                        </div>
+                      </td>
+                      <td className="font-mono text-xs muted whitespace-nowrap">
+                        {compactDate(r.created_at)}
+                      </td>
+                      <td>
+                        <div className="teacher-actions">
+                          <TactileButton
+                            variant="ghost"
+                            size="xs"
+                            iconLeft={<Eye size={13} />}
+                            onClick={() => setPreview(r.id)}
+                          >
+                            阅览
+                          </TactileButton>
+                          {r.original_filename && (
+                            <ResourceDownload id={r.id} filename={r.original_filename} />
+                          )}
+                          {r.teacher_id === user.id && (
+                            <>
+                              <TactileButton
+                                variant="ghost"
+                                size="xs"
+                                title="编辑资料"
+                                aria-label="编辑资料"
+                                onClick={() => setEdit(r)}
+                              >
+                                <Pencil size={14} />
+                              </TactileButton>
+                              <TactileButton
+                                variant="ghost"
+                                size="xs"
+                                loading={deletingId === r.id}
+                                title="删除资料"
+                                aria-label="删除资料"
+                                onClick={() => void handleDeleteResource(r)}
+                              >
+                                <Trash2 size={14} />
+                              </TactileButton>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
+
       {edit && (
         <ResourceForm
           item={edit === 'new' ? undefined : edit}
@@ -794,35 +1191,28 @@ export default function Resources() {
           }}
         />
       )}
+
       {openPicker && <OpenDirectoryPicker close={() => setOpenPicker(false)} onImported={reload} />}
+
       {preview && (
-        <ResourcePreview
+        <ResourcePreviewDrawer
           id={preview}
-          onClose={() => {
-            setPreview(undefined)
-            if (params.has('preview')) {
-              const next = new URLSearchParams(params)
-              next.delete('preview')
-              setParams(next, { replace: true })
-            }
+          canEdit={Boolean(previewResource && previewResource.teacher_id === user.id)}
+          onClose={closePreview}
+          onEdit={
+            previewResource
+              ? () => {
+                  const target = previewResource
+                  closePreview()
+                  setEdit(target)
+                }
+              : undefined
+          }
+          onCreateQuiz={() => {
+            closePreview()
+            navigate('/teacher/studio?create=ai')
           }}
         />
-      )}
-      {remove && (
-        <ConfirmDelete
-          title="删除教学资源"
-          cancel={() => setRemove(undefined)}
-          remove={async () => {
-            await api.delete('/api/resources/' + remove.id)
-            notify('资料已删除')
-            setRemove(undefined)
-            reload()
-          }}
-        >
-          确定删除《
-          <MathText text={remove.title} />
-          》吗？上传的原文件也将一并删除，无法恢复。
-        </ConfirmDelete>
       )}
     </div>
   )

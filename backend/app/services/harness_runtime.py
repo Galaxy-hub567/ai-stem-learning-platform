@@ -8,7 +8,7 @@ with ONE authoritative execution path backed by:
   - Chunked textbook retrieval with owner-scoping & page/chapter provenance (fixes [:3000] truncation)
   - Tier-1 Native Mafs Declarative Function Lab (`stem_scene`, L1 SymPy + L2 NumPy verified in <1s)
   - Tier-2 CSP iframe sandbox escape hatch (`interactive-sim-builder`) & `explainer-video-director`
-  - 5-stage POE-T evidence guardrail (Predict -> Observe -> Explain -> Transfer -> Evidence-backed Graph)
+  - 5-stage evidence guardrail (Predict -> Observe -> Explain -> Transfer -> Evidence-backed Graph)
 """
 from __future__ import annotations
 
@@ -170,19 +170,16 @@ def materialize_native_math_scene(
     usage.record_tool("mafs_scene_builder")
     combined = f"{topic}\n{brief}".strip()
     inline_expr = _extract_inline_math_expr(combined)
-    poe_prompt = (
-        f"先在脑中预测：改变参数或移动切点 x₀ 时，「{node_title}」的导数符号、单调区间与极值点会如何迁移？"
-        "再拖动下方滑块与曲线上的点 P 收集实时读数，点击「记录当前实验读数并进入解释」。"
-    )
+    poe_prompt = "沿曲线移动切点，观察斜率的正负。改变一个参数后，函数的单调区间和极值点有什么变化？"
     scene = build_verified_mafs_scene(
         topic=combined,
         expr=inline_expr,
-        title=f"{node_title} · 原生函数实验室",
+        title=node_title,
         poe_prompt=poe_prompt,
     )
     return {
         "kind": "stem_scene",
-        "title": scene.get("title") or f"{node_title} · 原生函数实验室",
+        "title": scene.get("title") or node_title,
         "brief": brief or topic,
         "scene": scene,
     }
@@ -216,18 +213,15 @@ def materialize_native_physics_scene(
     usage.record_tool("physics_verifier")
     usage.record_tool("rk4_physics_scene_builder")
     combined = f"{topic}\n{brief}".strip()
-    poe_prompt = (
-        f"先在脑中预测：改变控制参数时，「{node_title}」的轨迹曲率、速度或能量转化会如何变化？"
-        "再点击播放或拖动下方参数滑块收集实时读数，点击「记录当前实验读数并进入解释」。"
-    )
+    poe_prompt = "只改变一个条件，预测物体的速度会怎样变化。比较前后两次运动，哪些读数能说明原因？"
     scene = build_verified_physics_scene(
         topic=combined,
-        title=f"{node_title} · 原生物理实验室",
+        title=node_title,
         poe_prompt=poe_prompt,
     )
     return {
         "kind": "physics_scene",
-        "title": scene.get("title") or f"{node_title} · 原生物理实验室",
+        "title": scene.get("title") or node_title,
         "brief": brief or topic,
         "scene": scene,
     }
@@ -262,25 +256,22 @@ def materialize_native_chemistry_scene(
     usage.record_tool("chemistry_verifier")
     usage.record_tool("chemistry_scene_builder")
     combined = f"{topic}\n{brief}".strip()
-    poe_prompt = (
-        f"先在脑中预测：围绕「{node_title}」，改变温度/压强/催化剂或旋转 3D 分子空间构型时，平衡转化率或键角极性会如何表现？"
-        "再操作右侧实验收集实时读数，点击「记录当前实验读数并进入解释」。"
-    )
+    poe_prompt = "先作一个预测，再比较两次观察的结果。哪些变化取决于实验条件，哪些性质保持不变？"
     scene = build_verified_chemistry_scene(
         topic=combined,
-        title=f"{node_title} · 原生化学实验室",
+        title=node_title,
         poe_prompt=poe_prompt,
     )
     return {
         "kind": "chemistry_scene",
-        "title": scene.get("title") or f"{node_title} · 原生化学实验室",
+        "title": scene.get("title") or node_title,
         "brief": brief or topic,
         "scene": scene,
     }
 
 
 def _build_transfer_quiz(node_title: str, subject: str, topic: str) -> dict[str, Any]:
-    """Independent POE-T transfer check required before promoting a node to mastered."""
+    """Independent transfer check required before promoting a node to mastered."""
     if subject == "math":
         return {
             "kind": "quiz",
@@ -379,12 +370,14 @@ def execute_harness_turn(
 
     prov = db.get(ProvinceProfile, province_code)
     prov_name = prov.name if prov else province_code
-    model_lbl = cfg.model_name if cfg.source != "unconfigured" else "演示引擎"
 
     plan = _safe_json(ls.plan_json, {"nodes": [], "edges": []})
     nodes = plan.get("nodes") or []
     cur_idx = next((i for i, n in enumerate(nodes) if n.get("id") == ls.current_node_id), 0)
     current_node = nodes[cur_idx] if nodes else {"id": "n1", "title": ls.title, "status": "current"}
+    # Shared lessons use short stage labels. Evidence belongs to the scientific topic.
+    if plan.get("share_source"):
+        current_node = {**current_node, "title": ls.title}
     next_node = nodes[cur_idx + 1] if cur_idx + 1 < len(nodes) else None
 
     query_text = " ".join(p for p in [ls.title, current_node.get("title", ""), message, observation_summary] if p)
@@ -420,7 +413,7 @@ def execute_harness_turn(
         if use_native_math:
             emit("status", {
                 "stage": "demo",
-                "label": "正在调用 SymPy + NumPy 验算并装配原生 Mafs 函数实验室…",
+                "label": "正在绘制函数图像，核对导数与特征点…",
                 "detail": title,
             })
             scene_w = materialize_native_math_scene(
@@ -436,7 +429,7 @@ def execute_harness_turn(
                     session_id=session_id,
                     role="demo_artifact",
                     phase=phase_name,
-                    content_md=f"已生成原生 Mafs 函数实验：**{scene_w['title']}**（{ver_tag}）",
+                    content_md=f"函数图像已绘制：**{scene_w['title']}**（{ver_tag}）",
                     widget_json=json.dumps(scene_w, ensure_ascii=False),
                     usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
                     mode="native_mafs",
@@ -451,7 +444,7 @@ def execute_harness_turn(
         if use_native_phys:
             emit("status", {
                 "stage": "demo",
-                "label": "正在运行 RK4 数值积分与 L3 物理守恒校验，装配原生物理实验室…",
+                "label": "正在计算运动轨迹，核对守恒关系…",
                 "detail": title,
             })
             phys_w = materialize_native_physics_scene(
@@ -467,7 +460,7 @@ def execute_harness_turn(
                     session_id=session_id,
                     role="demo_artifact",
                     phase=phase_name,
-                    content_md=f"已生成原生 RK4 物理实验：**{phys_w['title']}**（{ver_tag}）",
+                    content_md=f"运动轨迹已绘制：**{phys_w['title']}**（{ver_tag}）",
                     widget_json=json.dumps(phys_w, ensure_ascii=False),
                     usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
                     mode="native_rk4",
@@ -482,7 +475,7 @@ def execute_harness_turn(
         if use_native_chem:
             emit("status", {
                 "stage": "demo",
-                "label": "正在运行 L3 化学计量/范特霍夫平衡与 3D 几何验算，装配原生化学实验室…",
+                "label": "正在核对化学平衡或分子构型…",
                 "detail": title,
             })
             chem_w = materialize_native_chemistry_scene(
@@ -498,7 +491,7 @@ def execute_harness_turn(
                     session_id=session_id,
                     role="demo_artifact",
                     phase=phase_name,
-                    content_md=f"已生成原生化学实验：**{chem_w['title']}**（{ver_tag}）",
+                    content_md=f"化学实验已就绪：**{chem_w['title']}**（{ver_tag}）",
                     widget_json=json.dumps(chem_w, ensure_ascii=False),
                     usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
                     mode="native_chemistry",
@@ -512,7 +505,7 @@ def execute_harness_turn(
         usage.record_tool("interactive-sim-builder")
         emit("status", {
             "stage": "demo",
-            "label": f"已调度技能 interactive-sim-builder · 正在用 {model_lbl} 编写定制交互仿真…",
+            "label": "正在准备交互演示…",
             "detail": title or ls.title,
         })
         try:
@@ -531,7 +524,7 @@ def execute_harness_turn(
                     session_id=session_id,
                     role="demo_artifact",
                     phase=phase_name,
-                    content_md=f"已调度技能 `interactive-sim-builder` 生成专属交互仿真：**{demo_w['title']}**",
+                    content_md=f"交互演示已就绪：**{demo_w['title']}**",
                     widget_json=json.dumps(demo_w, ensure_ascii=False),
                     usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
                     mode=demo_w["artifact"]["engine_mode"],
@@ -578,7 +571,7 @@ def execute_harness_turn(
             if explicit_structured and not casual_opening:
                 emit("status", {
                     "stage": "plan",
-                    "label": f"已连接 {model_lbl}，正在{'识图并' if opening_img else ''}规划学习路线与第 1 步精讲…",
+                    "label": f"正在{'识图并' if opening_img else ''}规划学习路线与第 1 步精讲…",
                     "detail": opening_text[:60],
                 })
                 new_plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
@@ -612,7 +605,7 @@ def execute_harness_turn(
             else:
                 emit("status", {
                     "stage": "thinking",
-                    "label": f"已连接 {model_lbl}，正在{'识图并' if opening_img else ''}准备回复…",
+                    "label": f"正在{'识图并' if opening_img else ''}准备回复…",
                     "detail": opening_text[:60],
                 })
                 lesson_md, mode, inline_widget = generate_direct_agent_reply(
@@ -680,7 +673,7 @@ def execute_harness_turn(
         else:
             emit("status", {
                 "stage": "probe",
-                "label": f"已连接 {model_lbl}，正在{'识图并' if opening_img else ''}设计 POE 预测摸底探针…",
+                "label": f"正在{'识图并' if opening_img else ''}准备一道预测题…",
                 "detail": opening_text[:60],
             })
             intro_md, probe_widget, mode = generate_prober_opening(
@@ -690,8 +683,10 @@ def execute_harness_turn(
                 prov_name=prov_name,
                 source_excerpt=excerpt,
                 image_data_url=opening_img,
-                on_event=emit,
+                on_event=emit if cfg.source != "unconfigured" else None,
             )
+            if mode == "demo_engine":
+                intro_md = "先凭直觉选一个答案。你是根据哪个条件作出判断的？"
             usage.add_completion(intro_md)
             db.add(
                 LearningTurn(
@@ -713,7 +708,7 @@ def execute_harness_turn(
         emit("session", out)
         return out, snap
 
-    # ── CASE B: Ongoing Turn (POE-T answer / observation / free chat / demo / video) ──
+    # ── CASE B: Ongoing Turn (answer / observation / free chat / demo / video) ──
     learner_summary = (message or "").strip()
     obs_clean = (observation_summary or "").strip()
     answered_role: Optional[str] = None
@@ -848,7 +843,7 @@ def execute_harness_turn(
     if ls.phase == "probing":
         emit("status", {
             "stage": "plan",
-            "label": f"正在由 {model_lbl} 评估预测摸底结果并生成专属学习路线…",
+            "label": "正在根据你的回答安排学习步骤…",
             "detail": learner_summary[:60],
         })
         new_plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
@@ -909,7 +904,7 @@ def execute_harness_turn(
         has_structured = answer is not None or bool(obs_clean)
         emit("status", {
             "stage": "thinking",
-            "label": f"正在由 {model_lbl} 思考回复…",
+            "label": "正在整理思路…",
             "detail": current_node["title"],
         })
         reply_md, next_widget, demo_brief, advance, mode = generate_teacher_next_step(
@@ -940,7 +935,7 @@ def execute_harness_turn(
             demo_brief = None
         usage.add_completion(reply_md)
 
-        # POE-T Guardrail: after student observes/explains, gate mastery promotion behind a `transfer` check
+        # Guardrail: after student observes/explains, gate mastery promotion behind a `transfer` check
         ev_summary = summarize_session_evidence(db, session_id)
         cur_node_ev = next((n for n in ev_summary["nodes"] if n["node_id"] == current_node.get("id")), None)
         has_transfer_pass = bool(cur_node_ev and cur_node_ev.get("transfer_verified")) or transfer_verified_this_turn
@@ -1025,7 +1020,7 @@ def execute_harness_turn(
             usage.record_tool("explainer-video-director")
             emit("status", {
                 "stage": "video",
-                "label": "已调度技能 explainer-video-director · 正在规划分镜与 Manim 脚本…",
+                "label": "正在准备视频讲解…",
                 "detail": ls.title,
             })
             try:
@@ -1042,7 +1037,7 @@ def execute_harness_turn(
                         session_id=session_id,
                         role="demo_artifact",
                         phase=ls.phase,
-                        content_md=f"已调度技能 `explainer-video-director` 生成分镜讲解视频：**{vid_w['title']}**",
+                        content_md=f"讲解视频已就绪：**{vid_w['title']}**",
                         widget_json=json.dumps(vid_w, ensure_ascii=False),
                         usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
                         mode=vid_w["artifact"]["engine_mode"],
@@ -1069,8 +1064,7 @@ def execute_harness_turn(
             usage.record_tool("knowledge-chain-extractor")
             emit("status", {
                 "stage": "extract",
-                "label": "迁移验证已通过 · 正在自动沉淀命题与推理链至个人星图…",
-                "detail": "knowledge-chain-extractor",
+                "label": "已通过迁移练习，正在更新你的知识星图…",
             })
             prose = "\n\n".join([*(t.content_md for t in teacher_turns), reply_md])
             ext_res = run_extraction_pipeline(
@@ -1092,9 +1086,8 @@ def execute_harness_turn(
                         role="assistant",
                         phase=ls.phase,
                         content_md=(
-                            f"已基于 POE-T 迁移证据自动调用 `knowledge-chain-extractor`，"
-                            f"将 **{ext_res['added_nodes']} 个命题节点** 与 **{ext_res['added_edges']} 条推理链** "
-                            f"沉淀点亮至你的个人知识星图。"
+                            f"你的知识星图新增了 **{ext_res['added_nodes']} 个概念** "
+                            f"和 **{ext_res['added_edges']} 条推理关系**。"
                         ),
                         usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
                         mode="knowledge-chain-extractor",

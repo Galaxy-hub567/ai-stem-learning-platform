@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useRef } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
-import { Drawer } from 'vaul'
 import { AnimatePresence, motion } from 'motion/react'
 import { X } from 'lucide-react'
 import { useTactileFeedback } from '../feedback'
-import { BACKDROP_VARIANTS, MODAL_VARIANTS } from '../motion'
+import { BACKDROP_VARIANTS, DRAWER_VARIANTS, MODAL_VARIANTS } from '../motion'
 
 export type SpatialModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
@@ -26,6 +25,15 @@ export interface SpatialModalProps {
   bodyClassName?: string
   ariaLabel?: string
   children: React.ReactNode
+}
+
+function isBlockedByConfirmDialog(eventDetails: Dialog.Root.ChangeEventDetails): boolean {
+  if (typeof document === 'undefined') return false
+  const target = (eventDetails.event as Event | undefined)?.target
+  if (target instanceof Element && target.closest('[data-orrery-confirm-dialog="true"]')) {
+    return true
+  }
+  return Boolean(document.querySelector('[data-orrery-confirm-dialog="true"]'))
 }
 
 export function SpatialModal({
@@ -59,6 +67,10 @@ export function SpatialModal({
   const handleOpenChange = useCallback(
     (nextOpen: boolean, eventDetails: Dialog.Root.ChangeEventDetails) => {
       if (!nextOpen) {
+        if (isBlockedByConfirmDialog(eventDetails)) {
+          eventDetails.cancel()
+          return
+        }
         eventDetails.preventUnmountOnClose()
       }
       onOpenChange(nextOpen)
@@ -150,6 +162,7 @@ export function SpatialModal({
                 )}
 
                 <div
+                  data-scroll-area="true"
                   className={['orrery-modal__body', bodyClassName]
                     .filter(Boolean)
                     .join(' ')}
@@ -200,96 +213,150 @@ export function SpatialDrawer({
   showClose = true,
   showHandle,
   dismissible = true,
-  handleOnly = false,
-  snapPoints,
   className,
   bodyClassName,
   children,
 }: SpatialDrawerProps): React.JSX.Element {
+  const actionsRef = useRef<Dialog.Root.Actions | null>(null)
   const feedback = useTactileFeedback()
+  const wasOpenRef = useRef<boolean>(false)
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      feedback.thunk()
+    }
+    wasOpenRef.current = open
+  }, [feedback, open])
+
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean, eventDetails: Dialog.Root.ChangeEventDetails) => {
+      if (!nextOpen) {
+        if (!dismissible && eventDetails.reason !== 'close-press' && eventDetails.reason !== 'imperative-action') {
+          eventDetails.cancel()
+          return
+        }
+        if (isBlockedByConfirmDialog(eventDetails)) {
+          eventDetails.cancel()
+          return
+        }
+        eventDetails.preventUnmountOnClose()
+      }
+      onOpenChange(nextOpen)
+    },
+    [dismissible, onOpenChange],
+  )
+
+  const handleExitComplete = useCallback(() => {
+    actionsRef.current?.unmount()
+  }, [])
+
   const resolvedShowHandle =
     showHandle ?? (direction === 'bottom' || direction === 'top')
   const hasVisibleHeader = Boolean(title || description || sectionMarker || showClose)
 
   return (
-    <Drawer.Root
+    <Dialog.Root
       open={open}
-      onOpenChange={onOpenChange}
-      direction={direction}
-      dismissible={dismissible}
-      handleOnly={handleOnly}
-      snapPoints={snapPoints}
+      onOpenChange={handleOpenChange}
+      actionsRef={actionsRef}
+      disablePointerDismissal={!dismissible}
     >
-      <Drawer.Portal>
-        <Drawer.Overlay className="orrery-drawer-overlay" />
-        <Drawer.Content
-          className={[
-            'orrery-drawer-content',
-            `orrery-drawer-content--${direction}`,
-            className,
-          ]
-            .filter(Boolean)
-            .join(' ')}
-        >
-          {resolvedShowHandle && (
-            <Drawer.Handle className="orrery-drawer__handle" />
-          )}
+      <AnimatePresence onExitComplete={handleExitComplete}>
+        {open && (
+          <Dialog.Portal keepMounted>
+            <Dialog.Backdrop
+              forceRender
+              className="orrery-drawer-overlay"
+              render={
+                <motion.div
+                  variants={BACKDROP_VARIANTS}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                />
+              }
+            />
+            <Dialog.Viewport className="orrery-drawer-viewport">
+              <Dialog.Popup
+                className={[
+                  'orrery-drawer-content',
+                  `orrery-drawer-content--${direction}`,
+                  className,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                render={
+                  <motion.div
+                    variants={DRAWER_VARIANTS[direction]}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                  />
+                }
+              >
+                {resolvedShowHandle && (
+                  <div className="orrery-drawer__handle" aria-hidden="true" />
+                )}
 
-          {hasVisibleHeader ? (
-            <div className="orrery-modal__header">
-              <div className="orrery-modal__heading">
-                {sectionMarker && (
-                  <span className="orrery-section-num">{sectionMarker}</span>
-                )}
-                {title !== undefined && title !== null ? (
-                  <Drawer.Title className="orrery-modal__title">
-                    {title}
-                  </Drawer.Title>
+                {hasVisibleHeader ? (
+                  <div className="orrery-modal__header">
+                    <div className="orrery-modal__heading">
+                      {sectionMarker && (
+                        <span className="orrery-section-num">{sectionMarker}</span>
+                      )}
+                      {title !== undefined && title !== null ? (
+                        <Dialog.Title className="orrery-modal__title">
+                          {title}
+                        </Dialog.Title>
+                      ) : (
+                        <Dialog.Title className="orrery-sr-only">抽屉面板</Dialog.Title>
+                      )}
+                      {description !== undefined && description !== null ? (
+                        <Dialog.Description className="orrery-modal__desc">
+                          {description}
+                        </Dialog.Description>
+                      ) : (
+                        <Dialog.Description className="orrery-sr-only">
+                          抽屉详细内容
+                        </Dialog.Description>
+                      )}
+                    </div>
+                    {showClose && (
+                      <Dialog.Close
+                        className="orrery-modal__close"
+                        aria-label="关闭抽屉"
+                        onClick={() => feedback.click()}
+                      >
+                        <X size={16} strokeWidth={1.9} />
+                      </Dialog.Close>
+                    )}
+                  </div>
                 ) : (
-                  <Drawer.Title className="orrery-sr-only">抽屉面板</Drawer.Title>
+                  <>
+                    <Dialog.Title className="orrery-sr-only">抽屉面板</Dialog.Title>
+                    <Dialog.Description className="orrery-sr-only">
+                      抽屉详细内容
+                    </Dialog.Description>
+                  </>
                 )}
-                {description !== undefined && description !== null ? (
-                  <Drawer.Description className="orrery-modal__desc">
-                    {description}
-                  </Drawer.Description>
-                ) : (
-                  <Drawer.Description className="orrery-sr-only">
-                    抽屉详细内容
-                  </Drawer.Description>
-                )}
-              </div>
-              {showClose && (
-                <Drawer.Close
-                  className="orrery-modal__close"
-                  aria-label="关闭抽屉"
-                  onClick={() => feedback.click()}
+
+                <div
+                  data-scroll-area="true"
+                  className={['orrery-modal__body', bodyClassName]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
-                  <X size={16} strokeWidth={1.9} />
-                </Drawer.Close>
-              )}
-            </div>
-          ) : (
-            <>
-              <Drawer.Title className="orrery-sr-only">抽屉面板</Drawer.Title>
-              <Drawer.Description className="orrery-sr-only">
-                抽屉详细内容
-              </Drawer.Description>
-            </>
-          )}
+                  {children}
+                </div>
 
-          <div
-            className={['orrery-modal__body', bodyClassName]
-              .filter(Boolean)
-              .join(' ')}
-          >
-            {children}
-          </div>
-
-          {footer !== undefined && footer !== null && (
-            <div className="orrery-modal__footer">{footer}</div>
-          )}
-        </Drawer.Content>
-      </Drawer.Portal>
-    </Drawer.Root>
+                {footer !== undefined && footer !== null && (
+                  <div className="orrery-modal__footer">{footer}</div>
+                )}
+              </Dialog.Popup>
+            </Dialog.Viewport>
+          </Dialog.Portal>
+        )}
+      </AnimatePresence>
+    </Dialog.Root>
   )
 }

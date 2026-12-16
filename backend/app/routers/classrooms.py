@@ -1,7 +1,9 @@
-from typing import Optional
+import json
+import re
 import secrets
 import string
 from collections import defaultdict
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -17,6 +19,7 @@ from app.models import (
     ExtractedConceptNode,
     LearningEvidence,
     LearningSession,
+    LearningTurn,
     ProvinceProfile,
     Question,
     Quiz,
@@ -140,43 +143,51 @@ def join_classroom(
     return _classroom_summary(session, cls)
 
 
+def _classroom_for_reader(session: Session, classroom_id: int, user: User) -> tuple[Classroom, list[ClassroomMember]]:
+    cls = session.get(Classroom, classroom_id)
+    if not cls:
+        raise HTTPException(status_code=404, detail="班级不存在")
+    members = list(session.exec(
+        select(ClassroomMember)
+        .where(ClassroomMember.classroom_id == classroom_id)
+        .order_by(ClassroomMember.joined_at.asc())
+    ).all())
+    if user.role == "teacher" and cls.teacher_id == user.id:
+        return cls, members
+    if user.role == "student" and any(m.student_id == user.id for m in members):
+        return cls, members
+    raise HTTPException(status_code=403, detail="无权查看该班级")
+
+
 @router.get("/{classroom_id}", summary="查看班级详情、成员花名册与班级学情画像")
 def get_classroom_detail(
     classroom_id: int,
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
-    cls = session.get(Classroom, classroom_id)
-    if not cls:
-        raise HTTPException(status_code=404, detail="班级不存在")
-    members = session.exec(
-        select(ClassroomMember).where(ClassroomMember.classroom_id == classroom_id).order_by(ClassroomMember.joined_at.asc())
-    ).all()
-    student_ids = [m.student_id for m in members]
-    if user.role == "teacher" and cls.teacher_id != user.id:
-        raise HTTPException(status_code=403, detail="无权查看其他教师的班级")
-    if user.role == "student" and user.id not in student_ids:
-        raise HTTPException(status_code=403, detail="您尚未加入该班级")
+    cls, members = _classroom_for_reader(session, classroom_id, user)
 
     summary = _classroom_summary(session, cls).model_dump()
     roster = []
     kp_wrong_counts: dict[str, int] = defaultdict(int)
 
     for m in members:
+        wrongs = session.exec(
+            select(Question.knowledge_point)
+            .join(WrongQuestion, WrongQuestion.question_id == Question.id)
+            .where(WrongQuestion.student_id == m.student_id, WrongQuestion.mastered == False)  # noqa: E712
+        ).all()
+        for kp in wrongs:
+            kp_wrong_counts[kp] += 1
+
+        if user.role != "teacher" and m.student_id != user.id:
+            continue
         stu = session.get(User, m.student_id)
         if not stu:
             continue
         subs = session.exec(select(Submission).where(Submission.student_id == stu.id)).all()
         valid = [s for s in subs if s.max_score > 0]
         acc = round(sum((s.total_score / s.max_score) * 100 for s in valid) / len(valid), 1) if valid else None
-        wrongs = session.exec(
-            select(WrongQuestion, Question)
-            .join(Question, WrongQuestion.question_id == Question.id)
-            .where(WrongQuestion.student_id == stu.id, WrongQuestion.mastered == False)  # noqa: E712
-        ).all()
-        for _w, q in wrongs:
-            kp_wrong_counts[q.knowledge_point] += 1
-
         roster.append(
             {
                 "student_id": stu.id,
@@ -236,19 +247,8 @@ def get_classroom_heatmap(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
-    cls = session.get(Classroom, classroom_id)
-    if not cls:
-        raise HTTPException(status_code=404, detail="班级不存在")
-    members = session.exec(
-        select(ClassroomMember)
-        .where(ClassroomMember.classroom_id == classroom_id)
-        .order_by(ClassroomMember.joined_at.asc())
-    ).all()
+    cls, members = _classroom_for_reader(session, classroom_id, user)
     student_ids = [m.student_id for m in members]
-    if user.role == "teacher" and cls.teacher_id != user.id:
-        raise HTTPException(status_code=403, detail="无权查看其他教师的班级热力图")
-    if user.role == "student" and user.id not in student_ids:
-        raise HTTPException(status_code=403, detail="您尚未加入该班级")
 
     # Collect cohort students
     students = []
@@ -259,6 +259,9 @@ def get_classroom_heatmap(
 
     # Aggregate misconception & mastery signals per (student, concept)
     concept_meta: dict[str, dict] = {}
+    # Session and graph titles can contain names or free-form private questions.
+    # Students may see curriculum labels and their own titles, never a peer's raw text.
+    visible_labels: set[str] = set()
     stu_wrong_map: dict[tuple[str, str], int] = defaultdict(int)
     stu_mastery_map: dict[tuple[str, str], str] = {}
     stu_transfer_fail: dict[tuple[str, str], int] = defaultdict(int)
@@ -276,6 +279,7 @@ def get_classroom_heatmap(
             if not kp:
                 continue
             concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": qz.subject or cls.subject or "physics"})
+            visible_labels.add(kp)
             if not w.mastered:
                 stu_wrong_map[(w.student_id, kp)] += 1
             elif (w.student_id, kp) not in stu_mastery_map:
@@ -313,6 +317,8 @@ def get_classroom_heatmap(
             if not kp:
                 continue
             concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": gn.subject or "physics"})
+            if gn.user_id == user.id:
+                visible_labels.add(kp)
             prev = stu_mastery_map.get((gn.user_id, kp))
             if gn.mastery == "mastered" or prev != "mastered":
                 stu_mastery_map[(gn.user_id, kp)] = gn.mastery
@@ -327,6 +333,8 @@ def get_classroom_heatmap(
             if not kp:
                 continue
             concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": ls.subject or "physics"})
+            if ev.user_id == user.id:
+                visible_labels.add(kp)
             if ev.stage == "transfer":
                 if ev.is_verified:
                     stu_transfer_pass[(ev.user_id, kp)] += 1
@@ -376,11 +384,14 @@ def get_classroom_heatmap(
     ranked_concepts.sort(key=lambda c: (-c["risk_score"], -c["total_wrongs"], c["label"]))
     top_concepts = ranked_concepts[:10]
 
-    # Build Student x Concept Matrix
+    # Keep the cohort totals independent of which personal rows can be returned.
+    visible_concepts = [c for c in top_concepts if user.role == "teacher" or c["key"] in visible_labels]
+
     matrix = []
     total_active_cells = 0
     total_mastered_cells = 0
     for stu in students:
+        include_row = user.role == "teacher" or stu.id == user.id
         cells = []
         for c in top_concepts:
             kp = c["key"]
@@ -404,6 +415,8 @@ def get_classroom_heatmap(
             else:
                 state = 0
                 state_label = "尚未涉足"
+            if not include_row or (user.role != "teacher" and kp not in visible_labels):
+                continue
             cells.append(
                 {
                     "concept_key": kp,
@@ -413,6 +426,8 @@ def get_classroom_heatmap(
                     "transfer_verified": state == 3,
                 }
             )
+        if not include_row:
+            continue
         matrix.append(
             {
                 "student_id": stu.id,
@@ -428,18 +443,32 @@ def get_classroom_heatmap(
         .where(ClassroomAssignment.classroom_id == classroom_id)
         .order_by(ClassroomAssignment.created_at.desc())
     ).all()
+    # A teacher may rename a task and a student may rename their copy. Count
+    # distinct members by the actual source, without querying private titles.
+    forked_by: dict[str, set[str]] = defaultdict(set)
+    if raw_assignments and student_ids:
+        fork_rows = session.exec(
+            select(LearningSession.user_id, LearningSession.plan_json, LearningTurn.content_md)
+            .join(LearningTurn, LearningTurn.session_id == LearningSession.id)
+            .where(LearningSession.user_id.in_(student_ids), LearningTurn.mode == "share_fork")
+        )
+        for student_id, raw_plan, opening in fork_rows:
+            try:
+                plan = json.loads(raw_plan)
+            except (TypeError, ValueError):
+                plan = {}
+            source = plan.get("share_source") if isinstance(plan, dict) else None
+            slug = source.get("slug") if isinstance(source, dict) else None
+            if not slug:
+                # Pre-v6 copies recorded their origin in the opening line.
+                match = re.search(r"分享的实验(?:卡片|手稿)（v[0-9]+，\s*`?/share/([\w-]+)`?）", opening)
+                slug = match.group(1) if match else None
+            if isinstance(slug, str):
+                forked_by[slug].add(student_id)
+
     assignments_out = []
     for a in raw_assignments:
         sh = session.exec(select(SharedArtifact).where(SharedArtifact.slug == a.share_slug)).first()
-        forked_count = 0
-        if student_ids:
-            forked_sessions = session.exec(
-                select(LearningSession).where(
-                    LearningSession.user_id.in_(student_ids),
-                    LearningSession.title.contains(a.title[:24]),
-                )
-            ).all()
-            forked_count = len({fs.user_id for fs in forked_sessions})
         assignments_out.append(
             {
                 "id": a.id,
@@ -451,7 +480,7 @@ def get_classroom_heatmap(
                 "artifact_kind": sh.artifact_kind if sh else "stem_scene",
                 "teacher_verified": bool(sh.teacher_verified) if sh else False,
                 "instructions": a.instructions,
-                "forked_students": forked_count,
+                "forked_students": len(forked_by[a.share_slug]),
                 "total_students": len(students),
                 "created_at": a.created_at.isoformat(),
             }
@@ -460,7 +489,7 @@ def get_classroom_heatmap(
     return {
         "classroom_id": classroom_id,
         "classroom_name": cls.name,
-        "concepts": top_concepts,
+        "concepts": visible_concepts,
         "matrix": matrix,
         "assignments": assignments_out,
         "summary": {

@@ -316,7 +316,17 @@ type SimResult = ReturnType<typeof equilibrium>
 type ProjectedAtom = { idx: number; x: number; y: number; z: number; r: number; el: string }
 
 const T_MAX = 8
-const PLOT_PAD = { left: 56, right: 56, top: 52, bottom: 44 }
+
+function getPlotPad(w: number, h: number) {
+  const compact = h < 270 || w < 460
+  return compact
+    ? { left: 46, right: 42, top: 44, bottom: 32, handleY: 25 }
+    : { left: 56, right: 56, top: 52, bottom: 44, handleY: 24 }
+}
+
+function cleanPrompt(text: string): string {
+  return text.replace(/\bPOE-?T\b\s*[:：·\-—]?\s*/gi, "").trim()
+}
 
 const PRIMARY_NAMES = new Set(["temp_k", "pressure_atm", "catalyst"])
 const PARAM_META: Record<string, { symbol: string; accent: BrassRulerSliderAccent }> = {
@@ -371,10 +381,11 @@ function plotEquilibrium(
   showWhisper: boolean,
   color: (key: string, fallback: string) => string,
 ) {
-  const left = PLOT_PAD.left
-  const right = w - PLOT_PAD.right
-  const top = PLOT_PAD.top
-  const bottom = h - PLOT_PAD.bottom
+  const pad = getPlotPad(w, h)
+  const left = pad.left
+  const right = w - pad.right
+  const top = pad.top
+  const bottom = h - pad.bottom
   const plotW = Math.max(40, right - left)
   const plotH = Math.max(40, bottom - top)
 
@@ -445,14 +456,14 @@ function plotEquilibrium(
   }
 
   // Axis captions
-  ctx.font = sansFont
+  ctx.font = pad.top <= 44 ? "10.5px 'Inter', -apple-system, 'PingFang SC', sans-serif" : sansFont
   ctx.fillStyle = cMuted
   ctx.textAlign = "left"
   ctx.textBaseline = "top"
-  ctx.fillText("浓度 / mmol·L⁻¹", 10, 8)
+  ctx.fillText("浓度 / mmol·L⁻¹", 8, pad.top <= 44 ? 4 : 8)
   ctx.textAlign = "right"
   ctx.textBaseline = "bottom"
-  ctx.fillText("时间 / τ₀", w - 12, h - 7)
+  ctx.fillText("时间 / τ₀", w - 10, h - (pad.bottom <= 34 ? 4 : 7))
 
   // Baseline ghost curves (dashed copperplate)
   let bx99Pos: number | null = null
@@ -584,10 +595,10 @@ function plotEquilibrium(
     ctx.fillText(item.name, right + 8, item.y)
   }
 
-  // --- Directly Draggable Brass Time Probe (Dedicated top rail y = 24, zero overlap!) ---
+  // --- Directly Draggable Brass Time Probe (Dedicated top rail, zero overlap!) ---
   const px = xOf(probeTime)
   const probeConc = sim.at(probeTime)
-  const handleY = 24
+  const handleY = pad.handleY
 
   // Vertical brass hairline
   ctx.save()
@@ -654,8 +665,11 @@ function plotEquilibrium(
   ctx.fill()
   ctx.globalAlpha = 1
 
-  // Readout pill beside brass knob (`2.30 τ₀`)
-  const pillText = `${probeTime.toFixed(2)} τ₀`
+  // Readout pill beside brass knob (`2.30 τ₀`, plus live NH₃ readout while dragging on compact canvas)
+  const pillText =
+    draggingProbe && pad.top <= 44
+      ? `${probeTime.toFixed(2)} τ₀ · NH₃ ${probeConc[2].toFixed(1)}`
+      : `${probeTime.toFixed(2)} τ₀`
   ctx.font = "600 11px 'JetBrains Mono', ui-monospace, monospace"
   const pillW = ctx.measureText(pillText).width + 14
   const pillH = 20
@@ -1091,6 +1105,7 @@ function Experiment({
   const [hoveringProbe, setHoveringProbe] = useState(false)
   const [draggingProbe, setDraggingProbe] = useState(false)
   const [showMoreMoles, setShowMoreMoles] = useState(false)
+  const [showDetailTable, setShowDetailTable] = useState(false)
 
   // 3D Molecule anti-textbook state: clickable atom measurement + rotation inertia
   const [spin, setSpin] = useState(false)
@@ -1370,9 +1385,10 @@ function Experiment({
   // Convert canvas clientX to probeTime ∈ [0, T_MAX]
   const clientXToTime = useCallback((el: HTMLCanvasElement, clientX: number): number => {
     const rect = el.getBoundingClientRect()
+    const pad = getPlotPad(rect.width, rect.height)
     const x = clientX - rect.left
-    const plotW = Math.max(40, rect.width - PLOT_PAD.left - PLOT_PAD.right)
-    const ratio = (x - PLOT_PAD.left) / plotW
+    const plotW = Math.max(40, rect.width - pad.left - pad.right)
+    const ratio = (x - pad.left) / plotW
     const t = Math.max(0, Math.min(T_MAX, ratio * T_MAX))
     return Number(t.toFixed(2))
   }, [])
@@ -1433,11 +1449,22 @@ function Experiment({
     inertiaRaf.current = requestAnimationFrame(stepFrame)
   }, [])
 
-  // Partition equilibrium sliders: primary 3 always visible, secondary initial moles under disclosure
+  // Partition equilibrium sliders: primary 3 immediately visible, secondary initial moles under disclosure.
+  // Prioritize catalyst first whenever the problem/title discusses catalysis so it sits right at the top.
   const primaryParams = useMemo(() => {
     const picked = params.filter((p) => PRIMARY_NAMES.has(p.name))
-    return picked.length > 0 ? picked : params.slice(0, 3)
-  }, [params])
+    const base = picked.length > 0 ? picked : params.slice(0, 3)
+    const mentionsCatalyst =
+      /催化/.test(scene.title) || (!/温度|压强/.test(scene.title) && /催化/.test(scene.poe_prompt))
+    const order = mentionsCatalyst
+      ? ["catalyst", "temp_k", "pressure_atm"]
+      : ["temp_k", "pressure_atm", "catalyst"]
+    return [...base].sort((a, b) => {
+      const ia = order.indexOf(a.name)
+      const ib = order.indexOf(b.name)
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+    })
+  }, [params, scene.poe_prompt, scene.title])
   const secondaryParams = useMemo(() => {
     const primarySet = new Set(primaryParams.map((p) => p.name))
     return params.filter((p) => !primarySet.has(p.name))
@@ -1470,7 +1497,7 @@ function Experiment({
     }
   }, [mol, selectedAtoms])
 
-  // Summary for POE-T observation recording
+  // Summary for observation recording
   const observationSummary = useMemo(() => {
     if (mol) {
       const parts = [
@@ -1530,6 +1557,7 @@ function Experiment({
   )
 
   const paramsDifferFromInitial = !mol && !valuesEqual(initialValues, values)
+  const inquiryNote = cleanPrompt(scene.poe_prompt || "")
 
   if (invalid) {
     return (
@@ -1537,7 +1565,7 @@ function Experiment({
         className={`orrery-instrument ${embedded ? "orrery-instrument--embedded" : "orrery-instrument--standalone"}`}
       >
         <p className="orrery-alert">{scene.verification.error || "无法加载化学实验参数。"}</p>
-        {onClose && (
+        {!embedded && onClose && (
           <TactileButton variant="outline" size="sm" onClick={onClose} className="mt-3">
             关闭
           </TactileButton>
@@ -1546,13 +1574,211 @@ function Experiment({
     )
   }
 
+  const timeChanged =
+    !mol && sim && baselineSim && hasBaselineDiff
+      ? Math.abs(sim.time - baselineSim.time) > 0.005
+      : false
+  const convDiff =
+    !mol && sim && baselineSim && hasBaselineDiff ? sim.conversion - baselineSim.conversion : 0
+  const convChanged = Math.abs(convDiff) >= 0.005
+  const kpChanged =
+    !mol && sim && baselineSim && hasBaselineDiff
+      ? Math.abs(sim.kp - baselineSim.kp) / Math.max(1e-9, baselineSim.kp) >= 1e-4
+      : false
+
+  const boundaryCitation = (
+    <ScholarCitation
+      marker="§ 边界"
+      title={mol ? "VSEPR 理想化三维坐标模型" : "合成氨恒压平衡教学模型"}
+      variant="vermilion"
+      side="bottom"
+      align="end"
+      source={mol ? "标准键长与键角坐标库" : "Van 't Hoff 方程 · Kₚ(673 K) = 0.08 atm⁻²"}
+      quote={
+        mol
+          ? mol.id === "C6H6"
+            ? "苯环内圈虚线表示六碳离域共轭大 π 键（键级 1.5），C–C 键长均等为 1.40 Å。"
+            : mol.id === "C2H4"
+              ? "双线表示碳碳双键（sp² 杂化平面构型），分子内所有原子共平面。"
+              : mol.id === "C2H5OH"
+                ? "乙醇包含四面体碳骨架（C–C–O ≈ 109.5°）与极性羟基（C–O–H ≈ 104.5°）。"
+                : "原子坐标按实验键长与 VSEPR 键角构建，球体半径按视觉比例示意。"
+          : "ΔH° = −92.4 kJ·mol⁻¹，恒压条件体积随总物质的量同步变化，τ₀ 为无催化剂基准时间常数。"
+      }
+    />
+  )
+
+  const probeStripNode =
+    !mol && sim ? (
+      <div className="orrery-probe-strip" aria-live="polite">
+        <span className="orrery-probe-strip__time">探针 t = {probeTime.toFixed(2)} τ₀</span>
+        <div className="orrery-probe-strip__values">
+          <span className="orrery-probe-chip">
+            <span className="orrery-probe-dot" style={{ background: "var(--indigo)" }} />
+            [N₂] <strong>{probeConcentrations[0].toFixed(1)}</strong>
+          </span>
+          <span className="orrery-probe-chip">
+            <span className="orrery-probe-dot" style={{ background: "var(--brass)" }} />
+            [H₂] <strong>{probeConcentrations[1].toFixed(1)}</strong>
+          </span>
+          <span className="orrery-probe-chip">
+            <span className="orrery-probe-dot" style={{ background: "var(--vermilion)" }} />
+            [NH₃] <strong>{probeConcentrations[2].toFixed(1)}</strong>
+            {baselineProbeConcentrations && (
+              <span className="orrery-delta orrery-delta--muted">
+                (基线 {baselineProbeConcentrations[2].toFixed(1)})
+              </span>
+            )}
+          </span>
+          <span style={{ color: "var(--muted)" }}>mmol·L⁻¹</span>
+        </div>
+      </div>
+    ) : null
+
+  const equilibriumMonograph =
+    !mol && sim ? (
+      <div className="orrery-slot--monograph">
+        <button
+          type="button"
+          className="orrery-narrow-only orrery-disclosure__trigger"
+          aria-expanded={showDetailTable}
+          onClick={() => {
+            feedback.toggle(!showDetailTable)
+            setShowDetailTable((v) => !v)
+          }}
+        >
+          <span>{showDetailTable ? "收起详细对照表" : "展开详细对照表"}</span>
+          {showDetailTable ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
+
+        <div className="orrery-narrow-collapsible" data-open={showDetailTable ? "true" : "false"}>
+          <div className="orrery-narrow-only mb-2">
+            <div className="orrery-probe-strip orrery-probe-strip--inset" aria-live="polite">
+              <span className="orrery-probe-strip__time">t = {probeTime.toFixed(2)} τ₀</span>
+              <div className="orrery-probe-strip__values">
+                <span className="orrery-probe-chip">
+                  <span className="orrery-probe-dot" style={{ background: "var(--indigo)" }} />
+                  N₂ <strong>{probeConcentrations[0].toFixed(1)}</strong>
+                </span>
+                <span className="orrery-probe-chip">
+                  <span className="orrery-probe-dot" style={{ background: "var(--brass)" }} />
+                  H₂ <strong>{probeConcentrations[1].toFixed(1)}</strong>
+                </span>
+                <span className="orrery-probe-chip">
+                  <span className="orrery-probe-dot" style={{ background: "var(--vermilion)" }} />
+                  NH₃ <strong>{probeConcentrations[2].toFixed(1)}</strong>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="orrery-monograph-wrap">
+            <NumberTickerGroup>
+              <table className="orrery-monograph-table">
+                <thead>
+                  <tr>
+                    <th>平衡指标</th>
+                    <th data-numeric="true">当前状态</th>
+                    <th data-numeric="true">基线对比</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>达平衡时间 (99%)</td>
+                    <td data-numeric="true">
+                      <span className="orrery-mono-val">
+                        <NumberTicker
+                          value={sim.time}
+                          format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                          suffix=" τ₀"
+                        />
+                      </span>
+                    </td>
+                    <td data-numeric="true">
+                      {!baselineSim ? (
+                        <span className="orrery-delta orrery-delta--muted">未锁定基线</span>
+                      ) : !hasBaselineDiff ? (
+                        <span className="orrery-delta orrery-delta--muted">
+                          {baselineSim.time.toFixed(2)} τ₀（当前基线）
+                        </span>
+                      ) : timeChanged ? (
+                        <span className="orrery-delta orrery-delta--changed">
+                          {baselineSim.time.toFixed(2)} → {sim.time.toFixed(2)} τ₀
+                        </span>
+                      ) : (
+                        <span className="orrery-delta orrery-delta--invariant">
+                          {baselineSim.time.toFixed(2)} τ₀（无变化）
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>N₂ 平衡转化率</td>
+                    <td data-numeric="true">
+                      <span className="orrery-mono-val orrery-tabular">
+                        {sim.conversion.toFixed(2)}%
+                      </span>
+                    </td>
+                    <td data-numeric="true">
+                      {!baselineSim ? (
+                        <span className="orrery-delta orrery-delta--muted">未锁定基线</span>
+                      ) : !hasBaselineDiff ? (
+                        <span className="orrery-delta orrery-delta--muted">
+                          {baselineSim.conversion.toFixed(2)}%（当前基线）
+                        </span>
+                      ) : !convChanged ? (
+                        <span className="orrery-delta orrery-delta--invariant">
+                          {baselineSim.conversion.toFixed(2)}%（无变化）
+                        </span>
+                      ) : (
+                        <span className="orrery-delta orrery-delta--changed">
+                          {baselineSim.conversion.toFixed(2)}% → {sim.conversion.toFixed(2)}% (
+                          {convDiff >= 0 ? "+" : ""}
+                          {convDiff.toFixed(2)}%)
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>平衡常数 Kₚ(T)</td>
+                    <td data-numeric="true">
+                      <span className="orrery-mono-val orrery-tabular">
+                        {sim.kp >= 0.001 && sim.kp < 10000
+                          ? `${formatKpCompact(sim.kp)} atm⁻²`
+                          : `${sim.kp.toExponential(2)} atm⁻²`}
+                      </span>
+                    </td>
+                    <td data-numeric="true">
+                      {!baselineSim ? (
+                        <span className="orrery-delta orrery-delta--muted">未锁定基线</span>
+                      ) : !hasBaselineDiff ? (
+                        <span className="orrery-delta orrery-delta--muted">
+                          {formatKpCompact(baselineSim.kp)}（当前基线）
+                        </span>
+                      ) : !kpChanged ? (
+                        <span className="orrery-delta orrery-delta--invariant">无变化（仅随 T 变）</span>
+                      ) : (
+                        <span className="orrery-delta orrery-delta--changed">
+                          {formatKpCompact(baselineSim.kp)} → {formatKpCompact(sim.kp)}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </NumberTickerGroup>
+          </div>
+        </div>
+      </div>
+    ) : null
+
   return (
     <section
       className={`orrery-instrument ${
         embedded ? "orrery-instrument--embedded" : "orrery-instrument--standalone"
       }`}
     >
-      {/* Standalone Header (suppressed when embedded inside ShareArtifactPage H1 folio) */}
+      {/* Standalone Header only — completely suppressed in frameless embedded mode */}
       {!embedded && (
         <header className="orrery-inst-head">
           <div className="orrery-inst-title-group">
@@ -1582,778 +1808,787 @@ function Experiment({
         </header>
       )}
 
-      {embedded && scene.subtitle && (
-        <p className="orrery-inst-subtitle--embedded">
-          <MathText text={scene.subtitle} />
-        </p>
-      )}
-
-      {/* 3D Molecule Selector via FolioTabs (clean, zero boxy cards) */}
-      {mol && (
-        <div className="orrery-mol-tabs mb-3.5">
-          <FolioTabs
-            items={moleculeTabItems}
-            value={mol.id}
-            onChange={handleSelectMolecule}
-            variant="pill"
-            accent="vermilion"
-            size="sm"
-            ariaLabel="选择三维分子标本"
-          />
-        </div>
-      )}
-
-      {/* Main Asymmetric Copperplate Drafting Desk */}
-      <div className={mol ? "orrery-desk" : "orrery-desk orrery-desk--equilibrium"}>
-        {/* LEFT STAGE: Copperplate Canvas + Probe Readout + Monograph Three-Line Table */}
-        <div className="orrery-desk__stage">
-          <figure className="orrery-plate">
-            <figcaption className="orrery-plate__bar">
-              {mol ? (
-                <>
-                  <div className="orrery-plate__legend">
-                    <span
-                      style={{
-                        fontFamily: "var(--font-serif)",
-                        fontWeight: 600,
-                        fontSize: "0.95rem",
-                        color: "var(--ink)",
-                      }}
-                    >
-                      {mol.name}　{formula(mol.formula)}
-                    </span>
-                    <span className="orrery-delta orrery-delta--muted">{mol.geometry}</span>
-                  </div>
-                  <div className="orrery-plate__actions">
-                    {selectedAtoms.length > 0 && (
-                      <TactileButton
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setSelectedAtoms([])}
-                      >
-                        清除选点 ({selectedAtoms.length})
-                      </TactileButton>
-                    )}
-                    <TactileButton
-                      variant="outline"
-                      size="xs"
-                      onClick={() => {
-                        stopInertia()
-                        setSpin(false)
-                        rotation.current = { yaw: 0.42, pitch: 0.3 }
-                        redraw.current()
-                      }}
-                      iconLeft={<RotateCcw size={12} />}
-                    >
-                      归位
-                    </TactileButton>
-                    <TactileButton
-                      variant="outline"
-                      size="xs"
-                      active={spin}
-                      aria-pressed={spin}
-                      onClick={() => {
-                        stopInertia()
-                        setSpin((s) => !s)
-                      }}
-                      iconLeft={<RotateCw size={12} />}
-                    >
-                      {spin ? "暂停旋转" : "自动旋转"}
-                    </TactileButton>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="orrery-plate__legend">
-                    <span className="orrery-legend-item">
-                      <span className="orrery-legend-swatch" style={{ background: "var(--indigo)" }} />
-                      N₂
-                    </span>
-                    <span className="orrery-legend-item">
-                      <span className="orrery-legend-swatch" style={{ background: "var(--brass)" }} />
-                      H₂
-                    </span>
-                    <span className="orrery-legend-item">
-                      <span className="orrery-legend-swatch" style={{ background: "var(--vermilion)" }} />
-                      NH₃
-                    </span>
-                    {hasBaselineDiff && (
-                      <span className="orrery-legend-item" style={{ color: "var(--muted)" }}>
-                        <span className="orrery-legend-swatch orrery-legend-swatch--dashed" />
-                        {baselineLabel}
+      {/* Dual-mode Copperplate Workbench: narrow (<680px) slider-first stack | wide (>=680px) 2-column desk */}
+      <div className={mol ? "orrery-desk orrery-desk--mol" : "orrery-desk orrery-desk--equilibrium"}>
+        <div className="orrery-desk__left">
+          {/* SLOT 1: Compact 1-Row Condition Bar + Crisp Copperplate Canvas + Live Telemetry */}
+          <div className="orrery-slot--plate">
+            <figure className="orrery-plate">
+              <figcaption className="orrery-cond-bar">
+                {mol ? (
+                  <>
+                    <div className="orrery-cond-bar__main">
+                      <span className="orrery-cond-eq">
+                        {mol.name} {formula(mol.formula)}
                       </span>
-                    )}
-                  </div>
-                  <div className="orrery-plate__actions">
-                    {baselineValues ? (
-                      <>
-                        {hasBaselineDiff && (
-                          <TactileButton
-                            variant="outline"
-                            size="xs"
-                            sound="toggle"
-                            onClick={() => setBaselineValues({ ...values })}
-                            iconLeft={<Pin size={12} />}
-                            title="以当前状态覆盖参考基线"
-                          >
-                            锁定当前为基线
-                          </TactileButton>
-                        )}
+                      <span className="orrery-cond-sub">
+                        {mol.geometry} · {mol.hybridization} · {mol.polarity}
+                      </span>
+                    </div>
+                    <div className="orrery-cond-bar__actions">
+                      {selectedAtoms.length > 0 && (
                         <TactileButton
                           variant="ghost"
                           size="xs"
-                          sound="toggle"
-                          onClick={() => setBaselineValues(null)}
-                          iconLeft={<PinOff size={12} />}
+                          onClick={() => setSelectedAtoms([])}
                         >
-                          清除基线
+                          清除 ({selectedAtoms.length})
                         </TactileButton>
-                      </>
-                    ) : (
+                      )}
                       <TactileButton
                         variant="outline"
                         size="xs"
-                        sound="toggle"
-                        onClick={() => setBaselineValues({ ...values })}
-                        iconLeft={<Pin size={12} />}
+                        onClick={() => {
+                          stopInertia()
+                          setSpin(false)
+                          rotation.current = { yaw: 0.42, pitch: 0.3 }
+                          redraw.current()
+                        }}
+                        iconLeft={<RotateCcw size={12} />}
+                        title="重置视角"
                       >
-                        锁定基线
+                        归位
                       </TactileButton>
-                    )}
-                  </div>
-                </>
-              )}
-            </figcaption>
-
-            <div className="orrery-plate__canvas-wrap">
-              <canvas
-                ref={canvas}
-                tabIndex={0}
-                className={`orrery-plate__canvas ${mol ? "orrery-plate__canvas--mol" : ""}`}
-                aria-label={
-                  mol
-                    ? `${mol.name}三维分子模型：拖动或按方向键旋转，点击2个原子测键长，点击3个原子测键角`
-                    : "恒压下合成氨各组分浓度随时间变化曲线，可左右拖动黄铜时间探针或按左右方向键查看任意时刻浓度"
-                }
-                style={{
-                  touchAction: "none",
-                  cursor: mol
-                    ? hoveredAtom !== null
-                      ? "pointer"
-                      : "grab"
-                    : draggingProbe
-                      ? "grabbing"
-                      : "ew-resize",
-                }}
-                onPointerDown={(e) => {
-                  const el = e.currentTarget
-                  if (mol) {
-                    stopInertia()
-                    setSpin(false)
-                    el.setPointerCapture(e.pointerId)
-                    molDrag.current = {
-                      id: e.pointerId,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      lastX: e.clientX,
-                      lastY: e.clientY,
-                      lastTime: performance.now(),
-                      moved: false,
-                    }
-                  } else {
-                    el.setPointerCapture(e.pointerId)
-                    probeDragId.current = e.pointerId
-                    setDraggingProbe(true)
-                    setHasDraggedProbe(true)
-                    updateProbe(clientXToTime(el, e.clientX))
-                  }
-                }}
-                onPointerMove={(e) => {
-                  const el = e.currentTarget
-                  if (mol) {
-                    const d = molDrag.current
-                    if (d && d.id === e.pointerId) {
-                      const dx = e.clientX - d.lastX
-                      const dy = e.clientY - d.lastY
-                      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4) {
-                        d.moved = true
-                      }
-                      const now = performance.now()
-                      const dt = Math.max(8, now - d.lastTime)
-                      const dyaw = dx * 0.0115
-                      const dpitch = dy * 0.0115
-                      rotation.current.yaw += dyaw
-                      rotation.current.pitch += dpitch
-                      velocity.current.vyaw = velocity.current.vyaw * 0.45 + (dyaw / dt) * 16 * 0.55
-                      velocity.current.vpitch = velocity.current.vpitch * 0.45 + (dpitch / dt) * 16 * 0.55
-                      d.lastX = e.clientX
-                      d.lastY = e.clientY
-                      d.lastTime = now
-                      redraw.current()
-                    } else {
-                      const hit = hitTestAtom(el, e.clientX, e.clientY)
-                      if (hit !== hoveredAtom) setHoveredAtom(hit)
-                    }
-                  } else {
-                    if (probeDragId.current === e.pointerId) {
-                      updateProbe(clientXToTime(el, e.clientX))
-                    } else if (!hoveringProbe) {
-                      setHoveringProbe(true)
-                    }
-                  }
-                }}
-                onPointerUp={(e) => {
-                  const el = e.currentTarget
-                  if (mol) {
-                    const d = molDrag.current
-                    if (d && d.id === e.pointerId) {
-                      molDrag.current = null
-                      if (!d.moved) {
-                        // Atom click measurement!
-                        const hit = hitTestAtom(el, e.clientX, e.clientY)
-                        if (hit === null) {
-                          if (selectedAtoms.length > 0) setSelectedAtoms([])
-                        } else {
-                          feedback.click()
-                          setSelectedAtoms((prev) => {
-                            if (prev.includes(hit)) return prev.filter((id) => id !== hit)
-                            if (prev.length >= 3) return [hit]
-                            return [...prev, hit]
-                          })
-                        }
-                      } else {
-                        startInertia()
-                      }
-                    }
-                  } else if (probeDragId.current === e.pointerId) {
-                    probeDragId.current = null
-                    setDraggingProbe(false)
-                  }
-                }}
-                onPointerLeave={() => {
-                  if (mol) setHoveredAtom(null)
-                  else if (probeDragId.current === null) setHoveringProbe(false)
-                }}
-                onLostPointerCapture={() => {
-                  molDrag.current = null
-                  probeDragId.current = null
-                  setDraggingProbe(false)
-                }}
-                onKeyDown={(e) => {
-                  if (mol) {
-                    if (!e.key.startsWith("Arrow")) return
-                    e.preventDefault()
-                    stopInertia()
-                    setSpin(false)
-                    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-                      rotation.current.yaw += e.key === "ArrowRight" ? 0.14 : -0.14
-                    } else {
-                      rotation.current.pitch += e.key === "ArrowUp" ? -0.14 : 0.14
-                    }
-                    redraw.current()
-                  } else {
-                    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
-                    e.preventDefault()
-                    setHasDraggedProbe(true)
-                    const delta = (e.shiftKey ? 0.5 : 0.1) * (e.key === "ArrowRight" ? 1 : -1)
-                    updateProbe(probeTime + delta)
-                  }
-                }}
-              />
-            </div>
-
-            {/* Live Time Probe Strip (Equilibrium Mode) */}
-            {!mol && sim && (
-              <div className="orrery-probe-strip" aria-live="polite">
-                <span className="orrery-probe-strip__time">
-                  探针时刻 t = {probeTime.toFixed(2)} τ₀
-                </span>
-                <div className="orrery-probe-strip__values">
-                  <span className="orrery-probe-chip">
-                    <span className="orrery-probe-dot" style={{ background: "var(--indigo)" }} />
-                    [N₂] <strong>{probeConcentrations[0].toFixed(1)}</strong>
-                  </span>
-                  <span className="orrery-probe-chip">
-                    <span className="orrery-probe-dot" style={{ background: "var(--brass)" }} />
-                    [H₂] <strong>{probeConcentrations[1].toFixed(1)}</strong>
-                  </span>
-                  <span className="orrery-probe-chip">
-                    <span className="orrery-probe-dot" style={{ background: "var(--vermilion)" }} />
-                    [NH₃] <strong>{probeConcentrations[2].toFixed(1)}</strong>
-                    {baselineProbeConcentrations && (
-                      <span className="orrery-delta orrery-delta--muted">
-                        (基线 {baselineProbeConcentrations[2].toFixed(1)})
+                      <TactileButton
+                        variant="outline"
+                        size="xs"
+                        active={spin}
+                        aria-pressed={spin}
+                        onClick={() => {
+                          stopInertia()
+                          setSpin((s) => !s)
+                        }}
+                        iconLeft={<RotateCw size={12} />}
+                        title={spin ? "暂停旋转" : "自动旋转"}
+                      >
+                        {spin ? "暂停" : "旋转"}
+                      </TactileButton>
+                      {boundaryCitation}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="orrery-cond-bar__main">
+                      <span
+                        className="orrery-cond-eq"
+                        title={scene.subtitle || "N₂(g) + 3H₂(g) ⇌ 2NH₃(g) ΔH = −92.4 kJ/mol"}
+                      >
+                        <MathText
+                          text={scene.subtitle || "N₂(g) + 3H₂(g) ⇌ 2NH₃(g)　ΔH = −92.4 kJ/mol"}
+                        />
                       </span>
-                    )}
-                  </span>
-                  <span style={{ color: "var(--muted)" }}>mmol·L⁻¹</span>
-                </div>
-              </div>
-            )}
-
-            <div className="orrery-plate__caption">
-              <span>
-                {mol
-                  ? "拖动或按方向键旋转 · 点击 2 个原子测键长 · 点击 3 个原子测键角"
-                  : "拖动探针查看各组分浓度，虚线标出达到平衡值 99% 的时刻。"}
-              </span>
-              <ScholarCitation
-                marker="§ 模型边界"
-                title={mol ? "VSEPR 理想化三维坐标模型" : "合成氨恒压平衡教学模型"}
-                variant="vermilion"
-                side="top"
-                align="end"
-                source={mol ? "标准键长与键角坐标库" : "Van 't Hoff 方程 · Kₚ(673 K) = 0.08 atm⁻²"}
-                quote={
-                  mol
-                    ? mol.id === "C6H6"
-                      ? "苯环内圈虚线表示六碳离域共轭大 π 键（键级 1.5），C–C 键长均等为 1.40 Å。"
-                      : mol.id === "C2H4"
-                        ? "双线表示碳碳双键（sp² 杂化平面构型），分子内所有原子共平面。"
-                        : mol.id === "C2H5OH"
-                          ? "乙醇包含四面体碳骨架（C–C–O ≈ 109.5°）与极性羟基（C–O–H ≈ 104.5°）。"
-                          : "原子坐标按实验键长与 VSEPR 键角构建，球体半径按视觉比例示意。"
-                    : "ΔH° = −92.4 kJ·mol⁻¹，恒压条件体积随总物质的量同步变化，τ₀ 为无催化剂基准时间常数。"
-                }
-              />
-            </div>
-          </figure>
-
-          {/* Monograph Three-Line Readout Table */}
-          {!mol && sim ? (
-            <div className="orrery-monograph-wrap">
-              <NumberTickerGroup>
-                <table className="orrery-monograph-table">
-                  <thead>
-                    <tr>
-                      <th>平衡指标</th>
-                      <th data-numeric="true">当前状态</th>
-                      <th data-numeric="true">基线对比</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>达平衡时间 (99%)</td>
-                      <td data-numeric="true">
-                        <span className="orrery-mono-val">
-                          <NumberTicker
-                            value={sim.time}
-                            format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
-                            suffix=" τ₀"
-                          />
+                      <div className="orrery-plate__legend orrery-wide-only-flex">
+                        <span className="orrery-legend-item">
+                          <span className="orrery-legend-swatch" style={{ background: "var(--indigo)" }} />
+                          N₂
                         </span>
-                      </td>
-                      <td data-numeric="true">
-                        {!baselineSim ? (
-                          <span className="orrery-delta orrery-delta--muted">未锁定基线</span>
-                        ) : !hasBaselineDiff ? (
-                          <span className="orrery-delta orrery-delta--muted">
-                            {baselineSim.time.toFixed(2)} τ₀（当前基线）
-                          </span>
-                        ) : Math.abs(sim.time - baselineSim.time) > 0.005 ? (
-                          <span className="orrery-delta orrery-delta--changed">
-                            {baselineSim.time.toFixed(2)} → {sim.time.toFixed(2)} τ₀
-                          </span>
-                        ) : (
-                          <span className="orrery-delta orrery-delta--invariant">
-                            {baselineSim.time.toFixed(2)} τ₀（无变化）
+                        <span className="orrery-legend-item">
+                          <span className="orrery-legend-swatch" style={{ background: "var(--brass)" }} />
+                          H₂
+                        </span>
+                        <span className="orrery-legend-item">
+                          <span className="orrery-legend-swatch" style={{ background: "var(--vermilion)" }} />
+                          NH₃
+                        </span>
+                        {hasBaselineDiff && (
+                          <span className="orrery-legend-item" style={{ color: "var(--muted)" }}>
+                            <span className="orrery-legend-swatch orrery-legend-swatch--dashed" />
+                            {baselineLabel}
                           </span>
                         )}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>N₂ 平衡转化率</td>
-                      <td data-numeric="true">
-                        <span className="orrery-mono-val">
+                      </div>
+                    </div>
+
+                    <div className="orrery-cond-bar__actions">
+                      {baselineValues ? (
+                        <>
+                          {hasBaselineDiff && (
+                            <TactileButton
+                              variant="outline"
+                              size="xs"
+                              sound="toggle"
+                              onClick={() => setBaselineValues({ ...values })}
+                              iconLeft={<Pin size={12} />}
+                              title="以当前状态覆盖参考基线"
+                            >
+                              锁定基线
+                            </TactileButton>
+                          )}
+                          <TactileButton
+                            variant="ghost"
+                            size="xs"
+                            sound="toggle"
+                            onClick={() => setBaselineValues(null)}
+                            iconLeft={<PinOff size={12} />}
+                            title="清除虚线参考基线"
+                          >
+                            清除基线
+                          </TactileButton>
+                        </>
+                      ) : (
+                        <TactileButton
+                          variant="outline"
+                          size="xs"
+                          sound="toggle"
+                          onClick={() => setBaselineValues({ ...values })}
+                          iconLeft={<Pin size={12} />}
+                        >
+                          锁定基线
+                        </TactileButton>
+                      )}
+                      {paramsDifferFromInitial && (
+                        <TactileButton
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => {
+                            markDirty()
+                            setParams(scene.params)
+                          }}
+                          iconLeft={<RotateCcw size={12} />}
+                          aria-label="恢复初始参数"
+                          title="恢复初始参数"
+                        >
+                          <span className="orrery-btn-label-wide">重置</span>
+                        </TactileButton>
+                      )}
+                      {boundaryCitation}
+                    </div>
+                  </>
+                )}
+              </figcaption>
+
+              <div className="orrery-plate__canvas-wrap">
+                <canvas
+                  ref={canvas}
+                  tabIndex={0}
+                  className={`orrery-plate__canvas ${mol ? "orrery-plate__canvas--mol" : ""}`}
+                  aria-label={
+                    mol
+                      ? `${mol.name}三维分子模型：拖动或按方向键旋转，点击2个原子测键长，点击3个原子测键角`
+                      : "恒压下合成氨各组分浓度随时间变化曲线，可左右拖动黄铜时间探针或按左右方向键查看任意时刻浓度"
+                  }
+                  style={{
+                    touchAction: "none",
+                    cursor: mol
+                      ? hoveredAtom !== null
+                        ? "pointer"
+                        : "grab"
+                      : draggingProbe
+                        ? "grabbing"
+                        : "ew-resize",
+                  }}
+                  onPointerDown={(e) => {
+                    const el = e.currentTarget
+                    if (mol) {
+                      stopInertia()
+                      setSpin(false)
+                      el.setPointerCapture(e.pointerId)
+                      molDrag.current = {
+                        id: e.pointerId,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        lastX: e.clientX,
+                        lastY: e.clientY,
+                        lastTime: performance.now(),
+                        moved: false,
+                      }
+                    } else {
+                      el.setPointerCapture(e.pointerId)
+                      probeDragId.current = e.pointerId
+                      setDraggingProbe(true)
+                      setHasDraggedProbe(true)
+                      updateProbe(clientXToTime(el, e.clientX))
+                    }
+                  }}
+                  onPointerMove={(e) => {
+                    const el = e.currentTarget
+                    if (mol) {
+                      const d = molDrag.current
+                      if (d && d.id === e.pointerId) {
+                        const dx = e.clientX - d.lastX
+                        const dy = e.clientY - d.lastY
+                        if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4) {
+                          d.moved = true
+                        }
+                        const now = performance.now()
+                        const dt = Math.max(8, now - d.lastTime)
+                        const dyaw = dx * 0.0115
+                        const dpitch = dy * 0.0115
+                        rotation.current.yaw += dyaw
+                        rotation.current.pitch += dpitch
+                        velocity.current.vyaw = velocity.current.vyaw * 0.45 + (dyaw / dt) * 16 * 0.55
+                        velocity.current.vpitch = velocity.current.vpitch * 0.45 + (dpitch / dt) * 16 * 0.55
+                        d.lastX = e.clientX
+                        d.lastY = e.clientY
+                        d.lastTime = now
+                        redraw.current()
+                      } else {
+                        const hit = hitTestAtom(el, e.clientX, e.clientY)
+                        if (hit !== hoveredAtom) setHoveredAtom(hit)
+                      }
+                    } else {
+                      if (probeDragId.current === e.pointerId) {
+                        updateProbe(clientXToTime(el, e.clientX))
+                      } else if (!hoveringProbe) {
+                        setHoveringProbe(true)
+                      }
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    const el = e.currentTarget
+                    if (mol) {
+                      const d = molDrag.current
+                      if (d && d.id === e.pointerId) {
+                        molDrag.current = null
+                        if (!d.moved) {
+                          const hit = hitTestAtom(el, e.clientX, e.clientY)
+                          if (hit === null) {
+                            if (selectedAtoms.length > 0) setSelectedAtoms([])
+                          } else {
+                            feedback.click()
+                            setSelectedAtoms((prev) => {
+                              if (prev.includes(hit)) return prev.filter((id) => id !== hit)
+                              if (prev.length >= 3) return [hit]
+                              return [...prev, hit]
+                            })
+                          }
+                        } else {
+                          startInertia()
+                        }
+                      }
+                    } else if (probeDragId.current === e.pointerId) {
+                      probeDragId.current = null
+                      setDraggingProbe(false)
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    if (mol) setHoveredAtom(null)
+                    else if (probeDragId.current === null) setHoveringProbe(false)
+                  }}
+                  onLostPointerCapture={() => {
+                    molDrag.current = null
+                    probeDragId.current = null
+                    setDraggingProbe(false)
+                  }}
+                  onKeyDown={(e) => {
+                    if (mol) {
+                      if (!e.key.startsWith("Arrow")) return
+                      e.preventDefault()
+                      stopInertia()
+                      setSpin(false)
+                      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                        rotation.current.yaw += e.key === "ArrowRight" ? 0.14 : -0.14
+                      } else {
+                        rotation.current.pitch += e.key === "ArrowUp" ? -0.14 : 0.14
+                      }
+                      redraw.current()
+                    } else {
+                      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+                      e.preventDefault()
+                      setHasDraggedProbe(true)
+                      const delta = (e.shiftKey ? 0.5 : 0.1) * (e.key === "ArrowRight" ? 1 : -1)
+                      updateProbe(probeTime + delta)
+                    }
+                  }}
+                />
+              </div>
+
+              {/* Narrow-mode Compact Live Telemetry Strip (Equilibrium, ~40px, same-frame updates!) */}
+              {!mol && sim && (
+                <div className="orrery-narrow-only">
+                  <NumberTickerGroup>
+                    <div className="orrery-telemetry-strip" aria-live="polite">
+                      <div className="orrery-telemetry-cell">
+                        <span className="orrery-telemetry-cell__label">
+                          <span>达平衡 (99%)</span>
+                          {hasBaselineDiff && !timeChanged && (
+                            <span className="orrery-telemetry-badge orrery-telemetry-badge--invariant">
+                              不变
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`orrery-telemetry-cell__val ${
+                            timeChanged ? "orrery-telemetry-cell__val--changed" : ""
+                          }`}
+                        >
+                          {timeChanged && baselineSim ? (
+                            <>
+                              <span>{baselineSim.time.toFixed(2)} →</span>
+                              <NumberTicker
+                                value={sim.time}
+                                format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                                suffix=" τ₀"
+                              />
+                            </>
+                          ) : (
+                            <NumberTicker
+                              value={sim.time}
+                              format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                              suffix=" τ₀"
+                            />
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="orrery-telemetry-cell">
+                        <span className="orrery-telemetry-cell__label">
+                          <span>平衡转化率</span>
+                          {hasBaselineDiff && (
+                            <span
+                              className={`orrery-telemetry-badge ${
+                                convChanged
+                                  ? "orrery-telemetry-badge--changed"
+                                  : "orrery-telemetry-badge--invariant"
+                              }`}
+                            >
+                              {convChanged
+                                ? `${convDiff >= 0 ? "+" : ""}${convDiff.toFixed(1)}%`
+                                : "不变"}
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`orrery-telemetry-cell__val ${
+                            convChanged ? "orrery-telemetry-cell__val--changed" : ""
+                          }`}
+                        >
                           <NumberTicker
                             value={sim.conversion}
                             format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
                             suffix="%"
                           />
                         </span>
-                      </td>
-                      <td data-numeric="true">
-                        {!baselineSim ? (
-                          <span className="orrery-delta orrery-delta--muted">未锁定基线</span>
-                        ) : !hasBaselineDiff ? (
-                          <span className="orrery-delta orrery-delta--muted">
-                            {baselineSim.conversion.toFixed(2)}%（当前基线）
-                          </span>
-                        ) : Math.abs(sim.conversion - baselineSim.conversion) < 0.005 ? (
-                          <span className="orrery-delta orrery-delta--invariant">
-                            {baselineSim.conversion.toFixed(2)}%（无变化）
-                          </span>
-                        ) : (
-                          <span className="orrery-delta orrery-delta--changed">
-                            {baselineSim.conversion.toFixed(2)}% → {sim.conversion.toFixed(2)}% (
-                            {sim.conversion - baselineSim.conversion >= 0 ? "+" : ""}
-                            {(sim.conversion - baselineSim.conversion).toFixed(2)}%)
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>平衡常数 Kₚ(T)</td>
-                      <td data-numeric="true">
-                        <span className="orrery-mono-val">
+                      </div>
+
+                      <div className="orrery-telemetry-cell">
+                        <span className="orrery-telemetry-cell__label">
+                          <span>Kₚ(T)</span>
+                          {hasBaselineDiff && (
+                            <span
+                              className={`orrery-telemetry-badge ${
+                                kpChanged
+                                  ? "orrery-telemetry-badge--changed"
+                                  : "orrery-telemetry-badge--invariant"
+                              }`}
+                            >
+                              {kpChanged ? "已变" : "仅随T"}
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`orrery-telemetry-cell__val ${
+                            kpChanged ? "orrery-telemetry-cell__val--changed" : ""
+                          }`}
+                        >
                           {sim.kp >= 0.001 && sim.kp < 10000 ? (
                             <NumberTicker
                               value={sim.kp}
                               format={{ maximumSignificantDigits: 4 }}
-                              suffix=" atm⁻²"
                             />
                           ) : (
-                            `${sim.kp.toExponential(2)} atm⁻²`
+                            sim.kp.toExponential(2)
                           )}
                         </span>
-                      </td>
-                      <td data-numeric="true">
-                        {!baselineSim ? (
-                          <span className="orrery-delta orrery-delta--muted">未锁定基线</span>
-                        ) : !hasBaselineDiff ? (
-                          <span className="orrery-delta orrery-delta--muted">
-                            {formatKpCompact(baselineSim.kp)}（当前基线）
-                          </span>
-                        ) : Math.abs(sim.kp - baselineSim.kp) / Math.max(1e-9, baselineSim.kp) < 1e-4 ? (
-                          <span className="orrery-delta orrery-delta--invariant">无变化（仅随 T 变）</span>
-                        ) : (
-                          <span className="orrery-delta orrery-delta--changed">
-                            {formatKpCompact(baselineSim.kp)} → {formatKpCompact(sim.kp)}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </NumberTickerGroup>
-            </div>
-          ) : (
-            mol && (
-              <div className="orrery-mol-measure" aria-live="polite">
-                {angleMeasure ? (
-                  <>
-                    <span className="orrery-mol-measure__label">
-                      <span className="orrery-section-num">§ 实测</span>
-                      {angleMeasure.label}
-                    </span>
-                    <span className="orrery-mol-measure__val">
-                      <NumberTicker
-                        value={angleMeasure.deg}
-                        format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
-                        suffix="°"
-                      />
-                    </span>
-                  </>
-                ) : bondMeasure ? (
-                  <>
-                    <span className="orrery-mol-measure__label">
-                      <span className="orrery-section-num">§ 实测</span>
-                      {bondMeasure.label}
-                    </span>
-                    <span className="orrery-mol-measure__val">
-                      <NumberTicker
-                        value={bondMeasure.dist}
-                        format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
-                        suffix=" Å"
-                      />
-                    </span>
-                  </>
-                ) : (
-                  <span className="orrery-mol-measure__label" style={{ color: "var(--ink-2)" }}>
-                    {selectedAtoms.length === 1
-                      ? `已选定 ${mol.atoms[selectedAtoms[0]]?.el} 原子 — 再点 1 个原子测键长，点满 3 个测键角`
-                      : "交互几何尺：点击画布上任意 2 个原子量取键长（Å），点击 3 个原子量取实测键角（°）"}
+                      </div>
+                    </div>
+                  </NumberTickerGroup>
+                </div>
+              )}
+
+              {/* 3D Molecule Live Measurement Readout Strip (Directly beneath 3D canvas) */}
+              {mol && (
+                <div className="orrery-mol-measure" aria-live="polite">
+                  {angleMeasure ? (
+                    <>
+                      <span className="orrery-mol-measure__label">
+                        <span className="orrery-section-num">§ 实测</span>
+                        {angleMeasure.label}
+                      </span>
+                      <span className="orrery-mol-measure__val">
+                        <NumberTicker
+                          value={angleMeasure.deg}
+                          format={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
+                          suffix="°"
+                        />
+                      </span>
+                    </>
+                  ) : bondMeasure ? (
+                    <>
+                      <span className="orrery-mol-measure__label">
+                        <span className="orrery-section-num">§ 实测</span>
+                        {bondMeasure.label}
+                      </span>
+                      <span className="orrery-mol-measure__val">
+                        <NumberTicker
+                          value={bondMeasure.dist}
+                          format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                          suffix=" Å"
+                        />
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="orrery-mol-measure__label">
+                        {selectedAtoms.length === 1
+                          ? `已选 ${mol.atoms[selectedAtoms[0]]?.el} — 再点 1 原子测键长，点满 3 原子测键角`
+                          : "拖动旋转 · 点 2 原子测键长 (Å) · 点 3 原子测键角 (°)"}
+                      </span>
+                      <span className="orrery-mono-val" style={{ fontSize: "0.78rem" }}>
+                        ∠ {mol.id === "C2H5OH" ? "109.5°/104.5°" : `${mol.bond_angle_deg.toFixed(1)}°`}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Wide-only Probe Strip + Caption (hidden in narrow mode to keep sliders above fold) */}
+              <div className="orrery-wide-only">
+                {probeStripNode}
+                <div className="orrery-plate__caption">
+                  <span>
+                    {mol
+                      ? "拖动或按方向键旋转 · 点击 2 个原子测键长 · 点击 3 个原子测键角"
+                      : "拖动黄铜探针查看任意时刻组分浓度，虚线标出达到平衡值 99% 的时刻。"}
                   </span>
-                )}
+                </div>
               </div>
-            )
-          )}
+            </figure>
+          </div>
+
+          {/* SLOT 4 (Equilibrium): 3-Row Monograph Table (Left col in wide; collapsible below actions in narrow) */}
+          {equilibriumMonograph}
         </div>
 
-        {/* RIGHT PANEL: Generously Spaced Vertical Slider Stack / Molecule Monograph + Proof + Actions */}
-        <div className="orrery-desk__panel">
-          {!mol ? (
-            <div className="orrery-panel-section">
-              <div className="orrery-panel-head">
-                <h3 className="orrery-panel-heading">
-                  <span className="orrery-section-num">§ 01</span>
-                  反应条件调控
-                </h3>
-                {paramsDifferFromInitial && (
+        <div className="orrery-desk__right">
+          {/* SLOT 2: Primary BrassRulerSliders (Equilibrium) / Molecule Switcher (3D Molecule) */}
+          <div className="orrery-slot--controls">
+            {!mol ? (
+              <div className="orrery-panel-section">
+                <div className="orrery-panel-head orrery-wide-only-flex">
+                  <h3 className="orrery-panel-heading">
+                    <span className="orrery-section-num">§ 01</span>
+                    反应条件调控
+                  </h3>
+                  {paramsDifferFromInitial && (
+                    <TactileButton
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        markDirty()
+                        setParams(scene.params)
+                      }}
+                      iconLeft={<RotateCcw size={12} />}
+                    >
+                      恢复初始
+                    </TactileButton>
+                  )}
+                </div>
+
+                <div className="orrery-slider-stack">
+                  {primaryParams.map((p) => {
+                    const meta = PARAM_META[p.name]
+                    return (
+                      <BrassRulerSlider
+                        key={p.name}
+                        label={p.label}
+                        symbol={meta?.symbol}
+                        unit={p.unit}
+                        value={p.value}
+                        min={p.min}
+                        max={p.max}
+                        step={p.step}
+                        accent={meta?.accent ?? "brass"}
+                        showTicks
+                        onChange={(nextVal) => updateParam(p.name, nextVal)}
+                      />
+                    )
+                  })}
+                </div>
+
+                {secondaryParams.length > 0 && (
+                  <div className="orrery-disclosure">
+                    <button
+                      type="button"
+                      className="orrery-disclosure__trigger"
+                      aria-expanded={showMoreMoles}
+                      onClick={() => {
+                        feedback.toggle(!showMoreMoles)
+                        setShowMoreMoles((v) => !v)
+                      }}
+                    >
+                      <span>更多初始物料条件</span>
+                      {showMoreMoles ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </button>
+                    <AnimatePresence initial={false}>
+                      {showMoreMoles && (
+                        <motion.div
+                          key="secondary-moles"
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: "auto", opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+                          className="orrery-disclosure__body"
+                        >
+                          {secondaryParams.map((p) => {
+                            const meta = PARAM_META[p.name]
+                            return (
+                              <BrassRulerSlider
+                                key={p.name}
+                                label={p.label}
+                                symbol={meta?.symbol}
+                                unit={p.unit}
+                                value={p.value}
+                                min={p.min}
+                                max={p.max}
+                                step={p.step}
+                                accent={meta?.accent ?? "indigo"}
+                                showTicks
+                                onChange={(nextVal) => updateParam(p.name, nextVal)}
+                              />
+                            )
+                          })}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="orrery-mol-tabs">
+                <FolioTabs
+                  items={moleculeTabItems}
+                  value={mol.id}
+                  onChange={handleSelectMolecule}
+                  variant="pill"
+                  accent="vermilion"
+                  size="sm"
+                  ariaLabel="选择三维分子标本"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* SLOT 4 (3D Molecule): Molecular Structure Parameters Table (Right col in wide; collapsible below actions in narrow) */}
+          {mol && (
+            <div className="orrery-slot--monograph">
+              <button
+                type="button"
+                className="orrery-narrow-only orrery-disclosure__trigger"
+                aria-expanded={showDetailTable}
+                onClick={() => {
+                  feedback.toggle(!showDetailTable)
+                  setShowDetailTable((v) => !v)
+                }}
+              >
+                <span>{showDetailTable ? "收起分子结构参数表" : "展开分子结构参数表"}</span>
+                {showDetailTable ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+
+              <div className="orrery-narrow-collapsible" data-open={showDetailTable ? "true" : "false"}>
+                <div className="orrery-panel-section">
+                  <div className="orrery-panel-head orrery-wide-only-flex">
+                    <h3 className="orrery-panel-heading">
+                      <span className="orrery-section-num">§ 01</span>
+                      分子结构参数表
+                    </h3>
+                  </div>
+                  <table className="orrery-monograph-table">
+                    <thead>
+                      <tr>
+                        <th>结构特征</th>
+                        <th data-numeric="true">测定结果</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>空间构型</td>
+                        <td
+                          data-numeric="true"
+                          style={{ fontFamily: "var(--font-sans)", fontWeight: 600, color: "var(--ink)" }}
+                        >
+                          {mol.geometry}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>中心原子杂化</td>
+                        <td data-numeric="true" className="orrery-mono-val">
+                          {mol.hybridization}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>标准键角</td>
+                        <td data-numeric="true" className="orrery-mono-val">
+                          {mol.id === "C2H5OH" ? "109.5° / 104.5°" : `${mol.bond_angle_deg.toFixed(1)}°`}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>分子极性</td>
+                        <td
+                          data-numeric="true"
+                          style={{ fontFamily: "var(--font-sans)", fontWeight: 600, color: "var(--ink)" }}
+                        >
+                          {mol.polarity}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SLOT 3: Single Calm Action Footer (Verification Pill + Sync + Observe CTA; NO duplicate Share in embedded) */}
+          <div className="orrery-slot--actions">
+            <footer className="orrery-action-footer">
+              <div className="orrery-action-footer__status">
+                <OriginPopover
+                  side="top"
+                  align="start"
+                  ariaLabel="科学验算依据"
+                  contentClassName="orrery-proof-slip"
+                  trigger={
+                    <button type="button" className={statusPillClass} role="status">
+                      {isVerified ? <Check size={12} /> : <span aria-hidden="true">○</span>}
+                      <span>
+                        {isVerified
+                          ? "已核验 ▾"
+                          : dirty
+                            ? "待同步验算 ▾"
+                            : "验算未通过 ▾"}
+                      </span>
+                    </button>
+                  }
+                >
+                  <div className="orrery-proof-slip">
+                    <h4 className="orrery-proof-slip__title">
+                      <span>
+                        <MathText text={effectiveBadge.label} />
+                      </span>
+                      <span className="orrery-section-num">§ 守恒核验</span>
+                    </h4>
+                    <p className="orrery-proof-slip__scope">
+                      <MathText text={effectiveBadge.scope_notice} />
+                    </p>
+                    {!mol && sim && (
+                      <div className="orrery-proof-metrics">
+                        <span>原子守恒残差 {sim.residual.toExponential(1)} mol</span>
+                        {badge?.metrics.mass_action_residual !== null &&
+                          badge?.metrics.mass_action_residual !== undefined && (
+                            <span>
+                              质量作用残差 {badge.metrics.mass_action_residual.toExponential(1)}
+                            </span>
+                          )}
+                      </div>
+                    )}
+                    {effectiveBadge.checks.length > 0 ? (
+                      <div className="orrery-proof-checks">
+                        {effectiveBadge.checks.map((c) => (
+                          <div key={c.name} className="orrery-proof-check">
+                            <span
+                              className={`orrery-proof-check__mark ${
+                                c.passed ? "orrery-proof-check__mark--ok" : "orrery-proof-check__mark--fail"
+                              }`}
+                            >
+                              {c.passed ? "✓" : "×"}
+                            </span>
+                            <span>
+                              <strong>{c.name}</strong>　<MathText text={c.detail} />
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="orrery-marginalia" style={{ margin: 0 }}>
+                        当前参数与上次核验快照不同，点击「同步验算」即可执行实时守恒核验。
+                      </p>
+                    )}
+                  </div>
+                </OriginPopover>
+
+                {onVerifyChemistry && (
                   <TactileButton
-                    variant="ghost"
+                    variant={dirty ? "primary" : "outline"}
                     size="xs"
-                    onClick={() => {
-                      markDirty()
-                      setParams(scene.params)
-                    }}
-                    iconLeft={<RotateCcw size={12} />}
+                    loading={busy}
+                    onClick={() => void verify()}
+                    iconLeft={<RefreshCw size={12} />}
                   >
-                    恢复初始
+                    {busy ? "验算中…" : dirty ? "同步验算" : "重新验算"}
                   </TactileButton>
                 )}
               </div>
 
-              <div className="orrery-slider-stack">
-                {primaryParams.map((p) => {
-                  const meta = PARAM_META[p.name]
-                  return (
-                    <BrassRulerSlider
-                      key={p.name}
-                      label={p.label}
-                      symbol={meta?.symbol}
-                      unit={p.unit}
-                      value={p.value}
-                      min={p.min}
-                      max={p.max}
-                      step={p.step}
-                      accent={meta?.accent ?? "brass"}
-                      showTicks
-                      onChange={(nextVal) => updateParam(p.name, nextVal)}
-                    />
-                  )
-                })}
-              </div>
-
-              {secondaryParams.length > 0 && (
-                <div className="orrery-disclosure">
-                  <button
-                    type="button"
-                    className="orrery-disclosure__trigger"
-                    aria-expanded={showMoreMoles}
-                    onClick={() => {
-                      feedback.toggle(!showMoreMoles)
-                      setShowMoreMoles((v) => !v)
-                    }}
-                  >
-                    <span>更多初始物料条件</span>
-                    {showMoreMoles ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                  </button>
-                  <AnimatePresence initial={false}>
-                    {showMoreMoles && (
-                      <motion.div
-                        key="secondary-moles"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: "auto", opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
-                        className="orrery-disclosure__body"
-                      >
-                        {secondaryParams.map((p) => {
-                          const meta = PARAM_META[p.name]
-                          return (
-                            <BrassRulerSlider
-                              key={p.name}
-                              label={p.label}
-                              symbol={meta?.symbol}
-                              unit={p.unit}
-                              value={p.value}
-                              min={p.min}
-                              max={p.max}
-                              step={p.step}
-                              accent={meta?.accent ?? "indigo"}
-                              showTicks
-                              onChange={(nextVal) => updateParam(p.name, nextVal)}
-                            />
-                          )
-                        })}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="orrery-panel-section">
-              <div className="orrery-panel-head">
-                <h3 className="orrery-panel-heading">
-                  <span className="orrery-section-num">§ 01</span>
-                  分子结构参数表
-                </h3>
-              </div>
-              <table className="orrery-monograph-table">
-                <thead>
-                  <tr>
-                    <th>结构特征</th>
-                    <th data-numeric="true">测定结果</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>空间构型</td>
-                    <td data-numeric="true" style={{ fontFamily: "var(--font-sans)", fontWeight: 600, color: "var(--ink)" }}>
-                      {mol.geometry}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>中心原子杂化</td>
-                    <td data-numeric="true" className="orrery-mono-val">
-                      {mol.hybridization}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>标准键角</td>
-                    <td data-numeric="true" className="orrery-mono-val">
-                      {mol.id === "C2H5OH" ? "109.5° / 104.5°" : `${mol.bond_angle_deg.toFixed(1)}°`}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>分子极性</td>
-                    <td data-numeric="true" style={{ fontFamily: "var(--font-sans)", fontWeight: 600, color: "var(--ink)" }}>
-                      {mol.polarity}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {/* Verification Status + OriginPopover Proof Details */}
-          <div className="orrery-verify-bar">
-            <OriginPopover
-              side="top"
-              align="start"
-              ariaLabel="科学验算依据"
-              contentClassName="orrery-proof-slip"
-              trigger={
-                <button type="button" className={statusPillClass} role="status">
-                  {isVerified ? <Check size={13} /> : <span aria-hidden="true">○</span>}
-                  <span>
-                    {isVerified
-                      ? "科学验算依据 ▾"
-                      : dirty
-                        ? "参数已变更 · 待验算 ▾"
-                        : "验算未通过 ▾"}
-                  </span>
-                </button>
-              }
-            >
-              <div className="orrery-proof-slip">
-                <h4 className="orrery-proof-slip__title">
-                  <span>
-                    <MathText text={effectiveBadge.label} />
-                  </span>
-                  <span className="orrery-section-num">§ 守恒核验</span>
-                </h4>
-                <p className="orrery-proof-slip__scope">
-                  <MathText text={effectiveBadge.scope_notice} />
-                </p>
-                {!mol && sim && (
-                  <div className="orrery-proof-metrics">
-                    <span>原子守恒残差 {sim.residual.toExponential(1)} mol</span>
-                    {badge?.metrics.mass_action_residual !== null &&
-                      badge?.metrics.mass_action_residual !== undefined && (
-                        <span>
-                          质量作用残差 {badge.metrics.mass_action_residual.toExponential(1)}
-                        </span>
-                      )}
-                  </div>
-                )}
-                {effectiveBadge.checks.length > 0 ? (
-                  <div className="orrery-proof-checks">
-                    {effectiveBadge.checks.map((c) => (
-                      <div key={c.name} className="orrery-proof-check">
-                        <span
-                          className={`orrery-proof-check__mark ${
-                            c.passed ? "orrery-proof-check__mark--ok" : "orrery-proof-check__mark--fail"
-                          }`}
-                        >
-                          {c.passed ? "✓" : "×"}
-                        </span>
-                        <span>
-                          <strong>{c.name}</strong>　<MathText text={c.detail} />
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="orrery-marginalia" style={{ margin: 0 }}>
-                    当前参数与上次核验快照不同，点击「同步验算」即可执行实时守恒核验。
-                  </p>
-                )}
-              </div>
-            </OriginPopover>
-
-            {onVerifyChemistry && (
-              <TactileButton
-                variant="primary"
-                size="xs"
-                loading={busy}
-                onClick={() => void verify()}
-                iconLeft={<RefreshCw size={12} />}
-              >
-                {busy ? "验算中…" : dirty ? "同步验算" : "重新验算"}
-              </TactileButton>
-            )}
-          </div>
-
-          {(error || effectiveBadge.error) && (
-            <p className="orrery-alert" role="alert">
-              {error || effectiveBadge.error}
-            </p>
-          )}
-
-          {/* Inquiry Prompt rendered as quiet sepia marginalia */}
-          {scene.poe_prompt && (
-            <div className="orrery-marginalia">
-              <MathText text={scene.poe_prompt} />
-            </div>
-          )}
-
-          {/* Footer actions (Observe into studio & Share popover with private default) */}
-          {(onObserved || onShare) && (
-            <footer className="orrery-inst-footer">
-              {onObserved && (
-                <TactileButton
-                  variant="primary"
-                  size="sm"
-                  onClick={() => onObserved(observationSummary)}
-                >
-                  记录当前实验读数并进入解释
-                </TactileButton>
-              )}
-
-              {onShare && (
-                <OriginPopover
-                  open={shareOpen}
-                  onOpenChange={setShareOpen}
-                  side="top"
-                  align="end"
-                  ariaLabel="分享实验卡选项"
-                  trigger={
-                    <TactileButton variant="outline" size="sm" iconLeft={<Share2 size={13} />}>
-                      分享实验卡
-                    </TactileButton>
-                  }
-                >
-                  <div className="orrery-share-popover">
-                    <h4 className="orrery-share-popover__title">生成交互实验链接</h4>
-                    <p className="orrery-share-popover__desc">
-                      保留当前参数与状态快照。默认仅持链接者可访问，不会自动公开至展馆。
-                    </p>
-                    <label className="orrery-share-check">
-                      <input
-                        type="checkbox"
-                        checked={sharePublic}
-                        onChange={(e) => setSharePublic(e.target.checked)}
-                      />
-                      <span>
-                        同时公开至科学展馆
-                        <small>勾选后其他同学可在「探索 · 科学展馆」检索并复刻</small>
-                      </span>
-                    </label>
+              {(onObserved || (!embedded && onShare)) && (
+                <div className="orrery-action-footer__cta">
+                  {onObserved && (
                     <TactileButton
                       variant="primary"
                       size="sm"
-                      loading={sharing}
-                      onClick={() => void handleShareSubmit()}
+                      onClick={() => onObserved(observationSummary)}
                     >
-                      {sharing ? "正在生成…" : "生成分享链接"}
+                      记录当前读数并解释
                     </TactileButton>
-                  </div>
-                </OriginPopover>
+                  )}
+
+                  {!embedded && onShare && (
+                    <OriginPopover
+                      open={shareOpen}
+                      onOpenChange={setShareOpen}
+                      side="top"
+                      align="end"
+                      ariaLabel="分享实验卡选项"
+                      trigger={
+                        <TactileButton variant="outline" size="sm" iconLeft={<Share2 size={13} />}>
+                          分享实验卡
+                        </TactileButton>
+                      }
+                    >
+                      <div className="orrery-share-popover">
+                        <h4 className="orrery-share-popover__title">生成交互实验链接</h4>
+                        <p className="orrery-share-popover__desc">
+                          保留当前参数与状态快照。默认仅持链接者可访问，不会自动公开至展馆。
+                        </p>
+                        <label className="orrery-share-check">
+                          <input
+                            type="checkbox"
+                            checked={sharePublic}
+                            onChange={(e) => setSharePublic(e.target.checked)}
+                          />
+                          <span>
+                            同时公开至科学展馆
+                            <small>勾选后其他同学可在「探索 · 科学展馆」检索并复刻</small>
+                          </span>
+                        </label>
+                        <TactileButton
+                          variant="primary"
+                          size="sm"
+                          loading={sharing}
+                          onClick={() => void handleShareSubmit()}
+                        >
+                          {sharing ? "正在生成…" : "生成分享链接"}
+                        </TactileButton>
+                      </div>
+                    </OriginPopover>
+                  )}
+                </div>
               )}
             </footer>
+
+            {(error || effectiveBadge.error) && (
+              <p className="orrery-alert" role="alert">
+                {error || effectiveBadge.error}
+              </p>
+            )}
+          </div>
+
+          {/* SLOT 5: Quiet sepia inquiry marginalia */}
+          {inquiryNote && (
+            <div className="orrery-slot--marginalia">
+              <div className="orrery-marginalia">
+                <MathText text={inquiryNote} />
+              </div>
+            </div>
           )}
         </div>
       </div>

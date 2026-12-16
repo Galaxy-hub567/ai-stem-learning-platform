@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
+  ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Atom,
   BookOpen,
   BookOpenText,
@@ -18,20 +20,24 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../api'
-import { ResourceList } from '../ResourcePreview'
-import type { ResourceSummaryOut } from '../types'
 import {
-  Empty,
-  ErrorNotice,
-  Loading,
-  MathText,
-  PageTitle,
-  ProvinceOptions,
-  useLoad,
-  useWorkspace,
-} from '../ui'
-import { ChoiceList, levels, subjects, SubjectFilter, type Question } from './Practice'
+  FolioTabs,
+  ScrollArea,
+  SearchCombobox,
+  SegmentedControl,
+  SelectField,
+  TactileButton,
+  type FolioTabItem,
+  type SearchComboboxOption,
+  type SelectFieldOption,
+} from '../design'
+import { ResourceList } from '../ResourcePreview'
+import type { ProvinceOut, ResourceSummaryOut } from '../types'
+import { Empty, ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
 import { getOverview } from './curriculum'
+import { ChoiceList, levels, subjects, type Question } from './Practice'
+
+type KnowledgeSection = 'curriculum' | 'directory' | 'resources' | 'bank'
 
 type Point = {
   subject: string
@@ -56,9 +62,118 @@ type OpenDirectoryItem = {
 }
 type Filters = { subject: string; province: string; topic: string }
 type Update = (changes: Record<string, string>) => void
-const kinds = { lecture: '讲义', exam_paper: '历年卷', homework: '作业', blog: '博客', video: '视频' }
-const icons = { math: Sigma, physics: Atom, chemistry: FlaskConical }
-const validTabs = new Set(['curriculum', 'directory', 'resources', 'bank'])
+
+const KNOWN_REGIONS = ['新课标 I 卷', '新课标 II 卷', '自主命题'] as const
+
+const KINDS: Record<string, string> = {
+  lecture: '讲义',
+  exam_paper: '历年卷',
+  homework: '作业',
+  blog: '博客',
+  video: '视频',
+}
+
+const ICONS = { math: Sigma, physics: Atom, chemistry: FlaskConical }
+
+const SUBJECT_DOT: Record<string, string> = {
+  math: 'var(--indigo)',
+  physics: 'var(--emerald)',
+  chemistry: 'var(--brass)',
+}
+
+const VALID_SECTIONS = new Set<KnowledgeSection>(['curriculum', 'directory', 'resources', 'bank'])
+
+const SUBJECT_OPTIONS: ReadonlyArray<SelectFieldOption> = [
+  { value: '', label: '全部学科' },
+  { value: 'math', label: '数学' },
+  { value: 'physics', label: '物理' },
+  { value: 'chemistry', label: '化学' },
+]
+
+const GRADE_SEGMENTS = [
+  { value: '', label: '全部年级' },
+  { value: '高一', label: '高一' },
+  { value: '高二', label: '高二' },
+  { value: '高三', label: '高三' },
+]
+
+const DIFFICULTY_OPTIONS: ReadonlyArray<SelectFieldOption> = [
+  { value: '', label: '全部难度' },
+  { value: '1', label: '基础 · Level 1' },
+  { value: '2', label: '中档 · Level 2' },
+  { value: '3', label: '压轴 · Level 3' },
+]
+
+const QTYPE_OPTIONS: ReadonlyArray<SelectFieldOption> = [
+  { value: '', label: '全部题型' },
+  { value: 'mcq', label: '选择题' },
+  { value: 'short', label: '简答题' },
+]
+
+const MATERIAL_KIND_OPTIONS: ReadonlyArray<SelectFieldOption> = [
+  { value: '', label: '全部类型' },
+  ...Object.entries(KINDS).map(([value, label]) => ({ value, label })),
+]
+
+const DIRECTORY_CATEGORIES = [
+  { value: '', label: '全部来源' },
+  { value: '官方教材', label: '官方教材' },
+  { value: '官方同步课', label: '官方同步课' },
+  { value: '名师专题视频', label: '名师专题视频' },
+  { value: '历年真题库', label: '历年真题库' },
+  { value: '知识博客', label: '知识博客' },
+]
+
+const SECTION_TABS: ReadonlyArray<FolioTabItem<KnowledgeSection>> = [
+  { id: 'curriculum', label: '考纲教材体系', icon: <Layers size={15} /> },
+  { id: 'directory', label: '权威公开资源', icon: <Globe2 size={15} /> },
+  { id: 'resources', label: '本校共享资料', icon: <BookOpenText size={15} /> },
+  { id: 'bank', label: '全量题库', icon: <Network size={15} /> },
+]
+
+function isSection(value: string): value is KnowledgeSection {
+  return VALID_SECTIONS.has(value as KnowledgeSection)
+}
+
+function buildProvinceOptions(provinces: ProvinceOut[]): SearchComboboxOption[] {
+  const nonAll = provinces.filter((p) => p.code !== 'ALL')
+  const matched = new Set<string>()
+  const options: SearchComboboxOption[] = [
+    {
+      value: 'ALL',
+      label: '全部考区',
+      hint: '不限省份与卷型',
+      keywords: ['全国', '全部', 'all', '通用'],
+    },
+  ]
+
+  for (const region of KNOWN_REGIONS) {
+    for (const p of nonAll.filter((item) => item.exam_region === region)) {
+      matched.add(p.code)
+      options.push({
+        value: p.code,
+        label: p.name,
+        group: region,
+        hint: p.exam_mode || undefined,
+        keywords: [p.code, region, p.exam_mode, p.textbook_version].filter(Boolean),
+      })
+    }
+  }
+
+  for (const p of nonAll) {
+    if (!matched.has(p.code)) {
+      options.push({
+        value: p.code,
+        label: p.name,
+        group: '其他考区',
+        hint: p.exam_mode || undefined,
+        keywords: [p.code, p.exam_mode, p.textbook_version].filter(Boolean),
+      })
+    }
+  }
+
+  return options
+}
 
 export default function Knowledge({
   embedded = false,
@@ -70,72 +185,153 @@ export default function Knowledge({
   const { user, provinces } = useWorkspace()
   const [params, setParams] = useSearchParams()
   const topic = params.get('topic') || ''
-  const rawTab = forcedTab ?? (embedded ? params.get('section') || '' : params.get('tab') || '')
-  const activeTab = validTabs.has(rawTab) ? rawTab : topic ? 'bank' : 'curriculum'
+  const rawSection = forcedTab ?? (params.get('section') || params.get('tab') || '')
+  const activeSection: KnowledgeSection = isSection(rawSection)
+    ? rawSection
+    : topic
+      ? 'bank'
+      : 'curriculum'
   const subject = params.get('subject') || ''
   const province = params.get('province') || (embedded ? 'ALL' : user.province_code)
-  const filters = { subject, province, topic }
+  const filters: Filters = { subject, province, topic }
+
+  const provinceOptions = useMemo(() => buildProvinceOptions(provinces), [provinces])
+
   const update: Update = (changes) => {
     const next = new URLSearchParams(params)
     for (const [key, value] of Object.entries(changes)) {
-      const targetKey = embedded && key === 'tab' ? 'section' : key
-      if (value) next.set(targetKey, value)
-      else next.delete(targetKey)
+      if (key === 'section' || key === 'tab') {
+        if (value) next.set('section', value)
+        else next.delete('section')
+        if (embedded) {
+          if (value && ['directory', 'resources', 'bank'].includes(value)) {
+            next.set('tab', value)
+          }
+        } else {
+          // Use ?section= exclusively in standalone Knowledge so it never fights with MyStudyHub's ?tab=
+          next.delete('tab')
+        }
+      } else if (value) {
+        next.set(key, value)
+      } else {
+        next.delete(key)
+      }
     }
     setParams(next)
   }
-  const tabs = [
-    { value: 'curriculum', label: '教材章节树', Icon: Layers },
-    { value: 'directory', label: '权威公开资源库', Icon: Globe2 },
-    { value: 'resources', label: '本校资料与视频博客', Icon: BookOpenText },
-    { value: 'bank', label: '知识点图谱与全题库', Icon: Network },
-  ]
+
+  const embeddedTitle =
+    SECTION_TABS.find((t) => t.id === activeSection)?.label || '公开资源与题库'
+
   return (
-    <div className="stack">
-      <PageTitle
-        as={embedded ? 'h2' : 'h1'}
-        title={embedded ? tabs.find((t) => t.value === activeTab)?.label || '学习资源' : '知识库与资源中心'}
-        description={embedded ? undefined : '查看教材章节、公开课、本校资料和题库。'}
-      >
-        <SubjectFilter value={subject} onChange={(value) => update({ subject: value, topic: '' })} />
-        {activeTab !== 'curriculum' && (
-          <select
-            className="field max-w-[48vw]"
-            aria-label="考区"
-            value={province}
-            onChange={(e) => update({ province: e.target.value, topic: '' })}
+    <div className={embedded ? 'space-y-5' : 'mx-auto max-w-6xl space-y-6 pb-14'}>
+      {embedded ? (
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-3">
+          <h2
+            className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink)]"
+            style={{ fontFamily: 'var(--font-serif)' }}
           >
-            <ProvinceOptions provinces={provinces} allValue="ALL" allLabel="全部考区" />
-          </select>
-        )}
-      </PageTitle>
-      {!embedded && (
-        <nav aria-label="知识库栏目" className="flex gap-5 overflow-x-auto border-b border-line sm:gap-8">
-          {tabs.map(({ value, label, Icon }) => {
-            const active = activeTab === value
-            return (
-              <button
-                key={value}
-                aria-current={active ? 'page' : undefined}
-                className={
-                  'flex shrink-0 items-center gap-2 border-b-2 pb-3 text-[13px] font-medium sm:text-[15px] ' +
-                  (active ? 'border-brand text-brand' : 'border-transparent text-muted hover:text-ink')
-                }
-                onClick={() => {
-                  if (!active) update({ tab: value, topic: '' })
-                }}
+            {embeddedTitle}
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <SelectField
+              value={subject}
+              onChange={(value) => update({ subject: value, topic: '' })}
+              options={SUBJECT_OPTIONS}
+              ariaLabel="学科筛选"
+              size="sm"
+              className="w-[116px] sm:w-[126px]"
+            />
+            {activeSection !== 'curriculum' && (
+              <SearchCombobox
+                value={province}
+                onChange={(value) => update({ province: value, topic: '' })}
+                options={provinceOptions}
+                ariaLabel="考区筛选"
+                placeholder="全部考区"
+                searchPlaceholder="搜索省份或卷型…"
+                emptyText="未找到对应考区"
+                size="sm"
+                className="w-[152px] sm:w-[186px]"
+              />
+            )}
+          </div>
+        </header>
+      ) : (
+        <header className="space-y-4 border-b border-[var(--line)] pb-5 pt-1">
+          <div className="flex items-center justify-between gap-4">
+            <div className="orrery-section-num">§ 探索 · 公共知识档案库</div>
+            <Link
+              to="/explore"
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--indigo)]"
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              探索
+            </Link>
+          </div>
+
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <div className="max-w-2xl space-y-1.5">
+              <h1
+                className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[30px]"
+                style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
               >
-                <Icon className="hidden sm:block" size={17} />
-                {label}
-              </button>
-            )
-          })}
-        </nav>
+                知识库与资源中心
+              </h1>
+              <p className="m-0 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
+                查阅新课标考纲教材体系、权威公开课目录、本校共享讲义与全量数理化题库。
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <SelectField
+                value={subject}
+                onChange={(value) => update({ subject: value, topic: '' })}
+                options={SUBJECT_OPTIONS}
+                ariaLabel="学科筛选"
+                size="sm"
+                className="w-[116px] sm:w-[126px]"
+              />
+              {activeSection !== 'curriculum' && (
+                <SearchCombobox
+                  value={province}
+                  onChange={(value) => update({ province: value, topic: '' })}
+                  options={provinceOptions}
+                  ariaLabel="考区筛选"
+                  placeholder="全部考区"
+                  searchPlaceholder="搜索省份或卷型…"
+                  emptyText="未找到对应考区"
+                  size="sm"
+                  className="w-[158px] sm:w-[192px]"
+                />
+              )}
+            </div>
+          </div>
+        </header>
       )}
-      {activeTab === 'curriculum' && <CurriculumTree subject={subject} update={update} />}
-      {activeTab === 'directory' && <OpenDirectory subject={subject} province={province} />}
-      {activeTab === 'resources' && <Materials {...filters} update={update} />}
-      {activeTab === 'bank' && <QuestionBank {...filters} update={update} />}
+
+      {!embedded && (
+        <div
+          className="overflow-x-auto orrery-no-scrollbar"
+          data-scroll-area="true"
+        >
+          <FolioTabs
+            items={SECTION_TABS}
+            value={activeSection}
+            onChange={(nextSection) => update({ section: nextSection, topic: '' })}
+            variant="underline"
+            accent="vermilion"
+            size="md"
+            ariaLabel="知识库栏目"
+            className="w-full min-w-max"
+          />
+        </div>
+      )}
+
+      {activeSection === 'curriculum' && <CurriculumTree subject={subject} update={update} />}
+      {activeSection === 'directory' && <OpenDirectory subject={subject} province={province} />}
+      {activeSection === 'resources' && <Materials {...filters} update={update} />}
+      {activeSection === 'bank' && <QuestionBank {...filters} update={update} />}
     </div>
   )
 }
@@ -160,23 +356,26 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
   }, [overview.data, grade, subject])
 
   return (
-    <div className="stack">
-      <div className="card row justify-between">
-        <div className="row">
-          <GraduationCap size={18} className="text-brand" />
-          <span className="font-medium">按年级筛选教材册次</span>
-          <div className="subjects" role="group" aria-label="年级筛选">
-            {['', '高一', '高二', '高三'].map((g) => (
-              <button key={g} type="button" aria-pressed={grade === g} onClick={() => setGrade(g)}>
-                {g || '全部年级'}
-              </button>
-            ))}
-          </div>
+    <div className="space-y-7">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--ink-2)]">
+            <GraduationCap size={16} className="text-[var(--indigo)]" aria-hidden="true" />
+            年级册次
+          </span>
+          <SegmentedControl
+            options={GRADE_SEGMENTS}
+            value={grade}
+            onChange={setGrade}
+            size="sm"
+            tone="indigo"
+            ariaLabel="按年级筛选教材册次"
+          />
         </div>
         {overview.data && (
-          <span className="muted text-xs tabular-nums">
-            当前显示 {grouped.reduce((count, [, rows]) => count + rows.length, 0)} 章 · 全库{' '}
-            {overview.data.total_pool_questions} 题 · 全库 {overview.data.total_published_quizzes} 套专题卷
+          <span className="orrery-tabular text-xs text-[var(--muted)]">
+            当前 {grouped.reduce((count, [, rows]) => count + rows.length, 0)} 章 · 全库{' '}
+            {overview.data.total_pool_questions} 题 · {overview.data.total_published_quizzes} 套专题卷
           </span>
         )}
       </div>
@@ -184,82 +383,105 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
       {overview.loading && !overview.data && <Loading />}
       <ErrorNotice error={overview.error} retry={overview.reload} />
       {overview.data && !grouped.length && (
-        <div className="card">
+        <div className="border-y border-[var(--line)] py-6">
           <Empty title="当前筛选下暂无章节" description="请切换学科或年级查看完整新课标体系。" />
         </div>
       )}
 
       {grouped.map(([bookTitle, chapters]) => (
-        <section key={bookTitle} className="card stack">
-          <div className="row justify-between border-b border-line pb-3">
-            <h2 className="section-title flex items-center gap-2">
-              <BookOpen size={17} className="text-mastery" />
+        <section key={bookTitle} className="space-y-3.5">
+          <div className="flex items-baseline justify-between gap-3 border-b border-[var(--line)] pb-2">
+            <h2
+              className="m-0 flex items-center gap-2 text-[17px] font-semibold text-[var(--ink)]"
+              style={{ fontFamily: 'var(--font-serif)' }}
+            >
+              <BookOpen size={16} className="text-[var(--emerald)]" aria-hidden="true" />
               {bookTitle}
             </h2>
-            <span className="muted text-xs">{chapters.length} 个核心章节</span>
+            <span className="orrery-tabular text-xs text-[var(--muted)]">
+              {chapters.length} 个核心章节
+            </span>
           </div>
+
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {chapters.map((ch) => (
               <article
                 key={ch.id}
-                className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-paper p-4"
+                className="flex flex-col justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] p-4 transition-colors hover:border-[var(--line-strong)]"
               >
                 <div className="space-y-2.5">
-                  <div className="row justify-between text-xs">
-                    <span className="badge blue">
-                      第 {ch.chapter_no} 章 · {ch.grade_hint}
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="orrery-section-num">
+                      § {String(ch.chapter_no).padStart(2, '0')} · {ch.grade_hint}
                     </span>
-                    <span className="badge">{ch.gaokao_weight}</span>
+                    <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)]/70 px-2 py-0.5 text-[11.5px] text-[var(--ink-2)]">
+                      {ch.gaokao_weight}
+                    </span>
                   </div>
-                  <h3 className="text-base font-semibold text-ink">{ch.title}</h3>
-                  <p className="muted text-xs leading-6">
+
+                  <h3
+                    className="m-0 text-[16px] font-semibold leading-snug text-[var(--ink)]"
+                    style={{ fontFamily: 'var(--font-serif)' }}
+                  >
+                    {ch.title}
+                  </h3>
+
+                  <p className="m-0 text-[12.5px] leading-relaxed text-[var(--muted)]">
                     <MathText text={ch.exam_tips} />
                   </p>
-                  <div className="flex flex-wrap gap-1.5">
+
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
                     {ch.key_points.map((kp) => (
                       <button
                         key={kp}
                         type="button"
                         title="点击查看该知识点题目"
-                        className="badge hover:bg-blue-50 hover:text-brand"
-                        onClick={() => update({ tab: 'bank', subject: ch.subject, topic: kp })}
+                        className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5 text-[12px] text-[var(--ink-2)] transition-colors hover:border-[color-mix(in_srgb,var(--indigo)_38%,transparent)] hover:bg-[var(--indigo-soft)] hover:text-[var(--indigo)]"
+                        onClick={() => update({ section: 'bank', subject: ch.subject, topic: kp })}
                       >
                         <MathText text={kp} />
                       </button>
                     ))}
                   </div>
                 </div>
-                <div className="space-y-2 border-t border-line pt-3">
-                  <div className="row justify-between text-xs tabular-nums">
-                    <span className="muted">
+
+                <div className="space-y-2.5 border-t border-[var(--line)] pt-3">
+                  <div className="flex items-center justify-between gap-2 text-xs orrery-tabular">
+                    <span className="text-[var(--muted)]">
                       题库 {ch.question_count} 题 · 关联资料 {ch.resource_count} 份
                     </span>
-                    <span className="font-medium text-ink">
+                    <span
+                      className="font-medium"
+                      style={{
+                        color: ch.mastery_pct !== null ? 'var(--emerald)' : 'var(--muted)',
+                      }}
+                    >
                       {ch.mastery_pct !== null ? `掌握率 ${ch.mastery_pct}%` : '尚未作答'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+
+                  <div className="flex flex-wrap items-center gap-2">
                     {ch.quizzes.map((qz) => (
-                      <button
+                      <TactileButton
                         key={qz.id}
-                        type="button"
+                        variant="primary"
+                        size="xs"
                         title={qz.title}
-                        className="btn primary text-xs !min-h-8 !py-1"
+                        iconRight={<ArrowRight size={12} />}
                         onClick={() => navigate('/exams/take/' + qz.id)}
                       >
-                        <span className="max-w-[200px] truncate">
+                        <span className="max-w-[190px] truncate">
                           <MathText text={qz.title} />
                         </span>
-                        <ArrowRight size={13} />
-                      </button>
+                      </TactileButton>
                     ))}
-                    <button
-                      type="button"
-                      className="btn text-xs !min-h-8 !py-1"
+                    <TactileButton
+                      variant="outline"
+                      size="xs"
                       onClick={() => navigate('/adaptive?subject=' + ch.subject)}
                     >
                       自适应刷题
-                    </button>
+                    </TactileButton>
                   </div>
                 </div>
               </article>
@@ -276,7 +498,6 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
   const [category, setCategory] = useState('')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
-  const categories = ['', '官方教材', '官方同步课', '名师专题视频', '历年真题库', '知识博客']
 
   const dir = useLoad(
     async () =>
@@ -294,57 +515,68 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
   )
 
   return (
-    <div className="stack">
-      <section className="card space-y-4">
-        <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-ink">
-          <strong className="flex items-center gap-1.5 text-brand">
-            <Sparkles size={16} />
-            资料与真题四大可溯源获取通道
-          </strong>
-          <p className="muted mt-1 text-xs leading-6">
-            ① 本页直达国家中小学智慧教育平台、人教社、B 站名师公开课与公开真题检索，学生可直接跳转学习；②
-            如需将网页文章、成套真题导入本校题库或按考纲生成专属讲义，可右上角切换至「教师角色」，在教学资源库与试卷工坊中使用网页一键抓取、CSV/Markdown
-            批量建卷及 AI 专题讲义生成。
-          </p>
+    <div className="space-y-5">
+      {/* Archival Source Note (Zero Cold Electric Blue) */}
+      <div className="rounded-[var(--radius-md)] border border-[var(--line)] border-l-[3px] border-l-[var(--indigo)] bg-[var(--indigo-wash)] px-4 py-3.5 text-sm leading-6 text-[var(--ink)]">
+        <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[var(--indigo)]">
+          <Sparkles size={15} aria-hidden="true" />
+          资料与真题可溯源公开通道
+        </div>
+        <p className="m-0 mt-1 text-xs leading-6 text-[var(--ink-2)]">
+          ① 本页直达国家中小学智慧教育平台、人教社、名师公开课与真题检索，可直接跳转学习；②
+          如需将网页文章、成套真题导入本校题库或生成讲义，可切换至「教师角色」，在资源库与试卷工坊中一键导入与建卷。
+        </p>
+      </div>
+
+      {/* Category & Search Strip */}
+      <form
+        className="flex flex-col gap-3 border-b border-[var(--line)] pb-4 lg:flex-row lg:items-center lg:justify-between"
+        role="search"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setSearch(query.trim())
+        }}
+      >
+        <div className="overflow-x-auto orrery-no-scrollbar" data-scroll-area="true">
+          <SegmentedControl
+            options={DIRECTORY_CATEGORIES}
+            value={category}
+            onChange={setCategory}
+            size="xs"
+            tone="paper"
+            ariaLabel="资源来源分类"
+          />
         </div>
 
-        <form
-          className="row"
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault()
-            setSearch(query.trim())
-          }}
-        >
-          <div className="subjects" role="group" aria-label="资源分类">
-            {categories.map((c) => (
-              <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}>
-                {c || '全部来源'}
-              </button>
-            ))}
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 sm:w-[240px] sm:flex-none">
+            <Search
+              size={14}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              className="h-8 w-full rounded-[var(--radius-sm)] border border-[var(--line-strong)] bg-[var(--surface)] pl-8 pr-3 text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--indigo)] focus:outline-none"
+              aria-label="搜索权威公开资源"
+              placeholder="搜索平台、名师、专题或考点…"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                if (!e.target.value) setSearch('')
+              }}
+            />
           </div>
-          <input
-            type="search"
-            className="field min-w-[200px] flex-1"
-            aria-label="搜索权威公开资源"
-            placeholder="搜索平台、名师、专题或考点…"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              if (!e.target.value) setSearch('')
-            }}
-          />
-          <button className="btn primary">
-            <Search size={15} />
+          <TactileButton type="submit" variant="primary" size="sm" iconLeft={<Search size={14} />}>
             搜索
-          </button>
-        </form>
-      </section>
+          </TactileButton>
+        </div>
+      </form>
 
       {dir.loading && !dir.data && <Loading />}
       <ErrorNotice error={dir.error} retry={dir.reload} />
       {dir.data && !dir.data.length && (
-        <div className="card">
+        <div className="border-y border-[var(--line)] py-6">
           <Empty title="没有匹配的公开资源" description="试试切换学科、类别或选择全部考区。" />
         </div>
       )}
@@ -352,44 +584,74 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
       {dir.data && dir.data.length > 0 && (
         <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {dir.data.map((item) => (
-            <article key={item.id} className="card flex flex-col justify-between gap-4">
+            <article
+              key={item.id}
+              className="flex flex-col justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] p-5 transition-colors hover:border-[var(--line-strong)]"
+            >
               <div className="space-y-2.5">
-                <div className="row justify-between gap-2">
-                  <div className="row gap-1.5">
-                    <span className="badge teal">{item.platform}</span>
-                    <span className="badge blue">{item.category}</span>
-                    <span className="badge">{subjects[item.subject] ?? item.subject}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[var(--muted)]">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: SUBJECT_DOT[item.subject] ?? 'var(--muted)' }}
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium text-[var(--ink-2)]">{item.platform}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{item.category}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{subjects[item.subject] ?? item.subject}</span>
                   </div>
-                  <span className="muted text-xs">
+                  <span className="text-[11.5px] text-[var(--muted)]">
                     {item.province_code === 'ALL'
                       ? '全国通用'
                       : provinces.find((p) => p.code === item.province_code)?.name.split(/[（(]/)[0] ||
                         item.province_code}
                   </span>
                 </div>
-                <h3 className="text-base font-semibold leading-snug text-ink">
+
+                <h3
+                  className="m-0 text-[16px] font-semibold leading-snug text-[var(--ink)]"
+                  style={{ fontFamily: 'var(--font-serif)' }}
+                >
                   <MathText text={item.title} />
                 </h3>
-                <p className="muted text-xs leading-6">
+
+                <p className="m-0 text-[13px] leading-relaxed text-[var(--ink-2)]">
                   <MathText text={item.description} />
                 </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {item.knowledge_tags.map((t) => (
-                    <span key={t} className="badge">
-                      <MathText text={t} />
-                    </span>
-                  ))}
-                </div>
-                <p className="rounded-lg bg-paper px-3 py-2 text-xs leading-5 text-ink">
-                  <strong>使用建议：</strong>
-                  <MathText text={item.usage_tip} />
-                </p>
+
+                {item.knowledge_tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {item.knowledge_tags.map((t) => (
+                      <span
+                        key={t}
+                        className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5 text-[11.5px] text-[var(--ink-2)]"
+                      >
+                        <MathText text={t} />
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {item.usage_tip && (
+                  <p className="orrery-marginalia m-0">
+                    <strong className="font-medium text-[var(--ink-2)]">使用建议：</strong>
+                    <MathText text={item.usage_tip} />
+                  </p>
+                )}
               </div>
-              <div className="row justify-end border-t border-line pt-3">
+
+              <div className="flex items-center justify-end border-t border-[var(--line)] pt-3">
                 {/^https?:\/\//i.test(item.source_url) && (
-                  <a className="btn primary" href={item.source_url} target="_blank" rel="noopener noreferrer">
+                  <a
+                    className="btn primary"
+                    href={item.source_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
                     前往原站学习
-                    <ExternalLink size={15} />
+                    <ExternalLink size={14} />
                   </a>
                 )}
               </div>
@@ -405,6 +667,7 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
   const [difficulty, setDifficulty] = useState('')
   const [type, setType] = useState('')
   const { navigate, provinces } = useWorkspace()
+
   const points = useLoad(
     async () =>
       (
@@ -429,6 +692,7 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
       ).data,
     [subject, province, topic, difficulty, type],
   )
+
   const selected = points.data?.find(
     (p) => p.knowledge_point === topic && (!subject || p.subject === subject),
   )
@@ -437,113 +701,162 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
     if (selected && selected.question_count > 0) return q.knowledge_point.trim() === topic
     return q.knowledge_point.toLowerCase().includes(topic.toLowerCase())
   })
+
   function openPoint(point: Point, resource = false) {
     setDifficulty('')
     setType('')
     update({
       subject: point.subject,
       topic: point.knowledge_point,
-      tab: resource || !point.question_count ? 'resources' : 'bank',
+      section: resource || !point.question_count ? 'resources' : 'bank',
     })
   }
+
+  function askInLearn(q: BankQuestion) {
+    const validSubject =
+      q.subject === 'math' || q.subject === 'physics' || q.subject === 'chemistry'
+        ? q.subject
+        : 'math'
+    const compactStem = q.stem.replace(/\s+/g, ' ').trim().slice(0, 180)
+    const qs = new URLSearchParams({
+      q: `请带我分析这道${subjects[validSubject] ?? ''}题（考点：${q.knowledge_point || '综合'}）：${compactStem}`,
+      subject: validSubject,
+    })
+    navigate(`/learn?${qs.toString()}`)
+  }
+
   return (
-    <div className="grid items-start gap-5 lg:grid-cols-[minmax(255px,27%)_minmax(0,1fr)]">
-      <aside className="card max-h-72 overflow-y-auto lg:sticky lg:top-[82px] lg:max-h-[calc(100dvh-106px)]">
-        <div className="row mb-3 justify-between">
-          <h2 className="section-title">知识点图谱</h2>
+    <div className="grid items-start gap-6 lg:grid-cols-[minmax(250px,26%)_minmax(0,1fr)]">
+      {/* Left Sticky Knowledge Point Index */}
+      <aside className="rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] p-4 lg:sticky lg:top-[76px]">
+        <div className="mb-3 flex items-center justify-between gap-2 border-b border-[var(--line)] pb-2.5">
+          <h2
+            className="m-0 text-[15.5px] font-semibold text-[var(--ink)]"
+            style={{ fontFamily: 'var(--font-serif)' }}
+          >
+            知识点索引
+          </h2>
           {(topic || subject) && (
-            <button className="link" onClick={() => update({ tab: 'bank', topic: '', subject: '' })}>
+            <button
+              type="button"
+              className="link text-xs"
+              onClick={() => update({ section: 'bank', topic: '', subject: '' })}
+            >
               查看全部
             </button>
           )}
         </div>
-        {points.loading && !points.data && <Loading />}
-        <ErrorNotice error={points.error} retry={points.reload} />
-        {points.data?.length === 0 && <Empty title="暂无知识点" description="可切换到全部考区查看。" />}
-        {Object.entries(icons).map(([key, Icon]) => {
-          const group = points.data?.filter((p) => p.subject === key)
-          if (!group?.length) return null
-          return (
-            <div className="mt-5" key={key}>
-              <h3 className="flex items-center gap-2">
-                <Icon size={17} className="text-mastery" />
-                {subjects[key]}
-              </h3>
-              <div className="ml-2 mt-2 space-y-1 border-l border-line pl-3">
-                {group.map((point) => (
-                  <button
-                    key={point.knowledge_point}
-                    aria-pressed={selected === point}
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left hover:bg-paper aria-pressed:bg-blue-50 aria-pressed:text-brand"
-                    onClick={() => openPoint(point)}
-                  >
-                    <MathText text={point.knowledge_point} />
-                    {point.question_count === 0 ? (
-                      <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums text-mastery">
-                        <BookOpenText size={13} aria-hidden="true" />
-                        仅资料 {point.resource_count} 份
-                      </span>
-                    ) : (
-                      <span className="shrink-0 text-xs tabular-nums text-muted">
-                        {point.question_count} 题
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )
-        })}
+
+        <ScrollArea maxHeight="min(520px, calc(100dvh - 180px))" ariaLabel="知识点目录列表">
+          {points.loading && !points.data && <Loading />}
+          <ErrorNotice error={points.error} retry={points.reload} />
+          {points.data?.length === 0 && (
+            <Empty title="暂无知识点" description="可切换到全部考区查看。" />
+          )}
+          <div className="space-y-4 pr-1">
+            {Object.entries(ICONS).map(([key, Icon]) => {
+              const group = points.data?.filter((p) => p.subject === key)
+              if (!group?.length) return null
+              return (
+                <div key={key}>
+                  <h3 className="m-0 flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ink-2)]">
+                    <Icon
+                      size={15}
+                      style={{ color: SUBJECT_DOT[key] ?? 'var(--muted)' }}
+                      aria-hidden="true"
+                    />
+                    {subjects[key]}
+                  </h3>
+                  <div className="ml-1.5 mt-1.5 space-y-0.5 border-l border-[var(--line)] pl-2.5">
+                    {group.map((point) => {
+                      const isSelected = selected === point
+                      return (
+                        <button
+                          key={point.knowledge_point}
+                          type="button"
+                          aria-pressed={isSelected}
+                          className="flex w-full items-center justify-between gap-2 rounded-[var(--radius-xs)] px-2 py-1.5 text-left text-[13px] text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)] aria-pressed:bg-[var(--indigo-soft)] aria-pressed:font-medium aria-pressed:text-[var(--indigo)]"
+                          onClick={() => openPoint(point)}
+                        >
+                          <MathText text={point.knowledge_point} className="min-w-0 truncate" />
+                          {point.question_count === 0 ? (
+                            <span className="flex shrink-0 items-center gap-1 text-[11.5px] orrery-tabular text-[var(--emerald)]">
+                              <BookOpenText size={12} aria-hidden="true" />
+                              资料 {point.resource_count}
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-[11.5px] orrery-tabular text-[var(--muted)]">
+                              {point.question_count} 题
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </ScrollArea>
       </aside>
-      <section className="stack">
-        <div className="row justify-between">
-          <div className="row">
+
+      {/* Right Question Ledger */}
+      <section className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             {topic ? (
-              <Topic text={topic} clear={() => update({ tab: 'bank', topic: '' })} />
+              <Topic text={topic} clear={() => update({ section: 'bank', topic: '' })} />
             ) : (
-              <h2 className="section-title">全部题目</h2>
+              <h2
+                className="m-0 text-[17px] font-semibold text-[var(--ink)]"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                全部题目
+              </h2>
             )}
-            {results && <span className="muted text-sm">共 {results.length} 题</span>}
+            {results && (
+              <span className="orrery-tabular text-xs text-[var(--muted)]">共 {results.length} 题</span>
+            )}
             {selected && selected.resource_count > 0 && (
-              <button className="link" onClick={() => openPoint(selected, true)}>
-                相关资料 {selected.resource_count} 份<ArrowRight size={15} />
+              <button
+                type="button"
+                className="link text-xs"
+                onClick={() => openPoint(selected, true)}
+              >
+                相关资料 {selected.resource_count} 份
+                <ArrowRight size={13} />
               </button>
             )}
           </div>
-          <div className="row">
-            <select
-              className="field"
-              aria-label="难度"
+
+          <div className="flex flex-wrap items-center gap-2">
+            <SelectField
               value={difficulty}
-              onChange={(e) => setDifficulty(e.target.value)}
-            >
-              <option value="">全部难度</option>
-              {[1, 2, 3].map((n) => (
-                <option key={n} value={n}>
-                  {levels[n]} Level {n}
-                </option>
-              ))}
-            </select>
-            <select
-              className="field"
-              aria-label="题型"
+              onChange={setDifficulty}
+              options={DIFFICULTY_OPTIONS}
+              ariaLabel="难度筛选"
+              size="sm"
+              className="w-[132px]"
+            />
+            <SelectField
               value={type}
-              onChange={(e) => setType(e.target.value)}
-            >
-              <option value="">全部题型</option>
-              <option value="mcq">选择题</option>
-              <option value="short">简答题</option>
-            </select>
+              onChange={setType}
+              options={QTYPE_OPTIONS}
+              ariaLabel="题型筛选"
+              size="sm"
+              className="w-[116px]"
+            />
           </div>
         </div>
+
         {questions.loading && !questions.data && <Loading />}
         <ErrorNotice error={questions.error} retry={questions.reload} />
         {results?.length === 0 && (
-          <div className="card">
+          <div className="border-y border-[var(--line)] py-6">
             <Empty title="没有符合条件的题目" description="换个知识点，或放宽难度和题型限制。" />
           </div>
         )}
-        {results && (
+        {results && results.length > 0 && (
           <QuestionList
             key={[subject, province, topic, difficulty, type].join('|')}
             items={results}
@@ -551,6 +864,7 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
               code === 'ALL' ? '全国通用' : provinces.find((p) => p.code === code)?.name || code
             }
             start={(id) => navigate('/exams/take/' + id)}
+            askInLearn={askInLearn}
           />
         )}
       </section>
@@ -562,53 +876,91 @@ function QuestionList({
   items,
   region,
   start,
+  askInLearn,
 }: {
   items: BankQuestion[]
   region: (code: string) => string
   start: (id: number) => void
+  askInLearn: (q: BankQuestion) => void
 }) {
   const [limit, setLimit] = useState(10)
   return (
-    <>
+    <div className="space-y-4">
       {items.slice(0, limit).map((q) => (
-        <article key={q.id} className="card space-y-4">
-          <div className="row gap-2 text-[13px]">
-            <span className="badge blue">{subjects[q.subject]}</span>
-            <span className="badge">
+        <article
+          key={q.id}
+          className="space-y-4 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] p-5"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: SUBJECT_DOT[q.subject] ?? 'var(--muted)' }}
+              aria-hidden="true"
+            />
+            <span className="font-medium text-[var(--ink-2)]">{subjects[q.subject]}</span>
+            <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5 text-[var(--ink-2)]">
               <MathText text={q.knowledge_point} />
             </span>
-            <span className="muted">
+            <span className="orrery-tabular">
               {q.q_type === 'mcq' ? '选择题' : '简答题'} · {levels[q.difficulty]} · {q.max_score} 分
             </span>
           </div>
+
           <MathText text={q.stem} className="stem block" />
+
           {q.q_type === 'mcq' && <ChoiceList options={q.options} />}
-          <footer className="row justify-between border-t border-line pt-4">
-            <span className="muted min-w-0 text-[13px]">
+
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-3.5">
+            <span className="min-w-0 text-xs text-[var(--muted)]">
               {region(q.province_code)} · <MathText text={q.quiz_title} />
             </span>
-            <button className="link shrink-0" onClick={() => start(q.quiz_id)}>
-              进入原卷作答
-              <ArrowRight size={15} />
-            </button>
+            <div className="flex shrink-0 items-center gap-3">
+              <button
+                type="button"
+                className="link text-xs"
+                onClick={() => askInLearn(q)}
+              >
+                带本题进讲堂
+                <ArrowUpRight size={13} />
+              </button>
+              <TactileButton
+                variant="outline"
+                size="xs"
+                iconRight={<ArrowRight size={13} />}
+                onClick={() => start(q.quiz_id)}
+              >
+                进入原卷作答
+              </TactileButton>
+            </div>
           </footer>
         </article>
       ))}
       {limit < items.length && (
-        <button className="btn self-center" onClick={() => setLimit(limit + 10)}>
-          查看更多题目（剩余 {items.length - limit} 题）
-          <ChevronDown />
-        </button>
+        <div className="flex justify-center pt-1">
+          <TactileButton
+            variant="outline"
+            size="sm"
+            iconRight={<ChevronDown size={14} />}
+            onClick={() => setLimit(limit + 10)}
+          >
+            查看更多题目（剩余 {items.length - limit} 题）
+          </TactileButton>
+        </div>
       )}
-    </>
+    </div>
   )
 }
 
 function Topic({ text, clear }: { text: string; clear: () => void }) {
   return (
-    <button className="badge blue" title="清除知识点筛选" onClick={clear}>
+    <button
+      type="button"
+      className="inline-flex items-center gap-1.5 rounded-[var(--radius-xs)] border border-[color-mix(in_srgb,var(--indigo)_32%,transparent)] bg-[var(--indigo-soft)] px-2.5 py-1 text-xs font-medium text-[var(--indigo)] transition-colors hover:bg-[var(--indigo)] hover:text-[var(--on-indigo)]"
+      title="清除知识点筛选"
+      onClick={clear}
+    >
       <MathText text={text} />
-      <X size={14} />
+      <X size={13} />
     </button>
   )
 }
@@ -617,6 +969,7 @@ function Materials({ subject, province, topic, update }: Filters & { update: Upd
   const [kind, setKind] = useState('')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
+
   const { data, loading, error, reload } = useLoad(
     async () =>
       (
@@ -632,63 +985,80 @@ function Materials({ subject, province, topic, update }: Filters & { update: Upd
       ).data,
     [subject, province, kind, topic, search],
   )
+
   return (
-    <section className="card">
+    <section className="space-y-4">
       <form
-        className="row mb-5"
+        className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] pb-4"
         role="search"
         onSubmit={(e) => {
           e.preventDefault()
           setSearch(query.trim())
         }}
       >
-        <select
-          className="field"
-          aria-label="资料类型"
+        <SelectField
           value={kind}
-          onChange={(e) => setKind(e.target.value)}
-        >
-          <option value="">全部类型</option>
-          {Object.entries(kinds).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <input
-          type="search"
-          value={query}
-          aria-label="搜索学习资料"
-          placeholder="搜索资料标题、简介或知识点"
-          className="field min-w-[155px] flex-1"
-          onChange={(e) => {
-            setQuery(e.target.value)
-            if (!e.target.value) setSearch('')
-          }}
+          onChange={setKind}
+          options={MATERIAL_KIND_OPTIONS}
+          ariaLabel="资料类型筛选"
+          size="sm"
+          className="w-[120px] sm:w-[132px]"
         />
-        <button className="btn primary">
-          <Search />
-          搜索
-        </button>
-      </form>
-      <div className="row mb-2 justify-between">
-        <div className="row">
-          <h2 className="section-title">本校资料与视频博客</h2>
-          {topic && <Topic text={topic} clear={() => update({ tab: 'resources', topic: '' })} />}
-          {data && <span className="muted text-sm">共 {data.length} 份</span>}
+        <div className="relative min-w-[180px] flex-1">
+          <Search
+            size={14}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={query}
+            aria-label="搜索学习资料"
+            placeholder="搜索资料标题、简介或知识点…"
+            className="h-8 w-full rounded-[var(--radius-sm)] border border-[var(--line-strong)] bg-[var(--surface)] pl-8 pr-3 text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--indigo)] focus:outline-none"
+            onChange={(e) => {
+              setQuery(e.target.value)
+              if (!e.target.value) setSearch('')
+            }}
+          />
         </div>
-        <button type="button" className="link text-xs" onClick={() => update({ tab: 'directory' })}>
-          前往权威公开资源库找更多资料
+        <TactileButton type="submit" variant="primary" size="sm" iconLeft={<Search size={14} />}>
+          搜索
+        </TactileButton>
+      </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2
+            className="m-0 text-[16px] font-semibold text-[var(--ink)]"
+            style={{ fontFamily: 'var(--font-serif)' }}
+          >
+            本校共享资料
+          </h2>
+          {topic && <Topic text={topic} clear={() => update({ section: 'resources', topic: '' })} />}
+          {data && <span className="orrery-tabular text-xs text-[var(--muted)]">共 {data.length} 份</span>}
+        </div>
+        <button
+          type="button"
+          className="link text-xs"
+          onClick={() => update({ section: 'directory' })}
+        >
+          前往权威公开资源找更多资料
           <ArrowRight size={13} />
         </button>
       </div>
+
       {loading && !data && <Loading />}
       <ErrorNotice error={error} retry={reload} />
       {data &&
         (data.length ? (
-          <ResourceList items={data} />
+          <div className="rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] px-4">
+            <ResourceList items={data} />
+          </div>
         ) : (
-          <Empty title="没有匹配的学习资料" description="试试其他关键词，或切换至全部考区。" />
+          <div className="border-y border-[var(--line)] py-6">
+            <Empty title="没有匹配的学习资料" description="试试其他关键词，或切换至全部考区。" />
+          </div>
         ))}
     </section>
   )

@@ -1,9 +1,17 @@
-import { MarkdownMath } from './MarkdownMath'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Bot, MessageCircleQuestion, Send, Settings2, Sparkles, Trash2 } from 'lucide-react'
+import {
+  Bot,
+  MessageCircleQuestion,
+  Send,
+  Settings2,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
 import { api, errorMessage } from './api'
+import { SpatialDrawer, TactileButton, confirmAction } from './design'
+import { MarkdownMath } from './MarkdownMath'
 import type { TutorAskRequest, TutorMessageOut } from './types'
-import { ErrorNotice, Loading, MathText, Modal, useLoad, useWorkspace } from './ui'
+import { ErrorNotice, Loading, MathText, useLoad, useWorkspace } from './ui'
 
 const QUICK_PROMPTS = [
   '第一步为什么这样列式？',
@@ -28,14 +36,16 @@ export function TutorTrigger({
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button
+      <TactileButton
         type="button"
-        className={compact ? 'btn ghost text-brand' : 'btn'}
+        variant={compact ? 'ghost' : 'outline'}
+        size="sm"
+        className={compact ? '!text-[var(--indigo)]' : undefined}
+        iconLeft={<MessageCircleQuestion size={15} />}
         onClick={() => setOpen(true)}
       >
-        <MessageCircleQuestion size={16} />
         AI 导师追问
-      </button>
+      </TactileButton>
       {open && (
         <TutorPanel
           key={questionId}
@@ -65,14 +75,14 @@ export function TutorPanel({
 }) {
   const { settings, notify } = useWorkspace()
   const history = useLoad(
-    async () => (await api.get<TutorMessageOut[]>('/api/tutor/history/' + questionId)).data,
+    async () =>
+      (await api.get<TutorMessageOut[]>('/api/tutor/history/' + questionId)).data,
     [questionId],
   )
   const [messages, setMessages] = useState<TutorMessageOut[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [clearing, setClearing] = useState(false)
-  const [confirmClear, setConfirmClear] = useState(false)
   const [sendError, setSendError] = useState('')
   const aliveRef = useRef(true)
   const mutatedRef = useRef(false)
@@ -90,7 +100,6 @@ export function TutorPanel({
     setMessages([])
     setInput('')
     setSendError('')
-    setConfirmClear(false)
   }, [questionId])
 
   useEffect(() => {
@@ -104,7 +113,9 @@ export function TutorPanel({
   }, [messages.length, sending])
 
   const busy = sending || clearing || history.loading
-  const needsApiKey = /api[\s_-]?key|模型设置|未配置|密钥|401|鉴权/i.test(sendError)
+  const needsApiKey = /api[\s_-]?key|模型设置|未配置|密钥|401|鉴权/i.test(
+    sendError,
+  )
   const trimmedWrong = (wrongAnswer?.trim() || '').slice(0, 2000)
   const displayWrong = trimmedWrong
 
@@ -114,7 +125,6 @@ export function TutorPanel({
     mutatedRef.current = true
     setSending(true)
     setSendError('')
-    setConfirmClear(false)
     const optimisticId = -Date.now()
     const optimistic: TutorMessageOut = {
       id: optimisticId,
@@ -146,6 +156,14 @@ export function TutorPanel({
 
   async function clearHistory() {
     if (busy) return
+    const ok = await confirmAction({
+      title: '清空本题追问记录？',
+      description: '清空后可随时围绕本题重新发起追问，原题目与解析不受影响。',
+      confirmLabel: '确认清空',
+      cancelLabel: '取消',
+      tone: 'danger',
+    })
+    if (!ok) return
     mutatedRef.current = true
     setClearing(true)
     setSendError('')
@@ -153,7 +171,6 @@ export function TutorPanel({
       await api.delete('/api/tutor/history/' + questionId)
       if (!aliveRef.current) return
       setMessages([])
-      setConfirmClear(false)
       notify('已清空本题追问记录')
     } catch (e) {
       if (aliveRef.current) setSendError(errorMessage(e))
@@ -168,29 +185,50 @@ export function TutorPanel({
   }
 
   return (
-    <Modal drawer title="AI 导师单题追问" onClose={onClose}>
-      <div className="flex h-[calc(100dvh-116px)] max-sm:h-[calc(100dvh-96px)] flex-col gap-3.5">
-        <div className="shrink-0 rounded-xl border border-line bg-paper p-3.5 text-sm">
-          <div className="row mb-2 justify-between gap-2">
-            <span className="font-semibold text-ink">当前题目</span>
-            <div className="row gap-1.5">
+    <SpatialDrawer
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+      direction="right"
+      sectionMarker="§ 单题追问"
+      title="AI 导师单题追问"
+      description="结合本题题干、标准解析与目标考区考情逐步剖析"
+      className="orrery-drawer-content--legacy"
+      bodyClassName="!flex !flex-col !overflow-hidden"
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5">
+        {/* Question Context Card */}
+        <div className="shrink-0 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3.5 text-sm">
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+            <span className="text-xs font-semibold text-[var(--ink-2)]">
+              当前题目
+            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
               {knowledgePoint && (
                 <span className="badge blue">
                   <MathText text={knowledgePoint} />
                 </span>
               )}
               {displayWrong && (
-                <span className="badge rose max-w-[230px] truncate" title={trimmedWrong}>
+                <span
+                  className="badge rose max-w-[230px] truncate"
+                  title={trimmedWrong}
+                >
                   你的作答：<MathText text={displayWrong} />
                 </span>
               )}
             </div>
           </div>
-          <div className="max-h-24 overflow-y-auto text-[13px] leading-6 text-ink">
+          <div
+            className="max-h-24 overflow-y-auto text-[13px] leading-6 text-[var(--ink)] pr-1"
+            data-scroll-area="true"
+          >
             <MathText text={stem} />
           </div>
         </div>
 
+        {/* Quick Prompts */}
         <div className="flex shrink-0 flex-wrap gap-1.5">
           {QUICK_PROMPTS.map((chip) => (
             <button
@@ -198,41 +236,69 @@ export function TutorPanel({
               type="button"
               disabled={busy}
               onClick={() => void ask(chip)}
-              className="rounded-full border border-line bg-white px-3 py-1.5 text-xs text-ink hover:border-brand hover:bg-blue-50 hover:text-brand"
+              className="chip"
             >
               {chip}
             </button>
           ))}
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto rounded-xl border border-line bg-white p-3.5">
+        {/* Conversation Feed */}
+        <div
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3.5"
+          role="log"
+          data-scroll-area="true"
+        >
           {history.loading && !messages.length ? (
             <Loading />
           ) : history.error && !messages.length ? (
             <ErrorNotice error={history.error} retry={history.reload} />
           ) : !messages.length ? (
             <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-              <span className="grid h-11 w-11 place-items-center rounded-full bg-blue-50 text-brand">
-                <Bot size={22} />
+              <span
+                className="grid h-11 w-11 place-items-center rounded-full border border-[var(--line)]"
+                style={{
+                  background: 'var(--indigo-soft)',
+                  color: 'var(--indigo)',
+                }}
+              >
+                <Bot size={20} />
               </span>
-              <strong className="text-sm text-ink">随时追问本题思路、公式推导或易错点</strong>
-              <p className="muted max-w-xs text-xs leading-5">
-                AI 导师已读取本题题干、标准答案、解析与你的目标考区考情，点击上方快捷问题或直接输入提问。
+              <strong
+                className="text-sm text-[var(--ink)]"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                随时追问本题思路、公式推导或易错点
+              </strong>
+              <p className="max-w-xs text-xs leading-5 text-[var(--muted)]">
+                AI 导师已读取本题题干、标准答案、解析与目标考区考情，点击上方快捷问题或直接输入提问。
               </p>
             </div>
           ) : (
             messages.map((m) => {
               const isUser = m.role === 'user'
               return (
-                <div key={m.id} className={isUser ? 'flex justify-end' : 'flex justify-start'}>
+                <div
+                  key={m.id}
+                  className={isUser ? 'flex justify-end' : 'flex justify-start'}
+                >
                   <div
-                    className={
-                      'max-w-[92%] rounded-xl px-3.5 py-2.5 text-[14px] leading-7 ' +
-                      (isUser ? 'bg-blue-50 text-ink' : 'border border-line bg-paper text-ink')
+                    className="max-w-[92%] rounded-xl px-3.5 py-2.5 text-[14px] leading-7 text-[var(--ink)]"
+                    style={
+                      isUser
+                        ? {
+                            background: 'var(--indigo-soft)',
+                            border:
+                              '1px solid color-mix(in srgb, var(--indigo) 22%, transparent)',
+                          }
+                        : {
+                            background: 'var(--surface)',
+                            border: '1px solid var(--line)',
+                          }
                     }
                   >
                     {!isUser && (
-                      <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-brand">
+                      <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-[var(--indigo)]">
                         <Sparkles size={13} />
                         AI 数理化导师
                       </div>
@@ -245,7 +311,7 @@ export function TutorPanel({
           )}
           {sending && (
             <div className="flex justify-start">
-              <div className="rounded-xl border border-line bg-paper px-3.5 py-2.5 text-xs muted">
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
                 AI 导师正在组织推导步骤…
               </div>
             </div>
@@ -257,29 +323,34 @@ export function TutorPanel({
           <div className="shrink-0 space-y-2">
             <ErrorNotice error={sendError} />
             {needsApiKey && (
-              <button
+              <TactileButton
                 type="button"
-                className="btn primary w-full"
+                variant="primary"
+                size="sm"
+                className="w-full"
+                iconLeft={<Settings2 size={14} />}
                 onClick={() => {
                   onClose()
                   settings('model')
                 }}
               >
-                <Settings2 size={15} />
-                前往模型设置接入 API Key
-              </button>
+                前往模型与连接设置
+              </TactileButton>
             )}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="shrink-0 space-y-2.5 border-t border-line pt-3">
+        <form
+          onSubmit={handleSubmit}
+          className="shrink-0 space-y-2.5 border-t border-[var(--line)] pt-3"
+        >
           <textarea
             className="field w-full"
             aria-label="向 AI 导师提问"
             rows={2}
             maxLength={2000}
             disabled={busy}
-            placeholder="输入你的疑问（例如：为什么这里要分类讨论 a=0？）"
+            placeholder="输入你的疑问（例如：为什么这里要分类讨论 a = 0？）"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -289,48 +360,37 @@ export function TutorPanel({
               }
             }}
           />
-          <div className="row justify-between">
+          <div className="flex items-center justify-between gap-2">
             {messages.length > 0 ? (
-              confirmClear ? (
-                <div className="row gap-1.5">
-                  <button
-                    type="button"
-                    className="btn danger"
-                    disabled={busy}
-                    onClick={() => void clearHistory()}
-                  >
-                    确认清空
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    disabled={busy}
-                    onClick={() => setConfirmClear(false)}
-                  >
-                    取消
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn ghost text-xs"
-                  disabled={busy}
-                  onClick={() => setConfirmClear(true)}
-                >
-                  <Trash2 size={14} />
-                  清空记录
-                </button>
-              )
+              <TactileButton
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={busy}
+                loading={clearing}
+                iconLeft={<Trash2 size={13} />}
+                onClick={() => void clearHistory()}
+              >
+                清空记录
+              </TactileButton>
             ) : (
-              <span className="muted text-xs">Ctrl + Enter 快速发送</span>
+              <span className="text-xs text-[var(--muted)]">
+                Ctrl + Enter 快速发送
+              </span>
             )}
-            <button className="btn primary" disabled={busy || !input.trim()}>
-              <Send size={15} />
+            <TactileButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={sending}
+              disabled={busy || !input.trim()}
+              iconLeft={<Send size={14} />}
+            >
               {sending ? '思考中…' : '发送追问'}
-            </button>
+            </TactileButton>
           </div>
         </form>
       </div>
-    </Modal>
+    </SpatialDrawer>
   )
 }

@@ -1,7 +1,8 @@
-import { useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Check, X, CircleCheck, CircleX } from 'lucide-react'
-import { MathText } from '../ui'
+import { SelectField, type SelectFieldOption, type SelectFieldSize } from '../design'
+import { MathText, plainMathLabel } from '../ui'
 import { stripOptionPrefix } from '../option'
 import type { QuestionTeacherOut } from '../types'
 import './practice.css'
@@ -12,6 +13,8 @@ export type Question = Pick<
 >
 export const subjects: Record<string, string> = { math: '数学', physics: '物理', chemistry: '化学' }
 export const levels = ['', '基础', '中档', '压轴']
+
+const ALL_SUBJECT_VALUE = '__all__'
 
 export function useInitialSubject() {
   const [params] = useSearchParams()
@@ -24,27 +27,34 @@ export function SubjectFilter({
   onChange,
   all = true,
   disabled,
+  size = 'md',
+  className,
 }: {
   value: string
   onChange: (value: string) => void
   all?: boolean
   disabled?: boolean
+  size?: SelectFieldSize
+  className?: string
 }) {
+  const options = useMemo<SelectFieldOption[]>(
+    () => [
+      ...(all ? [{ value: ALL_SUBJECT_VALUE, label: '全部学科' }] : []),
+      ...Object.entries(subjects).map(([id, name]) => ({ value: id, label: name })),
+    ],
+    [all],
+  )
+  const resolvedValue = value === '' && all ? ALL_SUBJECT_VALUE : value
   return (
-    <select
-      className="field practice-filter"
-      aria-label="学科"
-      value={value}
+    <SelectField
+      value={resolvedValue}
+      onChange={(next) => onChange(next === ALL_SUBJECT_VALUE ? '' : next)}
+      options={options}
+      ariaLabel="学科"
       disabled={disabled}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      {all && <option value="">全部学科</option>}
-      {Object.entries(subjects).map(([id, name]) => (
-        <option key={id} value={id}>
-          {name}
-        </option>
-      ))}
-    </select>
+      size={size}
+      className={['practice-filter', className].filter(Boolean).join(' ')}
+    />
   )
 }
 
@@ -60,6 +70,20 @@ export function dateLabel(iso: string) {
   })
 }
 
+function normalizeChoiceLetter(raw?: string): string {
+  if (!raw) return ''
+  const trimmed = raw.trim().toUpperCase()
+  const match = /^[（(]?([A-Z])[）).．、:：]?$/.exec(trimmed)
+  return match ? match[1] : trimmed
+}
+
+function isShortOption(raw: string, letter: string): boolean {
+  const stripped = stripOptionPrefix(raw, letter).trim()
+  if (!stripped) return true
+  if (/\$\$|\\\[|\n|\\begin\{|\\dfrac|\\sum|\\int|\\lim/.test(stripped)) return false
+  return plainMathLabel(stripped).length <= 18
+}
+
 export function ChoiceList({
   options,
   value,
@@ -73,22 +97,30 @@ export function ChoiceList({
   onChange?: (letter: string) => void
   disabled?: boolean
 }) {
+  const normalizedValue = normalizeChoiceLetter(value)
+  const normalizedCorrect = normalizeChoiceLetter(correct)
+  const useTwoCol =
+    options.length >= 2 &&
+    options.every((option, i) => isShortOption(option, String.fromCharCode(65 + i)))
+
   return (
-    <div className="practice-choices">
+    <div className={'practice-choices' + (useTwoCol ? ' practice-choices--grid' : '')}>
       {options.map((option, i) => {
         const letter = String.fromCharCode(65 + i)
-        const picked = value === letter
-        const right = correct === letter
-        const state = right ? 'right' : picked ? (correct ? 'wrong' : 'picked') : ''
+        const picked = normalizedValue === letter
+        const right = !!normalizedCorrect && normalizedCorrect === letter
+        const state = right ? 'right' : picked ? (normalizedCorrect ? 'wrong' : 'picked') : ''
         const body = (
           <>
             <span className="choice-letter">{letter}</span>
             <MathText className="min-w-0 flex-1" text={stripOptionPrefix(option, letter)} />
-            {right && <Check size={18} aria-label="正确选项" />}
-            {picked && correct && !right && <X size={18} aria-label="已选错误选项" />}
+            {right && <Check size={17} className="shrink-0" aria-label="正确选项" />}
+            {picked && normalizedCorrect && !right && (
+              <X size={17} className="shrink-0" aria-label="已选错误选项" />
+            )}
           </>
         )
-        return onChange && !correct ? (
+        return onChange && !normalizedCorrect ? (
           <button
             type="button"
             className={'practice-choice ' + state}

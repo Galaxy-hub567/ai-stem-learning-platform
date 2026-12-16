@@ -1,51 +1,53 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
-  PencilRuler,
-  Sparkles,
   ArrowRight,
-  Atom,
-  Calculator,
+  ArrowUpRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock3,
   Flag,
-  FlaskConical,
   History,
+  PencilRuler,
+  RotateCcw,
+  Search,
+  Sparkles,
   Timer,
+  X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
-import Scratchpad from './Scratchpad'
 import { askCopilot } from '../CopilotDrawer'
-import { TutorTrigger } from '../TutorPanel'
 import {
-  Empty,
-  ErrorNotice,
-  Loading,
-  MathText,
-  Modal,
-  PageTitle,
-  ProvinceOptions,
-  TaskProgress,
-  useLoad,
-  useWorkspace,
-} from '../ui'
-import type { QuizSummaryOut, QuizSubmitRequest } from '../types'
+  confirmAction,
+  FolioTabs,
+  SearchCombobox,
+  SegmentedControl,
+  SelectField,
+  TactileButton,
+  type FolioTabItem,
+  type SearchComboboxOption,
+  type SelectFieldOption,
+} from '../design'
+import { TutorTrigger } from '../TutorPanel'
+import type { ProvinceOut, QuizSummaryOut, QuizSubmitRequest } from '../types'
+import { Empty, ErrorNotice, Loading, MathText, TaskProgress, useLoad, useWorkspace } from '../ui'
 import {
   ChoiceList,
   dateLabel,
   Explanation,
   levels,
   ShortAnswer,
-  SubjectFilter,
   subjects,
   useInitialSubject,
   Verdict,
+  type Question,
 } from './Practice'
-import type { Question } from './Practice'
+import Scratchpad from './Scratchpad'
 
 export type StudentQuiz = QuizSummaryOut & { questions: Question[] }
+
 type Submission = {
   submission_id: number
   quiz_title: string
@@ -57,6 +59,9 @@ type Submission = {
   mode: string
   subject: string
 }
+
+type DedupedSubmission = Submission & { duplicateCount: number }
+
 type Result = Submission & {
   grading_task_id?: string | null
   answers: (Pick<Question, 'stem' | 'q_type' | 'options' | 'max_score' | 'knowledge_point'> & {
@@ -72,6 +77,132 @@ type Result = Submission & {
   })[]
 }
 
+const KNOWN_REGIONS = ['新课标 I 卷', '新课标 II 卷', '自主命题'] as const
+
+const SUBJECT_OPTIONS: ReadonlyArray<SelectFieldOption> = [
+  { value: '', label: '全部学科' },
+  { value: 'math', label: '数学' },
+  { value: 'physics', label: '物理' },
+  { value: 'chemistry', label: '化学' },
+]
+
+const GRADE_OPTIONS: ReadonlyArray<SelectFieldOption> = [
+  { value: '', label: '全部年级' },
+  { value: '高一', label: '高一' },
+  { value: '高二', label: '高二' },
+  { value: '高三', label: '高三' },
+]
+
+const TIMER_OPTIONS: ReadonlyArray<SelectFieldOption> = [
+  { value: '0', label: '累计用时' },
+  ...[15, 30, 45, 60, 90, 120].map((n) => ({ value: String(n), label: `${n} 分钟倒计时` })),
+]
+
+const SUBJECT_DOT: Record<string, string> = {
+  math: 'var(--indigo)',
+  physics: 'var(--emerald)',
+  chemistry: 'var(--brass)',
+}
+
+function buildProvinceOptions(
+  provinces: ProvinceOut[],
+  allValue: string,
+  allLabel = '全部考区',
+): SearchComboboxOption[] {
+  const nonAll = provinces.filter((p) => p.code !== 'ALL')
+  const matched = new Set<string>()
+  const options: SearchComboboxOption[] = [
+    {
+      value: allValue,
+      label: allLabel,
+      hint: '不限省份与卷型',
+      keywords: ['全国', '全部', 'all', '通用'],
+    },
+  ]
+
+  for (const region of KNOWN_REGIONS) {
+    const groupItems = nonAll.filter((p) => p.exam_region === region)
+    for (const p of groupItems) {
+      matched.add(p.code)
+      options.push({
+        value: p.code,
+        label: p.name,
+        group: region,
+        hint: p.exam_mode || undefined,
+        keywords: [p.code, region, p.exam_mode, p.textbook_version].filter(Boolean),
+      })
+    }
+  }
+
+  for (const p of nonAll) {
+    if (!matched.has(p.code)) {
+      options.push({
+        value: p.code,
+        label: p.name,
+        group: '其他考区',
+        hint: p.exam_mode || undefined,
+        keywords: [p.code, p.exam_mode, p.textbook_version].filter(Boolean),
+      })
+    }
+  }
+
+  return options
+}
+
+function estimateMinutes(questionCount: number): number {
+  if (questionCount <= 0) return 0
+  return Math.max(10, Math.round((questionCount * 3.5) / 5) * 5)
+}
+
+function dedupeSubmissions(rows: Submission[]): DedupedSubmission[] {
+  const seen = new Map<string, DedupedSubmission>()
+  const ordered: DedupedSubmission[] = []
+
+  for (const row of rows) {
+    const dayKey = (row.submitted_at || '').slice(0, 10)
+    const signature = [
+      row.quiz_title.trim(),
+      row.subject,
+      row.mode,
+      row.status,
+      row.total_score,
+      row.max_score,
+      row.accuracy_pct,
+      dayKey,
+    ].join('|')
+    const existing = seen.get(signature)
+    if (existing) {
+      existing.duplicateCount += 1
+    } else {
+      const entry: DedupedSubmission = { ...row, duplicateCount: 1 }
+      seen.set(signature, entry)
+      ordered.push(entry)
+    }
+  }
+
+  return ordered
+}
+
+function buildLearnQuestionUrl(subject: string, answer: Result['answers'][number]): string {
+  const validSubject = subject === 'math' || subject === 'physics' || subject === 'chemistry' ? subject : 'math'
+  const compactStem = answer.stem.replace(/\s+/g, ' ').trim().slice(0, 180)
+  const parts = [
+    `请帮我复盘这道${subjects[validSubject] ?? ''}题（考点：${answer.knowledge_point || '综合'}）：${compactStem}`,
+  ]
+  if (answer.is_correct === false) {
+    parts.push(
+      `我的作答是「${answer.student_answer || '未作答'}」，参考答案是「${answer.correct_answer}」。请指出可能错因并梳理通法。`,
+    )
+  } else {
+    parts.push('请梳理本题的关键思路与常见变式陷阱。')
+  }
+  const qs = new URLSearchParams({
+    q: parts.join(' '),
+    subject: validSubject,
+  })
+  return `/learn?${qs.toString()}`
+}
+
 export default function Exams() {
   const { quizId, submissionId } = useParams()
   const qid = quizId ? Number(quizId) : NaN
@@ -81,15 +212,20 @@ export default function Exams() {
   return <Library />
 }
 
+type LibraryTab = 'catalog' | 'history'
+
 function Library() {
   const { provinces, navigate } = useWorkspace()
   const [params] = useSearchParams()
+  const [tab, setTab] = useState<LibraryTab>('catalog')
   const [subject, setSubject] = useState(useInitialSubject())
   const [province, setProvince] = useState(() => {
     const p = params.get('province') || ''
     return p === 'ALL' ? '' : p
   })
   const [grade, setGrade] = useState('')
+  const [search, setSearch] = useState('')
+
   const quizzes = useLoad(
     async () =>
       (
@@ -99,126 +235,447 @@ function Library() {
       ).data,
     [subject, province],
   )
-  const visibleQuizzes = (quizzes.data ?? []).filter((q) => {
-    if (!grade || !q.grade_hint || q.grade_hint === '高一至高三' || q.grade_hint.includes('全')) return true
-    return q.grade_hint.includes(grade)
-  })
   const history = useLoad(async () => (await api.get<Submission[]>('/api/submissions/my')).data, [])
+
+  const provinceOptions = useMemo(() => buildProvinceOptions(provinces, '', '全部考区'), [provinces])
+
+  const visibleQuizzes = useMemo(() => {
+    const qLower = search.trim().toLowerCase()
+    return (quizzes.data ?? []).filter((q) => {
+      if (grade && q.grade_hint && q.grade_hint !== '高一至高三' && !q.grade_hint.includes('全')) {
+        if (!q.grade_hint.includes(grade)) return false
+      }
+      if (qLower) {
+        const hay = [q.title, q.source_origin ?? '', q.grade_hint ?? '', subjects[q.subject] ?? '']
+          .join(' ')
+          .toLowerCase()
+        if (!hay.includes(qLower)) return false
+      }
+      return true
+    })
+  }, [grade, quizzes.data, search])
+
+  const dedupedHistory = useMemo(() => dedupeSubmissions(history.data ?? []), [history.data])
+
+  const hasActiveFilter = Boolean(subject || grade || province || search.trim())
+
+  const tabItems: ReadonlyArray<FolioTabItem<LibraryTab>> = useMemo(
+    () => [
+      {
+        id: 'catalog',
+        label: '试卷目录',
+        badge: quizzes.data ? visibleQuizzes.length : undefined,
+      },
+      {
+        id: 'history',
+        label: '历史测验记录',
+        icon: <History size={14} />,
+        badge: history.data ? dedupedHistory.length : undefined,
+      },
+    ],
+    [dedupedHistory.length, history.data, quizzes.data, visibleQuizzes.length],
+  )
+
+  const provinceName = useCallback(
+    (code: string) => {
+      if (!code || code === 'ALL') return '全国通用'
+      const found = provinces.find((p) => p.code === code)
+      return found ? found.name.split(/[（(]/)[0] : code
+    },
+    [provinces],
+  )
+
+  function clearFilters() {
+    setSubject('')
+    setGrade('')
+    setProvince('')
+    setSearch('')
+  }
+
   return (
-    <div className="stack">
-      <PageTitle
-        title="真题与专题测验"
-        description="按学科、目标考区与年级筛选全套数理化专题试卷，交卷后自动评分、沉淀错题并支持单题 AI 导师追问。"
-      />
-      <section className="card">
-        <div className="row justify-between pb-3">
-          <div className="row">
-            <h2 className="section-title">试卷库</h2>
-            {quizzes.data && <span className="muted text-xs">共 {visibleQuizzes.length} 套</span>}
-          </div>
-          <div className="row">
-            <SubjectFilter value={subject} onChange={setSubject} />
-            <select
-              aria-label="年级"
-              className="field practice-filter"
-              value={grade}
-              onChange={(e) => setGrade(e.target.value)}
-            >
-              <option value="">全部年级</option>
-              <option value="高一">高一</option>
-              <option value="高二">高二</option>
-              <option value="高三">高三</option>
-            </select>
-            <select
-              aria-label="考区"
-              className="field practice-filter"
-              value={province}
-              onChange={(e) => setProvince(e.target.value)}
-            >
-              <ProvinceOptions provinces={provinces} allValue="" allLabel="全部考区" />
-            </select>
-          </div>
+    <div className="mx-auto max-w-6xl space-y-6 pb-14">
+      {/* Style C Editorial Masthead */}
+      <header className="space-y-4 border-b border-[var(--line)] pb-5 pt-1">
+        <div className="flex items-center justify-between gap-4">
+          <div className="orrery-section-num">§ 专题与真题测验</div>
+          <Link
+            to="/explore"
+            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--indigo)]"
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            探索
+          </Link>
         </div>
-        {quizzes.error ? (
-          <ErrorNotice error={quizzes.error} retry={quizzes.reload} />
-        ) : quizzes.loading && !quizzes.data ? (
-          <Loading />
-        ) : !visibleQuizzes.length ? (
-          <Empty title="暂无匹配的试卷" description="换个学科、年级或选择全部考区再试试。" />
-        ) : (
-          visibleQuizzes.map((q) => {
-            const Icon = q.subject === 'math' ? Calculator : q.subject === 'physics' ? Atom : FlaskConical
-            return (
-              <article key={q.id} className="practice-list-row">
-                <span className={'practice-subject ' + q.subject}>
-                  <Icon size={21} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <h3 className="mb-2 text-[15px] font-semibold">
-                    <MathText text={q.title} />
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
-                    <span className="badge blue">{subjects[q.subject]}</span>
-                    {q.grade_hint && <span className="badge">{q.grade_hint}</span>}
-                    {q.source_origin && <span className="badge teal">{q.source_origin}</span>}
-                    <span className="muted">
-                      {provinces.find((p) => p.code === q.province_code)?.name || q.province_code}
-                    </span>
-                    <span className="muted">共 {q.question_count} 题</span>
-                  </div>
-                </div>
+
+        <div className="max-w-2xl space-y-1.5">
+          <h1
+            className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[30px]"
+            style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
+          >
+            真题与专题测验
+          </h1>
+          <p className="m-0 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
+            按学科、年级与目标考区检索数理化专题试卷；交卷后自动评分、沉淀错题，并支持带原题直入讲堂追问。
+          </p>
+        </div>
+      </header>
+
+      {/* Primary Workspace Switcher + Filters */}
+      <div className="flex flex-col gap-3.5 md:flex-row md:items-center md:justify-between">
+        <FolioTabs
+          items={tabItems}
+          value={tab}
+          onChange={setTab}
+          variant="underline"
+          accent="vermilion"
+          size="md"
+          ariaLabel="测验视图切换"
+        />
+
+        {tab === 'catalog' && (
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+            <div className="w-[106px] shrink-0">
+              <SelectField
+                value={subject}
+                onChange={setSubject}
+                options={SUBJECT_OPTIONS}
+                ariaLabel="学科筛选"
+                size="sm"
+              />
+            </div>
+            <div className="w-[102px] shrink-0">
+              <SelectField
+                value={grade}
+                onChange={setGrade}
+                options={GRADE_OPTIONS}
+                ariaLabel="年级筛选"
+                size="sm"
+              />
+            </div>
+            <div className="w-[138px] shrink-0">
+              <SearchCombobox
+                value={province}
+                onChange={setProvince}
+                options={provinceOptions}
+                ariaLabel="考区筛选"
+                placeholder="全部考区"
+                searchPlaceholder="搜索省份或卷型…"
+                emptyText="未找到对应考区"
+                size="sm"
+              />
+            </div>
+            <div className="relative min-w-[150px] flex-1 lg:w-[172px] lg:flex-none">
+              <Search
+                size={14}
+                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="搜索试卷名称"
+                placeholder="检索试卷或专题…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="h-8 w-full rounded-[var(--radius-sm)] border border-[var(--line-strong)] bg-[var(--surface)] pl-8 pr-7 text-[13px] text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--indigo)] focus:outline-none"
+              />
+              {search && (
                 <button
-                  className="btn"
-                  disabled={!q.question_count}
-                  onClick={() => navigate('/exams/take/' + q.id)}
+                  type="button"
+                  aria-label="清除关键词"
+                  onClick={() => setSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--ink)]"
                 >
-                  开始作答 <ArrowRight size={15} />
+                  <X size={13} />
                 </button>
-              </article>
-            )
-          })
+              )}
+            </div>
+            {hasActiveFilter && (
+              <TactileButton
+                variant="ghost"
+                size="xs"
+                iconLeft={<RotateCcw size={13} />}
+                onClick={clearFilters}
+              >
+                重置
+              </TactileButton>
+            )}
+          </div>
         )}
-      </section>
-      <section className="card">
-        <h2 className="section-title mb-4 flex items-center gap-2">
-          <History size={18} />
-          我的历史测验记录
-        </h2>
-        {history.error ? (
-          <ErrorNotice error={history.error} retry={history.reload} />
-        ) : history.loading && !history.data ? (
-          <Loading />
-        ) : !history.data?.length ? (
-          <Empty title="还没有测验记录" description="完成第一份试卷后，可在这里回顾每道题的解析。" />
-        ) : (
-          history.data.map((row) => (
-            <button
-              key={row.submission_id}
-              className="practice-list-row group w-full text-left"
-              onClick={() => navigate('/exams/review/' + row.submission_id)}
-            >
-              <span className="min-w-0 flex-1">
-                <MathText className="font-medium group-hover:text-[var(--blue)]" text={row.quiz_title} />
-                <span className="muted mt-1 block text-xs">
-                  {dateLabel(row.submitted_at)} ·{' '}
-                  {row.mode === 'remediation' ? '错题巩固' : subjects[row.subject]}
-                </span>
-              </span>
-              {row.status === 'pending_short_grading' ? (
-                <span className="badge">待批改</span>
-              ) : (
-                <span className="text-right tabular-nums">
-                  <strong>
-                    {row.total_score} / {row.max_score}
-                  </strong>
-                  <span className="muted mt-1 block text-xs">得分率 {row.accuracy_pct}%</span>
+      </div>
+
+      {tab === 'catalog' ? (
+        <div className="grid grid-cols-1 items-start gap-8 xl:grid-cols-[minmax(0,1fr)_316px]">
+          {/* Left: Compact Editorial Ledger */}
+          <section aria-label="试卷目录" className="min-w-0">
+            <div className="mb-2.5 flex items-baseline justify-between gap-2">
+              <h2
+                className="m-0 text-[15px] font-semibold text-[var(--ink)]"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                可选试卷清单
+              </h2>
+              {quizzes.data && (
+                <span className="orrery-tabular text-xs text-[var(--muted)]">
+                  显示 {visibleQuizzes.length} 套
                 </span>
               )}
-              <ChevronRight size={16} className="muted" />
-            </button>
-          ))
-        )}
-      </section>
+            </div>
+
+            {quizzes.error ? (
+              <ErrorNotice error={quizzes.error} retry={quizzes.reload} />
+            ) : quizzes.loading && !quizzes.data ? (
+              <Loading />
+            ) : !visibleQuizzes.length ? (
+              <div className="border-y border-[var(--line)] py-6">
+                <Empty
+                  title="暂无匹配的试卷"
+                  description="可放宽学科、年级、考区或检索词后重新查看。"
+                />
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
+                {visibleQuizzes.map((q) => {
+                  const estMin = estimateMinutes(q.question_count)
+                  const dotColor = SUBJECT_DOT[q.subject] ?? 'var(--muted)'
+                  return (
+                    <article
+                      key={q.id}
+                      className="group flex flex-col gap-3 py-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-5 hover:bg-[var(--indigo-wash)]/70 sm:px-2.5 sm:-mx-2.5 sm:rounded-[var(--radius-sm)]"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-start gap-2.5">
+                          <span
+                            className="mt-[8px] h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: dotColor }}
+                            aria-hidden="true"
+                          />
+                          <h3 className="m-0 min-w-0 flex-1 text-[15px] font-medium leading-snug text-[var(--ink)]">
+                            <MathText text={q.title} />
+                          </h3>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-[18px] text-xs text-[var(--muted)]">
+                          <span className="font-medium text-[var(--ink-2)]">
+                            {subjects[q.subject] ?? q.subject}
+                          </span>
+                          {q.grade_hint && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{q.grade_hint}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>{provinceName(q.province_code)}</span>
+                          {q.source_origin && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)]/70 px-1.5 py-0.5 text-[11px] text-[var(--ink-2)]">
+                                {q.source_origin}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 pl-[18px] sm:justify-end sm:pl-0">
+                        <div className="orrery-tabular text-right text-xs text-[var(--muted)]">
+                          <span className="font-medium text-[var(--ink-2)]">
+                            {q.question_count} 题
+                          </span>
+                          {estMin > 0 && <span className="ml-2">约 {estMin} 分钟</span>}
+                        </div>
+                        <TactileButton
+                          variant="outline"
+                          size="sm"
+                          disabled={!q.question_count}
+                          iconRight={<ArrowRight size={14} />}
+                          onClick={() => navigate('/exams/take/' + q.id)}
+                        >
+                          开始作答
+                        </TactileButton>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Right: Compact Recent History Rail (Desktop Always-Visible) */}
+          <aside
+            aria-label="最近测验记录"
+            className="min-w-0 xl:sticky xl:top-6 xl:border-l xl:border-[var(--line)] xl:pl-7"
+          >
+            <div className="mb-3 flex items-baseline justify-between gap-2">
+              <h2
+                className="m-0 flex items-center gap-1.5 text-[15px] font-semibold text-[var(--ink)]"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                <History size={15} className="text-[var(--muted)]" aria-hidden="true" />
+                最近测验记录
+              </h2>
+              {dedupedHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setTab('history')}
+                  className="inline-flex items-center gap-0.5 text-xs font-medium text-[var(--indigo)] hover:text-[var(--vermilion)]"
+                >
+                  全部 {dedupedHistory.length} 条
+                  <ChevronRight size={13} />
+                </button>
+              )}
+            </div>
+
+            {history.error ? (
+              <ErrorNotice error={history.error} retry={history.reload} />
+            ) : history.loading && !history.data ? (
+              <Loading />
+            ) : !dedupedHistory.length ? (
+              <div className="orrery-marginalia py-1">
+                完成第一份专题试卷后，得分、薄弱考点与逐题复盘将沉淀于此。
+              </div>
+            ) : (
+              <div
+                className="divide-y divide-[var(--line)] border-t border-[var(--line)] max-h-[calc(100dvh-220px)] overflow-y-auto"
+                data-scroll-area="true"
+              >
+                {dedupedHistory.slice(0, 8).map((row) => (
+                  <button
+                    key={row.submission_id}
+                    type="button"
+                    onClick={() => navigate('/exams/review/' + row.submission_id)}
+                    className="group flex w-full items-start justify-between gap-3 py-3 text-left transition-colors hover:bg-[var(--indigo-wash)]/70 px-1.5 -mx-1.5 rounded-[var(--radius-xs)]"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="line-clamp-2 text-[13.5px] font-medium leading-snug text-[var(--ink)] group-hover:text-[var(--indigo)]">
+                        <MathText text={row.quiz_title} />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--muted)]">
+                        <span>{row.mode === 'remediation' ? '错题巩固' : subjects[row.subject]}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="orrery-tabular">{dateLabel(row.submitted_at)}</span>
+                        {row.duplicateCount > 1 && (
+                          <span className="rounded-[var(--radius-xs)] border border-[var(--line)] px-1 text-[10.5px]">
+                            ×{row.duplicateCount}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right orrery-tabular">
+                      {row.status === 'pending_short_grading' ? (
+                        <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]">
+                          待批改
+                        </span>
+                      ) : (
+                        <>
+                          <div className="text-[13.5px] font-semibold text-[var(--ink)]">
+                            {row.total_score}
+                            <span className="font-normal text-[var(--muted)]">/{row.max_score}</span>
+                          </div>
+                          <div
+                            className="text-[11.5px] font-medium"
+                            style={{
+                              color:
+                                row.accuracy_pct >= 80
+                                  ? 'var(--emerald)'
+                                  : row.accuracy_pct < 60
+                                    ? 'var(--vermilion)'
+                                    : 'var(--muted)',
+                            }}
+                          >
+                            {row.accuracy_pct}%
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </aside>
+        </div>
+      ) : (
+        /* Full History Tab */
+        <section aria-label="全部历史测验记录" className="min-w-0">
+          {history.error ? (
+            <ErrorNotice error={history.error} retry={history.reload} />
+          ) : history.loading && !history.data ? (
+            <Loading />
+          ) : !dedupedHistory.length ? (
+            <div className="border-y border-[var(--line)] py-6">
+              <Empty
+                title="还没有测验记录"
+                description="完成第一份试卷后，可在这里回顾每道题的解析与错因。"
+              />
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
+              {dedupedHistory.map((row) => (
+                <button
+                  key={row.submission_id}
+                  type="button"
+                  onClick={() => navigate('/exams/review/' + row.submission_id)}
+                  className="group flex w-full items-center justify-between gap-4 py-3.5 text-left transition-colors hover:bg-[var(--indigo-wash)]/70 px-2.5 -mx-2.5 rounded-[var(--radius-sm)]"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: SUBJECT_DOT[row.subject] ?? 'var(--muted)' }}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-[15px] font-medium text-[var(--ink)] group-hover:text-[var(--indigo)]">
+                        <MathText text={row.quiz_title} />
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pl-4 text-xs text-[var(--muted)]">
+                      <span>{row.mode === 'remediation' ? '错题巩固' : subjects[row.subject]}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="orrery-tabular">{dateLabel(row.submitted_at)}</span>
+                      {row.duplicateCount > 1 && (
+                        <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--ink-2)]">
+                          合并 {row.duplicateCount} 次同分提交
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-4 orrery-tabular">
+                    {row.status === 'pending_short_grading' ? (
+                      <span className="badge">待批改</span>
+                    ) : (
+                      <div className="text-right">
+                        <div className="text-[15px] font-semibold text-[var(--ink)]">
+                          {row.total_score}{' '}
+                          <span className="text-xs font-normal text-[var(--muted)]">
+                            / {row.max_score}
+                          </span>
+                        </div>
+                        <div
+                          className="text-xs font-medium"
+                          style={{
+                            color:
+                              row.accuracy_pct >= 80
+                                ? 'var(--emerald)'
+                                : row.accuracy_pct < 60
+                                  ? 'var(--vermilion)'
+                                  : 'var(--muted)',
+                          }}
+                        >
+                          得分率 {row.accuracy_pct}%
+                        </div>
+                      </div>
+                    )}
+                    <ChevronRight
+                      size={16}
+                      className="text-[var(--muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--indigo)]"
+                    />
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }
@@ -227,12 +684,18 @@ function TakeExam({ quizId }: { quizId: number }) {
   const { navigate } = useWorkspace()
   const quiz = useLoad(async () => (await api.get<StudentQuiz>('/api/quizzes/' + quizId)).data, [quizId])
   if (quiz.loading && !quiz.data) return <Loading />
-  if (!quiz.data?.questions.length)
+  if (!quiz.data?.questions.length) {
     return (
       <div className="stack mx-auto max-w-3xl p-6">
-        <button className="btn self-start" onClick={() => navigate('/exams')}>
-          <ArrowLeft size={15} /> 返回测验
-        </button>
+        <TactileButton
+          variant="outline"
+          size="sm"
+          className="self-start"
+          iconLeft={<ArrowLeft size={15} />}
+          onClick={() => navigate('/exams')}
+        >
+          返回测验目录
+        </TactileButton>
         {quiz.error ? (
           <ErrorNotice error={quiz.error} retry={quiz.reload} />
         ) : (
@@ -240,6 +703,7 @@ function TakeExam({ quizId }: { quizId: number }) {
         )}
       </div>
     )
+  }
   return <ExamWorkspace quiz={quiz.data} />
 }
 
@@ -285,15 +749,17 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   const [scratch, toggleScratch] = useState(false)
   const [draft, setDraft] = useState(() => readDraft(key, total))
   const { answers, flagged, index, started, minutes } = draft
-  const [confirm, setConfirm] = useState<'submit' | 'leave' | null>(null)
+  const [dialogOpen, setDialogOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [canSave, setCanSave] = useState(true)
   const [elapsed, setElapsed] = useState(() => Math.floor((Date.now() - started) / 1000))
+
   useEffect(() => {
     const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000)
     return () => clearInterval(id)
   }, [started])
+
   useEffect(() => {
     try {
       sessionStorage.setItem(key, JSON.stringify(draft))
@@ -301,24 +767,30 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
       setCanSave(false)
     }
   }, [key, draft])
+
   const q = questions[index]
   const answered = questions.filter((item) => answers[item.id]?.trim()).length
   const marked = flagged.includes(q.id)
   const expired = minutes > 0 && elapsed >= minutes * 60
   const seconds = minutes && !expired ? minutes * 60 - elapsed : elapsed
-  const duration = [Math.floor(seconds / 60), seconds % 60].map((n) => String(n).padStart(2, '0')).join(':')
+  const duration = [Math.floor(seconds / 60), seconds % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
+
   const setAnswer = useCallback(
     (value: string) => {
       setDraft((d) => ({ ...d, answers: { ...d.answers, [q.id]: value } }))
     },
     [q.id],
   )
+
   const toggleFlag = useCallback(() => {
     setDraft((d) => ({
       ...d,
       flagged: d.flagged.includes(q.id) ? d.flagged.filter((id) => id !== q.id) : [...d.flagged, q.id],
     }))
   }, [q.id])
+
   const jump = useCallback(
     (to: number) => {
       if (to < 0 || to >= total) return
@@ -327,31 +799,36 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
     },
     [total],
   )
+
   useEffect(() => {
-    if (confirm || busy) return
+    if (dialogOpen || busy) return
     function onKeyDown(event: KeyboardEvent) {
       const target = event.target
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey)
         return
       if (
         target instanceof HTMLElement &&
-        (target.isContentEditable || target.closest('input, textarea, select, dialog'))
+        (target.isContentEditable ||
+          target.closest(
+            'input, textarea, select, dialog, [role="dialog"], [role="alertdialog"], [role="combobox"], [role="listbox"]',
+          ))
       )
         return
-      const key = event.key
-      if (key === 'ArrowLeft' || key === 'ArrowRight') {
-        jump(index + (key === 'ArrowLeft' ? -1 : 1))
-      } else if (key.toUpperCase() === 'F') {
+      const k = event.key
+      if (k === 'ArrowLeft' || k === 'ArrowRight') {
+        jump(index + (k === 'ArrowLeft' ? -1 : 1))
+      } else if (k.toUpperCase() === 'F') {
         if (!event.repeat) toggleFlag()
-      } else if (q.q_type === 'mcq' && /^[1-4A-D]$/i.test(key)) {
-        const option = '1234'.includes(key) ? Number(key) - 1 : 'ABCD'.indexOf(key.toUpperCase())
+      } else if (q.q_type === 'mcq' && /^[1-4A-D]$/i.test(k)) {
+        const option = '1234'.includes(k) ? Number(k) - 1 : 'ABCD'.indexOf(k.toUpperCase())
         if (option < q.options.length) setAnswer('ABCD'[option])
       } else return
       event.preventDefault()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [busy, confirm, index, jump, q, setAnswer, toggleFlag])
+  }, [busy, dialogOpen, index, jump, q, setAnswer, toggleFlag])
+
   async function submit() {
     if (busy) return
     setBusy(true)
@@ -367,8 +844,9 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
       const { data } = await api.post<Result>('/api/quizzes/' + quiz.id + '/submit', body)
       try {
         sessionStorage.removeItem(key)
-        if (data.grading_task_id)
+        if (data.grading_task_id) {
           sessionStorage.setItem('grading:' + user.id + ':' + data.submission_id, data.grading_task_id)
+        }
       } catch {
         /* The task is also attached to this navigation. */
       }
@@ -381,54 +859,117 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
       setBusy(false)
     }
   }
+
+  async function requestLeave() {
+    if (busy || dialogOpen) return
+    setDialogOpen(true)
+    try {
+      const accepted = await confirmAction({
+        title: '退出当前测验？',
+        description: canSave
+          ? '答案已暂存在当前浏览器标签页，重新打开这份试卷可继续作答。'
+          : '当前浏览器未启用暂存，退出后会丢失已填写的答案。',
+        confirmLabel: '退出测验',
+        cancelLabel: '继续作答',
+        tone: canSave ? 'default' : 'danger',
+      })
+      if (accepted) navigate('/exams')
+    } finally {
+      setDialogOpen(false)
+    }
+  }
+
+  async function requestSubmit() {
+    if (busy || dialogOpen) return
+    setError('')
+    setDialogOpen(true)
+    const unanswered = total - answered
+    try {
+      const accepted = await confirmAction({
+        title: '确认交卷评分？',
+        description: (
+          <div className="space-y-1.5">
+            <p className="m-0">
+              已答 <strong className="orrery-tabular">{answered}</strong> / {total} 题
+              {unanswered > 0 ? `，未答 ${unanswered} 题` : '，全部作答完毕'}
+              {flagged.length > 0 ? `，标记存疑 ${flagged.length} 题` : ''}。交卷后将无法再修改答案。
+            </p>
+            {unanswered > 0 && (
+              <p className="m-0 text-[var(--crimson)]">未作答的题目将按空白答案提交。</p>
+            )}
+          </div>
+        ),
+        confirmLabel: '确认交卷',
+        cancelLabel: '继续作答',
+        tone: unanswered > 0 ? 'danger' : 'default',
+      })
+      if (accepted) {
+        await submit()
+      }
+    } finally {
+      setDialogOpen(false)
+    }
+  }
+
   return (
     <div className="exam-workspace">
       <header className="exam-toolbar">
         <div>
-          <button className="btn ghost" aria-label="退出测验" onClick={() => setConfirm('leave')}>
+          <button
+            type="button"
+            className="btn ghost"
+            aria-label="退出测验"
+            disabled={busy}
+            onClick={() => void requestLeave()}
+          >
             <ArrowLeft size={18} />
           </button>
-          <h1 className="min-w-0 flex-1 text-base font-semibold">
+          <h1
+            className="m-0 min-w-0 flex-1 text-[15.5px] font-semibold text-[var(--ink)]"
+            style={{ fontFamily: 'var(--font-serif)' }}
+          >
             <MathText text={quiz.title} />
           </h1>
           <div className="exam-actions">
-            <button className="btn" aria-pressed={scratch} onClick={() => toggleScratch(!scratch)}>
-              <PencilRuler />
+            <TactileButton
+              variant="outline"
+              size="sm"
+              active={scratch}
+              aria-pressed={scratch}
+              iconLeft={<PencilRuler size={14} />}
+              onClick={() => toggleScratch(!scratch)}
+            >
               {scratch ? '收起草稿板' : '演算草稿板'}
-            </button>
-            <button className="link" onClick={() => askCopilot()}>
-              <Sparkles size={15} />
+            </TactileButton>
+            <button type="button" className="link text-[13px]" onClick={() => askCopilot()}>
+              <Sparkles size={14} />
               AI 助教
             </button>
-            <label className="flex items-center gap-1.5 tabular-nums">
-              <Timer size={17} className="muted" />
-              <select
-                value={minutes}
-                aria-label="计时模式"
-                className="cursor-pointer bg-transparent text-xs"
-                onChange={(e) => setDraft({ ...draft, minutes: Number(e.target.value) })}
-              >
-                <option value={0}>已用时</option>
-                {[15, 30, 45, 60, 90, 120].map((n) => (
-                  <option key={n} value={n}>
-                    {n} 分钟倒计时
-                  </option>
-                ))}
-              </select>
-              <strong>{duration}</strong>
-            </label>
-            <span className="muted text-[13px]">
+            <div className="flex items-center gap-1.5 orrery-tabular">
+              <Timer size={16} className="text-[var(--muted)]" aria-hidden="true" />
+              <SelectField
+                value={String(minutes)}
+                onChange={(v) => setDraft((d) => ({ ...d, minutes: Number(v) }))}
+                options={TIMER_OPTIONS}
+                ariaLabel="计时模式"
+                size="sm"
+                className="w-[116px]"
+              />
+              <strong className="min-w-[46px] text-right font-mono text-[13.5px] text-[var(--ink)]">
+                {duration}
+              </strong>
+            </div>
+            <span className="orrery-tabular text-[13px] text-[var(--muted)]">
               已答 {answered}/{total}
             </span>
-            <button
-              className="btn primary"
-              onClick={() => {
-                setConfirm('submit')
-                setError('')
-              }}
+            <TactileButton
+              variant="primary"
+              size="sm"
+              loading={busy}
+              onClick={() => void requestSubmit()}
             >
-              交卷评分
-            </button>
+              {busy ? '正在交卷…' : '交卷评分'}
+            </TactileButton>
           </div>
         </div>
         <div
@@ -442,20 +983,23 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
           <span style={{ width: (100 * answered) / total + '%' }} />
         </div>
       </header>
+
       <Scratchpad open={scratch} close={() => toggleScratch(false)} />
+
       <div className="exam-layout">
-        <aside className="card exam-sheet">
+        <aside className="card exam-sheet" data-scroll-area="true">
           <div className="flex items-center justify-between">
             <h2 className="section-title">答题卡</h2>
-            <span className="muted text-xs">共 {total} 题</span>
+            <span className="orrery-tabular text-xs text-[var(--muted)]">共 {total} 题</span>
           </div>
           <div className="exam-grid">
             {questions.map((item, i) => {
-              const done = Boolean(answers[item.id]?.trim()),
-                flag = flagged.includes(item.id)
+              const done = Boolean(answers[item.id]?.trim())
+              const flag = flagged.includes(item.id)
               return (
                 <button
                   key={item.id}
+                  type="button"
                   className={(done ? 'done ' : '') + (flag ? 'flagged ' : '')}
                   aria-current={index === i ? 'step' : undefined}
                   aria-label={'第 ' + (i + 1) + ' 题，' + (done ? '已答' : '未答') + (flag ? '，存疑' : '')}
@@ -476,106 +1020,103 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
             </span>
           </div>
         </aside>
-        <div className="min-w-0 max-w-3xl">
+
+        <div className="min-w-0 max-w-3xl space-y-4">
           {expired && (
             <div
-              className="mb-4 flex items-center gap-2 rounded-lg bg-amber-50 p-4 text-amber-900"
+              className="flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--brass)]/40 bg-[var(--brass-soft)] px-4 py-3 text-[13.5px] text-[var(--ink)]"
               role="status"
             >
-              <Clock3 size={17} /> 倒计时结束，已切换为累计用时。请检查答案后交卷。
+              <Clock3 size={16} className="shrink-0 text-[var(--brass)]" />
+              倒计时结束，已切换为累计用时。请检查答案后交卷。
             </div>
           )}
+
+          {error && <ErrorNotice error={error} />}
+
           <section className="card exam-question">
-            <div className="row justify-between">
+            <div className="row justify-between border-b border-[var(--line)] pb-4">
               <div className="row">
-                <strong className="text-base">第 {index + 1} 题</strong>
-                <span className="badge blue">{q.q_type === 'mcq' ? '单选题' : '简答题'}</span>
-                <span className="muted text-[13px]">
+                <strong
+                  className="text-base text-[var(--ink)]"
+                  style={{ fontFamily: 'var(--font-serif)' }}
+                >
+                  第 {index + 1} 题
+                </strong>
+                <span className="badge">{q.q_type === 'mcq' ? '单选题' : '简答题'}</span>
+                <span className="orrery-tabular text-[13px] text-[var(--muted)]">
                   {levels[q.difficulty]} · {q.max_score} 分
                 </span>
               </div>
-              <button className="btn ghost" aria-pressed={marked} onClick={toggleFlag}>
-                <Flag size={16} className={marked ? 'fill-amber-600 text-amber-600' : ''} />
+              <button
+                type="button"
+                className="btn ghost"
+                aria-pressed={marked}
+                onClick={toggleFlag}
+              >
+                <Flag
+                  size={15}
+                  className={marked ? 'fill-[var(--vermilion)] text-[var(--vermilion)]' : ''}
+                />
                 {marked ? '取消存疑' : '标记存疑'}
               </button>
             </div>
+
             <MathText text={q.stem} className="stem my-6 block" />
+
             {q.q_type === 'mcq' ? (
               <ChoiceList options={q.options} value={answers[q.id]} onChange={setAnswer} />
             ) : (
               <ShortAnswer key={q.id} value={answers[q.id] || ''} onChange={setAnswer} />
             )}
-            <div className="mt-7 flex justify-between gap-3 border-t pt-5">
-              <button className="btn" disabled={!index} onClick={() => jump(index - 1)}>
-                <ChevronLeft size={16} />
+
+            <div className="mt-7 flex justify-between gap-3 border-t border-[var(--line)] pt-5">
+              <TactileButton
+                variant="outline"
+                size="md"
+                disabled={!index}
+                iconLeft={<ChevronLeft size={15} />}
+                onClick={() => jump(index - 1)}
+              >
                 上一题
-              </button>
+              </TactileButton>
               {index + 1 < total ? (
-                <button className="btn primary" onClick={() => jump(index + 1)}>
-                  下一题
-                  <ChevronRight size={16} />
-                </button>
-              ) : (
-                <button
-                  className="btn primary"
-                  onClick={() => {
-                    setError('')
-                    setConfirm('submit')
-                  }}
+                <TactileButton
+                  variant="primary"
+                  size="md"
+                  iconRight={<ChevronRight size={15} />}
+                  onClick={() => jump(index + 1)}
                 >
-                  交卷评分
-                </button>
+                  下一题
+                </TactileButton>
+              ) : (
+                <TactileButton
+                  variant="primary"
+                  size="md"
+                  loading={busy}
+                  onClick={() => void requestSubmit()}
+                >
+                  {busy ? '正在交卷…' : '交卷评分'}
+                </TactileButton>
               )}
             </div>
           </section>
-          <p className="muted mt-4 text-center text-xs leading-5">
-            ← / → 切换题目{q.q_type === 'mcq' && ' · 1–4 或 A–D 选择答案'} · F 标记或取消存疑
-          </p>
-          <p className="muted mt-1 text-center text-xs">
-            {canSave ? '答案已暂存在当前浏览器标签页' : '浏览器未启用暂存，离开页面后答案可能丢失'}
-          </p>
+
+          <div className="space-y-1 text-center text-xs text-[var(--muted)]">
+            <p className="m-0 leading-5">
+              ← / → 切换题目{q.q_type === 'mcq' && ' · 1–4 或 A–D 选择答案'} · F 标记或取消存疑
+            </p>
+            <p className="m-0">
+              {canSave ? '答案已暂存在当前浏览器标签页' : '浏览器未启用暂存，离开页面后答案可能丢失'}
+            </p>
+          </div>
         </div>
       </div>
-      {confirm && (
-        <Modal
-          title={confirm === 'submit' ? '确认交卷评分？' : '退出测验？'}
-          onClose={() => !busy && setConfirm(null)}
-        >
-          <div className="stack">
-            {confirm === 'submit' ? (
-              <>
-                <p>
-                  已答 {answered} 题，未答 {total - answered} 题，标记存疑 {flagged.length}{' '}
-                  题。交卷后无法再修改答案。
-                </p>
-                {answered < total && <p className="text-[var(--rose)]">未作答的题目将按空白答案提交。</p>}
-                {error && <ErrorNotice error={error} />}
-              </>
-            ) : (
-              <p>
-                {canSave
-                  ? '答案会保留在当前标签页，重新打开这份试卷可继续作答。'
-                  : '暂存不可用，退出后会丢失答案。'}
-              </p>
-            )}
-            <div className="row justify-end">
-              <button className="btn" disabled={busy} onClick={() => setConfirm(null)}>
-                继续作答
-              </button>
-              <button
-                className="btn primary"
-                disabled={busy}
-                onClick={confirm === 'submit' ? submit : () => navigate('/exams')}
-              >
-                {confirm === 'leave' ? '退出测验' : busy ? '正在交卷…' : '确认交卷'}
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
     </div>
   )
 }
+
+type ReviewFilter = 'mistakes' | 'all'
 
 function Review({ id }: { id: number }) {
   const { user, navigate } = useWorkspace()
@@ -595,6 +1136,16 @@ function Review({ id }: { id: number }) {
   const pending = data?.status === 'pending_short_grading'
   const [failed, setFailed] = useState(false)
   const [pollError, setPollError] = useState('')
+  const [viewMode, setViewMode] = useState<ReviewFilter | null>(null)
+  const [focusedAnswerId, setFocusedAnswerId] = useState<number | null>(null)
+  const focusTimer = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (focusTimer.current !== null) window.clearTimeout(focusTimer.current)
+    }
+  }, [])
+
   useEffect(() => {
     // Submissions reopened in a new tab do not include the original grading task ID.
     if (!pending || task || error || loading) return
@@ -616,96 +1167,328 @@ function Review({ id }: { id: number }) {
       clearTimeout(timer)
     }
   }, [id, pending, task, error, loading, reload])
+
+  const indexedAnswers = useMemo(
+    () => (data?.answers ?? []).map((item, idx) => ({ item, order: idx + 1 })),
+    [data?.answers],
+  )
+
+  const missedEntries = useMemo(
+    () => indexedAnswers.filter(({ item }) => item.is_correct === false),
+    [indexedAnswers],
+  )
+  const correctCount = useMemo(
+    () => indexedAnswers.filter(({ item }) => item.is_correct === true).length,
+    [indexedAnswers],
+  )
+  const pendingCount = useMemo(
+    () => indexedAnswers.filter(({ item }) => item.is_correct == null).length,
+    [indexedAnswers],
+  )
+  const weakPoints = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const { item } of missedEntries) {
+      const kp = item.knowledge_point?.trim()
+      if (kp) counts.set(kp, (counts.get(kp) ?? 0) + 1)
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+  }, [missedEntries])
+
+  const activeFilter: ReviewFilter = viewMode ?? (missedEntries.length > 0 ? 'mistakes' : 'all')
+
+  const displayedEntries = useMemo(() => {
+    if (activeFilter === 'mistakes' && missedEntries.length > 0) return missedEntries
+    return indexedAnswers
+  }, [activeFilter, indexedAnswers, missedEntries])
+
+  const filterOptions = useMemo(
+    () => [
+      { value: 'mistakes' as const, label: '失分复盘', badge: missedEntries.length },
+      { value: 'all' as const, label: '全部题目', badge: indexedAnswers.length },
+    ],
+    [indexedAnswers.length, missedEntries.length],
+  )
+
+  function jumpToAnswer(answerId: number) {
+    setFocusedAnswerId(answerId)
+    if (focusTimer.current !== null) window.clearTimeout(focusTimer.current)
+    focusTimer.current = window.setTimeout(() => setFocusedAnswerId(null), 2400)
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById('review-q-' + answerId)
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
   return (
-    <div className="stack">
-      <PageTitle title="测验结果">
-        <button className="btn" onClick={() => navigate('/exams')}>
-          <ArrowLeft size={15} />
-          返回测验
-        </button>
-      </PageTitle>
+    <div className="mx-auto max-w-5xl space-y-6 pb-14">
+      {/* Masthead */}
+      <header className="space-y-3 border-b border-[var(--line)] pb-5 pt-1">
+        <div className="flex items-center justify-between gap-4">
+          <div className="orrery-section-num">§ 测验复盘与错题归因</div>
+          <TactileButton
+            variant="ghost"
+            size="sm"
+            iconLeft={<ArrowLeft size={14} />}
+            onClick={() => navigate('/exams')}
+          >
+            返回测验目录
+          </TactileButton>
+        </div>
+
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0 space-y-1">
+            <h1
+              className="m-0 text-[24px] font-semibold leading-snug tracking-[-0.02em] text-[var(--ink)] sm:text-[28px]"
+              style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
+            >
+              <MathText text={data?.quiz_title || '测验结果'} />
+            </h1>
+            {data && (
+              <p className="m-0 text-xs text-[var(--muted)] orrery-tabular">
+                {subjects[data.subject] ?? data.subject} · {dateLabel(data.submitted_at)} · 共{' '}
+                {data.answers.length} 题
+              </p>
+            )}
+          </div>
+
+          {data && (
+            <div className="flex shrink-0 items-baseline gap-7 orrery-tabular">
+              <div>
+                <div className="text-[11.5px] text-[var(--muted)]">
+                  {pending ? '当前得分' : '总得分'}
+                </div>
+                <div className="mt-0.5 text-[24px] font-semibold leading-none text-[var(--ink)]">
+                  {data.total_score}
+                  <span className="ml-1 text-sm font-normal text-[var(--muted)]">
+                    / {data.max_score}
+                  </span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[11.5px] text-[var(--muted)]">
+                  {pending ? '当前得分率' : '得分率'}
+                </div>
+                <div
+                  className="mt-0.5 text-[24px] font-semibold leading-none"
+                  style={{
+                    color:
+                      data.accuracy_pct >= 80
+                        ? 'var(--emerald)'
+                        : data.accuracy_pct < 60
+                          ? 'var(--vermilion)'
+                          : 'var(--indigo)',
+                  }}
+                >
+                  {data.accuracy_pct}%
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
+
       {error && <ErrorNotice error={error} retry={reload} />}
       {loading && !data && <Loading />}
+
       {data && (
         <>
-          <section className="card row justify-between">
-            <div className="min-w-0">
-              <h2 className="section-title">
-                <MathText text={data.quiz_title} />
-              </h2>
-              <p className="muted mt-2 text-[13px]">
-                {dateLabel(data.submitted_at)} · 共 {data.answers.length} 题
-              </p>
-            </div>
-            <div className="flex gap-8 tabular-nums">
-              <div>
-                <p className="muted mb-1 text-xs">{pending ? '当前得分' : '总得分'}</p>
-                <strong className="text-2xl">{data.total_score}</strong>
-                <span className="muted"> / {data.max_score}</span>
-              </div>
-              <div>
-                <p className="muted mb-1 text-xs">{pending ? '当前得分率' : '得分率'}</p>
-                <strong className="text-2xl text-[var(--teal)]">{data.accuracy_pct}%</strong>
-              </div>
-            </div>
-          </section>
-          {pending && task && <TaskProgress id={task} onSuccess={reload} onFailure={() => setFailed(true)} />}
+          {pending && task && (
+            <TaskProgress id={task} onSuccess={reload} onFailure={() => setFailed(true)} />
+          )}
           {pending && pollError && <ErrorNotice error={pollError} />}
           {pending && (!task || failed) && (
-            <div className="card row justify-between">
-              <p>{failed ? '简答题未能完成自动评分，可联系教师复核。' : '简答题待批改，结果会自动刷新。'}</p>
-              <button
-                className="btn"
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm">
+              <p className="m-0 text-[var(--ink-2)]">
+                {failed
+                  ? '简答题未能完成自动评分，可联系教师复核。'
+                  : '简答题待批改，结果会自动刷新。'}
+              </p>
+              <TactileButton
+                variant="outline"
+                size="sm"
                 onClick={() => {
                   setPollError('')
                   reload()
                 }}
               >
                 刷新成绩
-              </button>
+              </TactileButton>
             </div>
           )}
-          {data.answers.map((a, i) => (
-            <article className="card stack" key={a.answer_id}>
-              <div className="row justify-between">
-                <div className="row">
-                  <strong>第 {i + 1} 题</strong>
-                  <span className="badge">
-                    <MathText text={a.knowledge_point} />
-                  </span>
-                  <Verdict correct={a.is_correct} />
+
+          {/* Mistake-First Summary Ledger */}
+          {missedEntries.length > 0 ? (
+            <section
+              aria-label="本次失分复盘摘要"
+              className="space-y-3.5 rounded-[var(--radius-md)] border border-[var(--line)] border-l-[3px] border-l-[var(--vermilion)] bg-[var(--surface)] px-5 py-4"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="space-y-1">
+                  <h2
+                    className="m-0 text-[17px] font-semibold text-[var(--ink)]"
+                    style={{ fontFamily: 'var(--font-serif)' }}
+                  >
+                    本次有{' '}
+                    <span className="orrery-tabular text-[var(--vermilion)]">
+                      {missedEntries.length}
+                    </span>{' '}
+                    题值得复盘
+                  </h2>
+                  <p className="m-0 text-xs text-[var(--muted)] orrery-tabular">
+                    答对 {correctCount} 题 · 失分 {missedEntries.length} 题
+                    {pendingCount > 0 ? ` · 待批改 ${pendingCount} 题` : ''}
+                    {weakPoints.length > 0 && (
+                      <>
+                        {' '}
+                        · 涉及考点：{weakPoints.map(([kp]) => kp).join('、')}
+                      </>
+                    )}
+                  </p>
                 </div>
-                <strong>
-                  {a.is_correct == null ? '—' : a.score} / {a.max_score} 分
-                </strong>
+                <span className="text-xs text-[var(--muted)]">点击题号直达错题解析</span>
               </div>
-              <MathText className="stem" text={a.stem} />
-              {a.q_type === 'mcq' && (
-                <ChoiceList options={a.options} value={a.student_answer} correct={a.correct_answer} />
-              )}
-              <Explanation
-                answer={a.correct_answer}
-                response={a.student_answer}
-                explanation={a.explanation}
+
+              <div className="flex flex-wrap gap-2">
+                {missedEntries.map(({ item, order }) => (
+                  <button
+                    key={item.answer_id}
+                    type="button"
+                    onClick={() => jumpToAnswer(item.answer_id)}
+                    className="inline-flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 py-1.5 text-xs text-[var(--ink)] transition-colors hover:border-[var(--vermilion)] hover:bg-[var(--vermilion-soft)]"
+                  >
+                    <span className="orrery-tabular font-semibold text-[var(--vermilion)]">
+                      第 {order} 题
+                    </span>
+                    <span className="max-w-[160px] truncate text-[var(--ink-2)]">
+                      <MathText text={item.knowledge_point || '综合'} />
+                    </span>
+                    <span className="orrery-tabular text-[var(--muted)]">
+                      {item.score}/{item.max_score}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : (
+            !pending && (
+              <section
+                aria-label="全卷满分摘要"
+                className="flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--line)] border-l-[3px] border-l-[var(--emerald)] bg-[var(--surface)] px-5 py-3.5"
+              >
+                <CheckCircle2 size={18} className="shrink-0 text-[var(--emerald)]" />
+                <div className="text-sm text-[var(--ink)]">
+                  本次作答全部正确（<span className="orrery-tabular font-medium">{correctCount}</span>{' '}
+                  题），无失分错题。可继续抽查每道题的通法与变式。
+                </div>
+              </section>
+            )
+          )}
+
+          {/* Filter Bar */}
+          {missedEntries.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <SegmentedControl
+                options={filterOptions}
+                value={activeFilter}
+                onChange={setViewMode}
+                size="sm"
+                tone="vermilion"
+                ariaLabel="复盘筛选"
               />
-              {a.q_type === 'short' && a.ai_feedback && a.is_correct != null && (
-                <div className="border-t pt-4">
-                  <h3 className="mb-2 font-semibold">
-                    {a.teacher_override_score != null ? '教师复核与评分反馈' : '分步评分反馈'}
-                  </h3>
-                  <MathText className="leading-7" text={a.ai_feedback} />
-                </div>
-              )}
-              <div className="row justify-end border-t border-line pt-3">
-                <TutorTrigger
-                  questionId={a.question_id}
-                  stem={a.stem}
-                  knowledgePoint={a.knowledge_point}
-                  wrongAnswer={a.is_correct === false ? a.student_answer : ''}
-                />
-              </div>
-            </article>
-          ))}
+              <span className="text-xs text-[var(--muted)]">
+                {activeFilter === 'mistakes'
+                  ? '默认优先聚焦失分题目，随时可切换查看全卷'
+                  : '正在按原卷题号顺序查看全部题目'}
+              </span>
+            </div>
+          )}
+
+          {/* Question Review Ledger */}
+          <div className="space-y-4">
+            {displayedEntries.map(({ item: a, order }) => {
+              const isMissed = a.is_correct === false
+              const isFocused = focusedAnswerId === a.answer_id
+              return (
+                <article
+                  id={'review-q-' + a.answer_id}
+                  key={a.answer_id}
+                  className="card stack scroll-mt-24 transition-colors"
+                  style={
+                    isFocused
+                      ? {
+                          borderColor: 'var(--vermilion)',
+                          boxShadow: '0 0 0 3px var(--vermilion-soft)',
+                        }
+                      : isMissed
+                        ? { borderLeft: '3px solid var(--vermilion)' }
+                        : undefined
+                  }
+                >
+                  <div className="row justify-between border-b border-[var(--line)] pb-3">
+                    <div className="row">
+                      <strong
+                        className="orrery-tabular text-[15.5px] text-[var(--ink)]"
+                        style={{ fontFamily: 'var(--font-serif)' }}
+                      >
+                        第 {order} 题
+                      </strong>
+                      <span className="badge">
+                        <MathText text={a.knowledge_point} />
+                      </span>
+                      <Verdict correct={a.is_correct} />
+                    </div>
+                    <strong className="orrery-tabular text-sm text-[var(--ink)]">
+                      {a.is_correct == null ? '—' : a.score} / {a.max_score} 分
+                    </strong>
+                  </div>
+
+                  <MathText className="stem" text={a.stem} />
+
+                  {a.q_type === 'mcq' && (
+                    <ChoiceList
+                      options={a.options}
+                      value={a.student_answer}
+                      correct={a.correct_answer}
+                    />
+                  )}
+
+                  <Explanation
+                    answer={a.correct_answer}
+                    response={a.student_answer}
+                    explanation={a.explanation}
+                  />
+
+                  {a.q_type === 'short' && a.ai_feedback && a.is_correct != null && (
+                    <div className="border-t border-[var(--line)] pt-4">
+                      <h3 className="mb-2 text-sm font-semibold text-[var(--ink)]">
+                        {a.teacher_override_score != null ? '教师复核与评分反馈' : '分步评分反馈'}
+                      </h3>
+                      <MathText className="leading-7 text-[var(--ink-2)]" text={a.ai_feedback} />
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--line)] pt-3.5">
+                    <TutorTrigger
+                      questionId={a.question_id}
+                      stem={a.stem}
+                      knowledgePoint={a.knowledge_point}
+                      wrongAnswer={isMissed ? a.student_answer : ''}
+                    />
+                    <TactileButton
+                      variant={isMissed ? 'vermilion' : 'outline'}
+                      size="sm"
+                      iconRight={<ArrowUpRight size={14} />}
+                      onClick={() => navigate(buildLearnQuestionUrl(data.subject, a))}
+                    >
+                      带本题去讲堂追问
+                    </TactileButton>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
         </>
       )}
     </div>

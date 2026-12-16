@@ -1,39 +1,150 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import {
-  ArrowRight,
-  ChevronDown,
-  ChevronRight,
-  Film,
-  ImagePlus,
-  Layers,
-  Sparkles,
-  Square,
-  Video,
-  Wrench,
-  X,
-} from 'lucide-react'
+import { ArrowRight, ChevronDown, ImagePlus, Sparkles, Square, Video, X } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import ChemistryScene, { type ChemistrySceneSpec, type ChemistryVerificationBadge } from '../ChemistryScene'
+import PhysicsScene, { type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
+import StemScene, { type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
+import { SegmentedControl, TactileButton } from '../design'
 import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
-import { postSSE } from '../sseClient'
-import ThinkingPanel, { type ThinkingLog, type ThinkingStep } from '../ThinkingPanel'
 import ModelSwitcher from '../ModelSwitcher'
 import SandboxArtifactFrame, { type SandboxArtifact } from '../SandboxArtifactFrame'
-import { ErrorNotice, useLoad, useWorkspace } from '../ui'
+import { postSSE } from '../sseClient'
+import { ErrorNotice, MathText, useWorkspace } from '../ui'
 
 type SubjectKey = 'math' | 'physics' | 'chemistry'
+type Task = 'sim' | 'video' | 'lesson'
+type Output = { artifact: SandboxArtifact; question: string }
 
-interface LoadedSkill {
-  name: string
-  title: string
-  version: string
-  role: string
-  triggers: string[]
-  tools: string[]
-  inspired_by: string[]
-  verifier: string
-  skill_file: string
+// Snapshots from the three project verifiers. Students can adjust them before any network request.
+const physics: PhysicsSceneSpec = {
+  kind: 'rk4_physics_lab',
+  model_kind: 'charged_particle_em',
+  title: '带电粒子在组合场中的偏转',
+  subtitle: '正电荷水平入射，向上为电场正方向。观察分界线两侧的轨迹。',
+  params: [
+    { name: 'v0', label: '初速度', unit: 'm/s', value: 4, min: 1, max: 12, step: 0.1 },
+    { name: 'q_over_m', label: '比荷', unit: 'C/kg', value: 1.5, min: 0.2, max: 5, step: 0.1 },
+    { name: 'E', label: '电场强度', unit: 'N/C', value: 2, min: -6, max: 6, step: 0.1 },
+    { name: 'B', label: '磁感应强度', unit: 'T', value: 1.2, min: 0.2, max: 4, step: 0.1 },
+    { name: 'x_split', label: '分界位置', unit: 'm', value: 3, min: 1, max: 6, step: 0.1 },
+  ],
+  poe_prompt: '保持入射条件不变，磁感应强度加倍，回旋半径和速率怎样变化？',
+  verification: {
+    level: 'L3',
+    verified: true,
+    scope_notice: '在理想匀强场中，对照电场做功、磁场中的速率与回旋半径。',
+    metrics: {
+      radius_m: 2.5496610764841416,
+      exit_speed_ms: 4.589389937671455,
+      accel_ms2: null,
+      conservation_residual: 1.54822916642514e-14,
+      flight_time_s: 3,
+      max_speed_ms: 4.589389937671459,
+      heat_j: null,
+    },
+    checks: [
+      { name: '参数与量纲', passed: true, detail: '比荷 × 电场强度为 m/s²，比荷 × 磁感应强度为 s⁻¹' },
+      { name: '电场出口速度', passed: true, detail: '4.58939 m/s' },
+      { name: '电场动能定理', passed: true, detail: '残差 1.73e-15' },
+      { name: '回旋半径', passed: true, detail: 'R = 2.54966 m，相对偏差 1.67e-14' },
+      { name: '洛伦兹力速率守恒', passed: true, detail: '最大相对残差 1.55e-14' },
+    ],
+    error: null,
+    label: '物理守恒与轨迹已校验',
+  },
 }
+
+const math: StemSceneSpec = {
+  kind: 'mafs_function_lab',
+  title: '含参三次函数的极值与零点',
+  subtitle: '沿 $f(x)=x^3-3ax+1$ 拖动点 $P$，观察切线斜率与函数增减的关系。',
+  expression_latex: '- 3 a x + x^{3} + 1',
+  domain: [-3, 3],
+  range: [-5, 5],
+  params: [{ name: 'a', value: 1, min: -3, max: 3, step: 0.05 }],
+  functions: [{ expr: 'x^3 - 3*a*x + 1', label: 'f(x)' }],
+  initial_x: 0.75,
+  poe_prompt: '改变 a，观察曲线与 x 轴的交点个数。切线水平时，函数一定有极值吗？',
+  verification: {
+    level: 'L2',
+    scope_notice: '仅校验公式求导与指定区间数值极值/零点，不含题意建模正确性',
+    expression_latex: '- 3 a x + x^{3} + 1',
+    derivative_expr: '-3*a + 3*x**2',
+    derivative_latex: '- 3 a + 3 x^{2}',
+    critical_points: [{ x: -1, y: 3, kind: 'local_max' }, { x: 1, y: -1, kind: 'local_min' }],
+    zeros: [-1.8793852415718169, 0.34729635533386066, 1.5320888862379562],
+    checks: [
+      { name: '求导', passed: true, detail: 'f′(x) = 3x² − 3a' },
+      { name: '零点与驻点', passed: true, detail: '已采样 800 个点并检查零点与驻点' },
+    ],
+    verified: true,
+    error: null,
+    label: '符号与数值演算已校验',
+  },
+}
+
+const chemistry: ChemistrySceneSpec = {
+  kind: 'chemistry_lab',
+  model_kind: 'molecule_3d',
+  molecule: {
+    id: 'CH4',
+    name: '甲烷',
+    formula: 'CH4',
+    geometry: '正四面体',
+    hybridization: 'sp³',
+    polarity: '非极性',
+    bond_angle_deg: 109.5,
+    atoms: [
+      { el: 'C', x: 0, y: 0, z: 0 },
+      { el: 'H', x: 0.6293117934166922, y: 0.6293117934166922, z: 0.6293117934166922 },
+      { el: 'H', x: 0.6293117934166922, y: -0.6293117934166922, z: -0.6293117934166922 },
+      { el: 'H', x: -0.6293117934166922, y: 0.6293117934166922, z: -0.6293117934166922 },
+      { el: 'H', x: -0.6293117934166922, y: -0.6293117934166922, z: 0.6293117934166922 },
+    ],
+    bonds: [{ a: 0, b: 1, order: 1 }, { a: 0, b: 2, order: 1 }, { a: 0, b: 3, order: 1 }, { a: 0, b: 4, order: 1 }],
+    catalog: [
+      { id: 'CH4', name: '甲烷', formula: 'CH4' },
+      { id: 'H2O', name: '水', formula: 'H2O' },
+      { id: 'NH3', name: '氨气', formula: 'NH3' },
+      { id: 'CO2', name: '二氧化碳', formula: 'CO2' },
+      { id: 'C2H4', name: '乙烯', formula: 'C2H4' },
+      { id: 'C6H6', name: '苯', formula: 'C6H6' },
+      { id: 'C2H5OH', name: '乙醇', formula: 'C2H5OH' },
+    ],
+  },
+  params: [],
+  title: '分子构型与键角',
+  subtitle: '拖动甲烷分子观察正四面体构型，点选两个原子测键长、三个原子测键角。',
+  poe_prompt: '依次点选氢、碳、氢，测出甲烷的键角。换成水分子，键角如何变化？',
+  verification: {
+    level: 'L3',
+    verified: true,
+    scope_notice: '根据理想分子构型的三维坐标，核对键长和键角。',
+    metrics: {
+      kp: null,
+      conversion_pct: null,
+      eq_n2: null,
+      eq_h2: null,
+      eq_nh3: null,
+      mass_action_residual: null,
+      bond_angle_deg: 109.47122063449069,
+      geometry: '正四面体',
+      hybridization: 'sp³',
+      polarity: '非极性',
+      atom_residual: 0,
+    },
+    checks: [
+      { name: '分子式', passed: true, detail: 'CH4' },
+      { name: '三维键长', passed: true, detail: '1.090、1.090、1.090、1.090 Å' },
+      { name: '特征键角', passed: true, detail: '109.471°' },
+    ],
+    error: null,
+    label: '分子构型与键角已验算',
+  },
+}
+
+const presets = { physics, math, chemistry }
 
 const subMeta: Record<
   SubjectKey,
@@ -45,8 +156,7 @@ const subMeta: Record<
 > = {
   math: {
     name: '高中数学',
-    placeholder:
-      '输入任意高中数学函数、导数、圆锥曲线或几何大题（如：讨论 f(x) = x^3 - 3*a*x + 1 的极值与零点个数变化）…',
+    placeholder: '输入函数、已知条件和要求解的问题，也可以粘贴题图。',
     examples: [
       {
         label: '含参三次函数极值与零点',
@@ -64,8 +174,7 @@ const subMeta: Record<
   },
   physics: {
     name: '高中物理',
-    placeholder:
-      '粘贴任意高中物理大题（如：带电粒子以 v0=5m/s 经匀强电场 E=2N/C 偏转后进入匀强磁场 B=1.2T，求临界半径与运动全过程）…',
+    placeholder: '写下运动条件、已知量和问题，也可以粘贴题图。',
     examples: [
       {
         label: '带电粒子组合场偏转大题',
@@ -86,8 +195,7 @@ const subMeta: Record<
   },
   chemistry: {
     name: '高中化学',
-    placeholder:
-      '输入任意高中化学反应动力学、化学平衡移动、酸碱滴定或电化学大题，由 Skill 实时生成交互实验与分镜视频…',
+    placeholder: '输入反应条件或分子结构问题，也可以粘贴题图。',
     examples: [
       {
         label: '可逆反应速率与平衡扰动',
@@ -108,415 +216,282 @@ const subMeta: Record<
   },
 }
 
+
+function Instrument({ subject }: { subject: SubjectKey }) {
+  if (subject === 'physics') {
+    return (
+      <PhysicsScene
+        embedded
+        scene={physics}
+        onVerifyPhysics={async (model_kind, params) =>
+          (await api.post<PhysicsVerificationBadge>('/api/harness/verify-physics', { model_kind, params })).data
+        }
+      />
+    )
+  }
+  if (subject === 'math') {
+    return (
+      <StemScene
+        embedded
+        scene={math}
+        onVerifyMath={async (expr, params) =>
+          (await api.post<StemVerificationBadge>('/api/harness/verify-math', { expr, params, domain: math.domain })).data
+        }
+      />
+    )
+  }
+  return (
+    <ChemistryScene
+      embedded
+      scene={chemistry}
+      onVerifyChemistry={async (model_kind, payload) =>
+        (await api.post<ChemistryVerificationBadge>('/api/harness/verify-chemistry', { model_kind, ...payload })).data
+      }
+    />
+  )
+}
+
 export default function SubjectHall() {
   const { subject = '' } = useParams()
+  if (!Object.hasOwn(subMeta, subject)) return <Navigate replace to="/subjects/physics" />
+  return <Laboratory key={subject} subject={subject as SubjectKey} />
+}
+
+function Laboratory({ subject }: { subject: SubjectKey }) {
   const navigate = useNavigate()
   const { notify } = useWorkspace()
+  const meta = subMeta[subject]
+  const preset = presets[subject]
+  const [open, setOpen] = useState(false)
   const [prompt, setPrompt] = useState('')
-  const [pastedImg, setPastedImg] = useState<string | null>(null)
-  const [busyMode, setBusyMode] = useState<'idle' | 'sim' | 'video'>('idle')
+  const [image, setImage] = useState('')
+  const [reading, setReading] = useState(false)
+  const [task, setTask] = useState<Task>()
+  const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
-  const [simArtifact, setSimArtifact] = useState<SandboxArtifact | null>(null)
-  const [videoArtifact, setVideoArtifact] = useState<SandboxArtifact | null>(null)
-  const [activeTab, setActiveTab] = useState<'sim' | 'video'>('sim')
-  const [skillsOpen, setSkillsOpen] = useState(false)
-  const [liveLog, setLiveLog] = useState<ThinkingLog | null>(null)
+  const [outputs, setOutputs] = useState<Partial<Record<'sim' | 'video', Output>>>({})
+  const [tab, setTab] = useState<'preset' | 'sim' | 'video'>('preset')
   const fileRef = useRef<HTMLInputElement>(null)
-  const abortRef = useRef<AbortController | null>(null)
+  const request = useRef<AbortController>()
+  const busy = !!task || reading
+  const canRun = !busy && (prompt.trim().length >= 2 || !!image)
+  const output = tab === 'preset' ? undefined : outputs[tab]
 
-  useEffect(() => {
-    if (busyMode === 'idle') return
-    const startedAt = Date.now()
-    const timer = window.setInterval(() => {
-      setLiveLog((prev) =>
-        prev && prev.running
-          ? { ...prev, elapsedSec: Number(((Date.now() - startedAt) / 1000).toFixed(1)) }
-          : prev,
-      )
-    }, 200)
-    return () => window.clearInterval(timer)
-  }, [busyMode])
-
-  useEffect(() => () => abortRef.current?.abort(), [])
-
-  function stopRun() {
-    abortRef.current?.abort()
-    abortRef.current = null
-    setBusyMode('idle')
-    setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
-    notify('已停止当前生成')
-  }
+  useEffect(() => () => request.current?.abort(), [])
 
   async function attachFile(file: File | null) {
-    if (!file) return
-    try {
-      const url = await readImageFileAsDataUrl(file)
-      setPastedImg(url)
-    } catch (e) {
-      notify(errorMessage(e), 'error')
-    }
-  }
-
-  const loadedSkills = useLoad(
-    async () => (await api.get<{ skills: LoadedSkill[]; count: number }>('/api/skills')).data,
-    [],
-  )
-
-  if (!Object.hasOwn(subMeta, subject)) return <Navigate replace to="/subjects/physics" />
-  const subKey = subject as SubjectKey
-  const meta = subMeta[subKey]
-
-  async function runSkill(kind: 'sim' | 'video', customPrompt?: string) {
-    const text = (customPrompt ?? prompt).trim()
-    const img = customPrompt ? null : pastedImg
-    if ((text.length < 2 && !img) || busyMode !== 'idle') return
-    if (customPrompt) {
-      setPrompt(customPrompt)
-      setPastedImg(null)
-    }
-    setBusyMode(kind)
+    if (!file || busy) return
+    setOpen(true)
+    setReading(true)
     setError('')
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
-    setLiveLog({
-      steps: [
-        {
-          stage: 'init',
-          label: kind === 'sim' ? '已启动技能 interactive-sim-builder，正在连接大模型…' : '已启动技能 explainer-video-director…',
-          elapsed_s: 0,
-        },
-      ],
-      thoughtText: '',
-      elapsedSec: 0,
-      running: true,
-    })
     try {
-      if (kind === 'sim') {
-        await postSSE(
-          '/api/skills/sim/stream',
-          { problem_text: text, subject: subKey, image_data_url: img || undefined },
-          {
-            signal: ctrl.signal,
-            onEvent: (ev, evData) => {
-              if (ev === 'status') {
-                const st: ThinkingStep = {
-                  stage: String(evData.stage || 'step'),
-                  label: String(evData.label || '处理中…'),
-                  detail: evData.detail ? String(evData.detail) : undefined,
-                  elapsed_s: typeof evData.elapsed_s === 'number' ? evData.elapsed_s : undefined,
-                }
-                setLiveLog((prev) => {
-                  if (!prev) return prev
-                  const arr = [...prev.steps]
-                  if (arr.length && arr[arr.length - 1].stage === st.stage) arr[arr.length - 1] = st
-                  else arr.push(st)
-                  return { ...prev, steps: arr }
-                })
-              } else if (ev === 'thinking') {
-                const delta = String(evData.delta || '')
-                if (delta) setLiveLog((prev) => (prev ? { ...prev, thoughtText: prev.thoughtText + delta } : prev))
-              } else if (ev === 'artifact') {
-                setSimArtifact(evData as unknown as SandboxArtifact)
-                setActiveTab('sim')
-                notify('技能 interactive-sim-builder 已实时编译并通过沙箱校验')
-              } else if (ev === 'error') {
-                setError(String(evData.message || '生成失败'))
-              }
-            },
-          },
-        )
-      } else {
-        const { data } = await api.post<SandboxArtifact>(
-          '/api/skills/video/generate',
-          { problem_text: text, subject: subKey, image_data_url: img || undefined },
-          { timeout: 180000, signal: ctrl.signal },
-        )
-        setVideoArtifact(data)
-        setActiveTab('video')
-        notify('技能 explainer-video-director 已生成分镜视频与 Manim 脚本')
-      }
+      setImage(await readImageFileAsDataUrl(file))
     } catch (e) {
-      if ((e as { name?: string })?.name !== 'AbortError') {
-        setError(errorMessage(e))
-      }
+      setError(errorMessage(e))
     } finally {
-      abortRef.current = null
-      setBusyMode('idle')
-      setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
+      setReading(false)
     }
   }
 
-  async function launchFullLesson() {
-    const text = prompt.trim()
-    if (text.length < 2 && !pastedImg) {
-      navigate('/learn')
+  function stop() {
+    request.current?.abort()
+    request.current = undefined
+    setTask(undefined)
+    setProgress('')
+  }
+
+  async function run(kind: Task, example?: string) {
+    const text = (example ?? prompt).trim()
+    const screenshot = example ? undefined : image || undefined
+    if (busy || request.current || (text.length < 2 && !screenshot)) return
+    if (kind === 'lesson' && text.length > 2000) {
+      setError('讲堂题干最多可带入 2000 字，请精简文字或上传题图。')
       return
     }
+    if (example) {
+      setPrompt(example)
+      setImage('')
+    }
+    const controller = new AbortController()
+    request.current = controller
+    const { signal } = controller
+    const body = { problem_text: text, subject, image_data_url: screenshot }
+    setTask(kind)
+    setError('')
+    setProgress(kind === 'sim' ? '正在读题，整理实验条件…' : kind === 'video' ? '正在制作讲解动画…' : '正在打开讲堂…')
     try {
-      const { data } = await api.post<{ id: number }>(
-        '/api/harness/sessions',
-        {
-          topic: text,
-          subject: subKey,
-          mode: 'teach',
-          defer_run: true,
-          image_data_url: pastedImg || undefined,
-        },
-        { timeout: 30000 },
-      )
-      navigate('/learn/' + data.id)
-    } catch (e) {
-      notify(errorMessage(e), 'error')
+      if (kind === 'lesson') {
+        const { data } = await api.post<{ id: number }>(
+          '/api/harness/sessions',
+          { topic: text, subject, mode: 'teach', defer_run: true, image_data_url: screenshot },
+          { timeout: 30000, signal },
+        )
+        if (!signal.aborted) navigate('/learn/' + data.id)
+        return
+      }
+      let artifact: SandboxArtifact | undefined
+      let streamFailed = false
+      if (kind === 'sim') {
+        await postSSE('/api/skills/sim/stream', body, {
+          signal,
+          onEvent(event, data) {
+            if (signal.aborted) return
+            if (event === 'error') streamFailed = true
+            if (event === 'artifact') artifact = data as unknown as SandboxArtifact
+            if (event === 'status') {
+              setProgress(/check|verify|valid/.test(String(data.stage))
+                ? '正在检查实验结果…' : '正在绘制实验，安排可调条件…')
+            }
+          },
+        })
+      } else {
+        artifact = (await api.post<SandboxArtifact>('/api/skills/video/generate', body, {
+          timeout: 180000, signal,
+        })).data
+      }
+      if (signal.aborted) return
+      if (streamFailed || !artifact?.html) throw new Error()
+      // Only the student-facing result belongs in the reading pane.
+      const result = { artifact: { ...artifact, notes: undefined, trace: undefined }, question: text }
+      setOutputs((prev) => ({ ...prev, [kind]: result }))
+      setTab(kind)
+      setOpen(false)
+      notify(kind === 'sim' ? '交互实验已就绪' : '讲解动画已就绪')
+    } catch {
+      if (!signal.aborted) setError(kind === 'lesson'
+        ? '暂时无法打开讲堂，请稍后再试。'
+        : '这次未能完成演示。请检查题目条件、图片清晰度和模型设置后重试。')
+    } finally {
+      if (request.current === controller) {
+        request.current = undefined
+        setTask(undefined)
+        setProgress('')
+      }
     }
   }
 
   return (
-    <div className="stack max-w-4xl mx-auto py-4">
-      {/* Claude Editorial Header — quiet serif title, zero admin badges */}
-      <header className="row justify-between flex-wrap gap-3">
-        <div>
-          <h1 style={{ fontFamily: 'var(--font-serif)', fontWeight: 500, fontSize: '28px' }}>
-            仿真与视频工坊 · {meta.name}
-          </h1>
-          <p className="muted text-xs mt-1">
-            粘贴任意数理化题目或截图，由大模型现场编写可交互仿真画板或分镜讲解视频。
-          </p>
-        </div>
-        <div className="subjects">
-          {(['physics', 'math', 'chemistry'] as SubjectKey[]).map((k) => (
-            <Link
-              key={k}
-              to={'/subjects/' + k}
-              className="px-3 py-1 rounded-md text-xs font-medium"
-              style={
-                k === subKey
-                  ? { background: 'var(--surface)', color: 'var(--ink)', boxShadow: '0 1px 2px rgba(0,0,0,0.06)' }
-                  : { color: 'var(--muted)' }
-              }
-            >
-              {subMeta[k].name}
-            </Link>
-          ))}
-        </div>
+    <div className="mx-auto max-w-6xl min-w-0 space-y-4">
+      <header className="row justify-between">
+        <nav className="row text-[13px] muted" aria-label="面包屑">
+          <Link to="/explore" className="hover:underline">探索</Link>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">学科实验室</span>
+        </nav>
+        <SegmentedControl
+          ariaLabel="切换实验学科"
+          value={subject}
+          onChange={(key) => navigate('/subjects/' + key)}
+          options={[
+            { value: 'physics', label: '物理' },
+            { value: 'math', label: '数学' },
+            { value: 'chemistry', label: '化学' },
+          ]}
+        />
       </header>
-
-      {/* Single focused prompt composer (supports Ctrl+V screenshot paste & drag-drop) */}
       <section
-        className="card p-4 stack"
+        className="border-b border-[var(--line-strong)] pb-3"
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault()
           void attachFile(getDroppedImageFile(e))
         }}
+        onPaste={(e) => {
+          const file = getPastedImageFile(e)
+          if (file) {
+            e.preventDefault()
+            void attachFile(file)
+          }
+        }}
       >
-        {pastedImg && (
-          <div className="flex items-center gap-3 pb-2 border-b border-[var(--line)]">
-            <div className="relative inline-block">
-              <img
-                src={pastedImg}
-                alt="已粘贴的题目截图"
-                className="h-20 max-w-[200px] object-cover rounded-lg border border-[var(--line)]"
-              />
-              <button
-                type="button"
-                onClick={() => setPastedImg(null)}
-                aria-label="移除图片"
-                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-900 text-white grid place-items-center border border-white/20"
-              >
-                <X size={11} />
-              </button>
-            </div>
-            <span className="muted text-xs leading-5">
-              已粘贴题目图片！点击下方按钮，Skill 将直接识图读取题干与受力/函数图示并现场编写动态交互仿真。
-            </span>
+        <div className="row justify-between">
+          <div className="flex-[1_1_17rem] min-w-0 [overflow-wrap:anywhere]">
+            <h1 className="m-0"><MathText text={output?.artifact.title || preset.title} /></h1>
+            <p className="mt-1 line-clamp-2 text-[13.5px] text-[var(--ink-2)] [overflow-wrap:anywhere]">
+              <MathText text={output ? output.question || '根据上传的题图制作' : preset.subtitle} />
+            </p>
           </div>
-        )}
-        <textarea
-          className="field w-full text-sm leading-6"
-          rows={4}
-          value={prompt}
-          disabled={busyMode !== 'idle'}
-          onChange={(e) => setPrompt(e.target.value)}
-          onPaste={(e) => {
-            const f = getPastedImageFile(e)
-            if (f) {
-              e.preventDefault()
-              void attachFile(f)
-            }
-          }}
-          placeholder={meta.placeholder + '（也可直接 Ctrl+V 粘贴题目截图）'}
-        />
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
+          <TactileButton
+            variant="outline"
+            size="sm"
+            aria-expanded={open}
+            aria-controls="lab-question"
+            onClick={() => setOpen(!open)}
+            iconRight={<ChevronDown size={14} className={open ? 'rotate-180' : ''} />}
+          >
+            {open ? '收起题目' : '换成我的题目'}
+          </TactileButton>
+        </div>
+        <div id="lab-question" hidden={!open} className="space-y-3 pt-3">
+          <div className="flex gap-3">
+            {image && (
+              <div className="relative">
+                <img src={image} alt="已附题图" className="h-20 w-24 object-contain rounded-md border border-[var(--line)]" />
+                <button className="icon-btn absolute top-0 right-0 bg-[var(--surface)]" disabled={busy}
+                  onClick={() => setImage('')} aria-label="移除题图"><X size={13} /></button>
+              </div>
+            )}
+            <textarea
+              className="field min-w-0 flex-1 text-sm"
+              aria-label={meta.name + '题目'}
+              rows={3}
+              maxLength={4000}
+              value={prompt}
+              disabled={busy}
+              onChange={(e) => { setPrompt(e.target.value); setError('') }}
+              placeholder={meta.placeholder}
+            />
+          </div>
+          <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => {
             void attachFile(e.target.files?.[0] || null)
             e.target.value = ''
-          }}
-        />
-
-        <div className="row justify-between flex-wrap gap-2">
-          <div className="row flex-wrap gap-2">
-            <button
-              type="button"
-              className="btn text-xs"
-              disabled={busyMode !== 'idle'}
-              onClick={() => fileRef.current?.click()}
-              title="上传图片或直接 Ctrl+V 粘贴截图"
-            >
-              <ImagePlus size={14} />
-              贴图/上传题目
-            </button>
-
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busyMode !== 'idle' || (prompt.trim().length < 2 && !pastedImg)}
-              onClick={() => void runSkill('sim')}
-            >
-              <Sparkles size={15} />
-              {busyMode === 'sim' ? 'Skill 识图编写与校验中…' : '实时生成交互仿真'}
-            </button>
-
-            <button
-              type="button"
-              className="btn"
-              disabled={busyMode !== 'idle' || (prompt.trim().length < 2 && !pastedImg)}
-              onClick={() => void runSkill('video')}
-            >
-              <Video size={15} />
-              {busyMode === 'video' ? '导演分镜与 Manim 校验中…' : '生成分镜讲解视频 + Manim'}
-            </button>
-
-            <button
-              type="button"
-              className="btn ghost text-xs"
-              disabled={busyMode !== 'idle' || (prompt.trim().length < 2 && !pastedImg)}
-              onClick={() => void launchFullLesson()}
-            >
-              带本题进入递进讲堂
-              <ArrowRight size={13} />
-            </button>
-            {busyMode !== 'idle' && (
-              <button type="button" className="btn text-xs !border-rose-500/40 !text-rose-500" onClick={stopRun}>
-                <Square size={12} fill="currentColor" />
-                停止生成
-              </button>
-            )}
+          }} />
+          <div className="row !gap-2">
+            <TactileButton variant="outline" size="sm" disabled={busy} onClick={() => fileRef.current?.click()}
+              iconLeft={<ImagePlus size={14} />}>{reading ? '读取中…' : '上传题图'}</TactileButton>
+            <TactileButton size="sm" variant="primary" disabled={!canRun} onClick={() => void run('sim')}
+              iconLeft={<Sparkles size={14} />}>生成实时仿真</TactileButton>
+            <TactileButton size="sm" variant="outline" disabled={!canRun} onClick={() => void run('video')}
+              iconLeft={<Video size={14} />}>生成讲解动画</TactileButton>
+            <TactileButton size="sm" variant="ghost" disabled={!canRun} onClick={() => void run('lesson')}
+              iconRight={<ArrowRight size={14} />}>进入递进讲堂</TactileButton>
+            {open && <div className="ml-auto"><ModelSwitcher align="down" compact /></div>}
           </div>
-          <ModelSwitcher align="up" compact />
-        </div>
-
-        {liveLog && (
-          <ThinkingPanel
-            log={liveLog}
-            onStop={busyMode !== 'idle' ? stopRun : undefined}
-            defaultOpen={busyMode !== 'idle'}
-          />
-        )}
-
-        {/* Quick authentic problem starters */}
-        <div className="row flex-wrap gap-2 pt-2 border-t border-[var(--line)]">
-          <span className="muted text-xs">直接试一道真题场景：</span>
-          {meta.examples.map((ex) => (
-            <button
-              key={ex.label}
-              type="button"
-              disabled={busyMode !== 'idle'}
-              className="badge hover:border-sky-400 cursor-pointer transition"
-              onClick={() => void runSkill('sim', ex.prompt)}
-            >
-              {ex.label}
-            </button>
-          ))}
-        </div>
-
-        {error && <ErrorNotice error={error} />}
-      </section>
-
-      {/* Output tabs (Interactive Sim vs Explainer Video) */}
-      {(simArtifact || videoArtifact) && (
-        <section className="stack">
-          <div className="row justify-between flex-wrap gap-2">
-            <div className="subjects">
-              {simArtifact && (
-                <button
-                  type="button"
-                  aria-pressed={activeTab === 'sim'}
-                  onClick={() => setActiveTab('sim')}
-                >
-                  <Sparkles size={13} className="inline mr-1" />
-                  实时交互仿真 (`interactive-sim-builder`)
-                </button>
-              )}
-              {videoArtifact && (
-                <button
-                  type="button"
-                  aria-pressed={activeTab === 'video'}
-                  onClick={() => setActiveTab('video')}
-                >
-                  <Film size={13} className="inline mr-1" />
-                  分镜讲解视频 (`explainer-video-director`)
-                </button>
-              )}
-            </div>
-            {simArtifact && !videoArtifact && (
-              <button
-                type="button"
-                className="btn text-xs"
-                disabled={busyMode !== 'idle'}
-                onClick={() => void runSkill('video')}
-              >
-                <Video size={13} />
-                顺便生成本题分镜讲解视频
+          <div className="row text-xs muted">
+            <span>试一道例题</span>
+            {meta.examples.map((ex) => (
+              <button key={ex.label} disabled={busy} className="link text-xs" onClick={() => void run('sim', ex.prompt)}>
+                {ex.label}
               </button>
-            )}
-          </div>
-
-          {activeTab === 'sim' && simArtifact && (
-            <SandboxArtifactFrame artifact={simArtifact} problemText={prompt} allowRefine />
-          )}
-          {activeTab === 'video' && videoArtifact && (
-            <SandboxArtifactFrame artifact={videoArtifact} problemText={prompt} allowRefine={false} />
-          )}
-        </section>
-      )}
-
-      {/* Quiet footer link to inspect loaded Agent Skills (hidden by default so student stays focused) */}
-      <section className="pt-1">
-        <button
-          type="button"
-          className="inline-flex items-center gap-1.5 text-xs muted hover:text-[var(--ink)]"
-          onClick={() => setSkillsOpen((v) => !v)}
-        >
-          <Layers size={13} />
-          <span>查看底层已挂载的 {loadedSkills.data?.count ?? 4} 个专业技能（SKILL.md）</span>
-          {skillsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        </button>
-
-        {skillsOpen && loadedSkills.data && (
-          <div className="grid md:grid-cols-2 gap-3 mt-3">
-            {loadedSkills.data.skills.map((sk) => (
-              <div key={sk.name} className="p-3.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] stack gap-1.5">
-                <div className="row justify-between">
-                  <strong className="text-xs font-mono text-[var(--primary)]">{sk.name}</strong>
-                  <span className="muted text-[11px]">{sk.skill_file}</span>
-                </div>
-                <div className="text-xs font-medium">{sk.title}</div>
-                <div className="text-[11px] muted flex items-center gap-1.5 flex-wrap">
-                  <Wrench size={11} />
-                  <span>校验门禁：{sk.verifier}</span>
-                </div>
-                {sk.inspired_by.length > 0 && (
-                  <div className="text-[11px] muted">参考架构：{sk.inspired_by.join(' · ')}</div>
-                )}
-              </div>
             ))}
           </div>
+        </div>
+        {task && (
+          <div className="row mt-2 text-sm" role="status">
+            {progress}
+            <button className="link text-xs" onClick={stop}><Square size={12} />停止</button>
+          </div>
         )}
+        <ErrorNotice error={error} />
       </section>
+
+      {(outputs.sim || outputs.video) && (
+        <SegmentedControl
+          ariaLabel="切换实验内容"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'preset', label: '原实验' },
+            ...(outputs.sim ? [{ value: 'sim' as const, label: '我的仿真' }] : []),
+            ...(outputs.video ? [{ value: 'video' as const, label: '讲解动画' }] : []),
+          ]}
+        />
+      )}
+      {output ? (
+        <SandboxArtifactFrame key={tab} embedded artifact={output.artifact} problemText={output.question} allowRefine={tab === 'sim'} />
+      ) : (
+        <Instrument subject={subject} />
+      )}
     </div>
   )
 }

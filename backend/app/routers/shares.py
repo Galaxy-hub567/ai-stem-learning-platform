@@ -4,7 +4,7 @@ Shareable Interactive Artifact API (`/api/shares`) — Orrery v4 P1 Growth Engin
   - GET  /api/shares/{slug}: PUBLIC endpoint (zero login required!) for students/teachers to
     open, drag sliders, and inspect SymPy/RK4 verification badges immediately.
   - POST /api/shares/{slug}/fork: clone a shared artifact directly into the authenticated user's
-    Orrery learning session so they can run POE-T inquiry & modify parameters.
+    Orrery learning session for further experiments.
   - GET  /api/shares: list the current user's published artifact cards.
 """
 from __future__ import annotations
@@ -438,10 +438,11 @@ def fork_share_to_session(
         payload = {**payload, "verification": body.verification_override}
     effective_title = (body.title_override.strip() if body and body.title_override and body.title_override.strip() else row.title)
     plan = {
+        "share_source": {"slug": row.slug, "author_name": row.author_name, "version": row.version},
         "nodes": [
-            {"id": "n1-observe", "title": f"复刻实操：{effective_title[:24]}", "status": "current"},
-            {"id": "n2-explain", "title": "参数变式与机制解释", "status": "upcoming"},
-            {"id": "n3-transfer", "title": "独立迁移检验与星图沉淀", "status": "upcoming"},
+            {"id": "n1-observe", "title": "观察初始条件与变化", "status": "current"},
+            {"id": "n2-explain", "title": "用观察结果解释原因", "status": "upcoming"},
+            {"id": "n3-transfer", "title": "换一个条件试一试", "status": "upcoming"},
         ],
         "edges": [
             {"from": "n1-observe", "to": "n2-explain"},
@@ -451,7 +452,7 @@ def fork_share_to_session(
 
     ls = LearningSession(
         user_id=user.id,
-        title=f"复刻 · {effective_title}"[:180],
+        title=effective_title[:180],
         subject=row.subject,
         mode="teach",
         phase="teaching",
@@ -481,15 +482,23 @@ def fork_share_to_session(
         }
         mode_tag = "sandbox_fork"
 
+    prompt = "先观察初始状态，再试着只改变一个条件。哪些地方发生了变化？哪些保持不变？"
+    model_kind = payload.get("model_kind") if isinstance(payload, dict) else None
+    if row.artifact_kind == "chemistry_scene" and model_kind == "equilibrium_shift":
+        prompt = "保持温度和压强不变，只提高催化剂倍率。你预计达到平衡所需的时间和平衡转化率会怎样变化？试着用两组读数检验你的猜想。"
+    elif row.artifact_kind == "chemistry_scene" and model_kind == "molecule_3d":
+        prompt = "从不同方向观察分子。哪些原子在同一平面上？试着用键角说明你的判断。"
+    elif row.artifact_kind == "stem_scene":
+        prompt = "先选一段曲线，预测它的切线斜率会怎样变化。沿曲线移动切点，找出支持你判断的读数。"
+    elif row.artifact_kind == "physics_scene":
+        prompt = "先观察物体的运动，再只改变一个初始条件。比较两次运动中的速度变化，你能用受力情况解释吗？"
+
     db.add(
         LearningTurn(
             session_id=ls.id,
             role="assistant",
             phase="teaching",
-            content_md=(
-                f"已从 **{row.author_name}** 分享的实验手稿（v{row.version}，`/share/{row.slug}`）复刻至你的书房。\n\n"
-                "现在可以在右侧自由拖动参数与探针，点击 **「记录当前读数并解释」** 开启分步深度推演，或直接向我追问本题变式。"
-            ),
+            content_md=prompt,
             mode="share_fork",
         )
     )
@@ -498,7 +507,7 @@ def fork_share_to_session(
             session_id=ls.id,
             role="demo_artifact",
             phase="teaching",
-            content_md=f"已载入复刻实验：**{row.title}**",
+            content_md="实验已就绪。",
             widget_json=json.dumps(widget, ensure_ascii=False),
             mode=mode_tag,
         )

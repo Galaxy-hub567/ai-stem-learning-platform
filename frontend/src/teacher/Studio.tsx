@@ -1,30 +1,40 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Bot, ClipboardCheck, FileSpreadsheet, Pencil, Plus, Trash2, X } from 'lucide-react'
-import { api } from '../api'
-import { Empty, ErrorNotice, Loading, MathText, PageTitle, TaskProgress, useLoad, useWorkspace } from '../ui'
+import {
+  Bot,
+  ClipboardCheck,
+  FileJson,
+  FileSpreadsheet,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { api, errorMessage } from '../api'
+import { confirmAction, FolioTabs, TactileButton } from '../design'
+import { Empty, ErrorNotice, Loading, MathText, TaskProgress, useLoad, useWorkspace } from '../ui'
 import type { QuizSummaryOut } from '../types'
-import { ConfirmDelete, localDate, Status, Subjects, subjects } from './shared'
+import { compactDate, Provinces, Status, Subjects, SubjectTag } from './shared'
 import CreateQuiz, { methods } from './CreateQuiz'
 import QuizEditor from './QuizEditor'
 
-const tabs = [
-  ['', '全部试卷'],
-  ['draft', '草稿'],
-  ['published', '已发布'],
-]
+type StatusTab = '' | 'draft' | 'published'
 
 export default function Studio() {
   const [params, setParams] = useSearchParams()
   const { notify, provinces, navigate } = useWorkspace()
   const [subject, setSubject] = useState('')
-  const [remove, setRemove] = useState<QuizSummaryOut>()
-  const province = params.get('province') || ''
-  const status = params.get('status') || ''
+  const [searchQuery, setSearchQuery] = useState('')
+  const [deletingId, setDeletingId] = useState<number | null>(null)
+
+  const province = params.get('province') || 'ALL'
+  const status = (params.get('status') || '') as StatusTab
   const rawQuiz = Number(params.get('quiz'))
   const quiz = Number.isInteger(rawQuiz) && rawQuiz > 0 ? rawQuiz : 0
   const taskId = params.get('task')
   const create = methods.find((m) => m.id === params.get('create'))
+
   const { data, error, reload, loading } = useLoad(
     async () =>
       quiz
@@ -40,180 +50,304 @@ export default function Studio() {
           ).data,
     [status, subject, quiz, province],
   )
+
+  const provinceName = useMemo(() => {
+    const map = new Map(provinces.map((p) => [p.code, p.name]))
+    return (code: string) => map.get(code) ?? (code === 'ALL' ? '全国通用' : code)
+  }, [provinces])
+
+  const filtered = useMemo(() => {
+    const rows = data ?? []
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return rows
+    return rows.filter((item) => {
+      const hay = `${item.title} ${item.source_origin ?? ''} ${item.grade_hint ?? ''} ${provinceName(item.province_code)}`.toLowerCase()
+      return hay.includes(q)
+    })
+  }, [data, searchQuery, provinceName])
+
+  function buildParams(overrides: Record<string, string | undefined>) {
+    const merged: Record<string, string> = {}
+    const baseProvince = overrides.province !== undefined ? overrides.province : province
+    const baseStatus = overrides.status !== undefined ? overrides.status : status
+    const baseTask = overrides.task !== undefined ? overrides.task : taskId ?? undefined
+    const baseQuiz = overrides.quiz
+    const baseCreate = overrides.create
+
+    if (baseProvince && baseProvince !== 'ALL') merged.province = baseProvince
+    if (baseStatus) merged.status = baseStatus
+    if (baseTask) merged.task = baseTask
+    if (baseQuiz) merged.quiz = baseQuiz
+    if (baseCreate) merged.create = baseCreate
+    return merged
+  }
+
   function edit(id: number) {
-    setParams({ quiz: String(id), ...(status ? { status } : {}) })
+    setParams(buildParams({ quiz: String(id), create: undefined }))
   }
+
   function list() {
-    setParams(status ? { status } : {})
+    setParams(buildParams({ quiz: undefined, create: undefined, task: undefined }))
   }
+
+  async function handleDeleteQuiz(item: QuizSummaryOut) {
+    const ok = await confirmAction({
+      title: '删除试卷',
+      description: (
+        <>
+          确定删除《<MathText text={item.title} />》吗？相关试题、学生答卷和错题记录都将被永久清除，无法恢复。
+        </>
+      ),
+      confirmLabel: '确认删除',
+      cancelLabel: '取消',
+      tone: 'danger',
+      icon: <Trash2 size={17} strokeWidth={1.9} />,
+    })
+    if (!ok) return
+    setDeletingId(item.id)
+    try {
+      await api.delete('/api/quizzes/' + item.id)
+      notify('试卷已删除')
+      reload()
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
   if (quiz) return <QuizEditor key={quiz} id={quiz} close={list} />
+
   return (
-    <div className="stack">
-      <PageTitle
-        title="试卷工坊"
-        description="支持 AI 出题、CSV/Markdown 批量导入成套真题、网页版辅助导入与手工校订发布。"
-      >
-        <button className="btn" onClick={() => setParams({ ...(status ? { status } : {}), create: 'bulk' })}>
-          <FileSpreadsheet size={16} />
-          批量导入 CSV/MD
-        </button>
-        <button
-          className="btn"
-          onClick={() => setParams({ ...(status ? { status } : {}), create: 'manual' })}
-        >
-          <Plus size={17} />
-          手工创建
-        </button>
-        <button
-          className="btn primary"
-          onClick={() => setParams({ ...(status ? { status } : {}), create: 'ai' })}
-        >
-          <Bot size={17} />
-          AI 出题
-        </button>
-      </PageTitle>
-      {province && (
-        <button className="link self-start" onClick={() => setParams({})}>
-          {provinces.find((p) => p.code === province)?.name} · 清除考区筛选
-          <X size={14} />
-        </button>
-      )}
-      {taskId && (
-        <section className="card stack">
-          <div className="row justify-between">
-            <h2 className="section-title">后台出题任务</h2>
-            <button
-              className="btn ghost"
-              onClick={list}
-              aria-label="隐藏出题进度"
-              title="隐藏后可在任务中心查看"
-            >
-              <X size={16} />
-            </button>
+    <div className="tw-page">
+      <header className="tw-masthead">
+        <div className="tw-masthead__copy">
+          <div className="tw-masthead__kicker">
+            <span className="orrery-section-num">§ 试卷工坊</span>
           </div>
-          <TaskProgress
-            id={taskId}
-            onSuccess={(task) => {
-              const id = Number(task.result?.quiz_id)
-              if (id) {
-                notify('已生成试卷草稿，请核对题目后发布')
-                edit(id)
-              } else reload()
-            }}
-          />
+          <h1 className="tw-masthead__title">试卷编排与台账</h1>
+          <p className="tw-masthead__desc">
+            支持 AI 按考点出题、CSV/Markdown 成套真题秒级导入、网页模型 JSON 导入与逐题校订发布。
+          </p>
+        </div>
+        <div className="tw-masthead__actions">
+          <TactileButton
+            variant="outline"
+            size="sm"
+            iconLeft={<FileSpreadsheet size={14} />}
+            onClick={() => setParams(buildParams({ create: 'bulk' }))}
+          >
+            批量导入
+          </TactileButton>
+          <TactileButton
+            variant="outline"
+            size="sm"
+            iconLeft={<FileJson size={14} />}
+            onClick={() => setParams(buildParams({ create: 'import' }))}
+          >
+            导入 JSON
+          </TactileButton>
+          <TactileButton
+            variant="outline"
+            size="sm"
+            iconLeft={<Plus size={15} />}
+            onClick={() => setParams(buildParams({ create: 'manual' }))}
+          >
+            手工创建
+          </TactileButton>
+          <TactileButton
+            variant="primary"
+            size="sm"
+            iconLeft={<Bot size={15} />}
+            onClick={() => setParams(buildParams({ create: 'ai' }))}
+          >
+            AI 出题
+          </TactileButton>
+        </div>
+      </header>
+
+      {taskId && (
+        <section className="tw-panel">
+          <div className="tw-panel__header">
+            <div className="tw-section-head__title-row">
+              <span className="orrery-section-num">§ 队列</span>
+              <h2 className="tw-section-head__title">后台出题任务</h2>
+            </div>
+            <TactileButton
+              variant="ghost"
+              size="xs"
+              onClick={() => setParams(buildParams({ task: '' }))}
+              aria-label="隐藏出题进度"
+              title="隐藏后仍可在任务中心查看"
+            >
+              <X size={15} />
+            </TactileButton>
+          </div>
+          <div className="tw-panel__body">
+            <TaskProgress
+              id={taskId}
+              onSuccess={(task) => {
+                const id = Number(task.result?.quiz_id)
+                if (id) {
+                  notify('已生成试卷草稿，请核对题目后发布')
+                  edit(id)
+                } else {
+                  reload()
+                }
+              }}
+            />
+          </div>
         </section>
       )}
-      <section className="card min-w-0">
-        <div className="row justify-between">
-          <div className="teacher-tabs">
-            {tabs.map(([id, label]) => (
-              <button
-                key={id}
-                aria-pressed={status === id}
-                onClick={() =>
-                  setParams({
-                    ...(province ? { province } : {}),
-                    ...(id ? { status: id } : {}),
-                    ...(taskId ? { task: taskId } : {}),
-                  })
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="row">
-            <Subjects all value={subject} change={setSubject} />
-            <button
-              className="teacher-action"
-              onClick={() => setParams({ ...(status ? { status } : {}), create: 'import' })}
-            >
-              导入 JSON
-            </button>
+
+      <section className="tw-panel">
+        <div className="tw-toolbar">
+          <FolioTabs<StatusTab>
+            variant="underline"
+            accent="vermilion"
+            size="sm"
+            ariaLabel="按发布状态筛选试卷"
+            value={status}
+            onChange={(nextStatus) => setParams(buildParams({ status: nextStatus }))}
+            items={[
+              { id: '', label: '全部试卷' },
+              { id: 'draft', label: '草稿' },
+              { id: 'published', label: '已发布' },
+            ]}
+          />
+          <div className="tw-toolbar__controls sm:justify-end">
+            <div className="tw-search-input">
+              <Search size={14} className="tw-search-input__icon" />
+              <input
+                type="search"
+                aria-label="筛选试卷标题"
+                placeholder="筛选标题、出处或考区…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+            <div className="tw-filter-chip">
+              <Subjects all size="sm" value={subject} change={setSubject} />
+            </div>
+            <div className="tw-filter-chip--wide">
+              <Provinces
+                all
+                size="sm"
+                value={province}
+                change={(nextProv) => setParams(buildParams({ province: nextProv }))}
+              />
+            </div>
           </div>
         </div>
+
         {loading && !data ? (
           <Loading />
         ) : error ? (
-          <ErrorNotice error={error} retry={reload} />
-        ) : !data?.length ? (
-          <Empty
-            title="这里还没有试卷"
-            description="可调整筛选，或通过 AI 出题、批量导入 CSV/MD、导入 JSON、手工创建来添加试卷。"
-          />
+          <div className="p-4">
+            <ErrorNotice error={error} retry={reload} />
+          </div>
+        ) : !filtered.length ? (
+          <div className="p-4">
+            <Empty
+              title="当前筛选下暂无试卷"
+              description="可清空搜索关键词，或使用上方按钮通过 AI 出题、批量导入 CSV/MD 或手工创建新试卷。"
+            />
+          </div>
         ) : (
-          <ul className="teacher-list mt-2">
-            {data.map((q) => (
-              <li key={q.id} className="flex flex-wrap justify-between items-center gap-x-4 gap-y-3">
-                <div className="flex-1 min-w-[min(230px,100%)]">
-                  <div className="flex gap-2 items-start">
-                    <button className="teacher-title" onClick={() => edit(q.id)}>
-                      <MathText text={q.title} />
-                    </button>
-                    <Status status={q.status} />
-                  </div>
-                  <div className="text-xs muted mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
-                    {q.grade_hint && <span className="badge">{q.grade_hint}</span>}
-                    {q.source_origin && <span className="badge teal">{q.source_origin}</span>}
-                    <span>
-                      {subjects[q.subject]} ·{' '}
-                      {provinces.find((p) => p.code === q.province_code)?.name ?? q.province_code}
-                    </span>
-                    <span>{q.question_count} 道题</span>
-                    <span>更新于 {localDate(q.updated_at)}</span>
-                  </div>
-                </div>
-                <div className="teacher-actions">
-                  {q.status === 'published' && (
-                    <button className="btn ghost" onClick={() => navigate('/teacher/review?quiz=' + q.id)}>
-                      <ClipboardCheck size={16} />
-                      答卷
-                    </button>
-                  )}
-                  <button className="btn" onClick={() => edit(q.id)}>
-                    <Pencil size={15} />
-                    编辑
-                  </button>
-                  <button
-                    className="btn ghost"
-                    title="删除试卷"
-                    aria-label="删除试卷"
-                    onClick={() => setRemove(q)}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <div className="tw-table-wrap" data-scroll-area="true">
+            <table className="tw-table">
+              <thead>
+                <tr>
+                  <th>试卷名称与来源</th>
+                  <th>学科 · 考区</th>
+                  <th>状态</th>
+                  <th>题量</th>
+                  <th>更新时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((q) => (
+                  <tr key={q.id}>
+                    <td className="max-w-[400px]">
+                      <button type="button" className="teacher-title" onClick={() => edit(q.id)}>
+                        <MathText text={q.title} />
+                      </button>
+                      {(q.grade_hint || q.source_origin) && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                          {q.grade_hint && <span className="badge text-[11px]">{q.grade_hint}</span>}
+                          {q.source_origin && (
+                            <span className="badge teal text-[11px]">{q.source_origin}</span>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <SubjectTag subject={q.subject} />
+                        <span className="text-xs muted">{provinceName(q.province_code)}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <Status status={q.status} />
+                    </td>
+                    <td className="font-mono text-[13px] text-[var(--ink)]">
+                      {q.question_count}
+                      <span className="muted text-xs ml-1">题</span>
+                    </td>
+                    <td className="font-mono text-xs muted whitespace-nowrap">
+                      {compactDate(q.updated_at)}
+                    </td>
+                    <td>
+                      <div className="teacher-actions">
+                        {q.status === 'published' && (
+                          <TactileButton
+                            variant="ghost"
+                            size="xs"
+                            iconLeft={<ClipboardCheck size={13} />}
+                            onClick={() => navigate('/teacher/review?quiz=' + q.id)}
+                          >
+                            答卷
+                          </TactileButton>
+                        )}
+                        <TactileButton
+                          variant="outline"
+                          size="xs"
+                          iconLeft={<Pencil size={13} />}
+                          onClick={() => edit(q.id)}
+                        >
+                          编辑
+                        </TactileButton>
+                        <TactileButton
+                          variant="ghost"
+                          size="xs"
+                          loading={deletingId === q.id}
+                          title="删除试卷"
+                          aria-label="删除试卷"
+                          onClick={() => void handleDeleteQuiz(q)}
+                        >
+                          <Trash2 size={14} />
+                        </TactileButton>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
+
       {create && (
         <CreateQuiz
           initial={create.id}
           close={list}
-          queued={(task) => setParams({ ...(status ? { status } : {}), task }, { replace: true })}
+          queued={(task) => setParams(buildParams({ task, create: undefined }), { replace: true })}
           created={(id, createdStatus) => {
             notify(createdStatus === 'published' ? '试卷已导入并立即发布' : '试卷草稿已创建')
-            setParams({ quiz: String(id), ...(status ? { status } : {}) }, { replace: true })
+            setParams(buildParams({ quiz: String(id), create: undefined }), { replace: true })
           }}
         />
-      )}
-      {remove && (
-        <ConfirmDelete
-          title="删除试卷"
-          cancel={() => setRemove(undefined)}
-          remove={async () => {
-            await api.delete('/api/quizzes/' + remove.id)
-            setRemove(undefined)
-            notify('试卷已删除')
-            reload()
-          }}
-        >
-          确定删除《
-          <MathText text={remove.title} />
-          》吗？相关题目、学生答卷和错题记录都将被永久删除。
-        </ConfirmDelete>
       )}
     </div>
   )

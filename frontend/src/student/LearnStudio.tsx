@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import {
+  useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState,
+  useSyncExternalStore, type Ref,
+} from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Panel,
@@ -11,6 +14,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ArrowUpRight,
   BookOpen,
   Check,
   CheckCircle2,
@@ -41,6 +45,7 @@ import {
 import { api, errorMessage } from '../api'
 import BrandMark from '../BrandMark'
 import {
+  ConfirmDialog,
   FolioTabs,
   OriginPopover,
   SPRING_POPOVER,
@@ -50,6 +55,7 @@ import {
   TAP_PRESS,
   TactileButton,
   useTactileFeedback,
+  type CommandPaletteItem,
   type FolioTabItem,
 } from '../design'
 import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
@@ -60,12 +66,13 @@ import ModelSwitcher from '../ModelSwitcher'
 import DynamicSimPlayer, { type DynamicVisualResult } from '../DynamicSimPlayer'
 import SandboxArtifactFrame, { type SandboxArtifact } from '../SandboxArtifactFrame'
 import ChemistryScene, {
+  type ChemistrySceneLiveState,
   type ChemistrySceneSpec,
   type ChemistryVerificationBadge,
 } from '../ChemistryScene'
 import DrawingPadModal from '../DrawingPadModal'
-import PhysicsScene, { type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
-import StemScene, { type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
+import PhysicsScene, { type PhysicsSceneLiveState, type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
+import StemScene, { type StemSceneLiveState, type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
 import { Empty, ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
 import './learn.css'
 
@@ -197,7 +204,11 @@ interface SessionDetail {
   phase: 'probing' | 'planning' | 'teaching' | 'completed'
   textbook_id: number | null
   chapter_index: number | null
-  plan: { nodes: PlanNode[]; edges: { from: string; to: string }[] }
+  plan: {
+    nodes: PlanNode[]
+    edges: { from: string; to: string }[]
+    share_source?: { author_name: string; slug: string; version: number }
+  }
   current_node_id: string
   extracted_at: string | null
   evidence?: EvidenceSummary
@@ -262,7 +273,7 @@ const curatedSpecimens: EditorialSpecimen[] = [
     marker: '§ 02',
     subject: 'math',
     title: '含参导数零点与切线放缩',
-    preview: '讨论 f(x) = a·e^x − x² 的单调区间、极值点迁移与零点个数边界',
+    preview: '讨论 f(x) = a·eˣ − x² 的单调区间、极值点迁移与零点个数边界',
     prompt: '含参函数 f(x)=a·e^x - x^2 的单调性、极值与零点个数讨论',
   },
   {
@@ -384,22 +395,78 @@ function extractVerificationNotes(artifact: ActiveArtifactState | null): {
   return null
 }
 
-export default function LearnStudio() {
-  const { sessionId } = useParams()
-  const id = Number(sessionId)
-  if (id > 0) return <ActiveClassroom key={id} sessionId={id} />
-  return <FocusedLauncher />
+type LiveScene = ChemistrySceneLiveState | PhysicsSceneLiveState | StemSceneLiveState
+type LessonCommands = { commandsRef?: Ref<CommandPaletteItem[]> }
+
+function turnArtifact(turn: LearningTurnOut, topic: string): ActiveArtifactState | null {
+  const widget = turn.widget
+  if (turn.role !== 'demo_artifact' || !widget) return null
+  const turnId = turn.id
+  switch (widget.kind) {
+    case 'stem_scene':
+    case 'physics_scene':
+    case 'chemistry_scene':
+      return { ...widget, turnId }
+    case 'sandbox_demo':
+    case 'sandbox_video':
+      return {
+        kind: 'sandbox', turnId, title: widget.title, artifact: widget.artifact,
+        problemText: widget.brief || topic, allowRefine: widget.kind === 'sandbox_demo',
+      }
+    default:
+      return null
+  }
 }
 
-/** Layer 1: Calm Archival Cotton-Paper Folio Entry */
-function FocusedLauncher() {
+// Match only the two historical opening templates. Preserve any appended prose,
+// inline code and fenced blocks verbatim, including in a copied lesson.
+function forkIntroduction(turns: LearningTurnOut[]) {
+  const opening = turns.find((turn) => turn.role === 'assistant' && turn.mode === 'share_fork')
+  if (!opening) return null
+  const source = opening.content_md.match(
+    /^已从\s*\*\*([^\r\n]+?)\*\*\s*分享的实验(?:卡片|手稿)（v(\d+)，\s*`?\/share\/[\w-]+`?）复刻至你的(?:专属讲堂|书房)。/,
+  )
+  if (!source) return null
+  const tail = opening.content_md.slice(source[0].length).replace(
+    /^\s*现在可以[^\r\n。`]*(?:记录当前|POE-T)[^\r\n。`]*。/,
+    '',
+  )
+  const lab = turns.find((t) => t.widget?.kind === 'chemistry_scene')?.widget
+  const question = lab?.kind === 'chemistry_scene' && lab.scene.model_kind === 'equilibrium_shift'
+    ? '保持温度和压强不变，只提高催化剂倍率。你预计达到平衡所需的时间和平衡转化率会怎样变化？试着用两组读数检验你的猜想。'
+    : '先观察初始状态，再试着只改变一个条件。哪些地方发生了变化？哪些保持不变？'
+  return { id: opening.id, author_name: source[1], version: Number(source[2]), text: question + tail }
+}
+
+export default function LearnStudio({ commandsRef }: LessonCommands) {
+  const { sessionId } = useParams()
+  const { search } = useLocation()
+  const id = Number(sessionId)
+  if (id > 0) return <ActiveClassroom key={id} sessionId={id} commandsRef={commandsRef} />
+  const params = new URLSearchParams(search)
+  const subject = params.get('subject')
+  return (
+    <FocusedLauncher
+      key={search}
+      initialTopic={params.get('q')?.trim() ?? ''}
+      initialSubject={subject === 'math' || subject === 'chemistry' ? subject : 'physics'}
+      scan={params.get('intent') === 'scan'}
+    />
+  )
+}
+
+function FocusedLauncher({ initialTopic, initialSubject, scan }: {
+  initialTopic: string
+  initialSubject: Subject
+  scan: boolean
+}) {
   const placeholder = useComposerPlaceholder()
   const navigate = useNavigate()
   const { user, notify } = useWorkspace()
   const feedback = useTactileFeedback()
   const [greeting] = useState(() => pickRandomGreeting(user.display_name))
-  const [subject, setSubject] = useState<Subject>('physics')
-  const [topic, setTopic] = useState('')
+  const [subject, setSubject] = useState<Subject>(initialSubject)
+  const [topic, setTopic] = useState(initialTopic)
   const [pastedImg, setPastedImg] = useState<string | null>(null)
   const [skipProbe, setSkipProbe] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -408,6 +475,18 @@ function FocusedLauncher() {
   const [ocrQuestions, setOcrQuestions] = useState<OcrExamQuestion[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
   const ocrFileRef = useRef<HTMLInputElement>(null)
+  const launchRequest = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    // Defer one tick so Strict Mode's initial cleanup never creates a second lesson.
+    const timer = window.setTimeout(() => {
+      if (initialTopic.length >= 2) void launch(initialTopic, initialSubject, true)
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+      launchRequest.current?.abort()
+    }
+  }, [initialTopic, initialSubject])
 
   async function attachFile(file: File | null) {
     if (!file) return
@@ -443,11 +522,13 @@ function FocusedLauncher() {
     }
   }
 
-  async function launch(customTopic?: string, customSubject?: Subject) {
+  async function launch(customTopic?: string, customSubject?: Subject, fromLink = false) {
     const t = (customTopic ?? topic).trim()
     const img = customTopic ? null : pastedImg
-    if ((!t && !img) || busy) return
-    feedback.click()
+    if ((t.length < 2 && !img) || launchRequest.current) return
+    const request = new AbortController()
+    launchRequest.current = request
+    if (!fromLink) feedback.click()
     setBusy(true)
     try {
       const { data } = await api.post<SessionDetail>(
@@ -460,13 +541,20 @@ function FocusedLauncher() {
           defer_run: true,
           image_data_url: img || undefined,
         },
-        { timeout: 30000 },
+        { timeout: 30000, signal: request.signal },
       )
-      navigate('/learn/' + data.id)
+      if (!request.signal.aborted) {
+        navigate('/learn/' + data.id, { replace: fromLink || Boolean(initialTopic) })
+      }
     } catch (e) {
-      notify(errorMessage(e), 'error')
+      if (!request.signal.aborted) {
+        setTopic(t)
+        setSubject(customSubject ?? subject)
+        notify(errorMessage(e), 'error')
+      }
     } finally {
-      setBusy(false)
+      launchRequest.current = null
+      if (!request.signal.aborted) setBusy(false)
     }
   }
 
@@ -478,7 +566,7 @@ function FocusedLauncher() {
             <BrandMark size={26} />
             <span className="orrery-section-num">§ 01 · 研习案头</span>
           </div>
-          <h1>{greeting}</h1>
+          <h1>{busy && initialTopic ? '正在打开讲堂…' : scan ? '拍下题目，或粘贴一张截图' : greeting}</h1>
         </header>
 
         <form
@@ -515,6 +603,8 @@ function FocusedLauncher() {
           )}
 
           <textarea
+            autoFocus={scan && !initialTopic}
+            aria-label="学习问题"
             rows={3}
             value={topic}
             disabled={busy}
@@ -694,11 +784,11 @@ function FocusedLauncher() {
             <BookOpen size={13} />
             <span>课本选章精讲</span>
           </Link>
-          <Link to="/gallery">
+          <Link to="/explore">
             <Compass size={13} />
             <span>探索科学展馆</span>
           </Link>
-          <Link to="/graph">
+          <Link to="/me">
             <Orbit size={13} />
             <span>个人知识星图</span>
           </Link>
@@ -719,7 +809,7 @@ function FocusedLauncher() {
 }
 
 /** Layer 2 -> 3: Open-Folio Study Session with Resizable Book-Spine Split & Non-Hijacking Scroll */
-function ActiveClassroom({ sessionId }: { sessionId: number }) {
+function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & LessonCommands) {
   const navigate = useNavigate()
   const { notify } = useWorkspace()
   const feedback = useTactileFeedback()
@@ -738,6 +828,8 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const [sharePopoverOpen, setSharePopoverOpen] = useState(false)
   const [input, setInput] = useState('')
   const [chatImg, setChatImg] = useState<string | null>(null)
@@ -749,45 +841,38 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   const [activeArtifact, setActiveArtifact] = useState<ActiveArtifactState | null>(null)
   const [stageCollapsed, setStageCollapsed] = useState(false)
   const [mobilePane, setMobilePane] = useState<'prose' | 'stage'>('prose')
-  const [hasUnseenArtifact, setHasUnseenArtifact] = useState(false)
-  const [highlightedTurnId, setHighlightedTurnId] = useState<number | null>(null)
   const [showJumpPill, setShowJumpPill] = useState(false)
   const [lastShare, setLastShare] = useState<{
+    turnId: number
     url: string
     isPublic: boolean
     version: number
   } | null>(null)
-  const [liveStageMeta, setLiveStageMeta] = useState<{
-    turnId: number
-    verified: boolean
-    dirty: boolean
-    scopeNotice?: string
-    checks: { name: string; passed: boolean; detail: string }[]
-  } | null>(null)
-  const liveSnapshotRef = useRef<{
-    turnId: number
-    payload: unknown
-    verification: unknown
-    title: string
-  } | null>(null)
-
+  const [liveStage, setLiveStage] = useState<{ turnId: number; state: LiveScene } | null>(null)
+  const liveSnapshotRef = useRef<{ turnId: number; state: LiveScene; inputs: string } | null>(null)
+  const requestId = useRef(0)
+  const stageBodyRef = useRef<HTMLElement>(null)
+  const questionRef = useRef<HTMLInputElement>(null)
   const feedRef = useRef<HTMLDivElement>(null)
   const chatFileRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const autoStartedRef = useRef(false)
   const lastOpenedTurnRef = useRef<number>(0)
   const isNearBottomRef = useRef<boolean>(true)
-  const isDraggingSplitRef = useRef<boolean>(false)
+  const [draggingSplit, setDraggingSplit] = useState(false)
   const stagePanelRef = useRef<ImperativePanelHandle | null>(null)
 
   const handleFeedScroll = useCallback(() => {
     const el = feedRef.current
     if (!el) return
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight
-    const near = dist < 96
+    const near = dist < 12
     isNearBottomRef.current = near
-    setShowJumpPill(!near && (busy || dist > 200))
-  }, [busy])
+    setShowJumpPill(dist > 96)
+  }, [])
+
+  // An existing long manuscript opens at its title, away from the live edge.
+  useLayoutEffect(handleFeedScroll, [handleFeedScroll, session?.id])
 
   const scrollToLatest = useCallback(
     (smooth = true) => {
@@ -833,80 +918,25 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     }
   }, [historyOpen])
 
-  // Non-intrusive arrival of new interactive instruments
-  useEffect(() => {
-    if (!session?.turns?.length) return
-    const latestArt = [...session.turns]
-      .reverse()
-      .find(
-        (t) =>
-          t.role === 'demo_artifact' &&
-          (t.widget?.kind === 'sandbox_demo' ||
-            t.widget?.kind === 'sandbox_video' ||
-            t.widget?.kind === 'stem_scene' ||
-            t.widget?.kind === 'physics_scene' ||
-            t.widget?.kind === 'chemistry_scene'),
-      )
-    if (!latestArt || latestArt.id === lastOpenedTurnRef.current) return
-
-    let nextArtifact: ActiveArtifactState | null = null
-    if (latestArt.widget?.kind === 'stem_scene') {
-      nextArtifact = {
-        kind: 'stem_scene',
-        turnId: latestArt.id,
-        title: latestArt.widget.title,
-        scene: latestArt.widget.scene,
-      }
-    } else if (latestArt.widget?.kind === 'physics_scene') {
-      nextArtifact = {
-        kind: 'physics_scene',
-        turnId: latestArt.id,
-        title: latestArt.widget.title,
-        scene: latestArt.widget.scene,
-      }
-    } else if (latestArt.widget?.kind === 'chemistry_scene') {
-      nextArtifact = {
-        kind: 'chemistry_scene',
-        turnId: latestArt.id,
-        title: latestArt.widget.title,
-        scene: latestArt.widget.scene,
-      }
-    } else if (
-      latestArt.widget?.kind === 'sandbox_demo' ||
-      latestArt.widget?.kind === 'sandbox_video'
-    ) {
-      nextArtifact = {
-        kind: 'sandbox',
-        turnId: latestArt.id,
-        title: latestArt.widget.title,
-        artifact: latestArt.widget.artifact,
-        problemText: latestArt.widget.brief || session.title,
-        allowRefine: latestArt.widget.kind === 'sandbox_demo',
-      }
+  // Wait for a drag to finish. A viewport change must never select a new turn.
+  useLayoutEffect(() => {
+    if (!session?.turns || draggingSplit) return
+    for (let i = session.turns.length - 1; i >= 0; i--) {
+      const artifact = turnArtifact(session.turns[i], session.title)
+      if (!artifact) continue
+      if (artifact.turnId === lastOpenedTurnRef.current) return
+      lastOpenedTurnRef.current = artifact.turnId
+      setActiveArtifact(artifact)
+      stagePanelRef.current?.expand()
+      return
     }
+  }, [session, draggingSplit])
 
-    if (!nextArtifact) return
-    lastOpenedTurnRef.current = latestArt.id
-    setHighlightedTurnId(latestArt.id)
-
-    if (!isDraggingSplitRef.current) {
-      setActiveArtifact(nextArtifact)
-      if (isDesktop) {
-        setStageCollapsed(false)
-        window.requestAnimationFrame(() => {
-          stagePanelRef.current?.expand()
-        })
-      } else if (mobilePane === 'prose') {
-        // Non-intrusive on tablet/mobile: let student finish reading and highlight the stage tab
-        setHasUnseenArtifact(true)
-      }
-    }
-
-    const clearHighlight = window.setTimeout(() => {
-      setHighlightedTurnId((curr) => (curr === latestArt.id ? null : curr))
-    }, 3200)
-    return () => window.clearTimeout(clearHighlight)
-  }, [session?.turns, session?.title, isDesktop, mobilePane])
+  useLayoutEffect(() => {
+    const stage = stageBodyRef.current
+    if (stage) stage.scrollTop = 0
+    return () => { requestId.current++ }
+  }, [activeArtifact?.turnId])
 
   // Live 0.1s stopwatch while streaming
   useEffect(() => {
@@ -941,11 +971,11 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.id, session?.turns?.length])
 
-  // Non-hijacking smart streaming auto-follow: ONLY follow when user is near bottom (<96px)
+  // Only follow a stream that the reader has left at the bottom.
   useEffect(() => {
     const el = feedRef.current
     if (!el) return
-    if (isNearBottomRef.current) {
+    if (isNearBottomRef.current && (busy || liveLog)) {
       el.scrollTop = el.scrollHeight
     } else if (busy) {
       setShowJumpPill(true)
@@ -961,6 +991,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   function stopStreaming() {
     abortRef.current?.abort()
     abortRef.current = null
+    setStreamDelta('')
     setBusy(false)
     setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
     notify('已停止当前推演')
@@ -988,13 +1019,6 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
       running: true,
     })
 
-    if (payload.message || payload.answer || payload.image_data_url) {
-      isNearBottomRef.current = true
-      setShowJumpPill(false)
-    }
-    if (payload.message) setInput('')
-    if (payload.image_data_url) setChatImg(null)
-
     try {
       await postSSE(
         `/api/harness/sessions/${sessionId}/stream`,
@@ -1002,6 +1026,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
         {
           signal: ctrl.signal,
           onEvent: (ev, evData) => {
+            if (ctrl.signal.aborted || abortRef.current !== ctrl) return
             if (ev === 'ping') {
               const srvSec = typeof evData.elapsed_s === 'number' ? evData.elapsed_s : null
               if (srvSec !== null) {
@@ -1061,6 +1086,8 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
               const delta = String(evData.delta || '')
               if (delta) setStreamDelta((prev) => prev + delta)
             } else if (ev === 'session') {
+              if (payload.message && payload.message === input.trim()) setInput('')
+              if (payload.image_data_url) setChatImg(null)
               setSession(evData as unknown as SessionDetail)
               setStreamDelta('')
             } else if (ev === 'error') {
@@ -1074,6 +1101,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
         notify(errorMessage(e), 'error')
       }
     } finally {
+      if (abortRef.current !== ctrl) return
       abortRef.current = null
       setBusy(false)
       setStreamDelta('')
@@ -1101,7 +1129,8 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     verification?: unknown,
     opts?: { isPublicGallery?: boolean },
   ) {
-    if (!session) return
+    if (!session || !activeArtifact || sharing) return
+    setSharing(true)
     const isPublic = opts?.isPublicGallery ?? false
     try {
       const { data } = await api.post<{ slug: string; share_url: string; version: number }>(
@@ -1117,7 +1146,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
         },
       )
       const fullUrl = `${window.location.origin}${data.share_url}`
-      setLastShare({ url: data.share_url, isPublic, version: data.version })
+      setLastShare({ turnId: activeArtifact.turnId, url: data.share_url, isPublic, version: data.version })
       setSharePopoverOpen(false)
       let copied = false
       try {
@@ -1141,6 +1170,8 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
       }
     } catch (e) {
       notify(errorMessage(e), 'error')
+    } finally {
+      setSharing(false)
     }
   }
 
@@ -1162,8 +1193,6 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   }
 
   async function removeSession() {
-    setMoreOpen(false)
-    if (!confirm('确认删除这页研习手稿？')) return
     try {
       await api.delete(`/api/harness/sessions/${sessionId}`)
       navigate('/learn')
@@ -1172,91 +1201,104 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     }
   }
 
-  function openOrToggleArtifact(next: ActiveArtifactState) {
+  const stageOpen = !!activeArtifact && (isDesktop ? !stageCollapsed : mobilePane === 'stage')
+
+  function openArtifact(next: ActiveArtifactState) {
     feedback.click()
-    const isSame = activeArtifact?.turnId === next.turnId
-    if (isDesktop) {
-      if (isSame && !stageCollapsed) {
-        stagePanelRef.current?.collapse()
-        setStageCollapsed(true)
-      } else {
-        setActiveArtifact(next)
-        setStageCollapsed(false)
-        window.requestAnimationFrame(() => {
-          stagePanelRef.current?.expand()
-        })
-      }
-    } else {
-      setActiveArtifact(next)
-      setHasUnseenArtifact(false)
-      setMobilePane('stage')
-    }
+    if (activeArtifact?.turnId !== next.turnId) setActiveArtifact(next)
+    if (isDesktop) stagePanelRef.current?.expand()
+    else setMobilePane('stage')
+    window.requestAnimationFrame(() => stageBodyRef.current?.focus({ preventScroll: true }))
   }
 
-  function collapseStagePreserveState() {
-    feedback.click()
-    if (isDesktop) {
-      stagePanelRef.current?.collapse()
-      setStageCollapsed(true)
-    } else {
-      setMobilePane('prose')
-    }
+  function requestDemo() {
+    void respond({ request_demo: true, message: '请为当前这一步生成动态交互过程演示' })
   }
 
-  function expandStagePreserveState() {
+  function toggleDemo() {
+    if (!activeArtifact) return requestDemo()
+    if (!stageOpen) return openArtifact(activeArtifact)
     feedback.click()
-    if (isDesktop) {
-      setStageCollapsed(false)
-      stagePanelRef.current?.expand()
-    } else {
-      setHasUnseenArtifact(false)
-      setMobilePane('stage')
-    }
+    if (isDesktop) stagePanelRef.current?.collapse()
+    else setMobilePane('prose')
   }
 
-  function triggerStageShare(isPublicGallery: boolean) {
+  function captureScene(state: LiveScene) {
     if (!activeArtifact) return
-    const live =
-      liveSnapshotRef.current && liveSnapshotRef.current.turnId === activeArtifact.turnId
-        ? liveSnapshotRef.current
-        : null
-    if (activeArtifact.kind === 'stem_scene') {
-      void shareArtifact(
-        'stem_scene',
-        live?.title ?? activeArtifact.scene.title,
-        live?.payload ?? activeArtifact.scene,
-        live?.verification ?? activeArtifact.scene.verification,
-        { isPublicGallery },
-      )
-    } else if (activeArtifact.kind === 'physics_scene') {
-      void shareArtifact(
-        'physics_scene',
-        live?.title ?? activeArtifact.scene.title,
-        live?.payload ?? activeArtifact.scene,
-        live?.verification ?? activeArtifact.scene.verification,
-        { isPublicGallery },
-      )
-    } else if (activeArtifact.kind === 'chemistry_scene') {
-      void shareArtifact(
-        'chemistry_scene',
-        live?.title ?? activeArtifact.scene.title,
-        live?.payload ?? activeArtifact.scene,
-        live?.verification ?? activeArtifact.scene.verification,
-        { isPublicGallery },
-      )
-    } else {
-      void shareArtifact(
-        'sandbox_demo',
-        activeArtifact.artifact.title,
-        activeArtifact.artifact,
-        {
-          verified: !!activeArtifact.artifact.verified,
-          label: activeArtifact.artifact.verified ? '模型结构校验通过' : '自定义动态仿真',
-        },
-        { isPublicGallery },
-      )
+    const { scene } = state
+    const inputs = JSON.stringify([
+      scene.params,
+      'functions' in scene && scene.functions,
+      'molecule' in scene && scene.molecule?.id,
+    ])
+    const previous = liveSnapshotRef.current
+    const snapshot = { turnId: activeArtifact.turnId, state, inputs }
+    liveSnapshotRef.current = snapshot
+    // Playback can change live readings every frame without changing the inputs
+    // being verified. Only an edit should supersede that request.
+    if (state.dirty) {
+      if (previous?.turnId === snapshot.turnId && previous.state.dirty && previous.inputs === inputs) return
+      requestId.current++
     }
+    setLiveStage(snapshot)
   }
+
+  async function verifyScene<T>(path: string, body: unknown): Promise<T> {
+    const id = ++requestId.current
+    const { data: result } = await api.post<T>(path, body)
+    if (id !== requestId.current) throw new DOMException('实验条件已改变', 'AbortError')
+    return result
+  }
+
+  function triggerStageShare(isPublicGallery = false) {
+    if (!activeArtifact) return
+    if (activeArtifact.kind === 'sandbox') {
+      const { artifact } = activeArtifact
+      return shareArtifact('sandbox_demo', artifact.title, artifact, {
+        verified: !!artifact.verified,
+        label: artifact.verified ? '模型结构校验通过' : '自定义动态仿真',
+      }, { isPublicGallery })
+    }
+    const snapshot = liveSnapshotRef.current
+    const live = snapshot?.turnId === activeArtifact.turnId ? snapshot.state : null
+    const scene = live?.scene ?? activeArtifact.scene
+    const badge = live?.verification ?? scene.verification
+    const verification = live?.dirty
+      ? { ...badge, verified: false, label: '参数已调整，待重新核验', checks: [] }
+      : badge
+    return shareArtifact(activeArtifact.kind, scene.title, { ...scene, verification }, verification, { isPublicGallery })
+  }
+
+  useImperativeHandle(commandsRef, () => {
+    if (!session) return []
+    const items: CommandPaletteItem[] = [
+      {
+        id: 'lesson-demo', group: '当前讲堂', icon: <FlaskConical size={15} />,
+        label: !activeArtifact ? '生成动态演示' : stageOpen ? '收起动态演示' : '展开动态演示',
+        disabled: !activeArtifact && busy, onSelect: toggleDemo,
+      },
+      {
+        id: 'lesson-ask', group: '当前讲堂', icon: <PenTool size={15} />,
+        label: '继续追问', disabled: busy,
+        onSelect: () => {
+          setMobilePane('prose')
+          window.requestAnimationFrame(() => questionRef.current?.focus())
+        },
+      },
+      {
+        id: 'lesson-graph', group: '当前讲堂', icon: <Orbit size={15} />,
+        label: '将本课收入个人星图', disabled: extracting || busy, onSelect: () => void extractToGraph(),
+      },
+    ]
+    if (activeArtifact) {
+      items.push({
+        id: 'lesson-private-link', group: '当前讲堂', icon: <Lock size={15} />,
+        label: '复制当前实验的私密链接', disabled: sharing,
+        onSelect: () => void triggerStageShare(false),
+      })
+    }
+    return items
+  })
 
   if (loading && !session) return <Loading />
   if (error && !session) return <ErrorNotice error={error} retry={reload} />
@@ -1267,97 +1309,52 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
   const curNode = nodes[curIdx]
   const masteredCount = nodes.filter((n) => n.status === 'mastered').length
   const turns = session.turns ?? []
-  const baseVerification = extractVerificationNotes(activeArtifact)
-  const activeVerification =
-    activeArtifact && liveStageMeta && liveStageMeta.turnId === activeArtifact.turnId
-      ? {
-          verified: liveStageMeta.verified && !liveStageMeta.dirty,
-          label: liveStageMeta.dirty
-            ? '参数已调整 · 待重新核验'
-            : liveStageMeta.verified
-              ? '数值与公式校验通过'
-              : '当前参数待核验',
-          scopeNotice: liveStageMeta.scopeNotice ?? baseVerification?.scopeNotice,
-          checks: liveStageMeta.checks.length ? liveStageMeta.checks : (baseVerification?.checks ?? []),
-        }
-      : baseVerification
-
-  const mobileTabs: ReadonlyArray<FolioTabItem<'prose' | 'stage'>> = [
-    { id: 'prose', label: '书稿讲解' },
-    {
-      id: 'stage',
-      label: '交互仪器',
-      badge: hasUnseenArtifact ? '新' : undefined,
-    },
-  ]
+  const fork = forkIntroduction(turns)
+  const source = session.plan?.share_source ?? fork
+  const lessonTitle = source ? session.title.replace(/^复刻\s*·\s*/, '') : session.title
+  const stageLabel = session.phase === 'completed' ? '已完成'
+    : session.phase === 'probing' ? '预判'
+    : session.phase === 'planning' ? '准备中'
+    : curNode?.id.endsWith('-observe') ? '观察'
+    : curNode?.id.endsWith('-explain') ? '解释'
+    : curNode?.id.endsWith('-transfer') ? '迁移'
+    : '探究'
+  const live = liveStage?.turnId === activeArtifact?.turnId ? liveStage?.state : null
+  const activeVerification = live
+    ? {
+        verified: !live.dirty && live.verification.verified,
+        label: live.dirty ? '参数已调整，待重新核验' : live.verification.label,
+        scopeNotice: live.verification.scope_notice,
+        checks: live.dirty ? [] : live.verification.checks ?? [],
+      }
+    : extractVerificationNotes(activeArtifact)
 
   const readingColumn = (
     <div className="learn-chat-pane">
       <div className="learn-feed" ref={feedRef} onScroll={handleFeedScroll}>
         <div className="learn-feed-inner">
           <header className="learn-lesson-title">
-            <div className="learn-lesson-title__eyebrow">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="orrery-section-num">§ {subCn[session.subject]}</span>
-                <span className="text-xs muted">· 分步推演</span>
-                {activeVerification && (
-                  <ScholarCitation
-                    marker={activeVerification.verified ? '§ 校验' : '§ 注'}
-                    variant={activeVerification.verified ? 'emerald' : 'brass'}
-                    title={activeVerification.label}
-                    quote={
-                      activeVerification.scopeNotice ||
-                      '交互仪器参数变化时将实时重算物理/化学/数学曲线。'
-                    }
-                    source="Orrery 科学内核"
-                    location={activeVerification.verified ? '已核验' : '待核验'}
-                    note={
-                      activeVerification.checks.length > 0
-                        ? activeVerification.checks
-                            .slice(0, 3)
-                            .map((c) => `${c.passed ? '✓' : '·'} ${c.name}`)
-                            .join(' · ')
-                        : undefined
-                    }
-                  />
-                )}
-              </div>
-
-              {session.evidence && (
-                <div className="learn-evidence-strip" aria-label="推演阶段">
-                  {(
-                    [
-                      ['predict', '预判'],
-                      ['observe', '观察'],
-                      ['explain', '解释'],
-                      ['transfer', '迁移'],
-                    ] as const
-                  ).map(([key, label]) => {
-                    const done = session.evidence?.stages_done?.[key]
-                    const verified = key === 'transfer' && session.evidence?.transfer_passed
-                    return (
-                      <span
-                        key={key}
-                        className={
-                          'learn-evidence-step' +
-                          (verified ? ' is-verified' : done ? ' is-done' : '')
-                        }
-                      >
-                        {verified ? '✓' : done ? '·' : ''}
-                        {label}
-                      </span>
-                    )
-                  })}
-                </div>
+            <h1><MathText text={lessonTitle} /></h1>
+            <div className="learn-lesson-meta">
+              <span>{subCn[session.subject]}</span>
+              {source && <span>来自 {source.author_name.split(/[（(]/)[0].trim()} 的实验手稿 · 第 {source.version} 版</span>}
+              {activeVerification && (
+                <ScholarCitation
+                  marker={activeVerification.verified ? '核验记录' : '待核验'}
+                  variant={activeVerification.verified ? 'emerald' : 'brass'}
+                  title={activeVerification.label}
+                  quote={activeVerification.scopeNotice || '调整参数后，需要重新核验当前读数。'}
+                  note={activeVerification.checks.slice(0, 3).map((c) => `${c.passed ? '✓' : '·'} ${c.name}`).join(' · ')}
+                />
               )}
             </div>
-
-            <h1>
-              <MathText text={session.title} />
-            </h1>
           </header>
 
           {turns.map((turn, idx) => {
+            const artifact = turnArtifact(turn, lessonTitle)
+            const selected = artifact && activeArtifact?.turnId === turn.id
+            const duplicateQuestion = idx === 0 && turn.role === 'user' && turn.content_md.trim() === lessonTitle.trim()
+            if (duplicateQuestion && !turn.widget) return null
             const prevPhase = idx > 0 ? turns[idx - 1].phase : null
             const showDivider = prevPhase && prevPhase !== turn.phase
             return (
@@ -1384,205 +1381,32 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                           className="max-h-56 max-w-full rounded-md mb-2 border border-[var(--line)] block"
                         />
                       )}
-                      <MathText text={turn.content_md} />
+                      {!duplicateQuestion && <MathText text={turn.content_md} />}
                     </div>
                   </div>
-                ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'stem_scene' ? (
-                  (() => {
-                    const w = turn.widget
-                    const isOpen = activeArtifact?.turnId === turn.id && !stageCollapsed
-                    const ok = !!w.scene?.verification?.verified
-                    const isFresh = highlightedTurnId === turn.id
-                    return (
-                      <div className="learn-artifact-chip-wrap">
-                        <motion.button
-                          type="button"
-                          className={
-                            'learn-artifact-chip' +
-                            (isOpen ? ' is-open' : '') +
-                            (isFresh ? ' is-fresh' : '')
-                          }
-                          whileTap={TAP_PRESS}
-                          transition={SPRING_TACTILE}
-                          onClick={() =>
-                            openOrToggleArtifact({
-                              kind: 'stem_scene',
-                              turnId: turn.id,
-                              title: w.title,
-                              scene: w.scene,
-                            })
-                          }
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="learn-artifact-chip-icon">
-                              <FlaskConical size={16} />
-                            </span>
-                            <div className="min-w-0 text-left">
-                              <div className="text-sm font-medium truncate text-[var(--ink)] font-serif">
-                                <MathText text={w.title} />
-                              </div>
-                              <div className="text-xs muted">
-                                交互数学仪器 · {ok ? '符号演算已校验' : '可实时调参检验'}
-                              </div>
-                            </div>
-                          </div>
-                          <span className="text-xs font-medium text-[var(--indigo)] shrink-0">
-                            {isOpen ? '已展开' : '打开仪器'}
-                          </span>
-                        </motion.button>
-                      </div>
-                    )
-                  })()
-                ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'physics_scene' ? (
-                  (() => {
-                    const w = turn.widget
-                    const isOpen = activeArtifact?.turnId === turn.id && !stageCollapsed
-                    const ok = !!w.scene?.verification?.verified
-                    const isFresh = highlightedTurnId === turn.id
-                    return (
-                      <div className="learn-artifact-chip-wrap">
-                        <motion.button
-                          type="button"
-                          className={
-                            'learn-artifact-chip' +
-                            (isOpen ? ' is-open' : '') +
-                            (isFresh ? ' is-fresh' : '')
-                          }
-                          whileTap={TAP_PRESS}
-                          transition={SPRING_TACTILE}
-                          onClick={() =>
-                            openOrToggleArtifact({
-                              kind: 'physics_scene',
-                              turnId: turn.id,
-                              title: w.title,
-                              scene: w.scene,
-                            })
-                          }
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="learn-artifact-chip-icon">
-                              <FlaskConical size={16} />
-                            </span>
-                            <div className="min-w-0 text-left">
-                              <div className="text-sm font-medium truncate text-[var(--ink)] font-serif">
-                                <MathText text={w.title} />
-                              </div>
-                              <div className="text-xs muted">
-                                交互物理仪器 · {ok ? '守恒量已校验' : '可实时调参检验'}
-                              </div>
-                            </div>
-                          </div>
-                          <span className="text-xs font-medium text-[var(--indigo)] shrink-0">
-                            {isOpen ? '已展开' : '打开仪器'}
-                          </span>
-                        </motion.button>
-                      </div>
-                    )
-                  })()
-                ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'chemistry_scene' ? (
-                  (() => {
-                    const w = turn.widget
-                    const isOpen = activeArtifact?.turnId === turn.id && !stageCollapsed
-                    const ok = !!w.scene?.verification?.verified
-                    const isFresh = highlightedTurnId === turn.id
-                    return (
-                      <div className="learn-artifact-chip-wrap">
-                        <motion.button
-                          type="button"
-                          className={
-                            'learn-artifact-chip' +
-                            (isOpen ? ' is-open' : '') +
-                            (isFresh ? ' is-fresh' : '')
-                          }
-                          whileTap={TAP_PRESS}
-                          transition={SPRING_TACTILE}
-                          onClick={() =>
-                            openOrToggleArtifact({
-                              kind: 'chemistry_scene',
-                              turnId: turn.id,
-                              title: w.title,
-                              scene: w.scene,
-                            })
-                          }
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="learn-artifact-chip-icon">
-                              <FlaskConical size={16} />
-                            </span>
-                            <div className="min-w-0 text-left">
-                              <div className="text-sm font-medium truncate text-[var(--ink)] font-serif">
-                                <MathText text={w.title} />
-                              </div>
-                              <div className="text-xs muted">
-                                交互化学仪器 · {ok ? '化学计量与平衡已校验' : '可实时调参检验'}
-                              </div>
-                            </div>
-                          </div>
-                          <span className="text-xs font-medium text-[var(--indigo)] shrink-0">
-                            {isOpen ? '已展开' : '打开仪器'}
-                          </span>
-                        </motion.button>
-                      </div>
-                    )
-                  })()
-                ) : turn.role === 'demo_artifact' &&
-                  (turn.widget?.kind === 'sandbox_demo' ||
-                    turn.widget?.kind === 'sandbox_video') ? (
-                  (() => {
-                    const w = turn.widget
-                    const isOpen = activeArtifact?.turnId === turn.id && !stageCollapsed
-                    const isFresh = highlightedTurnId === turn.id
-                    return (
-                      <div className="learn-artifact-chip-wrap">
-                        <motion.button
-                          type="button"
-                          className={
-                            'learn-artifact-chip' +
-                            (isOpen ? ' is-open' : '') +
-                            (isFresh ? ' is-fresh' : '')
-                          }
-                          whileTap={TAP_PRESS}
-                          transition={SPRING_TACTILE}
-                          onClick={() =>
-                            openOrToggleArtifact({
-                              kind: 'sandbox',
-                              turnId: turn.id,
-                              title: w.title,
-                              artifact: w.artifact,
-                              problemText: w.brief || session.title,
-                              allowRefine: w.kind === 'sandbox_demo',
-                            })
-                          }
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="learn-artifact-chip-icon">
-                              <Film size={16} />
-                            </span>
-                            <div className="min-w-0 text-left">
-                              <div className="text-sm font-medium truncate text-[var(--ink)] font-serif">
-                                <MathText text={w.title} />
-                              </div>
-                              <div className="text-xs muted">
-                                {w.kind === 'sandbox_video'
-                                  ? '分镜讲解视频与动画脚本'
-                                  : '可交互动态仿真画板'}
-                              </div>
-                            </div>
-                          </div>
-                          <span className="text-xs font-medium text-[var(--indigo)] shrink-0">
-                            {isOpen ? '已展开' : '打开画板'}
-                          </span>
-                        </motion.button>
-                      </div>
-                    )
-                  })()
+                ) : artifact ? (
+                  <button
+                    type="button"
+                    className="learn-artifact-link"
+                    onClick={() => openArtifact(artifact)}
+                    aria-controls="lesson-instrument"
+                  >
+                    {selected && stageOpen ? (
+                      <><ArrowUpRight size={15} />右侧已展开</>
+                    ) : (
+                      <>
+                        <FlaskConical size={15} />
+                        {selected || artifact.title === lessonTitle ? '打开动态演示' : <MathText text={artifact.title} />}
+                      </>
+                    )}
+                  </button>
                 ) : turn.role === 'demo_artifact' && turn.widget?.kind === 'demo' ? (
                   <div className="learn-demo-inline">
                     <EmbeddedDemo visual={turn.widget.visual} />
                   </div>
                 ) : (
                   <article className="learn-ai-turn">
-                    <MarkdownMath markdown={turn.content_md} />
+                    <MarkdownMath markdown={turn.id === fork?.id ? fork.text : turn.content_md} />
 
                     {turn.widget?.kind === 'quiz' && (
                       <InlineQuizCard
@@ -1730,6 +1554,8 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
             <PenTool size={15} />
           </button>
           <input
+            ref={questionRef}
+            aria-label="继续追问"
             value={input}
             disabled={busy}
             onChange={(e) => setInput(e.target.value)}
@@ -1768,253 +1594,65 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     </div>
   )
 
-  const instrumentStage = activeArtifact ? (
-    <aside className="learn-artifact-pane" aria-label="交互仪器工作台">
-      <div className="learn-stage-bar">
-        <div className="learn-stage-bar__title">
-          <span className="orrery-section-num">§ 仪器</span>
-          <strong className="font-serif text-[14px] truncate text-[var(--ink)]">
-            <MathText text={activeArtifact.title} />
-          </strong>
-          {activeVerification && (
-            <ScholarCitation
-              marker={activeVerification.verified ? '已核验' : '边界注'}
-              variant={activeVerification.verified ? 'emerald' : 'brass'}
-              title={activeVerification.label}
-              quote={
-                activeVerification.scopeNotice ||
-                '所有曲线与数值由科学求解器实时计算，未作视觉平滑失真。'
-              }
-              source="科学校验记录"
-              side="bottom"
-              align="start"
-            />
-          )}
-        </div>
-
-        <div className="learn-stage-bar__actions">
-          {/* P0 Explicit Private vs Public Share Popover */}
-          <OriginPopover
-            open={sharePopoverOpen}
-            onOpenChange={setSharePopoverOpen}
-            side="bottom"
-            align="end"
-            sideOffset={8}
-            contentClassName="learn-share-pop"
-            ariaLabel="选择分享范围"
-            trigger={
-              <TactileButton variant="outline" size="xs" iconLeft={<Share2 size={13} />}>
-                分享实验
-              </TactileButton>
-            }
-          >
-            <div className="px-2 pt-1 pb-2 text-[11.5px] font-serif text-[var(--muted)] border-b border-[var(--line)] mb-1">
-              § 选择分享可见范围
-            </div>
-            <button
-              type="button"
-              className="learn-share-option"
-              onClick={() => triggerStageShare(false)}
-            >
-              <Lock size={15} className="text-[var(--indigo)] shrink-0 mt-0.5" />
-              <div>
-                <strong>复制私密分享链接（默认）</strong>
-                <span>仅持有该链接的人可打开互动复现，不会公开展示</span>
-              </div>
-            </button>
-            <button
-              type="button"
-              className="learn-share-option"
-              onClick={() => triggerStageShare(true)}
-            >
-              <Globe size={15} className="text-[var(--vermilion)] shrink-0 mt-0.5" />
-              <div>
-                <strong>公开发布至科学展馆</strong>
-                <span>收录进「探索 · 科学展馆」，供其他同学浏览与复刻</span>
-              </div>
-            </button>
-          </OriginPopover>
-
-          <TactileButton
-            variant="ghost"
-            size="xs"
-            iconLeft={<PanelRightClose size={14} />}
-            onClick={collapseStagePreserveState}
-            title={isDesktop ? '收起仪器面板（保留当前参数状态）' : '返回书稿讲解'}
-          >
-            {isDesktop ? '收起' : '书稿'}
-          </TactileButton>
-        </div>
-      </div>
-
-      {lastShare && (
-        <div className="learn-share-banner">
-          <span className="truncate">
-            {lastShare.isPublic ? '已公开至展馆' : '私密链接已生成'} · v{lastShare.version}
-          </span>
-          <Link
-            to={lastShare.url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 font-medium underline underline-offset-2 shrink-0"
-          >
-            <span>打开标本页</span>
-            <ExternalLink size={12} />
-          </Link>
-        </div>
+  const instrumentStage = activeArtifact && (
+    <aside
+      id="lesson-instrument"
+      ref={stageBodyRef}
+      tabIndex={-1}
+      aria-label="动态演示"
+      className="learn-stage-body"
+      data-scroll-area
+    >
+      {activeArtifact.kind === 'stem_scene' ? (
+        <StemScene
+          embedded
+          key={activeArtifact.turnId}
+          scene={activeArtifact.scene}
+          onObserved={(summary) => void respond({ observation_summary: summary })}
+          onStateChange={captureScene}
+          onVerifyMath={(expr, params) =>
+            verifyScene<StemVerificationBadge>('/api/harness/verify-math', {
+              expr, params, domain: activeArtifact.scene.domain,
+            })
+          }
+        />
+      ) : activeArtifact.kind === 'physics_scene' ? (
+        <PhysicsScene
+          embedded
+          key={activeArtifact.turnId}
+          scene={activeArtifact.scene}
+          onObserved={(summary) => void respond({ observation_summary: summary })}
+          onStateChange={captureScene}
+          onVerifyPhysics={(modelKind, params) =>
+            verifyScene<PhysicsVerificationBadge>('/api/harness/verify-physics', {
+              model_kind: modelKind, params,
+            })
+          }
+        />
+      ) : activeArtifact.kind === 'chemistry_scene' ? (
+        <ChemistryScene
+          embedded
+          key={activeArtifact.turnId}
+          scene={activeArtifact.scene}
+          onObserved={(summary) => void respond({ observation_summary: summary })}
+          onStateChange={captureScene}
+          onVerifyChemistry={(modelKind, payload) =>
+            verifyScene<ChemistryVerificationBadge>('/api/harness/verify-chemistry', {
+              model_kind: modelKind, params: payload.params, molecule_id: payload.molecule_id,
+            })
+          }
+        />
+      ) : (
+        <SandboxArtifactFrame
+          embedded
+          key={activeArtifact.turnId}
+          artifact={activeArtifact.artifact}
+          problemText={activeArtifact.problemText}
+          allowRefine={activeArtifact.allowRefine}
+        />
       )}
-
-      <div className="learn-stage-body">
-        {activeArtifact.kind === 'stem_scene' ? (
-          <StemScene
-            key={activeArtifact.turnId}
-            scene={activeArtifact.scene}
-            onClose={collapseStagePreserveState}
-            onObserved={(summary) => void respond({ observation_summary: summary })}
-            onStateChange={(st) => {
-              liveSnapshotRef.current = {
-                turnId: activeArtifact.turnId,
-                title: st.scene.title,
-                payload: st.scene,
-                verification: st.verification,
-              }
-              setLiveStageMeta({
-                turnId: activeArtifact.turnId,
-                verified: Boolean(st.verification?.verified),
-                dirty: Boolean(st.dirty),
-                scopeNotice: st.verification?.scope_notice,
-                checks: Array.isArray(st.verification?.checks) ? st.verification.checks : [],
-              })
-            }}
-            onShare={(updatedScene, opts?: { isPublicGallery?: boolean }) =>
-              shareArtifact(
-                'stem_scene',
-                updatedScene.title,
-                updatedScene,
-                updatedScene.verification,
-                opts,
-              )
-            }
-            onVerifyMath={async (expr, params) => {
-              const { data: res } = await api.post<StemVerificationBadge>(
-                '/api/harness/verify-math',
-                {
-                  expr,
-                  params,
-                  domain: activeArtifact.scene.domain,
-                },
-              )
-              return res
-            }}
-          />
-        ) : activeArtifact.kind === 'physics_scene' ? (
-          <PhysicsScene
-            key={activeArtifact.turnId}
-            scene={activeArtifact.scene}
-            onClose={collapseStagePreserveState}
-            onObserved={(summary) => void respond({ observation_summary: summary })}
-            onStateChange={(st) => {
-              liveSnapshotRef.current = {
-                turnId: activeArtifact.turnId,
-                title: st.scene.title,
-                payload: st.scene,
-                verification: st.verification,
-              }
-              setLiveStageMeta({
-                turnId: activeArtifact.turnId,
-                verified: Boolean(st.verification?.verified),
-                dirty: Boolean(st.dirty),
-                scopeNotice: st.verification?.scope_notice,
-                checks: Array.isArray(st.verification?.checks) ? st.verification.checks : [],
-              })
-            }}
-            onShare={(updatedScene, opts?: { isPublicGallery?: boolean }) =>
-              shareArtifact(
-                'physics_scene',
-                updatedScene.title,
-                updatedScene,
-                updatedScene.verification,
-                opts,
-              )
-            }
-            onVerifyPhysics={async (modelKind, params) => {
-              const { data: res } = await api.post<PhysicsVerificationBadge>(
-                '/api/harness/verify-physics',
-                {
-                  model_kind: modelKind,
-                  params,
-                },
-              )
-              return res
-            }}
-          />
-        ) : activeArtifact.kind === 'chemistry_scene' ? (
-          <ChemistryScene
-            key={activeArtifact.turnId}
-            scene={activeArtifact.scene}
-            onClose={collapseStagePreserveState}
-            onObserved={(summary) => void respond({ observation_summary: summary })}
-            onStateChange={(st) => {
-              liveSnapshotRef.current = {
-                turnId: activeArtifact.turnId,
-                title: st.scene.title,
-                payload: st.scene,
-                verification: st.verification,
-              }
-              setLiveStageMeta({
-                turnId: activeArtifact.turnId,
-                verified: Boolean(st.verification?.verified),
-                dirty: Boolean(st.dirty),
-                scopeNotice: st.verification?.scope_notice,
-                checks: Array.isArray(st.verification?.checks) ? st.verification.checks : [],
-              })
-            }}
-            onShare={(updatedScene, opts?: { isPublicGallery?: boolean }) =>
-              shareArtifact(
-                'chemistry_scene',
-                updatedScene.title,
-                updatedScene,
-                updatedScene.verification,
-                opts,
-              )
-            }
-            onVerifyChemistry={async (modelKind, payload) => {
-              const { data: res } = await api.post<ChemistryVerificationBadge>(
-                '/api/harness/verify-chemistry',
-                {
-                  model_kind: modelKind,
-                  params: payload.params,
-                  molecule_id: payload.molecule_id,
-                },
-              )
-              return res
-            }}
-          />
-        ) : (
-          <SandboxArtifactFrame
-            key={activeArtifact.turnId}
-            artifact={activeArtifact.artifact}
-            problemText={activeArtifact.problemText}
-            allowRefine={activeArtifact.allowRefine}
-            bare
-            onShare={() =>
-              shareArtifact(
-                'sandbox_demo',
-                activeArtifact.artifact.title,
-                activeArtifact.artifact,
-                {
-                  verified: !!activeArtifact.artifact.verified,
-                  label: activeArtifact.artifact.verified ? '模型结构校验通过' : '自定义动态仿真',
-                },
-                { isPublicGallery: false },
-              )
-            }
-            onClose={collapseStagePreserveState}
-          />
-        )}
-      </div>
     </aside>
-  ) : null
+  )
 
   return (
     <div className="learn-room">
@@ -2024,10 +1662,11 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
             type="button"
             className="learn-top-btn"
             onClick={() => navigate('/learn')}
-            title="开启新探究"
+            aria-label="返回案头"
+            title="返回案头"
           >
             <ArrowLeft size={15} />
-            <span className="hidden sm:inline">返回案头</span>
+            <span className="hidden sm:inline">案头</span>
           </button>
 
           <button
@@ -2037,10 +1676,11 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
               feedback.thunk()
               setHistoryOpen(true)
             }}
+            aria-label="打开历史手稿"
             title="打开最近研习手稿"
           >
             <History size={15} />
-            <span className="hidden md:inline">历史手稿</span>
+            <span className="hidden sm:inline">历史</span>
           </button>
         </div>
 
@@ -2060,22 +1700,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
               disabled={nodes.length === 0}
               title="查看推演步骤"
             >
-              <span className="orrery-section-num">§</span>
-              <span className="truncate">
-                {session.phase === 'probing' ? (
-                  '直觉预判'
-                ) : session.phase === 'completed' ? (
-                  <>
-                    已完成全部 {nodes.length} 步 · <MathText text={session.title} />
-                  </>
-                ) : curNode ? (
-                  <>
-                    第 {curIdx + 1}/{nodes.length} 步 · <MathText text={curNode.title} />
-                  </>
-                ) : (
-                  <MathText text={session.title} />
-                )}
-              </span>
+              <span>{stageLabel}{nodes.length > 0 && ` ${curIdx + 1}/${nodes.length}`}</span>
               {nodes.length > 0 && <ChevronDown size={13} className="text-[var(--muted)] shrink-0" />}
             </button>
           }
@@ -2097,40 +1722,82 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                   <Circle size={14} className="text-[var(--muted)] opacity-50 shrink-0 mt-0.5" />
                 )}
                 <span>
-                  {i + 1}. <MathText text={n.title} />
+                  {i + 1}. <MathText text={fork && i === 0 ? '观察初始条件与变化' : n.title} />
                 </span>
               </li>
             ))}
           </ol>
+          {session.evidence && (
+            <div className="learn-evidence-strip" aria-label="本课学习记录">
+              {([['predict', '预判'], ['observe', '观察'], ['explain', '解释'], ['transfer', '迁移']] as const)
+                .map(([key, label]) => {
+                  const done = session.evidence?.stages_done?.[key]
+                  const passed = key === 'transfer' && session.evidence?.transfer_passed
+                  return (
+                    <span key={key} className={'learn-evidence-step' + (passed ? ' is-verified' : done ? ' is-done' : '')}>
+                      {passed ? '✓' : done ? '·' : ''}{label}
+                    </span>
+                  )
+                })}
+            </div>
+          )}
         </OriginPopover>
 
         <div className="learn-topbar__right">
-          {isDesktop && activeArtifact && stageCollapsed && (
-            <TactileButton
-              variant="outline"
-              size="xs"
-              iconLeft={<PanelRightOpen size={14} />}
-              onClick={expandStagePreserveState}
+          {activeArtifact && (
+            <OriginPopover
+              open={sharePopoverOpen}
+              onOpenChange={setSharePopoverOpen}
+              side="bottom"
+              align="end"
+              sideOffset={8}
+              contentClassName="learn-share-pop"
+              ariaLabel="选择分享范围"
+              trigger={
+                <button type="button" className="learn-top-btn" aria-label="分享" title="分享当前实验">
+                  <Share2 size={15} />
+                  <span className="hidden sm:inline">分享</span>
+                </button>
+              }
             >
-              展开仪器
-            </TactileButton>
+              <button type="button" className="learn-share-option" disabled={sharing}
+                onClick={() => void triggerStageShare(false)}>
+                <Lock size={15} className="text-[var(--indigo)] shrink-0 mt-0.5" />
+                <span>
+                  <strong>复制私密链接</strong>
+                  仅持有链接的人可打开当前实验。
+                </span>
+              </button>
+              <button type="button" className="learn-share-option" disabled={sharing}
+                onClick={() => void triggerStageShare(true)}>
+                <Globe size={15} className="text-[var(--vermilion)] shrink-0 mt-0.5" />
+                <span>
+                  <strong>公开发布至科学展馆</strong>
+                  所有人都可以浏览和复刻本次实验。
+                </span>
+              </button>
+              {lastShare?.turnId === activeArtifact.turnId && (
+                <Link className="learn-last-share" to={lastShare.url} target="_blank" rel="noreferrer">
+                  打开上次{lastShare.isPublic ? '公开' : '私密'}分享 · 第 {lastShare.version} 版
+                  <ExternalLink size={13} />
+                </Link>
+              )}
+            </OriginPopover>
           )}
 
-          <TactileButton
-            variant="outline"
-            size="xs"
-            disabled={busy}
-            iconLeft={<Film size={14} />}
-            onClick={() =>
-              void respond({
-                message: '请为当前这一步生成动态交互过程演示',
-                request_demo: true,
-              })
-            }
-            title="为当前步骤生成交互动态演示"
+          <button
+            type="button"
+            className="learn-top-btn"
+            disabled={!activeArtifact && busy}
+            aria-expanded={activeArtifact ? stageOpen : undefined}
+            aria-controls={activeArtifact ? 'lesson-instrument' : undefined}
+            onClick={toggleDemo}
+            aria-label={!activeArtifact ? '生成动态演示' : stageOpen ? '收起动态演示' : '展开动态演示'}
+            title={!activeArtifact ? '为当前步骤生成动态演示' : stageOpen ? '收起演示，保留参数' : '展开动态演示'}
           >
-            <span className="hidden sm:inline">动态演示</span>
-          </TactileButton>
+            {!activeArtifact ? <Film size={15} /> : stageOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+            <span>{!isDesktop && stageOpen ? '书稿' : '动态演示'}</span>
+          </button>
 
           <OriginPopover
             open={moreOpen}
@@ -2146,6 +1813,15 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
               </button>
             }
           >
+            {activeArtifact && (
+              <button type="button" disabled={busy} onClick={() => {
+                setMoreOpen(false)
+                requestDemo()
+              }}>
+                <FlaskConical size={14} />
+                <span>为当前步骤生成新演示</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -2178,14 +1854,17 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
               type="button"
               onClick={() => {
                 setMoreOpen(false)
-                navigate('/graph')
+                navigate('/me')
               }}
             >
               <Orbit size={14} />
               <span>前往知识星图</span>
             </button>
             <div className="h-px my-1 mx-2 bg-[var(--line)]" />
-            <button type="button" className="is-danger" onClick={() => void removeSession()}>
+            <button type="button" className="is-danger" onClick={() => {
+              setMoreOpen(false)
+              setDeleteOpen(true)
+            }}>
               <Trash2 size={14} />
               <span>删除本页手稿</span>
             </button>
@@ -2193,79 +1872,60 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
         </div>
       </header>
 
-      {/* Tablet / Mobile (<1024px) State-Preserving Folio Switcher */}
-      {!isDesktop && activeArtifact && (
-        <div className="learn-mobile-switcher">
-          <FolioTabs
-            items={mobileTabs}
-            value={mobilePane}
-            onChange={(next) => {
-              setMobilePane(next)
-              if (next === 'stage') setHasUnseenArtifact(false)
-            }}
-            variant="pill"
-            size="sm"
-            accent="vermilion"
-            layoutId="mobile-folio-stage-tabs"
-            ariaLabel="切换书稿讲解与交互仪器"
-          />
-        </div>
-      )}
-
-      {/* Keep both panels mounted so viewport changes preserve local instrument state. */}
+      {/* Keep both panels mounted, including while the first demo is being generated. */}
       <div className="learn-workspace">
-        {activeArtifact ? (
-          <PanelGroup
-            direction="horizontal"
-            autoSaveId="orrery-study-split"
-            className={isDesktop ? 'learn-split-group' : 'learn-split-group is-stacked'}
+        <PanelGroup
+          direction="horizontal"
+          autoSaveId="orrery-study-split-v6"
+          className={isDesktop && activeArtifact ? 'learn-split-group' : 'learn-split-group is-stacked'}
+        >
+          <Panel
+            id="folio-reading"
+            order={1}
+            defaultSize={42}
+            minSize={30}
+            className={`learn-panel-col${!isDesktop && stageOpen ? ' is-inactive' : ''}`}
           >
-            <Panel
-              id="folio-reading"
-              order={1}
-              defaultSize={48}
-              minSize={30}
-              maxSize={100}
-              className={`learn-panel-col${!isDesktop && mobilePane !== 'prose' ? ' is-inactive' : ''}`}
-            >
-              {readingColumn}
-            </Panel>
-
-            <PanelResizeHandle
-              disabled={!isDesktop}
-              className={'learn-spine-handle' + (stageCollapsed ? ' is-collapsed' : '')}
-              hitAreaMargins={{ coarse: 16, fine: 6 }}
-              onDragging={(dragging) => {
-                isDraggingSplitRef.current = dragging
-              }}
-            >
-              <div className="learn-spine-handle__dot" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </div>
-            </PanelResizeHandle>
-
-            <Panel
-              ref={stagePanelRef}
-              id="folio-stage"
-              order={2}
-              defaultSize={52}
-              minSize={30}
-              maxSize={70}
-              collapsible
-              collapsedSize={0}
-              onCollapse={() => setStageCollapsed(true)}
-              onExpand={() => setStageCollapsed(false)}
-              className={`learn-panel-col${!isDesktop && mobilePane !== 'stage' ? ' is-inactive' : ''}`}
-            >
-              {instrumentStage}
-            </Panel>
-          </PanelGroup>
-        ) : (
-          readingColumn
-        )}
+            {readingColumn}
+          </Panel>
+          <PanelResizeHandle
+            disabled={!isDesktop || !activeArtifact || stageCollapsed}
+            aria-label="调整书稿与实验台宽度"
+            className={'learn-spine-handle' + (stageCollapsed ? ' is-collapsed' : '')}
+            hitAreaMargins={{ coarse: 16, fine: 6 }}
+            onDragging={setDraggingSplit}
+          >
+            <div className="learn-spine-handle__dot" aria-hidden="true">
+              <span /><span /><span />
+            </div>
+          </PanelResizeHandle>
+          <Panel
+            ref={stagePanelRef}
+            id="folio-stage"
+            order={2}
+            defaultSize={58}
+            minSize={30}
+            maxSize={70}
+            collapsible
+            collapsedSize={0}
+            onCollapse={() => setStageCollapsed(true)}
+            onExpand={() => setStageCollapsed(false)}
+            className={`learn-panel-col${stageOpen ? '' : ' is-inactive'}`}
+          >
+            {instrumentStage}
+          </Panel>
+        </PanelGroup>
       </div>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="删除本页手稿？"
+        description="本课的对话、实验和学习记录会一并删除，无法恢复。"
+        confirmLabel="删除手稿"
+        tone="danger"
+        onConfirm={removeSession}
+      />
 
       {/* Recent Study Sessions Drawer */}
       <SpatialDrawer

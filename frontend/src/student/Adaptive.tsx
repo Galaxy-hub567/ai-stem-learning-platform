@@ -1,27 +1,29 @@
-import { useSearchParams } from 'react-router-dom'
 import { useRef, useState } from 'react'
-import { ArrowRight, ChartNoAxesCombined, Check, RotateCcw, Sparkles } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  ChartNoAxesCombined,
+  Check,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { TrajectoryChart } from '../Charts'
+import { confirmAction, SegmentedControl, TactileButton } from '../design'
 import { TutorTrigger } from '../TutorPanel'
-import { ErrorNotice, MathText, PageTitle, TaskProgress, useWorkspace } from '../ui'
 import type {
   AdaptiveAnswerRequest,
   AdaptiveStartRequest,
   AdaptiveTopupRequest,
   AsyncTaskOut,
 } from '../types'
-import {
-  ChoiceList,
-  Explanation,
-  levels,
-  subjects,
-  SubjectFilter,
-  useInitialSubject,
-  Verdict,
-} from './Practice'
-import type { Question } from './Practice'
+import { ErrorNotice, MathText, TaskProgress, useWorkspace } from '../ui'
 import type { StudentQuiz } from './Exams'
+import { ChoiceList, Explanation, levels, subjects, useInitialSubject, Verdict, type Question } from './Practice'
+
+type Subject = AdaptiveStartRequest['subject']
 
 type Session = {
   question: Question
@@ -36,11 +38,23 @@ type Response = Pick<Session, 'trajectory' | 'answered_question_ids'> & {
   next_question: Question | null
 }
 
+const SUBJECT_SEGMENTS: ReadonlyArray<{ value: Subject; label: string }> = [
+  { value: 'math', label: '数学' },
+  { value: 'physics', label: '物理' },
+  { value: 'chemistry', label: '化学' },
+]
+
+const LEVEL_HINTS: Record<number, string> = {
+  1: '熟悉核心概念与基础公式',
+  2: '练习高考常见题型与通法',
+  3: '挑战综合应用与压轴变式',
+}
+
 export default function Adaptive() {
-  const { user, provinces, notify } = useWorkspace()
+  const { user, provinces, notify, navigate } = useWorkspace()
   const generation = useRef(0)
   const [, setParams] = useSearchParams()
-  const subject = (useInitialSubject() || 'math') as AdaptiveStartRequest['subject']
+  const subject = (useInitialSubject() || 'math') as Subject
   const [level, setLevel] = useState(2)
   const [session, setSession] = useState<Session>()
   const [answer, setAnswer] = useState('')
@@ -59,7 +73,7 @@ export default function Adaptive() {
   const chart = response && next ? [...trajectory, next.difficulty] : trajectory
   const q = session?.question
 
-  function reset() {
+  function resetImmediate() {
     if (generating) notify('新题将继续在后台生成，可在任务中心查看进度。')
     generation.current += 1
     setGenerating(false)
@@ -71,6 +85,20 @@ export default function Adaptive() {
     setExtra(undefined)
     setRetryQuiz(undefined)
     setAnswer('')
+  }
+
+  async function requestReset() {
+    if (answered.length > 0) {
+      const ok = await confirmAction({
+        title: '重新设置自适应练习？',
+        description: `当前已完成 ${answered.length} 题，重设后本轮难度轨迹将清空（已答错题已自动收录至错题本）。`,
+        confirmLabel: '确认重设',
+        cancelLabel: '继续练习',
+        tone: 'default',
+      })
+      if (!ok) return
+    }
+    resetImmediate()
   }
 
   async function start() {
@@ -167,7 +195,9 @@ export default function Adaptive() {
       if (generation.current !== request) return
       setResponse(data)
       if (data.graded.is_correct) setCorrect((n) => n + 1)
-      if (data.pool_exhausted && !generating && !extra && !retryQuiz) await topup(data.target_next_difficulty)
+      if (data.pool_exhausted && !generating && !extra && !retryQuiz) {
+        await topup(data.target_next_difficulty)
+      }
     } catch (e) {
       if (generation.current === request) setError(errorMessage(e))
     } finally {
@@ -192,6 +222,20 @@ export default function Adaptive() {
     window.scrollTo(0, 0)
   }
 
+  function openInLearn(question: Question, graded?: Response['graded']) {
+    const compactStem = question.stem.replace(/\s+/g, ' ').trim().slice(0, 180)
+    const parts = [
+      `请帮我复盘这道${subjects[subject]}自适应题（考点：${question.knowledge_point || '综合'}）：${compactStem}`,
+    ]
+    if (graded && !graded.is_correct) {
+      parts.push(
+        `我选了「${answer || '未作答'}」，参考答案是「${graded.correct_answer}」，请指出错因并总结通法。`,
+      )
+    }
+    const qs = new URLSearchParams({ q: parts.join(' '), subject })
+    navigate(`/learn?${qs.toString()}`)
+  }
+
   const progress = task && (
     <TaskProgress
       id={task}
@@ -203,96 +247,168 @@ export default function Adaptive() {
     <ErrorNotice error={error} retry={retryQuiz ? () => void loadNewQuiz(retryQuiz) : undefined} />
   )
   const topupButton = (
-    <button
-      className="btn"
+    <TactileButton
+      variant="outline"
+      size="sm"
       disabled={busy || generating || !!extra}
+      loading={generating}
+      iconLeft={<Sparkles size={14} />}
       onClick={() =>
-        topup(response?.pool_exhausted ? response.target_next_difficulty : (q?.difficulty ?? level))
+        void topup(response?.pool_exhausted ? response.target_next_difficulty : (q?.difficulty ?? level))
       }
     >
-      <Sparkles size={16} />
       {generating ? '正在补充新题' : extra ? '新题已就绪' : 'AI 补充同难度新题'}
-    </button>
+    </TactileButton>
   )
 
+  const provinceLabel =
+    provinces.find((p) => p.code === user.province_code)?.name || user.province_code
+
   return (
-    <div className="stack">
-      <PageTitle title="自适应刷题" description="根据每次作答调整下一题的难度，答错的题目自动收录到错题本。">
-        {(session || task) && (
-          <button className="btn" disabled={busy || (generating && !task)} onClick={reset}>
-            <RotateCcw size={15} />
-            重新设置
-          </button>
-        )}
-      </PageTitle>
+    <div className="mx-auto max-w-6xl space-y-6 pb-14">
+      {/* Style C Masthead */}
+      <header className="space-y-3 border-b border-[var(--line)] pb-5 pt-1">
+        <div className="flex items-center justify-between gap-4">
+          <div className="orrery-section-num">§ 自适应阶梯训练</div>
+          <Link
+            to="/exams"
+            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--indigo)]"
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            测验目录
+          </Link>
+        </div>
+
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-2xl space-y-1.5">
+            <h1
+              className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[30px]"
+              style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
+            >
+              自适应刷题
+            </h1>
+            <p className="m-0 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
+              根据每题正误动态升降难度阶梯，答错题目自动沉淀至个人错题本。
+            </p>
+          </div>
+          {(session || task) && (
+            <TactileButton
+              variant="outline"
+              size="sm"
+              disabled={busy || (generating && !task)}
+              iconLeft={<RotateCcw size={14} />}
+              onClick={() => void requestReset()}
+            >
+              重新设置
+            </TactileButton>
+          )}
+        </div>
+      </header>
+
       {!session || !q ? (
         <section className="card stack">
-          <div className="row justify-between">
-            <h2 className="section-title">设置练习</h2>
-            <span className="badge">
-              {provinces.find((p) => p.code === user.province_code)?.name || user.province_code}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3.5">
+            <h2 className="section-title">设置本轮练习</h2>
+            <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2.5 py-0.5 text-xs text-[var(--ink-2)]">
+              目标考区 · {provinceLabel}
             </span>
           </div>
-          <div className="row">
-            <span className="font-medium">练习学科</span>
-            <SubjectFilter
+
+          <div className="flex flex-wrap items-center gap-3.5">
+            <span className="text-[14px] font-medium text-[var(--ink)]">练习学科</span>
+            <SegmentedControl
+              options={SUBJECT_SEGMENTS}
               value={subject}
-              all={false}
-              disabled={busy || generating}
               onChange={(s) => {
-                reset()
+                if (busy || generating) return
+                resetImmediate()
                 setParams({ subject: s }, { replace: true })
               }}
+              size="sm"
+              tone="indigo"
+              ariaLabel="选择自适应练习学科"
             />
           </div>
-          <fieldset disabled={busy || generating}>
-            <legend className="mb-3 font-medium">起始难度</legend>
+
+          <fieldset disabled={busy || generating} className="space-y-3 border-0 p-0">
+            <legend className="text-[14px] font-medium text-[var(--ink)]">起始难度</legend>
             <div className="grid gap-3 sm:grid-cols-3">
-              {[1, 2, 3].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setLevel(n)}
-                  aria-pressed={level === n}
-                  className="practice-level"
-                >
-                  <span className="flex items-center justify-between font-semibold">
-                    {levels[n]} · Level {n} {n === level && <Check size={17} />}
-                  </span>
-                  <span className="muted mt-2 block text-[13px]">
-                    {['', '熟悉概念与基础公式', '练习常见题型与方法', '挑战综合应用题'][n]}
-                  </span>
-                </button>
-              ))}
+              {[1, 2, 3].map((n) => {
+                const active = level === n
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setLevel(n)}
+                    aria-pressed={active}
+                    className="rounded-[var(--radius-md)] border px-4 py-4 text-left transition-colors"
+                    style={{
+                      borderColor: active ? 'var(--indigo)' : 'var(--line)',
+                      backgroundColor: active ? 'var(--indigo-soft)' : 'var(--bg)',
+                    }}
+                  >
+                    <span
+                      className="flex items-center justify-between text-[15px] font-semibold"
+                      style={{ color: active ? 'var(--indigo)' : 'var(--ink)' }}
+                    >
+                      <span className="orrery-tabular">
+                        {levels[n]} · Level {n}
+                      </span>
+                      {active && <Check size={16} />}
+                    </span>
+                    <span className="mt-1.5 block text-[13px] text-[var(--muted)]">
+                      {LEVEL_HINTS[n]}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </fieldset>
+
           {progress}
           {retry}
-          <div className="row justify-between border-t pt-5">
-            <p className="muted text-[13px]">优先匹配当前考区，题量不足时选用相近难度的题目。</p>
-            <div className="row">
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
+            <p className="m-0 text-[13px] text-[var(--muted)]">
+              优先匹配当前考区真题，题量不足时自动选用相近难度题源。
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5">
               {(error || task) && topupButton}
-              <button className="btn primary" disabled={busy || generating} onClick={start}>
+              <TactileButton
+                variant="primary"
+                size="md"
+                loading={busy}
+                disabled={generating}
+                iconRight={<ArrowRight size={15} />}
+                onClick={() => void start()}
+              >
                 开始练习
-                <ArrowRight size={16} />
-              </button>
+              </TactileButton>
             </div>
           </div>
         </section>
       ) : (
         <div className="practice-split">
           <section className="card stack">
-            <div className="row justify-between">
-              <div className="row">
-                <strong className="text-base">第 {trajectory.length} 题</strong>
-                <span className="badge blue">
-                  {levels[q.difficulty]} Level {q.difficulty}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <strong
+                  className="orrery-tabular text-base text-[var(--ink)]"
+                  style={{ fontFamily: 'var(--font-serif)' }}
+                >
+                  第 {trajectory.length} 题
+                </strong>
+                <span className="badge blue orrery-tabular">
+                  {levels[q.difficulty]} · Level {q.difficulty}
                 </span>
               </div>
-              <span className="muted text-[13px]">
+              <span className="text-[13px] text-[var(--muted)]">
                 {subjects[subject]} · <MathText text={q.knowledge_point} />
               </span>
             </div>
+
             <MathText className="stem" text={q.stem} />
+
             <ChoiceList
               options={q.options}
               value={answer}
@@ -300,58 +416,90 @@ export default function Adaptive() {
               correct={response?.graded.correct_answer}
               disabled={busy}
             />
+
             {response && (
               <>
-                <div className="row justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
                   <Verdict correct={response.graded.is_correct} />
-                  <div className="row gap-3">
-                    {next && <span className="muted text-[13px]">下一题 · Level {next.difficulty}</span>}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {next && (
+                      <span className="orrery-tabular text-[12.5px] text-[var(--muted)]">
+                        下一题 · Level {next.difficulty}
+                      </span>
+                    )}
                     <TutorTrigger
                       questionId={q.id}
                       stem={q.stem}
                       knowledgePoint={q.knowledge_point}
                       wrongAnswer={response.graded.is_correct ? '' : answer}
                     />
+                    <TactileButton
+                      variant={response.graded.is_correct ? 'outline' : 'vermilion'}
+                      size="sm"
+                      iconRight={<ArrowUpRight size={14} />}
+                      onClick={() => openInLearn(q, response.graded)}
+                    >
+                      带本题去讲堂追问
+                    </TactileButton>
                   </div>
                 </div>
+
                 <Explanation
                   answer={response.graded.correct_answer}
                   explanation={response.graded.explanation}
                 />
+
                 {response.pool_exhausted && !extra && (
-                  <p className="muted">本轮题库已答完，可补充新题或重新设置练习。</p>
+                  <p className="orrery-marginalia m-0">
+                    本轮题库已答完，可点击下方补充同难度新题，或重新设置练习参数。
+                  </p>
                 )}
               </>
             )}
+
             {progress}
             {retry}
-            <div className="row justify-between border-t pt-5">
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
               {topupButton}
               {response ? (
-                <button className="btn primary" disabled={!next || generating} onClick={advance}>
+                <TactileButton
+                  variant="primary"
+                  size="md"
+                  disabled={!next || generating}
+                  iconRight={<ArrowRight size={15} />}
+                  onClick={advance}
+                >
                   下一题
-                  <ArrowRight size={16} />
-                </button>
+                </TactileButton>
               ) : (
-                <button className="btn primary" disabled={!answer || busy} onClick={grade}>
+                <TactileButton
+                  variant="primary"
+                  size="md"
+                  loading={busy}
+                  disabled={!answer}
+                  onClick={() => void grade()}
+                >
                   提交答案
-                </button>
+                </TactileButton>
               )}
             </div>
           </section>
+
           <aside className="card practice-rail">
             <h2 className="section-title flex items-center gap-2">
-              <ChartNoAxesCombined size={18} />
+              <ChartNoAxesCombined size={17} className="text-[var(--indigo)]" aria-hidden="true" />
               难度轨迹
             </h2>
-            <div className="my-5 flex gap-8 tabular-nums">
+            <div className="my-5 flex gap-8 orrery-tabular">
               <div>
-                <p className="muted mb-1 text-xs">正确 / 已答</p>
-                <strong className="text-2xl">{correct}</strong> / {answered.length}
+                <p className="mb-1 text-xs text-[var(--muted)]">正确 / 已答</p>
+                <strong className="text-2xl text-[var(--ink)]">{correct}</strong>
+                <span className="text-[var(--muted)]"> / {answered.length}</span>
               </div>
               <div>
-                <p className="muted mb-1 text-xs">正确率</p>
-                <strong className="text-2xl text-[var(--teal)]">
+                <p className="mb-1 text-xs text-[var(--muted)]">正确率</p>
+                <strong className="text-2xl text-[var(--emerald)]">
                   {answered.length ? Math.round((correct / answered.length) * 100) + '%' : '—'}
                 </strong>
               </div>

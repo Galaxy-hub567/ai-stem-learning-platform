@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { use, registerMap } from 'echarts/core'
 import { GeoComponent } from 'echarts/components'
-import { EffectScatterChart, MapChart } from 'echarts/charts'
+import { ScatterChart, MapChart } from 'echarts/charts'
 import {
   ArrowRight,
   ArrowRightLeft,
@@ -11,7 +11,6 @@ import {
   Check,
   ChevronDown,
   FlaskConical,
-  Globe2,
   MapPin,
   Search,
   Sigma,
@@ -20,14 +19,55 @@ import {
 } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { askCopilot } from './CopilotDrawer'
+import { SearchCombobox } from './design'
 import { palette, usePlot } from './plot'
-import { Empty, ErrorNotice, Loading, MathText, ProvinceOptions, useLoad, useWorkspace } from './ui'
+import { Empty, ErrorNotice, Loading, MathText, useLoad, useWorkspace } from './ui'
 import type { ProvinceOut, UserOut } from './types'
 import './atlas.css'
 
-use([GeoComponent, MapChart, EffectScatterChart])
+use([GeoComponent, MapChart, ScatterChart])
 const regions = ['', '新课标 I 卷', '新课标 II 卷', '自主命题']
-const colors = ['var(--blue)', 'var(--blue)', 'var(--teal)', 'var(--amber)']
+const paper = {
+  fill: ['#E7E1D5', '#B3C4CE', '#BDCBBA', '#DCC8A7'],
+  line: '#8D806B', outline: '#23486A', ink: '#403D35', pin: '#B67822',
+}
+const lamp = {
+  fill: ['#34312C', '#354A5C', '#344E45', '#5C4A33'],
+  line: '#6F6555', outline: '#A2C5DE', ink: '#ECE4D4', pin: '#E1B564',
+}
+const pinyin: Record<string, string> = {
+  GD: 'guangdong', ZJ: 'zhejiang', JS: 'jiangsu', SD: 'shandong', FJ: 'fujian', HB: 'hubei',
+  HN: 'hunan', HE: 'hebei', HA: 'henan', JX: 'jiangxi', AH: 'anhui', LN: 'liaoning',
+  CQ: 'chongqing', HI: 'hainan', HL: 'heilongjiang', JL: 'jilin', GS: 'gansu', GZ: 'guizhou',
+  GX: 'guangxi', SC: 'sichuan', SN: 'shaanxi shanxi', SX: 'shanxi', YN: 'yunnan',
+  NM: 'neimenggu', NX: 'ningxia', QH: 'qinghai', XJ: 'xinjiang', XZ: 'xizang',
+  BJ: 'beijing', SH: 'shanghai', TJ: 'tianjin', ALL: 'quanguo',
+}
+function provinceOptions(provinces: ProvinceOut[]) {
+  return provinces.map((p) => ({
+    value: p.code,
+    label: p.code === 'ALL' ? '全国通用' : p.name,
+    group: p.code === 'ALL' ? undefined : p.exam_region,
+    keywords: [pinyin[p.code] || ''],
+  }))
+}
+const offsets: Record<string, [number, number]> = {
+  JS: [10, -4], SH: [15, 3], BJ: [-3, -11], TJ: [16, 1], HE: [-4, 2], AH: [-2, 4],
+  ZJ: [6, 4], NM: [0, 4], CQ: [0, 2], HA: [-2, 0], SX: [-5, 5],
+  NX: [-2, -4], GX: [-4, 1], GD: [4, 1], SN: [-3, 1],
+}
+// Place the target's label on the side with room between neighbouring names.
+function pinSide(code: string, compact: boolean) {
+  if (compact) {
+    if (['GX', 'SX', 'SN'].includes(code)) return 'bottom'
+    if (['HE', 'HN', 'NM', 'YN'].includes(code)) return 'top'
+    return 'right'
+  }
+  if (['GZ', 'SC', 'GS', 'YN'].includes(code)) return 'left'
+  if (['AH', 'HB', 'SN', 'SX', 'GX'].includes(code)) return 'bottom'
+  if (['BJ', 'HE', 'JX', 'HN', 'CQ', 'NX', 'NM'].includes(code)) return 'top'
+  return 'right'
+}
 const subjects = [
   ['math', '数学', Sigma, 'math_style'],
   ['physics', '物理', Atom, 'physics_style'],
@@ -59,15 +99,15 @@ function MapView({
   const { provinces, user } = useWorkspace()
   const ref = usePlot(
     useCallback(
-      (width: number) => {
+      (width: number, height: number) => {
         const c = palette()
         const current = provinces.find((p) => p.code === user.province_code)
         const points =
           current && centers[current.name] ? [{ name: current.name, value: centers[current.name] }] : []
-        const compact = width < 480
-        const fill = c.dark
-          ? ['#213653', '#2567cb', '#087c72', '#d78c26']
-          : ['#d4deeb', '#548ff0', '#37b49c', '#f1b43c']
+        const span = Math.min(width, height)
+        const compact = span < 410
+        const colors = c.dark || document.documentElement.dataset.theme === 'night-lamp' ? lamp : paper
+        const { fill, outline, ink } = colors
         const describe = (p: ProvinceOut) => {
           const wrap = (t: string) => t.match(new RegExp('.{1,' + (compact ? 16 : 23) + '}', 'g'))?.join('\n')
           return [
@@ -88,79 +128,65 @@ function MapView({
             layoutCenter: ['50%', '51%'],
             layoutSize: '98%',
             selectedMode: false,
-            itemStyle: {
-              areaColor: fill[0],
-              borderColor: c.dark ? '#6ea9cd' : '#fff',
-              borderWidth: 0.85,
-              shadowColor: c.dark ? '#02081688' : '#16375620',
-              shadowBlur: 9,
-            },
+            itemStyle: { areaColor: fill[0], borderColor: colors.line, borderWidth: 0.85 },
             emphasis: {
-              itemStyle: { areaColor: c.dark ? '#329df1' : '#1666cf', borderColor: '#fff', borderWidth: 2 },
-              label: {
-                show: true,
-                color: '#fff',
-                formatter: ({ name }: { name: string }) => short(name),
-                textBorderColor: '#174172',
-                textBorderWidth: 3,
-              },
+              itemStyle: { borderColor: outline, borderWidth: 1.6 },
+              label: { show: false },
             },
             regions: provinces
               .filter((p) => p.code !== 'ALL')
               .map((p) => {
                 const active = p.code === selected
-                const muted = region && region !== p.exam_region
+                const muted = Boolean(region && region !== p.exam_region)
+                const pinned = current?.code === p.code && points.length > 0
+                const areaColor = muted ? fill[0] : fill[regions.indexOf(p.exam_region || '')] ?? fill[0]
+                const label = {
+                  color: ink,
+                  fontSize: active ? 12 : span < 485 ? 10 : 11,
+                  fontWeight: active ? 700 : 500,
+                  formatter: short(p.name),
+                  offset: p.code === 'HE' && (current?.code === 'BJ' || current?.code === 'TJ')
+                    ? [-3, 14] : offsets[p.code] ?? [0, 0],
+                  textBorderWidth: 0,
+                }
                 return {
                   name: p.name,
                   tooltip: { show: true, formatter: () => describe(p) },
                   itemStyle: {
-                    areaColor: muted ? fill[0] : fill[regions.indexOf(p.exam_region || '')],
-                    ...(active && {
-                      borderWidth: 2,
-                      borderColor: '#fff',
-                      shadowColor: c.blue,
-                      shadowBlur: 16,
-                    }),
+                    areaColor,
+                    ...(active && { borderWidth: 2.2, borderColor: outline }),
                   },
                   label: {
-                    show:
-                      active ||
-                      (!muted &&
-                        (!compact ||
-                          ['XJ', 'XZ', 'QH', 'NM', 'SC', 'HL', 'YN', 'GD', 'SD', 'HN', 'GX'].includes(
-                            p.code,
-                          ))),
-                    fontSize: active ? 13 : 11,
-                    fontWeight: active ? 700 : 500,
-                    color: '#fff',
-                    textBorderColor: '#0e3059aa',
-                    textBorderWidth: 2,
-                    formatter: short(p.name),
-                    offset:
-                      current?.code === p.code
-                        ? [0, 14]
-                        : p.code === 'TJ'
-                          ? [14, 6]
-                          : p.code === 'BJ'
-                            ? [0, -9]
-                            : p.code === 'SH'
-                              ? [13, 1]
-                              : p.code === 'HE'
-                                ? [-8, 8]
-                                : [0, 0],
+                    ...label,
+                    show: !pinned && (active || (!muted && (!compact ||
+                      ['XJ', 'XZ', 'QH', 'NM', 'SC', 'HL', 'YN', 'GD', 'SD', 'GX'].includes(p.code)))),
+                  },
+                  emphasis: {
+                    label: { ...label, show: !pinned },
+                    itemStyle: { areaColor, borderColor: outline, borderWidth: active ? 2.2 : 1.6 },
                   },
                 }
               }),
           },
           series: [
             {
-              type: 'effectScatter',
+              type: 'scatter',
               coordinateSystem: 'geo',
               silent: true,
-              symbolSize: 9,
-              rippleEffect: { scale: 4, period: 3 },
-              itemStyle: { color: '#fff', borderColor: c.blue, borderWidth: 2 },
-              symbolOffset: [0, 0],
+              animation: false,
+              symbolSize: 7,
+              itemStyle: { color: colors.pin, borderColor: outline, borderWidth: 1.4, opacity: 1 },
+              // Anchor the target's only label to the dot so they stay separate at every zoom.
+              label: {
+                show: true,
+                position: pinSide(current?.code || '', compact),
+                distance: 5,
+                offset: current?.code === 'JS' ? [2, -5] : [0, 0],
+                color: ink,
+                fontWeight: 600,
+                fontSize: span < 485 ? 11 : 12,
+                formatter: current ? short(current.name) : '',
+              },
               data: points,
             },
           ],
@@ -178,7 +204,7 @@ function MapView({
       className="china-map"
       ref={ref}
       role="img"
-      aria-label="全国高考分卷地图，可缩放并点击省份，下方也可按省份选择"
+      aria-label="全国高考分卷地图，可缩放并点击省份，也可通过上方搜索框选择省份"
     />
   )
 }
@@ -202,25 +228,25 @@ function Compare({ pair, set }: { pair: ProvinceOut[]; set: (items: ProvinceOut[
     if (p) set(pair[1 - i].code === code ? [pair[1], pair[0]] : pair.map((x, j) => (j === i ? p : x)))
   }
   return (
-    <section className="card compare">
+    <section className="compare">
       <div className="row justify-between mb-4">
         <h2 className="section-title row">
           <ArrowRightLeft size={19} className="text-brand" />
           双省考情对比
         </h2>
-        <span className="muted text-xs">绿色为共同考点，灰色为各省特有考点</span>
+        <span className="muted text-xs">绿色标出两省共同考点</span>
       </div>
       <div className="pair">
         {pair.map((p, i) => (
-          <select
-            className="field"
+          <SearchCombobox
             key={i}
-            aria-label={i ? '对比省份乙' : '对比省份甲'}
+            ariaLabel={i ? '对比省份乙' : '对比省份甲'}
+            searchPlaceholder="输入省名或拼音"
             value={p.code}
-            onChange={(e) => choose(i, e.target.value)}
-          >
-            <ProvinceOptions provinces={provinces} allLabel="全国通用" />
-          </select>
+            align={i ? 'end' : 'start'}
+            options={provinceOptions(provinces)}
+            onChange={(code) => choose(i, code)}
+          />
         ))}
       </div>
       {(
@@ -276,9 +302,11 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
   const stage = useRef<HTMLDivElement>(null)
   const comparator = useRef<HTMLDivElement>(null)
   const list = provinces.filter((p) => p.code !== 'ALL')
+  const eligible = region ? list.filter((p) => p.exam_region === region) : provinces
   const detail =
-    provinces.find((p) => p.code === selection) ||
-    list.find((p) => p.code === user.province_code) ||
+    eligible.find((p) => p.code === selection) ||
+    eligible.find((p) => p.code !== 'ALL' && p.code === user.province_code) ||
+    eligible.find((p) => p.code !== 'ALL') ||
     list[0] ||
     provinces[0]
   if (!detail) return <Empty title="暂无考区档案" />
@@ -309,12 +337,13 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
       save(false)
     }
   }
-  const filtered = provinces.filter(
+  const filtered = list.filter(
     (p) =>
       (!region || p.exam_region === region) &&
       [
         p.name,
         p.code,
+        pinyin[p.code],
         p.exam_region,
         p.exam_mode,
         p.textbook_version,
@@ -327,6 +356,9 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
   const active = detail.code === user.province_code
   return (
     <div className="stack atlas">
+      <nav className="atlas-trail" aria-label="面包屑">
+        <Link to="/explore">探索</Link><span aria-hidden="true">/</span><span aria-current="page">考情图册</span>
+      </nav>
       <div className="row justify-between">
         <h1>全国高考考情地图</h1>
         <button className="link" onClick={() => comparator.current?.scrollIntoView()}>
@@ -334,37 +366,36 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
           双省对比
         </button>
       </div>
-      <div className="region-counts">
+      <div className="region-counts" role="group" aria-label="按考卷筛选">
         {regions.map((r, i) => (
           <button
             key={r}
-            style={{ '--accent': colors[i] } as React.CSSProperties}
+            style={{ '--day': paper.fill[i], '--night': lamp.fill[i] } as React.CSSProperties}
             aria-pressed={region === r}
             onClick={() => filter('region', r === region ? '' : r)}
           >
-            <span>
-              {i ? <i /> : <Globe2 size={18} />}
-              {r || '全国考区'}
-            </span>
-            <strong>
-              {list.filter((p) => !r || p.exam_region === r).length}
-              <small>省市</small>
-            </strong>
+            {i > 0 && <i aria-hidden="true" />}
+            {r || '全部'}
+            <strong>{list.filter((p) => !r || p.exam_region === r).length}</strong>
           </button>
         ))}
       </div>
       <div className="atlas-stage" ref={stage}>
-        <section className="card sky-panel">
+        <section className="atlas-plate">
           <div className="row justify-between">
             <h2 className="section-title">高考分卷分布</h2>
-            <select
-              className="field"
-              aria-label="查看省份"
+            <SearchCombobox
+              ariaLabel="查看省份"
+              size="sm"
+              align="end"
+              searchPlaceholder="输入省名或拼音"
               value={detail.code}
-              onChange={(e) => pick(provinces.find((p) => p.code === e.target.value)!)}
-            >
-              <ProvinceOptions provinces={provinces} allLabel="全国通用" />
-            </select>
+              options={provinceOptions(provinces)}
+              onChange={(code) => {
+                const province = provinces.find((p) => p.code === code)
+                if (province) pick(province)
+              }}
+            />
           </div>
           {geo.data ? (
             <MapView centers={geo.data} selected={detail.code} region={region} pick={pick} />
@@ -381,7 +412,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
             点击查看档案，滚轮或双指缩放
           </footer>
         </section>
-        <article className="card province-detail">
+        <article className="province-detail">
           <div className="row justify-between">
             <h2 className="row text-xl">
               <MapPin size={21} className="text-brand" />
@@ -481,7 +512,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
           {filtered.slice(0, all ? undefined : 8).map((p) => (
             <button
               key={p.code}
-              className="card"
+              aria-pressed={detail.code === p.code}
               onClick={() => {
                 pick(p)
                 stage.current?.scrollIntoView()

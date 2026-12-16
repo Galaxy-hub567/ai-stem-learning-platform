@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { AnimatePresence, motion } from 'motion/react'
 import {
+  ArrowLeft,
   ArrowRight,
-  BookOpen,
-  Check,
+  ArrowUpRight,
+  BookOpenText,
+  Compass,
   FileUp,
   GitBranch,
-  ImagePlus,
-  Map as MapIcon,
-  RotateCcw,
+  Maximize2,
+  Minus,
+  PanelRightClose,
+  PanelRightOpen,
+  PenLine,
+  Plus,
   Search,
-  Settings2,
-  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react'
@@ -19,19 +23,23 @@ import { api, errorMessage } from '../api'
 import {
   FolioTabs,
   OriginPopover,
+  SPRING_TACTILE,
   SpatialModal,
+  TAP_PRESS,
   TactileButton,
   type FolioTabItem,
 } from '../design'
-import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
-import type { CatalogModel, LLMCatalog } from '../ModelSwitcher'
 import ConstellationCanvas, {
+  normalizeMastery,
+  type ConstellationCanvasHandle,
   type ConstellationCluster,
   type ConstellationEdge,
   type ConstellationNode,
+  type MasteryLevel,
+  type SubjectKey,
 } from './ConstellationGraph'
 import { ErrorNotice, Loading, MathText, plainMathLabel, useLoad, useWorkspace } from '../ui'
-import '../atlas.css'
+import './constellation.css'
 
 interface HarnessGraphResponse {
   nodes: ConstellationNode[]
@@ -47,22 +55,32 @@ interface HarnessGraphResponse {
 
 interface CatalogChapter {
   id: number
-  subject: 'math' | 'physics' | 'chemistry'
+  subject: SubjectKey
   chapter_no: number
   title: string
   exam_tips: string
   gaokao_weight: string
 }
 
-type SubjectKey = 'math' | 'physics' | 'chemistry'
+type SubjectFilter = 'all' | SubjectKey
 
-const SUB_CN: Record<SubjectKey, string> = {
-  math: '高中数学',
-  physics: '高中物理',
-  chemistry: '高中化学',
+const SUBJECT_META: Record<
+  SubjectKey,
+  { short: string; full: string; marker: string; colorVar: string }
+> = {
+  math: { short: '数学', full: '高中数学', marker: '§ 01 数学', colorVar: 'var(--indigo)' },
+  physics: { short: '物理', full: '高中物理', marker: '§ 02 物理', colorVar: 'var(--vermilion)' },
+  chemistry: { short: '化学', full: '高中化学', marker: '§ 03 化学', colorVar: 'var(--emerald)' },
 }
 
-const SUB_TABS: ReadonlyArray<FolioTabItem<SubjectKey>> = [
+const FILTER_TABS: ReadonlyArray<FolioTabItem<SubjectFilter>> = [
+  { id: 'all', label: '全部' },
+  { id: 'math', label: '数学' },
+  { id: 'physics', label: '物理' },
+  { id: 'chemistry', label: '化学' },
+]
+
+const MODAL_SUB_TABS: ReadonlyArray<FolioTabItem<SubjectKey>> = [
   { id: 'math', label: '数学' },
   { id: 'physics', label: '物理' },
   { id: 'chemistry', label: '化学' },
@@ -72,6 +90,29 @@ const EXTRACT_MODE_TABS: ReadonlyArray<FolioTabItem<'file' | 'text'>> = [
   { id: 'file', label: '上传课本 / 文档' },
   { id: 'text', label: '粘贴笔记正文' },
 ]
+
+const MASTERY_LABEL: Record<MasteryLevel, string> = {
+  new: '初识',
+  learning: '学习中',
+  mastered: '已掌握',
+}
+
+function sanitizeStatement(raw: string | undefined): string {
+  return (raw || '')
+    .replace(/通过\s*POE-T\s*探究/gi, '通过书房推演')
+    .replace(/POE-T\s*探究/gi, '书房推演')
+    .replace(/\bPOE-T\b/gi, '书房推演')
+    .trim()
+}
+
+/** Only accept genuine numeric learning session references (`session:<id>` or `session:<id>#turn:<tid>`) */
+function parseNumericSessionId(sourceRef: string | undefined): number | null {
+  if (!sourceRef) return null
+  const match = /^session:([1-9]\d*)(?:#turn:\d+)?$/i.exec(sourceRef.trim())
+  if (!match) return null
+  const id = Number(match[1])
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
 
 function formatChainLabel(
   chainId: string,
@@ -102,7 +143,7 @@ function formatChainLabel(
     const onlyCid = Array.from(clusterIds)[0]
     const cluster = clusterById.get(onlyCid)
     if (cluster?.label && (clusterChainCounts.get(onlyCid) ?? 1) === 1) {
-      const cleaned = plainMathLabel(cluster.label)
+      const cleaned = sanitizeStatement(plainMathLabel(cluster.label))
       if (cleaned) return cleaned
     }
   }
@@ -114,7 +155,7 @@ function formatChainLabel(
     /(?:[a-z0-9]-[a-z0-9])|(?:[\u4e00-\u9fff]-[a-zA-Z0-9\u4e00-\u9fff])/i.test(stripped)
 
   if (looksLikeSlug && rootNode?.label) {
-    const rootClean = plainMathLabel(rootNode.label)
+    const rootClean = sanitizeStatement(plainMathLabel(rootNode.label))
     if (rootClean) return rootClean
   }
 
@@ -124,26 +165,67 @@ function formatChainLabel(
     .replace(/\s{2,}/g, ' ')
     .trim()
 
-  const finalLabel = plainMathLabel(normalized || rootNode?.label || stripped)
+  const finalLabel = sanitizeStatement(plainMathLabel(normalized || rootNode?.label || stripped))
   return finalLabel || '推理链'
+}
+
+/** Semantic mastery glyph matching Canvas rendering (○ 初识 / ◐ 学习中 / ● 已掌握) */
+function MasteryGlyph({
+  level,
+  color = 'currentColor',
+  size = 10,
+}: {
+  level: MasteryLevel
+  color?: string
+  size?: number
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      className="armillary-glyph"
+      aria-hidden="true"
+    >
+      {level === 'new' && (
+        <circle cx="6" cy="6" r="4.3" fill="var(--bg)" stroke={color} strokeWidth="1.6" />
+      )}
+      {level === 'learning' && (
+        <>
+          <circle cx="6" cy="6" r="4.3" fill="var(--bg)" stroke={color} strokeWidth="1.5" />
+          <path d="M6 1.7 A4.3 4.3 0 0 0 6 10.3 Z" fill={color} />
+        </>
+      )}
+      {level === 'mastered' && <circle cx="6" cy="6" r="4.6" fill={color} />}
+    </svg>
+  )
 }
 
 function ExtractFilesModal({
   open,
   onClose,
   onDone,
+  defaultSubject = 'physics',
 }: {
   open: boolean
   onClose: () => void
   onDone: () => void
+  defaultSubject?: SubjectKey
 }) {
   const { notify } = useWorkspace()
   const [tab, setTab] = useState<'file' | 'text'>('file')
-  const [subject, setSubject] = useState<SubjectKey>('physics')
+  const [subject, setSubject] = useState<SubjectKey>(defaultSubject)
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+
+  useEffect(() => {
+    if (open) {
+      setSubject(defaultSubject)
+      setErr('')
+    }
+  }, [open, defaultSubject])
 
   async function submitFile(form: HTMLFormElement) {
     const fd = new FormData(form)
@@ -157,7 +239,8 @@ function ExtractFilesModal({
         fd,
         { timeout: 180000 },
       )
-      notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条推理链，点亮星图`)
+      notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条关联，已收录至星图`)
+      setTitle('')
       onDone()
     } catch (e) {
       setErr(errorMessage(e))
@@ -177,7 +260,9 @@ function ExtractFilesModal({
         { title: title.trim(), subject, content: content.trim() },
         { timeout: 180000 },
       )
-      notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条推理链，点亮星图`)
+      notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条关联，已收录至星图`)
+      setTitle('')
+      setContent('')
       onDone()
     } catch (ex) {
       setErr(errorMessage(ex))
@@ -192,9 +277,9 @@ function ExtractFilesModal({
       onOpenChange={(next) => {
         if (!next && !busy) onClose()
       }}
-      sectionMarker="§ 笔记提炼"
-      title="从课本或笔记提炼知识链"
-      description="上传讲义、课本摘录或粘贴学习笔记，自动整理核心概念与前提→结论推理脉络。"
+      sectionMarker="§ 资料提炼"
+      title="从课本或笔记提炼知识脉络"
+      description="上传讲义、课本摘录或粘贴个人笔记，自动提炼核心概念与前提→结论推理关联。"
       size="md"
       disablePointerDismissal={busy}
     >
@@ -210,7 +295,7 @@ function ExtractFilesModal({
             size="sm"
           />
           <FolioTabs
-            items={SUB_TABS}
+            items={MODAL_SUB_TABS}
             value={subject}
             onChange={setSubject}
             layoutId="orrery-extract-subject-tabs"
@@ -240,7 +325,7 @@ function ExtractFilesModal({
             />
             <input
               className="field w-full text-sm"
-              placeholder="星群名称（选填，默认取文件名）"
+              placeholder="专题名称（选填，默认取文件名）"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
@@ -256,7 +341,7 @@ function ExtractFilesModal({
                 loading={busy}
                 iconLeft={<FileUp size={14} />}
               >
-                {busy ? '正在提炼推理链…' : '开始提炼并点亮星图'}
+                {busy ? '正在提炼脉络…' : '开始提炼并收录'}
               </TactileButton>
             </div>
           </form>
@@ -265,7 +350,7 @@ function ExtractFilesModal({
             <input
               className="field w-full text-sm"
               required
-              placeholder="星群标题（如：电磁感应双杆模型笔记）"
+              placeholder="专题标题（如：电磁感应双杆模型笔记）"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
@@ -291,7 +376,7 @@ function ExtractFilesModal({
                 disabled={content.trim().length < 20 || !title.trim()}
                 iconLeft={<Sparkles size={14} />}
               >
-                {busy ? '正在提炼推理链…' : '提炼并点亮星图'}
+                {busy ? '正在提炼脉络…' : '提炼并收录至星图'}
               </TactileButton>
             </div>
           </form>
@@ -305,14 +390,17 @@ function CurriculumCatalogModal({
   open,
   onClose,
   onPick,
+  busy,
 }: {
   open: boolean
   onClose: () => void
   onPick: (topic: string, subject: SubjectKey) => void
+  busy: boolean
 }) {
   const [sub, setSub] = useState<SubjectKey>('physics')
   const { data, loading, error } = useLoad(
-    async () => (open ? (await api.get<{ chapters: CatalogChapter[] }>('/api/harness/catalog')).data : undefined),
+    async () =>
+      open ? (await api.get<{ chapters: CatalogChapter[] }>('/api/harness/catalog')).data : undefined,
     [open],
   )
   const items = useMemo(() => (data?.chapters || []).filter((c) => c.subject === sub), [data, sub])
@@ -321,16 +409,17 @@ function CurriculumCatalogModal({
     <SpatialModal
       open={open}
       onOpenChange={(next) => {
-        if (!next) onClose()
+        if (!next && !busy) onClose()
       }}
       sectionMarker="§ 考纲目录"
       title="高中考纲参考目录"
-      description="点击任意章节即可直接开启探究，真正理解后会沉淀为你的个人知识星图。"
+      description="择一章节直接开启案头研习，理解后将自然沉淀进你的个人知识星图。"
       size="lg"
+      disablePointerDismissal={busy}
     >
       <div className="space-y-4">
         <FolioTabs
-          items={SUB_TABS}
+          items={MODAL_SUB_TABS}
           value={sub}
           onChange={setSub}
           layoutId="orrery-catalog-subject-tabs"
@@ -345,19 +434,20 @@ function CurriculumCatalogModal({
             <button
               key={ch.id}
               type="button"
-              className="w-full rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] px-4 py-3 text-left transition-colors hover:border-[var(--indigo,#23486A)] flex items-start justify-between gap-3 cursor-pointer"
+              disabled={busy}
+              className="w-full rounded-[var(--radius-md,10px)] border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-left transition-colors hover:border-[var(--brass)] flex items-start justify-between gap-3 cursor-pointer"
               onClick={() => onPick(ch.title, ch.subject)}
             >
               <div className="min-w-0">
-                <strong className="text-[14px] font-semibold block text-[var(--ink,#1B1A17)]">
+                <strong className="text-[14px] font-semibold block text-[var(--ink)]">
                   {ch.title}
                 </strong>
-                <span className="text-[12px] text-[var(--muted,#7B7263)] leading-relaxed block mt-0.5">
+                <span className="text-[12px] text-[var(--muted)] leading-relaxed block mt-0.5">
                   {ch.exam_tips}
                 </span>
               </div>
-              <span className="shrink-0 text-[12px] font-medium text-[var(--indigo,#23486A)] px-2.5 py-1 rounded-[var(--radius-xs,4px)] bg-[var(--indigo-soft)]">
-                开始学习
+              <span className="shrink-0 text-[12px] font-medium text-[var(--indigo)] px-2.5 py-1 rounded-[var(--radius-xs,4px)] bg-[var(--indigo-soft)]">
+                开始研习
               </span>
             </button>
           ))}
@@ -367,94 +457,277 @@ function CurriculumCatalogModal({
   )
 }
 
+interface InspectorDetailProps {
+  node: ConstellationNode
+  isHoverPreview: boolean
+  clusterLabel: string
+  prerequisites: ConstellationNode[]
+  nextConcepts: ConstellationNode[]
+  onClose?: () => void
+  onJumpNode: (node: ConstellationNode) => void
+  onDeepStudy: (node: ConstellationNode) => void
+  onPracticeOne: (node: ConstellationNode) => void
+  onResumeSession: (sessionId: number) => void
+}
+
+function ConceptMarginaliaDetail({
+  node,
+  isHoverPreview,
+  clusterLabel,
+  prerequisites,
+  nextConcepts,
+  onClose,
+  onJumpNode,
+  onDeepStudy,
+  onPracticeOne,
+  onResumeSession,
+}: InspectorDetailProps) {
+  const meta = SUBJECT_META[node.subject] ?? SUBJECT_META.math
+  const mastery = normalizeMastery(node.mastery)
+  const cleanStmt = sanitizeStatement(node.statement)
+  const sessionId = parseNumericSessionId(node.source_ref)
+
+  const sourceDesc =
+    node.source_type === 'session'
+      ? '书房推演沉淀'
+      : clusterLabel
+        ? `资料提炼 · ${truncateCluster(clusterLabel)}`
+        : '资料提炼'
+
+  return (
+    <>
+      <div className="armillary-inspector__kicker-row">
+        <span className="orrery-section-num">
+          {isHoverPreview ? '§ 概念速览' : '§ 概念批注'}
+        </span>
+        {onClose && !isHoverPreview && (
+          <button
+            type="button"
+            className="armillary-inspector__close"
+            onClick={onClose}
+            aria-label="返回星图索引"
+            title="返回星图索引 (Esc)"
+          >
+            <X size={15} />
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <div className="armillary-inspector__meta-row">
+          <span className="armillary-subject-pill" data-subject={node.subject}>
+            {meta.full}
+          </span>
+          <span className="armillary-mastery-pill" data-mastery={mastery}>
+            <MasteryGlyph level={mastery} color="currentColor" size={9} />
+            <span>{MASTERY_LABEL[mastery]}</span>
+          </span>
+        </div>
+
+        <h3 className="armillary-inspector__title">
+          <MathText text={node.label} />
+        </h3>
+      </div>
+
+      <p className="armillary-inspector__statement">
+        {cleanStmt ? (
+          <MathText text={cleanStmt} />
+        ) : (
+          <span className="text-[var(--muted)]">暂无命题摘要，可前往案头继续推演完善。</span>
+        )}
+      </p>
+
+      {prerequisites.length > 0 && (
+        <div className="armillary-rel-block">
+          <div className="armillary-rel-label">
+            <ArrowLeft size={11} />
+            <span>前置概念 ({prerequisites.length})</span>
+          </div>
+          <div className="armillary-rel-list">
+            {prerequisites.map((prev) => {
+              const pm = SUBJECT_META[prev.subject] ?? SUBJECT_META.math
+              return (
+                <button
+                  key={prev.id}
+                  type="button"
+                  className="armillary-rel-chip"
+                  onClick={() => onJumpNode(prev)}
+                >
+                  <MasteryGlyph
+                    level={normalizeMastery(prev.mastery)}
+                    color={pm.colorVar}
+                    size={9}
+                  />
+                  <span className="truncate flex-1">
+                    <MathText text={prev.label} />
+                  </span>
+                  <Compass size={12} className="armillary-rel-chip__arrow" />
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {nextConcepts.length > 0 && (
+        <div className="armillary-rel-block">
+          <div className="armillary-rel-label">
+            <ArrowRight size={11} />
+            <span>后续推演 ({nextConcepts.length})</span>
+          </div>
+          <div className="armillary-rel-list">
+            {nextConcepts.map((nxt) => {
+              const nm = SUBJECT_META[nxt.subject] ?? SUBJECT_META.math
+              return (
+                <button
+                  key={nxt.id}
+                  type="button"
+                  className="armillary-rel-chip"
+                  onClick={() => onJumpNode(nxt)}
+                >
+                  <MasteryGlyph
+                    level={normalizeMastery(nxt.mastery)}
+                    color={nm.colorVar}
+                    size={9}
+                  />
+                  <span className="truncate flex-1">
+                    <MathText text={nxt.label} />
+                  </span>
+                  <Compass size={12} className="armillary-rel-chip__arrow" />
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="armillary-source">
+        <span className="truncate" title={sourceDesc}>
+          来源：{sourceDesc}
+        </span>
+        {sessionId !== null && (
+          <button
+            type="button"
+            className="armillary-source__link"
+            onClick={() => onResumeSession(sessionId)}
+          >
+            <span>继续原课</span>
+            <ArrowUpRight size={13} />
+          </button>
+        )}
+      </div>
+
+      <div className="armillary-inspector__actions">
+        <TactileButton
+          variant="primary"
+          size="sm"
+          className="w-full"
+          iconLeft={<BookOpenText size={14} />}
+          onClick={() => onDeepStudy(node)}
+        >
+          围绕此概念深入推演
+        </TactileButton>
+        <TactileButton
+          variant="outline"
+          size="sm"
+          className="w-full"
+          iconLeft={<PenLine size={13.5} />}
+          onClick={() => onPracticeOne(node)}
+        >
+          用这点练一道
+        </TactileButton>
+        {isHoverPreview && (
+          <div className="armillary-hover-note">点击星点可锁定批注并跳转关联概念</div>
+        )}
+      </div>
+    </>
+  )
+}
+
+function truncateCluster(label: string): string {
+  const clean = sanitizeStatement(plainMathLabel(label))
+  return clean.length > 14 ? clean.slice(0, 13) + '…' : clean
+}
+
 export default function KnowledgeGraph() {
   const navigate = useNavigate()
-  const { notify, settings } = useWorkspace()
-  const [subjectFilter, setSubjectFilter] = useState<string>('')
+  const { pathname } = useLocation()
+  const { notify } = useWorkspace()
+
+  const canvasRef = useRef<ConstellationCanvasHandle>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const searchComposingRef = useRef(false)
+
+  const [subjectFilter, setSubjectFilter] = useState<SubjectFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [activeChainId, setActiveChainId] = useState('')
-  const [activePopover, setActivePopover] = useState<'chains' | 'model' | null>(null)
+  const [chainsOpen, setChainsOpen] = useState(false)
   const [selected, setSelected] = useState<ConstellationNode | null>(null)
-  const [goalText, setGoalText] = useState('')
-  const [pastedImg, setPastedImg] = useState<string | null>(null)
-  const [mode, setMode] = useState<'teach' | 'practice'>('teach')
+  const [hovered, setHovered] = useState<ConstellationNode | null>(null)
+  const [folioCollapsed, setFolioCollapsed] = useState(false)
   const [extractOpen, setExtractOpen] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
-  const [starting, setStarting] = useState(false)
-  const [resetSignal, setResetSignal] = useState(0)
-  const imgFileRef = useRef<HTMLInputElement>(null)
-
-  // Quiet model catalog state (loaded lazily when user opens the model popover)
-  const [llmCatalog, setLlmCatalog] = useState<LLMCatalog | null>(null)
-  const [modelBusy, setModelBusy] = useState(false)
-
-  const loadLlmCatalog = useCallback(async () => {
-    try {
-      const { data: cat } = await api.get<LLMCatalog>('/api/llm/catalog')
-      setLlmCatalog(cat)
-    } catch {
-      /* ignore softly */
-    }
-  }, [])
-
-  useEffect(() => {
-    if (activePopover === 'model') {
-      void loadLlmCatalog()
-    }
-  }, [activePopover, loadLlmCatalog])
-
-  async function pickQuietModel(m: CatalogModel) {
-    if (!m.available) {
-      setActivePopover(null)
-      settings('model')
-      notify(`请先在「模型设置」中完成 ${m.provider_name} 接入后再切换`)
-      return
-    }
-    setModelBusy(true)
-    try {
-      await api.post('/api/llm/switch', {
-        provider: m.provider,
-        model_name: m.model_id,
-        reasoning_effort: llmCatalog?.active?.reasoning_effort || 'medium',
-      })
-      await loadLlmCatalog()
-      setActivePopover(null)
-      notify(`已切换推演模型为 ${m.label}`)
-    } catch (err) {
-      notify(errorMessage(err), 'error')
-    } finally {
-      setModelBusy(false)
-    }
-  }
-
-  async function attachImg(file: File | null) {
-    if (!file) return
-    try {
-      const url = await readImageFileAsDataUrl(file)
-      setPastedImg(url)
-    } catch (e) {
-      notify(errorMessage(e), 'error')
-    }
-  }
+  const [startingCatalog, setStartingCatalog] = useState(false)
 
   const { data, loading, error, reload } = useLoad(
     async () => (await api.get<HarnessGraphResponse>('/api/harness/graph')).data,
     [],
   )
 
-  const filtered = useMemo(() => {
-    if (!data) return { nodes: [], edges: [], clusters: [] }
-    if (!subjectFilter) return data
-    const nodes = data.nodes.filter((n) => n.subject === subjectFilter)
+  const cleanGraph = useMemo(() => {
+    if (!data) return null
+    const junkRe = /当前处于离线测试模式|连接你的\s*ChatGPT|已收到你的问题|本课核心主干已完成/i
+    const seen = new Map<string, ConstellationNode>()
+    for (const n of data.nodes) {
+      if (!n.id || junkRe.test(n.label || '')) continue
+      if (!seen.has(n.id)) seen.set(n.id, n)
+    }
+    const nodes = Array.from(seen.values())
     const ids = new Set(nodes.map((n) => n.id))
-    const edges = data.edges.filter((e) => ids.has(e.from) && ids.has(e.to))
-    const clusters = data.clusters.filter((c) => c.subject === subjectFilter)
+    const edgeSeen = new Set<string>()
+    const edges = data.edges.filter((e) => {
+      if (!ids.has(e.from) || !ids.has(e.to)) return false
+      const key = `${e.from}=>${e.to}:${e.chain_id}`
+      if (edgeSeen.has(key)) return false
+      edgeSeen.add(key)
+      return true
+    })
+    const clusters = data.clusters
+      .map((c) => ({ ...c, members: c.members.filter((m) => ids.has(m)) }))
+      .filter((c) => c.members.length > 0)
+    return {
+      nodes,
+      edges,
+      clusters,
+      stats: {
+        ...data.stats,
+        total_nodes: nodes.length,
+        total_edges: edges.length,
+        cluster_count: clusters.length,
+      },
+    }
+  }, [data])
+
+  const filtered = useMemo(() => {
+    if (!cleanGraph) return { nodes: [], edges: [], clusters: [] }
+    if (subjectFilter === 'all') return cleanGraph
+    const nodes = cleanGraph.nodes.filter((n) => n.subject === subjectFilter)
+    const ids = new Set(nodes.map((n) => n.id))
+    const edges = cleanGraph.edges.filter((e) => ids.has(e.from) && ids.has(e.to))
+    const clusters = cleanGraph.clusters.filter((c) => c.subject === subjectFilter)
     return { nodes, edges, clusters }
-  }, [data, subjectFilter])
+  }, [cleanGraph, subjectFilter])
+
+  const nodeById = useMemo(
+    () => new Map(filtered.nodes.map((n) => [n.id, n])),
+    [filtered.nodes],
+  )
+  const clusterById = useMemo(
+    () => new Map(filtered.clusters.map((c) => [c.id, c])),
+    [filtered.clusters],
+  )
 
   const chains = useMemo(() => {
-    const nodeById = new Map(filtered.nodes.map((n) => [n.id, n]))
-    const clusterById = new Map(filtered.clusters.map((c) => [c.id, c]))
     const edgesByChain = new Map<string, ConstellationEdge[]>()
     for (const e of filtered.edges) {
       const list = edgesByChain.get(e.chain_id)
@@ -475,523 +748,763 @@ export default function KnowledgeGraph() {
         clusterChainCounts.set(only, (clusterChainCounts.get(only) ?? 0) + 1)
       }
     }
-    return Array.from(edgesByChain.entries()).map(([cid, edgeList]) => ({
-      id: cid,
-      count: edgeList.length,
-      label: formatChainLabel(cid, edgeList, nodeById, clusterById, clusterChainCounts),
-    }))
-  }, [filtered.nodes, filtered.edges, filtered.clusters])
+    return Array.from(edgesByChain.entries()).map(([cid, edgeList]) => {
+      const firstNode = nodeById.get(edgeList[0]?.from) ?? nodeById.get(edgeList[0]?.to)
+      return {
+        id: cid,
+        count: edgeList.length,
+        subject: (firstNode?.subject ?? 'math') as SubjectKey,
+        label: formatChainLabel(cid, edgeList, nodeById, clusterById, clusterChainCounts),
+      }
+    })
+  }, [filtered.edges, nodeById, clusterById])
+
+  const degreeMap = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const n of filtered.nodes) map.set(n.id, 0)
+    for (const e of filtered.edges) {
+      map.set(e.from, (map.get(e.from) ?? 0) + 1)
+      map.set(e.to, (map.get(e.to) ?? 0) + 1)
+    }
+    return map
+  }, [filtered.nodes, filtered.edges])
+
+  const subjectCounts = useMemo(() => {
+    const counts: Record<SubjectKey, number> = { math: 0, physics: 0, chemistry: 0 }
+    if (!cleanGraph) return counts
+    for (const n of cleanGraph.nodes) {
+      if (n.subject in counts) counts[n.subject] += 1
+    }
+    return counts
+  }, [cleanGraph])
+
+  const topEntries = useMemo(() => {
+    const mRank = (m: MasteryLevel) => (m === 'mastered' ? 3 : m === 'learning' ? 2 : 1)
+    return [...filtered.nodes]
+      .sort((a, b) => {
+        const degDiff = (degreeMap.get(b.id) ?? 0) - (degreeMap.get(a.id) ?? 0)
+        if (degDiff !== 0) return degDiff
+        const mDiff = mRank(normalizeMastery(b.mastery)) - mRank(normalizeMastery(a.mastery))
+        if (mDiff !== 0) return mDiff
+        return a.label.localeCompare(b.label, 'zh-CN')
+      })
+      .slice(0, 5)
+  }, [filtered.nodes, degreeMap])
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return []
+    return filtered.nodes.filter(
+      (n) =>
+        plainMathLabel(n.label).toLowerCase().includes(q) ||
+        n.label.toLowerCase().includes(q) ||
+        n.statement.toLowerCase().includes(q),
+    )
+  }, [filtered.nodes, searchQuery])
+
+  // Global `/` focuses inline search; `Escape` clears selection
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
+      const target = e.target as HTMLElement | null
+      const inEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable) {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+      } else if (e.key === 'Escape' && !inEditable && selected) {
+        setSelected(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selected])
 
   const handleSelect = useCallback((node: ConstellationNode | null) => {
     setSelected(node)
-    setActivePopover(null)
+    setChainsOpen(false)
+    if (node) setFolioCollapsed(false)
   }, [])
 
-  function inferSubject(text: string): SubjectKey {
-    if (subjectFilter === 'math' || subjectFilter === 'physics' || subjectFilter === 'chemistry') {
-      return subjectFilter
-    }
-    if (/反应|化学|平衡|滴定|电池|电解|溶液|摩尔|有机|原子|氧化还原/.test(text)) return 'chemistry'
-    if (/函数|导数|椭圆|双曲线|抛物线|数列|概率|向量|立体几何|三角|不等式|微积分/.test(text)) return 'math'
-    return 'physics'
-  }
+  const handleHover = useCallback((node: ConstellationNode | null) => {
+    setHovered(node)
+  }, [])
 
-  async function startProgressiveLesson(
-    topic: string,
-    subject?: SubjectKey,
-    imgUrl?: string | null,
-  ) {
+  const handleJumpNode = useCallback((node: ConstellationNode) => {
+    setSelected(node)
+    setFolioCollapsed(false)
+    canvasRef.current?.focusNode(node.id)
+  }, [])
+
+  const handleDeepStudy = useCallback(
+    (node: ConstellationNode) => {
+      const cleanLabel = sanitizeStatement(plainMathLabel(node.label)) || node.label
+      navigate(
+        `/learn?q=${encodeURIComponent('请带我系统梳理并推演：' + cleanLabel)}&subject=${node.subject}`,
+      )
+    },
+    [navigate],
+  )
+
+  const handlePracticeOne = useCallback(
+    (node: ConstellationNode) => {
+      const cleanLabel = sanitizeStatement(plainMathLabel(node.label)) || node.label
+      navigate(
+        `/learn?q=${encodeURIComponent('请围绕「' + cleanLabel + '」出一道典型高考变式题并引导我推导')}&subject=${node.subject}`,
+      )
+    },
+    [navigate],
+  )
+
+  const handleResumeSession = useCallback(
+    (sessionId: number) => {
+      navigate(`/learn/${sessionId}`)
+    },
+    [navigate],
+  )
+
+  async function startCatalogLesson(topic: string, subject: SubjectKey) {
     const clean = topic.trim()
-    const finalImg = imgUrl !== undefined ? imgUrl : pastedImg
-    if ((!clean && !finalImg) || starting) return
-    setStarting(true)
+    if (!clean || startingCatalog) return
+    setStartingCatalog(true)
     try {
       const resp = await api.post<{ id: number }>(
         '/api/harness/sessions',
         {
           topic: clean,
-          subject: subject || inferSubject(clean),
-          mode,
+          subject,
+          mode: 'teach',
           defer_run: true,
-          image_data_url: finalImg || undefined,
         },
         { timeout: 30000 },
       )
+      setCatalogOpen(false)
       navigate('/learn/' + resp.data.id)
     } catch (e) {
       notify(errorMessage(e), 'error')
     } finally {
-      setStarting(false)
+      setStartingCatalog(false)
     }
   }
 
-  const isEmpty = !!data && data.nodes.length === 0
-  const sortedModels = useMemo(() => {
-    const list = llmCatalog?.models ?? []
-    return [...list].sort((a, b) => {
-      if (a.active !== b.active) return a.active ? -1 : 1
-      if (a.available !== b.available) return a.available ? -1 : 1
-      return 0
-    })
-  }, [llmCatalog])
+  const inspectedNode = selected ?? hovered
+  const isHoverPreview = selected === null && hovered !== null
+
+  const { prerequisites, nextConcepts } = useMemo(() => {
+    if (!inspectedNode) return { prerequisites: [], nextConcepts: [] }
+    const preSet = new Map<string, ConstellationNode>()
+    const nextSet = new Map<string, ConstellationNode>()
+    for (const e of filtered.edges) {
+      if (e.to === inspectedNode.id) {
+        const src = nodeById.get(e.from)
+        if (src && src.id !== inspectedNode.id) preSet.set(src.id, src)
+      } else if (e.from === inspectedNode.id) {
+        const dst = nodeById.get(e.to)
+        if (dst && dst.id !== inspectedNode.id) nextSet.set(dst.id, dst)
+      }
+    }
+    return {
+      prerequisites: Array.from(preSet.values()),
+      nextConcepts: Array.from(nextSet.values()),
+    }
+  }, [inspectedNode, filtered.edges, nodeById])
+
+  const isGlobalEmpty = Boolean(cleanGraph && cleanGraph.nodes.length === 0)
+  const isSliceEmpty = Boolean(cleanGraph && cleanGraph.nodes.length > 0 && filtered.nodes.length === 0)
+  const isStandalone = pathname === '/graph'
+
+  const displayNodeCount = cleanGraph
+    ? subjectFilter === 'all'
+      ? cleanGraph.stats.total_nodes
+      : filtered.nodes.length
+    : 0
+  const displayEdgeCount = cleanGraph
+    ? subjectFilter === 'all'
+      ? cleanGraph.stats.total_edges
+      : filtered.edges.length
+    : 0
+
+  const activeChainObj = chains.find((c) => c.id === activeChainId)
+  const defaultExtractSubject: SubjectKey =
+    subjectFilter === 'all' ? 'physics' : subjectFilter
 
   return (
-    <div className="w-full pb-24 md:pb-2">
+    <div className="armillary-folio">
+      {isStandalone && (
+        <header className="armillary-standalone-head">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="orrery-section-num">§ 知识星图</span>
+            <h1 className="armillary-standalone-head__title">个人浑天知识图谱</h1>
+          </div>
+          <span className="text-[12.5px] text-[var(--muted)]">
+            真实研习与资料提炼沉淀出的数理化概念脉络
+          </span>
+        </header>
+      )}
+
       {loading && !data && <Loading />}
       {error && <ErrorNotice error={error} retry={reload} />}
 
       {data && (
-        <section
-          className="relative flex flex-col h-[clamp(520px,calc(100dvh_-_252px),640px)] md:h-[clamp(620px,calc(100dvh_-_152px),820px)] rounded-[var(--radius-lg,14px)] border border-white/10 overflow-hidden shadow-[0_22px_54px_rgba(2,6,23,0.42)]"
-          style={{ background: '#09090b' }}
-        >
-          {/* Dedicated Atmospheric Top Filter Strip (guarantees top stars NEVER collide under controls) */}
-          <div className="relative z-10 shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3 border-b border-white/[0.07] bg-[#090B0E]/92 backdrop-blur-md">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/[0.12] text-slate-200 w-full sm:w-[240px]">
-              <Search size={13.5} className="text-slate-400 shrink-0" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="检索星图概念…"
-                aria-label="检索星图概念"
-                className="w-full bg-transparent border-0 outline-none text-[12.5px] text-slate-100 placeholder:text-slate-400"
+        <>
+          {/* Single Hairline Top Utility Strip directly on cotton paper */}
+          <div className="armillary-toolbar">
+            <div className="armillary-toolbar__left">
+              <FolioTabs
+                items={FILTER_TABS}
+                value={subjectFilter}
+                onChange={(next) => {
+                  setSubjectFilter(next)
+                  setActiveChainId('')
+                  setSelected(null)
+                  setHovered(null)
+                  setChainsOpen(false)
+                }}
+                layoutId="orrery-armillary-subject-tabs"
+                variant="underline"
+                accent="vermilion"
+                size="sm"
+                ariaLabel="按学科筛选知识星图"
+                className="armillary-subject-tabs"
               />
-              {searchQuery && (
-                <button
-                  type="button"
-                  aria-label="清空检索"
-                  onClick={() => setSearchQuery('')}
-                  className="text-slate-400 hover:text-white bg-transparent border-0 p-0 cursor-pointer"
-                >
-                  <X size={12} />
-                </button>
+
+              {!isGlobalEmpty && (
+                <div className="armillary-search">
+                  <Search size={13} className="armillary-search__icon" />
+                  <input
+                    ref={searchInputRef}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onCompositionStart={() => {
+                      searchComposingRef.current = true
+                    }}
+                    onCompositionEnd={() => {
+                      searchComposingRef.current = false
+                    }}
+                    onKeyDown={(e) => {
+                      if (
+                        searchComposingRef.current ||
+                        e.nativeEvent.isComposing ||
+                        e.keyCode === 229 ||
+                        e.key === 'Process'
+                      ) {
+                        return
+                      }
+                      if (e.key === 'Enter' && searchMatches.length > 0) {
+                        e.preventDefault()
+                        handleJumpNode(searchMatches[0])
+                      } else if (e.key === 'Escape') {
+                        if (searchQuery) setSearchQuery('')
+                        else searchInputRef.current?.blur()
+                      }
+                    }}
+                    placeholder="检索概念…"
+                    aria-label="检索星图概念（按 / 聚焦）"
+                  />
+                  {searchQuery ? (
+                    <button
+                      type="button"
+                      className="armillary-search__clear"
+                      aria-label="清空检索"
+                      onClick={() => setSearchQuery('')}
+                    >
+                      <X size={12} />
+                    </button>
+                  ) : (
+                    <kbd className="armillary-search__kbd" aria-hidden="true">
+                      /
+                    </kbd>
+                  )}
+                </div>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {!isEmpty && (
-                <div className="constellation-sub-pills">
-                  {[
-                    ['', '全部'],
-                    ['math', '数学'],
-                    ['physics', '物理'],
-                    ['chemistry', '化学'],
-                  ].map(([k, lbl]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      aria-pressed={subjectFilter === k}
-                      onClick={() => {
-                        setSubjectFilter(k)
-                        setActiveChainId('')
-                        setSelected(null)
-                        setActivePopover(null)
-                      }}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              )}
+            <div className="armillary-toolbar__right">
+              <span className="armillary-stats">
+                <strong>{displayNodeCount}</strong> 个概念 · <strong>{displayEdgeCount}</strong>{' '}
+                条关联
+                {chains.length > 0 && (
+                  <>
+                    {' '}
+                    · <strong>{chains.length}</strong> 组推理链
+                  </>
+                )}
+              </span>
 
               {chains.length > 0 && (
                 <OriginPopover
-                  open={activePopover === 'chains'}
-                  onOpenChange={(open) => setActivePopover(open ? 'chains' : null)}
+                  open={chainsOpen}
+                  onOpenChange={setChainsOpen}
                   side="bottom"
                   align="end"
                   sideOffset={8}
-                  ariaLabel="选择知识推理链"
-                  contentClassName="!p-1.5 !w-[272px] !bg-[#12151C] !border-white/15 !text-slate-100 !shadow-[0_18px_40px_rgba(0,0,0,0.62)]"
+                  ariaLabel="选择推理链"
+                  contentClassName="armillary-chain-popover"
                   trigger={
                     <button
                       type="button"
-                      className={
-                        'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium border transition-colors cursor-pointer ' +
-                        (activeChainId
-                          ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
-                          : 'border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/[0.11]')
-                      }
+                      className="armillary-chain-trigger"
+                      data-active={activeChainId ? 'true' : undefined}
                     >
                       <GitBranch size={13} />
-                      <span>推理链 ({chains.length})</span>
+                      <span>推理链</span>
                     </button>
                   }
                 >
-                  <div className="flex flex-col gap-0.5 max-h-[280px] overflow-y-auto">
+                  <div className="armillary-chain-popover__head">
+                    <span>§ 推理链筛选</span>
+                    <span className="font-mono text-[11px]">{chains.length}</span>
+                  </div>
+                  <div className="armillary-chain-list">
                     <button
                       type="button"
+                      className="armillary-chain-item"
+                      data-active={!activeChainId ? 'true' : undefined}
                       onClick={() => {
                         setActiveChainId('')
-                        setActivePopover(null)
+                        setChainsOpen(false)
                       }}
-                      className={
-                        'flex items-center gap-2 px-2.5 py-2 rounded-md text-[12.5px] text-left cursor-pointer border-0 transition-colors ' +
-                        (!activeChainId
-                          ? 'bg-white/12 text-white font-medium'
-                          : 'bg-transparent text-slate-300 hover:bg-white/[0.07] hover:text-white')
-                      }
                     >
-                      <span className="w-2 h-2 rounded-full shrink-0 bg-sky-400" />
+                      <span
+                        className="armillary-chain-item__dot"
+                        style={{ background: 'var(--brass)' }}
+                      />
                       <span className="truncate flex-1">全部推理链</span>
-                      <span className="text-[11px] text-slate-400 tabular-nums font-mono">
-                        {filtered.edges.length}
-                      </span>
+                      <span className="armillary-chain-item__count">{filtered.edges.length}</span>
                     </button>
                     {chains.map((ch) => (
                       <button
                         key={ch.id}
                         type="button"
+                        className="armillary-chain-item"
+                        data-active={activeChainId === ch.id ? 'true' : undefined}
                         onClick={() => {
                           setActiveChainId(ch.id)
-                          setActivePopover(null)
+                          setChainsOpen(false)
                         }}
-                        className={
-                          'flex items-center gap-2 px-2.5 py-2 rounded-md text-[12.5px] text-left cursor-pointer border-0 transition-colors ' +
-                          (activeChainId === ch.id
-                            ? 'bg-white/12 text-white font-medium'
-                            : 'bg-transparent text-slate-300 hover:bg-white/[0.07] hover:text-white')
-                        }
                       >
-                        <span className="w-2 h-2 rounded-full shrink-0 bg-amber-300" />
+                        <span
+                          className="armillary-chain-item__dot"
+                          style={{ background: SUBJECT_META[ch.subject].colorVar }}
+                        />
                         <span className="truncate flex-1" title={ch.label}>
                           {ch.label}
                         </span>
-                        <span className="text-[11px] text-slate-400 tabular-nums font-mono">
-                          {ch.count}
-                        </span>
+                        <span className="armillary-chain-item__count">{ch.count}</span>
                       </button>
                     ))}
                   </div>
                 </OriginPopover>
               )}
 
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium border border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/[0.11] transition-colors cursor-pointer"
+              <TactileButton
+                variant="outline"
+                size="sm"
+                iconLeft={<FileUp size={13.5} />}
                 onClick={() => {
-                  setActivePopover(null)
+                  setChainsOpen(false)
                   setExtractOpen(true)
                 }}
               >
-                <FileUp size={13} />
-                <span>从课本/笔记提炼</span>
-              </button>
-
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium border border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/[0.11] transition-colors cursor-pointer"
-                onClick={() => {
-                  setActivePopover(null)
-                  navigate('/provinces')
-                }}
-              >
-                <MapIcon size={13} />
-                <span>全国考情</span>
-              </button>
-
-              {!isEmpty && (
-                <button
-                  type="button"
-                  title="重置星图视角"
-                  aria-label="重置星图视角"
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/[0.11] transition-colors cursor-pointer"
-                  onClick={() => setResetSignal((n) => n + 1)}
-                >
-                  <RotateCcw size={13} />
-                </button>
-              )}
+                从资料提取
+              </TactileButton>
             </div>
           </div>
 
-          {/* Constellation Viewport with Generous Horizontal & Bottom Clearance (zero label occlusion) */}
-          <div className="relative flex-1 min-h-[260px] md:min-h-[380px] flex flex-col px-3 sm:px-6 pt-2 pb-12 sm:pb-20">
-            <ConstellationCanvas
-              nodes={filtered.nodes}
-              edges={filtered.edges}
-              clusters={filtered.clusters}
-              selectedId={selected?.id ?? null}
-              searchQuery={searchQuery}
-              activeChainId={activeChainId}
-              resetSignal={resetSignal}
-              onSelect={handleSelect}
-            />
+          {/* Main Frameless Bookplate: Transparent Celestial Armillary Canvas + Right Marginalia */}
+          <div
+            className={
+              'armillary-plate' +
+              (folioCollapsed || isGlobalEmpty ? ' armillary-plate--collapsed' : '')
+            }
+          >
+            <div className="armillary-stage">
+              <ConstellationCanvas
+                ref={canvasRef}
+                nodes={filtered.nodes}
+                edges={filtered.edges}
+                clusters={filtered.clusters}
+                selectedId={selected?.id ?? null}
+                searchQuery={searchQuery}
+                activeChainId={activeChainId}
+                onSelect={handleSelect}
+                onHover={handleHover}
+              />
 
-            {/* Serene Empty State */}
-            {isEmpty && (
-              <div className="constellation-empty">
-                <div className="constellation-empty-card">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-400/12 text-amber-200 border border-amber-300/25">
-                    真实学习沉淀
-                  </span>
-                  <h2 style={{ fontFamily: 'var(--font-serif)' }}>解答第一道题，点亮你的知识星图</h2>
-                  <p>
-                    个人知识链来自真正学懂后的<strong>自然沉淀</strong>，而非预置的静态目录。
-                    在下方输入任意数理化概念或疑问即可开始探究；也可以点击右上角
-                    <strong>「从课本/笔记提炼」</strong>整理自己的笔记。
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-2.5 mt-2">
-                    <TactileButton
-                      variant="brass"
-                      size="sm"
-                      iconLeft={<BookOpen size={14} />}
-                      onClick={() => setCatalogOpen(true)}
-                    >
-                      从高中考纲挑一个起点
-                    </TactileButton>
+              {/* Subtle active filter tags on canvas corner */}
+              {(activeChainObj || searchQuery.trim()) && !isGlobalEmpty && (
+                <div className="armillary-filter-ribbon">
+                  {activeChainObj && (
+                    <span className="armillary-filter-chip">
+                      <span>推理链：{activeChainObj.label}</span>
+                      <button
+                        type="button"
+                        aria-label="取消推理链筛选"
+                        onClick={() => setActiveChainId('')}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  )}
+                  {searchQuery.trim() && (
+                    <span className="armillary-filter-chip">
+                      <span>
+                        检索命中 {searchMatches.length} / {filtered.nodes.length}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="清空检索"
+                        onClick={() => setSearchQuery('')}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Quiet desktop marginalia collapse/expand toggle */}
+              {!isGlobalEmpty && (
+                <button
+                  type="button"
+                  className="armillary-folio-toggle"
+                  onClick={() => setFolioCollapsed((c) => !c)}
+                  title={folioCollapsed ? '展开右侧批注栏' : '收起右侧批注栏'}
+                  aria-label={folioCollapsed ? '展开右侧批注栏' : '收起右侧批注栏'}
+                >
+                  {folioCollapsed ? <PanelRightOpen size={14} /> : <PanelRightClose size={14} />}
+                </button>
+              )}
+
+              {/* Compact icon-only zoom / fit controls tucked at bottom-right */}
+              {!isGlobalEmpty && !isSliceEmpty && (
+                <div className="armillary-zoom-controls" role="group" aria-label="星图缩放控制">
+                  <motion.button
+                    type="button"
+                    className="armillary-zoom-btn"
+                    title="缩小"
+                    aria-label="缩小星图"
+                    whileTap={TAP_PRESS}
+                    transition={SPRING_TACTILE}
+                    onClick={() => canvasRef.current?.zoomOut()}
+                  >
+                    <Minus size={14} />
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    className="armillary-zoom-btn"
+                    title="放大"
+                    aria-label="放大星图"
+                    whileTap={TAP_PRESS}
+                    transition={SPRING_TACTILE}
+                    onClick={() => canvasRef.current?.zoomIn()}
+                  >
+                    <Plus size={14} />
+                  </motion.button>
+                  <span className="armillary-zoom-divider" aria-hidden="true" />
+                  <motion.button
+                    type="button"
+                    className="armillary-zoom-btn"
+                    title="适合窗口"
+                    aria-label="适合窗口"
+                    whileTap={TAP_PRESS}
+                    transition={SPRING_TACTILE}
+                    onClick={() => canvasRef.current?.fitView()}
+                  >
+                    <Maximize2 size={13} />
+                  </motion.button>
+                </div>
+              )}
+
+              {/* Serene Engraved Copperplate Empty State (0 total nodes) */}
+              {isGlobalEmpty && (
+                <div className="armillary-empty">
+                  <div className="armillary-empty__plate">
+                    <span className="orrery-section-num">§ 空白星盘</span>
+                    <h2 className="armillary-empty__title">尚无沉淀的知识星轨</h2>
+                    <p className="armillary-empty__desc">
+                      个人知识星图由真实研习与资料萃取自然沉淀，不预置静态假节点。
+                      前往案头完成一次概念推演，或导入课本笔记即可绘制你的第一组关联脉络。
+                    </p>
+                    <div className="armillary-empty__actions">
+                      <TactileButton
+                        variant="primary"
+                        size="sm"
+                        iconLeft={<BookOpenText size={14} />}
+                        onClick={() => navigate('/learn')}
+                      >
+                        去案头开始研习
+                      </TactileButton>
+                      <TactileButton
+                        variant="outline"
+                        size="sm"
+                        iconLeft={<FileUp size={14} />}
+                        onClick={() => setExtractOpen(true)}
+                      >
+                        从课本/笔记提炼概念
+                      </TactileButton>
+                    </div>
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-[12.5px] font-medium border border-white/20 bg-white/[0.06] text-slate-100 hover:bg-white/[0.12] transition-colors cursor-pointer"
-                      onClick={() => setExtractOpen(true)}
+                      className="armillary-empty__catalog-link"
+                      onClick={() => setCatalogOpen(true)}
                     >
-                      <FileUp size={14} />
-                      从课本/笔记提炼
+                      或从高中考纲目录挑一个起点
                     </button>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Selected Star Detail Slip (cleanly inside canvas viewport, zero topbar collision) */}
-            {selected && (
-              <aside
-                className="absolute top-3 right-4 z-12 w-[min(320px,calc(100%-32px))] max-h-[calc(100%-24px)] overflow-y-auto rounded-[var(--radius-lg,14px)] border border-white/15 bg-[#121622]/94 p-4 text-slate-100 backdrop-blur-md shadow-[0_22px_54px_rgba(0,0,0,0.58)] flex flex-col gap-2.5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-amber-400/15 text-amber-200 border border-amber-300/20">
-                    {SUB_CN[selected.subject]} · {selected.source_type === 'session' ? '书房沉淀' : '笔记提炼'}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="关闭概念卡片"
-                    className="text-slate-400 hover:text-white bg-transparent border-0 p-0.5 cursor-pointer"
-                    onClick={() => setSelected(null)}
-                  >
-                    <X size={15} />
-                  </button>
+              {/* Filtered Empty Slice (e.g., subject has 0 nodes yet) */}
+              {isSliceEmpty && subjectFilter !== 'all' && (
+                <div className="armillary-empty">
+                  <div className="armillary-empty__plate">
+                    <span className="orrery-section-num">{SUBJECT_META[subjectFilter].marker}</span>
+                    <h2 className="armillary-empty__title">
+                      {SUBJECT_META[subjectFilter].full}尚无概念沉淀
+                    </h2>
+                    <p className="armillary-empty__desc">
+                      可切换回全部学科浏览已有脉络，或导入{SUBJECT_META[subjectFilter].short}
+                      笔记直接提炼概念关联。
+                    </p>
+                    <div className="armillary-empty__actions">
+                      <TactileButton
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSubjectFilter('all')}
+                      >
+                        查看全部学科
+                      </TactileButton>
+                      <TactileButton
+                        variant="primary"
+                        size="sm"
+                        iconLeft={<FileUp size={14} />}
+                        onClick={() => setExtractOpen(true)}
+                      >
+                        提炼{SUBJECT_META[subjectFilter].short}资料
+                      </TactileButton>
+                    </div>
+                  </div>
                 </div>
-                <h3
-                  className="m-0 text-[16px] font-semibold leading-snug text-white"
-                  style={{ fontFamily: 'var(--font-serif)' }}
-                >
-                  <MathText text={selected.label} />
-                </h3>
-                <p className="m-0 text-[12.5px] leading-relaxed text-slate-300">
-                  <MathText
-                    text={(selected.statement || '')
-                      .replace(/通过\s*POE-T\s*探究/gi, '通过书房推演')
-                      .replace(/POE-T\s*探究/gi, '书房推演')
-                      .replace(/\bPOE-T\b/gi, '书房推演')}
+              )}
+            </div>
+
+            {/* Quiet Archival Marginalia Inspector (Right Folio Column on Desktop >= 1024px) */}
+            {!isGlobalEmpty && (
+              <aside className="armillary-inspector" aria-label="概念批注与卷首索引">
+                {inspectedNode ? (
+                  <ConceptMarginaliaDetail
+                    node={inspectedNode}
+                    isHoverPreview={isHoverPreview}
+                    clusterLabel={clusterById.get(inspectedNode.cluster_id)?.label || ''}
+                    prerequisites={prerequisites}
+                    nextConcepts={nextConcepts}
+                    onClose={() => setSelected(null)}
+                    onJumpNode={handleJumpNode}
+                    onDeepStudy={handleDeepStudy}
+                    onPracticeOne={handlePracticeOne}
+                    onResumeSession={handleResumeSession}
                   />
-                </p>
-                {selected.source_ref?.startsWith('session:') && (
-                  <button
-                    type="button"
-                    className="w-full py-1.5 px-3 rounded-md text-[12px] font-medium border border-white/15 bg-white/[0.05] text-sky-300 hover:bg-white/[0.1] transition-colors cursor-pointer"
-                    onClick={() => navigate('/learn/' + selected.source_ref?.replace('session:', ''))}
-                  >
-                    回看原学习记录
-                  </button>
+                ) : (
+                  <>
+                    <div className="armillary-index__section">
+                      <div className="armillary-inspector__kicker-row">
+                        <span className="orrery-section-num">§ 卷首索引</span>
+                        <span className="text-[11px] text-[var(--muted)]">
+                          悬停或点按星点查看批注
+                        </span>
+                      </div>
+                      <div className="armillary-subject-summary">
+                        {(['math', 'physics', 'chemistry'] as const)
+                          .filter((sub) => subjectCounts[sub] > 0)
+                          .map((sub) => {
+                            const meta = SUBJECT_META[sub]
+                            const active = subjectFilter === sub
+                            return (
+                              <button
+                                key={sub}
+                                type="button"
+                                className="armillary-subject-row"
+                                data-active={active ? 'true' : undefined}
+                                onClick={() =>
+                                  setSubjectFilter((prev) => (prev === sub ? 'all' : sub))
+                                }
+                              >
+                                <span className="armillary-subject-row__left">
+                                  <MasteryGlyph level="mastered" color={meta.colorVar} size={8} />
+                                  <span>{meta.marker}</span>
+                                </span>
+                                <span className="armillary-subject-row__count">
+                                  {subjectCounts[sub]}
+                                </span>
+                              </button>
+                            )
+                          })}
+                      </div>
+                    </div>
+
+                    {topEntries.length > 0 && (
+                      <div className="armillary-index__section">
+                        <div className="armillary-index__heading">
+                          <span>核心枢轴概念</span>
+                          <span className="font-mono text-[10.5px]">关联度</span>
+                        </div>
+                        <div className="armillary-index-entries">
+                          {topEntries.map((entry) => {
+                            const meta = SUBJECT_META[entry.subject] ?? SUBJECT_META.math
+                            const deg = degreeMap.get(entry.id) ?? 0
+                            return (
+                              <button
+                                key={entry.id}
+                                type="button"
+                                className="armillary-index-entry"
+                                onClick={() => handleJumpNode(entry)}
+                              >
+                                <MasteryGlyph
+                                  level={normalizeMastery(entry.mastery)}
+                                  color={meta.colorVar}
+                                  size={9}
+                                />
+                                <span className="armillary-index-entry__label">
+                                  <MathText text={entry.label} />
+                                </span>
+                                {deg > 0 && (
+                                  <span className="armillary-index-entry__deg">{deg}</span>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {chains.length > 0 && (
+                      <div className="armillary-index__section">
+                        <div className="armillary-index__heading">
+                          <span>当前推理链</span>
+                          <span className="font-mono text-[10.5px]">{chains.length} 组</span>
+                        </div>
+                        <div className="armillary-index-entries">
+                          {chains.slice(0, 3).map((ch) => (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              className="armillary-index-entry"
+                              onClick={() =>
+                                setActiveChainId((prev) => (prev === ch.id ? '' : ch.id))
+                              }
+                            >
+                              <GitBranch
+                                size={12}
+                                style={{
+                                  color:
+                                    activeChainId === ch.id
+                                      ? 'var(--brass)'
+                                      : SUBJECT_META[ch.subject].colorVar,
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <span className="armillary-index-entry__label" title={ch.label}>
+                                {ch.label}
+                              </span>
+                              <span className="armillary-index-entry__deg">{ch.count}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="armillary-legend" aria-label="掌握度图例">
+                      <span className="armillary-legend__item">
+                        <MasteryGlyph level="new" color="var(--ink-2)" size={9} />
+                        <span>初识</span>
+                      </span>
+                      <span className="armillary-legend__item">
+                        <MasteryGlyph level="learning" color="var(--ink-2)" size={9} />
+                        <span>学习中</span>
+                      </span>
+                      <span className="armillary-legend__item">
+                        <MasteryGlyph level="mastered" color="var(--ink-2)" size={9} />
+                        <span>已掌握</span>
+                      </span>
+                    </div>
+                  </>
                 )}
-                <TactileButton
-                  variant="brass"
-                  size="sm"
-                  className="w-full"
-                  loading={starting}
-                  iconLeft={<Sparkles size={13} />}
-                  onClick={() => void startProgressiveLesson(selected.label, selected.subject)}
-                >
-                  {starting ? '正在进入书房…' : '围绕此概念继续推演'}
-                </TactileButton>
               </aside>
             )}
           </div>
 
-          {/* Bottom Focused Chinese Study Prompt Bar */}
-          <div className="relative z-10 shrink-0 px-3 sm:px-3.5 pb-3.5 pt-2.5 border-t border-white/[0.06] bg-[#09090b]/95">
-            <form
-              className="mx-auto w-[min(660px,100%)] rounded-[14px] border border-white/14 bg-[#12141A]/92 px-3.5 py-2.5 backdrop-blur-md flex flex-col gap-2"
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault()
-                void attachImg(getDroppedImageFile(e))
-              }}
-              onSubmit={(e) => {
-                e.preventDefault()
-                void startProgressiveLesson(goalText)
-              }}
-            >
-              {pastedImg && (
-                <div className="flex items-center gap-2.5 pb-1.5 border-b border-white/10">
-                  <div className="relative inline-block">
-                    <img
-                      src={pastedImg}
-                      alt="已粘贴题目图片"
-                      className="h-11 max-w-[120px] object-cover rounded-md border border-white/20"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setPastedImg(null)}
-                      aria-label="移除图片"
-                      className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-900 text-white grid place-items-center border border-white/25 cursor-pointer"
-                    >
-                      <X size={10} />
-                    </button>
-                  </div>
-                  <span className="text-[11.5px] text-slate-300">已附带题目截图，回车即识图开讲</span>
-                </div>
-              )}
-
-              <div className="constellation-input-row">
-                <input
-                  ref={imgFileRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    void attachImg(e.target.files?.[0] || null)
-                    e.target.value = ''
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={starting}
-                  onClick={() => imgFileRef.current?.click()}
-                  className="text-slate-400 hover:text-white shrink-0 bg-transparent border-0 p-0 cursor-pointer"
-                  title="上传或直接粘贴题目截图"
-                  aria-label="上传题目截图"
-                >
-                  <ImagePlus size={16} />
-                </button>
-                <input
-                  value={goalText}
-                  disabled={starting}
-                  onChange={(e) => setGoalText(e.target.value)}
-                  onPaste={(e) => {
-                    const f = getPastedImageFile(e)
-                    if (f) {
-                      e.preventDefault()
-                      void attachImg(f)
-                    }
-                  }}
-                  placeholder="输入一个概念或疑问，直接点亮新星轨…"
-                />
-                <button
-                  type="submit"
-                  className="constellation-send cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  disabled={starting || (goalText.trim().length < 2 && !pastedImg)}
-                  title="开始探究学习"
-                  aria-label="开始探究学习"
-                >
-                  <ArrowRight size={15} />
-                </button>
+          {/* Mobile (<1024px) quiet legend & interaction hint strip */}
+          {!isGlobalEmpty && (
+            <div className="armillary-mobile-legend-bar">
+              <div className="flex items-center gap-3">
+                <span className="armillary-legend__item">
+                  <MasteryGlyph level="new" color="var(--ink-2)" size={9} />
+                  <span>初识</span>
+                </span>
+                <span className="armillary-legend__item">
+                  <MasteryGlyph level="learning" color="var(--ink-2)" size={9} />
+                  <span>学习中</span>
+                </span>
+                <span className="armillary-legend__item">
+                  <MasteryGlyph level="mastered" color="var(--ink-2)" size={9} />
+                  <span>已掌握</span>
+                </span>
               </div>
+              <span>轻点任意星点查看概念批注</span>
+            </div>
+          )}
 
-              <div className="constellation-composer-foot">
-                <div className="constellation-mode-tabs">
-                  <button
-                    type="button"
-                    aria-pressed={mode === 'teach'}
-                    onClick={() => setMode('teach')}
-                    className="cursor-pointer border-0"
-                  >
-                    精讲探究
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mode === 'practice'}
-                    onClick={() => setMode('practice')}
-                    className="cursor-pointer border-0"
-                  >
-                    实战演练
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="text-[11.5px] text-slate-400 tabular-nums">
-                    已点亮 {data.stats.personal_nodes} 个概念 · {data.stats.total_edges} 条推理链
-                  </span>
-
-                  {/* Quiet tucked model selector popover (no raw model/effort pills in main chrome) */}
-                  <OriginPopover
-                    open={activePopover === 'model'}
-                    onOpenChange={(open) => setActivePopover(open ? 'model' : null)}
-                    side="top"
-                    align="end"
-                    sideOffset={10}
-                    ariaLabel="切换推演模型"
-                    contentClassName="!p-2 !w-[264px] !bg-[#12151C] !border-white/15 !text-slate-100 !shadow-[0_18px_40px_rgba(0,0,0,0.62)]"
-                    trigger={
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] text-slate-300 bg-white/[0.06] border border-white/10 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
-                        title="切换推演模型"
-                      >
-                        <SlidersHorizontal size={11.5} />
-                        <span>模型</span>
-                      </button>
-                    }
-                  >
-                    <div className="space-y-1.5">
-                      <div className="px-2 py-1 text-[11px] font-medium text-slate-400">
-                        推演模型选择
-                      </div>
-                      <div className="max-h-[210px] overflow-y-auto space-y-0.5">
-                        {sortedModels.length === 0 ? (
-                          <div className="px-2 py-3 text-[12px] text-slate-400 text-center">
-                            正在读取可用模型…
-                          </div>
-                        ) : (
-                          sortedModels.slice(0, 10).map((m) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              disabled={modelBusy}
-                              onClick={() => void pickQuietModel(m)}
-                              className={
-                                'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-left text-[12px] border-0 cursor-pointer transition-colors ' +
-                                (m.active
-                                  ? 'bg-white/12 text-white font-medium'
-                                  : m.available
-                                    ? 'bg-transparent text-slate-200 hover:bg-white/[0.07]'
-                                    : 'bg-transparent text-slate-500 hover:bg-white/[0.04]')
-                              }
-                            >
-                              <span className="truncate">{m.label}</span>
-                              {m.active ? (
-                                <Check size={13} className="text-emerald-400 shrink-0" />
-                              ) : !m.available ? (
-                                <span className="text-[10.5px] text-slate-500 shrink-0">未接入</span>
-                              ) : null}
-                            </button>
-                          ))
-                        )}
-                      </div>
-                      <div className="pt-1.5 border-t border-white/10 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActivePopover(null)
-                            settings('model')
-                          }}
-                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded text-[11.5px] text-amber-300 hover:bg-white/[0.06] bg-transparent border-0 cursor-pointer"
-                        >
-                          <Settings2 size={12} />
-                          <span>管理模型与密钥</span>
-                        </button>
-                      </div>
-                    </div>
-                  </OriginPopover>
-                </div>
-              </div>
-            </form>
-          </div>
-        </section>
+          {/* Mobile (<1024px) Smooth Slide-Up Archival Sheet when a star is clicked */}
+          <AnimatePresence>
+            {selected && (
+              <>
+                <motion.div
+                  className="armillary-mobile-sheet-backdrop"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.18 }}
+                  onClick={() => setSelected(null)}
+                />
+                <motion.aside
+                  className="armillary-mobile-sheet"
+                  aria-label="概念批注面板"
+                  initial={{ y: '100%' }}
+                  animate={{ y: 0 }}
+                  exit={{ y: '100%' }}
+                  transition={SPRING_TACTILE}
+                >
+                  <div className="armillary-mobile-sheet__handle" aria-hidden="true" />
+                  <ConceptMarginaliaDetail
+                    node={selected}
+                    isHoverPreview={false}
+                    clusterLabel={clusterById.get(selected.cluster_id)?.label || ''}
+                    prerequisites={prerequisites}
+                    nextConcepts={nextConcepts}
+                    onClose={() => setSelected(null)}
+                    onJumpNode={handleJumpNode}
+                    onDeepStudy={handleDeepStudy}
+                    onPracticeOne={handlePracticeOne}
+                    onResumeSession={handleResumeSession}
+                  />
+                </motion.aside>
+              </>
+            )}
+          </AnimatePresence>
+        </>
       )}
 
       <ExtractFilesModal
         open={extractOpen}
         onClose={() => setExtractOpen(false)}
+        defaultSubject={defaultExtractSubject}
         onDone={() => {
           setExtractOpen(false)
           reload()
@@ -1001,9 +1514,9 @@ export default function KnowledgeGraph() {
       <CurriculumCatalogModal
         open={catalogOpen}
         onClose={() => setCatalogOpen(false)}
+        busy={startingCatalog}
         onPick={(topic, subject) => {
-          setCatalogOpen(false)
-          void startProgressiveLesson(topic, subject)
+          void startCatalogLesson(topic, subject)
         }}
       />
     </div>

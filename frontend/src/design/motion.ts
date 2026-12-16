@@ -45,6 +45,14 @@ export const SPRING_SHEET: Transition = {
   bounce: 0.22,
 }
 
+/** Critically damped edge-pinned slide-over drawer spring (zero edge gap) */
+export const SPRING_DRAWER: Transition = {
+  type: 'spring',
+  stiffness: 420,
+  damping: 38,
+  mass: 0.9,
+}
+
 /** Specimen cards and interactive exhibit tiles */
 export const SPRING_CARD: Transition = {
   type: 'spring',
@@ -155,6 +163,29 @@ export const BACKDROP_VARIANTS: Variants = {
   initial: { opacity: 0 },
   animate: { opacity: 1, transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] } },
   exit: { opacity: 0, transition: { duration: 0.15, ease: [0.23, 1, 0.32, 1] } },
+}
+
+export const DRAWER_VARIANTS: Record<'right' | 'left' | 'bottom' | 'top', Variants> = {
+  right: {
+    initial: { x: '100%', opacity: 0.92 },
+    animate: { x: 0, opacity: 1, transition: SPRING_DRAWER },
+    exit: { x: '100%', opacity: 0.92, transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] } },
+  },
+  left: {
+    initial: { x: '-100%', opacity: 0.92 },
+    animate: { x: 0, opacity: 1, transition: SPRING_DRAWER },
+    exit: { x: '-100%', opacity: 0.92, transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] } },
+  },
+  bottom: {
+    initial: { y: '100%', opacity: 0.92 },
+    animate: { y: 0, opacity: 1, transition: SPRING_DRAWER },
+    exit: { y: '100%', opacity: 0.92, transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] } },
+  },
+  top: {
+    initial: { y: '-100%', opacity: 0.92 },
+    animate: { y: 0, opacity: 1, transition: SPRING_DRAWER },
+    exit: { y: '-100%', opacity: 0.92, transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] } },
+  },
 }
 
 /**

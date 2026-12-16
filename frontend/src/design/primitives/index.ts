@@ -56,3 +56,40 @@ export {
   type CommandPaletteItem,
   type CommandPaletteProps,
 } from './CommandPalette'
+
+export {
+  SelectField,
+  type SelectFieldOption,
+  type SelectFieldProps,
+  type SelectFieldSize,
+} from './SelectField'
+
+export {
+  SearchCombobox,
+  type SearchComboboxOption,
+  type SearchComboboxProps,
+  type SearchComboboxSize,
+} from './SearchCombobox'
+
+export {
+  SegmentedControl,
+  type SegmentedControlOption,
+  type SegmentedControlProps,
+  type SegmentedControlSize,
+  type SegmentedControlTone,
+} from './SegmentedControl'
+
+export {
+  ConfirmDialog,
+  ConfirmDialogHost,
+  confirmAction,
+  type ConfirmActionOptions,
+  type ConfirmDialogProps,
+  type ConfirmDialogTone,
+} from './ConfirmDialog'
+
+export {
+  ScrollArea,
+  type ScrollAreaOrientation,
+  type ScrollAreaProps,
+} from './ScrollArea'

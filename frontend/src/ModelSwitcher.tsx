@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, Search, Settings2, Sparkles } from 'lucide-react'
 import { api, errorMessage } from './api'
+import {
+  OriginPopover,
+  SegmentedControl,
+  type SegmentedControlOption,
+} from './design'
 import { useWorkspace } from './ui'
 
 export interface CatalogModel {
@@ -64,8 +69,20 @@ export interface LLMCatalog {
   models: CatalogModel[]
 }
 
-const efforts = ['low', 'medium', 'high'] as const
-type Effort = (typeof efforts)[number]
+const EFFORTS = ['low', 'medium', 'high'] as const
+type Effort = (typeof EFFORTS)[number]
+
+const EFFORT_LABEL: Record<Effort, string> = {
+  low: '快速',
+  medium: '标准',
+  high: '深度',
+}
+
+const EFFORT_OPTIONS: ReadonlyArray<SegmentedControlOption<Effort>> = [
+  { value: 'low', label: '快速' },
+  { value: 'medium', label: '标准' },
+  { value: 'high', label: '深度' },
+]
 
 export default function ModelSwitcher({
   onChanged,
@@ -81,7 +98,6 @@ export default function ModelSwitcher({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   async function loadCatalog() {
@@ -100,29 +116,18 @@ export default function ModelSwitcher({
   useEffect(() => {
     if (open) {
       void loadCatalog()
-      setTimeout(() => inputRef.current?.focus(), 20)
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 30)
+      return () => window.clearTimeout(timer)
     }
+    setQuery('')
   }, [open])
 
-  useEffect(() => {
-    function onDocDown(e: PointerEvent) {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('pointerdown', onDocDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onDocDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [])
-
   const active = catalog?.active
-  const effort = (efforts.includes((active?.reasoning_effort as Effort) || 'medium')
-    ? active?.reasoning_effort
-    : 'medium') as Effort
+  const effort: Effort = EFFORTS.includes(
+    (active?.reasoning_effort as Effort) || 'medium',
+  )
+    ? ((active?.reasoning_effort as Effort) ?? 'medium')
+    : 'medium'
 
   async function pickModel(m: CatalogModel) {
     if (!m.available) {
@@ -130,8 +135,8 @@ export default function ModelSwitcher({
       settings('model')
       notify(
         m.provider === 'chatgpt_oauth'
-          ? '请先在设置中点击「Continue with ChatGPT」完成浏览器授权'
-          : `请先在「模型设置」中配置 ${m.provider_name} 密钥后即可切换至 ${m.model_id}`,
+          ? '请先在设置中点击「连接 ChatGPT 账号」完成授权'
+          : `请先在模型设置中配置 ${m.provider_name} 密钥后即可切换至 ${m.model_id}`,
       )
       return
     }
@@ -145,7 +150,9 @@ export default function ModelSwitcher({
       await loadCatalog()
       setOpen(false)
       onChanged?.()
-      notify(`已切换至 ${m.label}（${m.channel === 'subscription' ? 'GPT 订阅' : m.provider_name}）`)
+      notify(
+        `已切换至 ${m.label}（${m.channel === 'subscription' ? '订阅直连' : m.provider_name}）`,
+      )
     } catch (err) {
       notify(errorMessage(err), 'error')
     } finally {
@@ -153,14 +160,9 @@ export default function ModelSwitcher({
     }
   }
 
-  const effortLabel: Record<string, string> = {
-    low: '精简',
-    medium: '均衡',
-    high: '深度',
-  }
-
-  async function setEffortValue(next: (typeof efforts)[number]) {
+  async function setEffortValue(next: Effort) {
     if (!active || active.source === 'unconfigured') {
+      setOpen(false)
       settings('model')
       return
     }
@@ -174,7 +176,7 @@ export default function ModelSwitcher({
       })
       await loadCatalog()
       onChanged?.()
-      notify(`思考深度已切换为「${effortLabel[next] ?? next}」`)
+      notify(`思考深度已切换为「${EFFORT_LABEL[next]}」`)
     } catch (err) {
       notify(errorMessage(err), 'error')
     } finally {
@@ -183,7 +185,7 @@ export default function ModelSwitcher({
   }
 
   async function cycleEffort() {
-    const next = efforts[(efforts.indexOf(effort) + 1) % efforts.length]
+    const next = EFFORTS[(EFFORTS.indexOf(effort) + 1) % EFFORTS.length]
     await setEffortValue(next)
   }
 
@@ -197,7 +199,6 @@ export default function ModelSwitcher({
       m.channel.includes(q)
     )
   })
-  // Put available & subscription models first
   const sorted = [...filtered].sort((a, b) => {
     if (a.active !== b.active) return a.active ? -1 : 1
     if (a.available !== b.available) return a.available ? -1 : 1
@@ -215,18 +216,149 @@ export default function ModelSwitcher({
       : active.model_name
 
   return (
-    <div className="lh-switcher" ref={rootRef}>
-      <button
-        type="button"
-        className={'lh-pill' + (isUnconfigured ? ' !border-amber-500/60 !text-amber-500' : '')}
-        disabled={busy}
-        onClick={() => setOpen((v) => !v)}
-        title={isUnconfigured ? '点击配置推理模型' : `当前模型：${active.model_name}（${effortLabel[effort] ?? effort}）`}
+    <div className="lh-switcher">
+      <OriginPopover
+        open={open}
+        onOpenChange={setOpen}
+        side={align === 'down' ? 'bottom' : 'top'}
+        align={align === 'down' ? 'start' : 'end'}
+        sideOffset={8}
+        ariaLabel="模型与思考深度"
+        contentClassName="!p-0 !w-[min(360px,88vw)] !max-w-none overflow-hidden flex flex-col"
+        trigger={
+          <button
+            type="button"
+            className="lh-pill"
+            style={
+              isUnconfigured
+                ? {
+                    borderColor:
+                      'color-mix(in srgb, var(--brass) 58%, var(--line))',
+                    background: 'var(--brass-soft)',
+                    color: 'var(--brass)',
+                  }
+                : undefined
+            }
+            disabled={busy}
+            title={
+              isUnconfigured
+                ? '点击配置推理模型'
+                : `当前模型：${active.model_name}（${EFFORT_LABEL[effort]}）`
+            }
+          >
+            <Sparkles
+              size={13}
+              style={{
+                color: isUnconfigured ? 'var(--brass)' : 'var(--indigo)',
+              }}
+            />
+            <span className="truncate max-w-[140px]">{currentLabel}</span>
+            <ChevronDown
+              size={13}
+              className={
+                'opacity-70 transition-transform duration-150 ' +
+                (open ? 'rotate-180' : '')
+              }
+            />
+          </button>
+        }
       >
-        <Sparkles size={13} className={isUnconfigured ? 'text-amber-500' : 'text-[var(--indigo)]'} />
-        <span className="truncate max-w-[140px]">{currentLabel}</span>
-        <ChevronDown size={13} className="opacity-70" />
-      </button>
+        <div className="lh-pop-search">
+          <Search size={14} className="text-[var(--muted)] shrink-0" />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索模型或通道…"
+            aria-label="搜索模型或通道"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2 text-xs">
+          <span className="text-[var(--muted)]">思考深度</span>
+          <SegmentedControl
+            ariaLabel="切换思考深度"
+            options={EFFORT_OPTIONS}
+            value={effort}
+            onChange={(next) => {
+              if (!busy) void setEffortValue(next)
+            }}
+            size="xs"
+            tone="indigo"
+            layoutId="orrery-switcher-effort"
+          />
+        </div>
+
+        <div className="lh-pop-list overscroll-contain" data-scroll-area="true">
+          {sorted.length === 0 ? (
+            <div className="lh-pop-empty">未找到匹配模型</div>
+          ) : (
+            sorted.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                disabled={busy}
+                className={
+                  'lh-model-row cursor-pointer' +
+                  (m.active ? ' is-active' : '') +
+                  (!m.available ? ' is-locked' : '')
+                }
+                onClick={() => void pickModel(m)}
+              >
+                <div className="lh-mr-left">
+                  <div className="lh-mr-title">
+                    <span className="truncate">{m.label}</span>
+                    {m.active && (
+                      <Check
+                        size={13}
+                        className="shrink-0"
+                        style={{ color: 'var(--emerald)' }}
+                      />
+                    )}
+                  </div>
+                  <div className="lh-mr-sub">
+                    {m.provider_name} · {m.model_id}
+                  </div>
+                </div>
+                <div className="lh-mr-right">
+                  <span
+                    className={
+                      'lh-mr-price ' +
+                      (m.channel === 'subscription' ? 'is-sub' : '')
+                    }
+                  >
+                    {m.available
+                      ? m.price
+                      : m.provider === 'chatgpt_oauth'
+                        ? '前往授权'
+                        : '未配置密钥'}
+                  </span>
+                  <span className="lh-mr-ctx">{m.context}</span>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="lh-pop-foot">
+          <span className="truncate">
+            {isUnconfigured
+              ? '当前：内置演示引擎'
+              : `${active.model_name} · ${EFFORT_LABEL[effort]}`}
+          </span>
+          <button
+            type="button"
+            className="lh-pop-manage cursor-pointer"
+            onClick={() => {
+              setOpen(false)
+              settings('model')
+            }}
+          >
+            <Settings2 size={13} />
+            模型与连接设置
+          </button>
+        </div>
+      </OriginPopover>
 
       {!compact && (
         <button
@@ -234,101 +366,11 @@ export default function ModelSwitcher({
           className="lh-pill lh-effort"
           disabled={busy}
           onClick={() => void cycleEffort()}
-          title="点击切换思考深度（精简 / 均衡 / 深度）"
+          title="点击切换思考深度（快速 / 标准 / 深度）"
         >
-          <span>{effortLabel[effort] ?? effort}</span>
+          <span>{EFFORT_LABEL[effort]}</span>
           <ChevronDown size={12} className="opacity-70" />
         </button>
-      )}
-
-      {open && (
-        <div className={'lh-popover ' + (align === 'down' ? 'is-down' : 'is-up')} role="dialog" aria-label="模型与思考深度">
-          <div className="lh-pop-search">
-            <Search size={14} className="opacity-60" />
-            <input
-              ref={inputRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索模型或服务商…"
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2 text-xs">
-            <span className="text-[var(--muted)]">思考深度</span>
-            <div className="inline-flex items-center gap-1">
-              {efforts.map((lv) => (
-                <button
-                  key={lv}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void setEffortValue(lv)}
-                  className={
-                    'rounded-md px-2 py-0.5 text-[11.5px] transition-colors cursor-pointer ' +
-                    (effort === lv
-                      ? 'bg-[var(--indigo)] text-[#FAF7F0] font-medium'
-                      : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--ink)]')
-                  }
-                >
-                  {effortLabel[lv]}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="lh-pop-list overscroll-contain">
-            {sorted.length === 0 ? (
-              <div className="lh-pop-empty">未找到匹配模型</div>
-            ) : (
-              sorted.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={
-                    'lh-model-row' +
-                    (m.active ? ' is-active' : '') +
-                    (!m.available ? ' is-locked' : '')
-                  }
-                  onClick={() => void pickModel(m)}
-                >
-                  <div className="lh-mr-left">
-                    <div className="lh-mr-title">
-                      <span>{m.label}</span>
-                      {m.active && <Check size={13} className="text-[var(--teal)]" />}
-                    </div>
-                    <div className="lh-mr-sub">
-                      {m.provider_name} · {m.model_id}
-                    </div>
-                  </div>
-                  <div className="lh-mr-right">
-                    <span className={'lh-mr-price ' + (m.channel === 'subscription' ? 'is-sub' : '')}>
-                      {m.available ? m.price : m.provider === 'chatgpt_oauth' ? '点击去授权' : '未配置密钥'}
-                    </span>
-                    <span className="lh-mr-ctx">{m.context}</span>
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
-
-          <div className="lh-pop-foot">
-            <span className="truncate">
-              {active?.source === 'unconfigured'
-                ? '当前：内置演示引擎'
-                : `${active?.model_name} · ${effortLabel[effort] ?? effort}`}
-            </span>
-            <button
-              type="button"
-              className="lh-pop-manage"
-              onClick={() => {
-                setOpen(false)
-                settings('model')
-              }}
-            >
-              <Settings2 size={13} />
-              管理密钥与订阅
-            </button>
-          </div>
-        </div>
       )}
     </div>
   )

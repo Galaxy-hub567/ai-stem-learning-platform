@@ -6,6 +6,7 @@ import { HOVER_LIFT, SPRING_TACTILE, TAP_PRESS, useHoverCapable } from '../motio
 export type TactileButtonVariant =
   | 'primary'
   | 'vermilion'
+  | 'danger'
   | 'brass'
   | 'outline'
   | 'ghost'

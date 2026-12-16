@@ -1,20 +1,23 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import {
   Activity,
   ArrowRight,
   Atom,
   BookOpen,
   Check,
+  ChevronLeft,
+  ChevronRight,
   CircleAlert,
   CircleCheck,
   ExternalLink,
+  Eye,
+  EyeOff,
   FlaskConical,
   KeyRound,
   MapPin,
-  Monitor,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
   Sigma,
   Sparkles,
   Trash2,
@@ -22,11 +25,21 @@ import {
 import { api, errorMessage } from './api'
 import {
   deleteKeychainSecret,
-  getDesktopRuntimeInfo,
   isTauriDesktop,
   saveKeychainSecret,
-  type DesktopRuntimeInfo,
 } from './desktopBridge'
+import {
+  EASE_OUT_FAST,
+  SearchCombobox,
+  SegmentedControl,
+  SelectField,
+  SpatialDrawer,
+  TactileButton,
+  confirmAction,
+  type SearchComboboxOption,
+  type SegmentedControlOption,
+  type SelectFieldOption,
+} from './design'
 import type {
   LLMConfigOut,
   LLMTestRequest,
@@ -36,32 +49,136 @@ import type {
   UserProfileUpdate,
 } from './types'
 import type { ChatGPTAccountInfo, LLMCatalog } from './ModelSwitcher'
-import { ErrorNotice, Loading, Modal, ProvinceOptions, useLoad, useWorkspace } from './ui'
+import { ErrorNotice, Loading, useLoad, useWorkspace } from './ui'
 import { MathText } from './MathText'
 
 type Close = { onClose: () => void }
-const grades = ['高一', '高二', '高三'] as const
-const subjects = [
-  { key: 'math', name: '数学', Icon: Sigma },
-  { key: 'physics', name: '物理', Icon: Atom },
-  { key: 'chemistry', name: '化学', Icon: FlaskConical },
+type Grade = '高一' | '高二' | '高三'
+type ReasoningEffort = 'low' | 'medium' | 'high'
+type DrawerView =
+  | { kind: 'root' }
+  | { kind: 'chatgpt' }
+  | { kind: 'provider'; providerId: string }
+
+const GRADES: readonly Grade[] = ['高一', '高二', '高三']
+const GRADE_OPTIONS: ReadonlyArray<SegmentedControlOption<Grade>> = [
+  { value: '高一', label: '高一' },
+  { value: '高二', label: '高二' },
+  { value: '高三', label: '高三' },
+]
+
+const EFFORT_OPTIONS: ReadonlyArray<SegmentedControlOption<ReasoningEffort>> = [
+  { value: 'low', label: '快速' },
+  { value: 'medium', label: '标准' },
+  { value: 'high', label: '深度' },
+]
+
+const EFFORT_LABEL: Record<string, string> = {
+  low: '快速',
+  medium: '标准',
+  high: '深度',
+}
+
+const KNOWN_REGIONS = ['新课标 I 卷', '新课标 II 卷', '自主命题'] as const
+
+const SUBJECTS = [
+  { key: 'math', name: '数学', Icon: Sigma, accent: 'var(--indigo)' },
+  { key: 'physics', name: '物理', Icon: Atom, accent: 'var(--emerald)' },
+  { key: 'chemistry', name: '化学', Icon: FlaskConical, accent: 'var(--brass)' },
 ] as const
 
-export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user: UserOut) => void }) {
+const PROVIDER_SUMMARY: Record<string, string> = {
+  deepseek: '国内直连稳定，数理化推理表现均衡，支持 DeepSeek V3 与 R1 系列。',
+  qwen: '阿里云百炼接口，国内访问稳定，支持通义千问全系模型。',
+  zhipu: '智谱开放平台接口，国内直连，支持 GLM-4 系列模型。',
+  openai: 'OpenAI 官方接口，也可填写兼容转发地址以接入 GPT 与推理系列。',
+  gemini: 'Google Gemini 兼容接口，支持超长上下文与多模态识图。',
+  ollama: '连接本机运行的 Ollama 服务，支持离线使用开源模型。',
+  custom: '支持 OpenRouter、硅基流动、自建服务或任意 OpenAI 兼容端点。',
+}
+
+function shortProviderName(raw: string): string {
+  return raw.split(/[（(]/)[0]?.trim() || raw
+}
+
+function normalizeEffort(raw?: string | null): ReasoningEffort {
+  if (raw === 'low' || raw === 'medium' || raw === 'high') return raw
+  return 'medium'
+}
+
+function buildProvinceOptions(
+  provinces: ProvinceOut[],
+  includeAll: boolean,
+): SearchComboboxOption[] {
+  const options: SearchComboboxOption[] = []
+  if (includeAll) {
+    options.push({
+      value: 'ALL',
+      label: '全国通用（综合复习）',
+      hint: '不限定单一省份，兼顾全国考纲重点',
+      keywords: ['ALL', '全国', '通用', '综合'],
+    })
+  }
+  const nonAll = provinces.filter((p) => p.code !== 'ALL')
+  const matched = new Set<string>()
+  for (const region of KNOWN_REGIONS) {
+    for (const p of nonAll) {
+      if (p.exam_region === region) {
+        matched.add(p.code)
+        options.push({
+          value: p.code,
+          label: p.name,
+          group: region,
+          hint: p.exam_mode,
+          keywords: [p.code, p.name, region, p.exam_mode],
+        })
+      }
+    }
+  }
+  for (const p of nonAll) {
+    if (!matched.has(p.code)) {
+      options.push({
+        value: p.code,
+        label: p.name,
+        group: '其他考区',
+        hint: p.exam_mode,
+        keywords: [p.code, p.name, p.exam_region ?? '', p.exam_mode],
+      })
+    }
+  }
+  return options
+}
+
+export function ProvinceSettings({
+  onClose,
+  onSaved,
+}: Close & { onSaved: (user: UserOut) => void }) {
   const { user, provinces, navigate } = useWorkspace()
   const [code, setCode] = useState(user.province_code)
   const teacher = user.role === 'teacher'
-  const [grade, setGrade] = useState(() => grades.find((g) => g === user.grade) ?? '高三')
+  const [grade, setGrade] = useState<Grade>(
+    () => GRADES.find((g) => g === user.grade) ?? '高三',
+  )
   const profile = useLoad(
-    async () => (await api.get<ProvinceOut>('/api/provinces/' + encodeURIComponent(code))).data,
+    async () =>
+      (await api.get<ProvinceOut>('/api/provinces/' + encodeURIComponent(code))).data,
     [code],
   )
-  const region = profile.data?.code === code ? profile.data : provinces.find((p) => p.code === code)
+  const region =
+    profile.data?.code === code
+      ? profile.data
+      : provinces.find((p) => p.code === code)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
+  const provinceOptions = useMemo(
+    () => buildProvinceOptions(provinces, true),
+    [provinces],
+  )
+
   async function save(event: FormEvent) {
     event.preventDefault()
+    if (saving || !region) return
     setSaving(true)
     setError('')
     try {
@@ -77,42 +194,101 @@ export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user:
   }
 
   return (
-    <Modal drawer title={teacher ? '考区考情' : '考区与年级'} onClose={onClose}>
-      <form onSubmit={save} className="stack province-form">
-        <div className={teacher ? 'grid' : 'grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3'}>
-          <label className="grid gap-2">
-            目标考区
-            <select
-              className="field"
-              disabled={saving}
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
+    <SpatialDrawer
+      open
+      onOpenChange={(next) => {
+        if (!next && !saving) onClose()
+      }}
+      direction="right"
+      sectionMarker="§ 学习地区"
+      title={teacher ? '考区考情' : '考区与年级'}
+      description={
+        teacher
+          ? '切换教研参考考区以同步命题结构与教材版本'
+          : '根据目标考区与当前年级匹配高频考点与讲义风格'
+      }
+      className="orrery-drawer-content--legacy"
+      footer={
+        <>
+          <TactileButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            onClick={onClose}
+          >
+            取消
+          </TactileButton>
+          <TactileButton
+            type="submit"
+            form="orrery-province-settings-form"
+            variant="primary"
+            size="sm"
+            loading={saving}
+            disabled={!region}
+            iconLeft={<Check size={15} />}
+          >
+            {saving ? '保存中…' : '保存设置'}
+          </TactileButton>
+        </>
+      }
+    >
+      <form
+        id="orrery-province-settings-form"
+        onSubmit={save}
+        className="space-y-5"
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="orrery-province-combobox"
+              className="block text-xs font-medium text-[var(--ink-2)]"
             >
-              <ProvinceOptions provinces={provinces} allValue="ALL" allLabel="全国通用（综合复习）" />
-            </select>
-          </label>
-          {!teacher && (
-            <label className="grid gap-2">
-              当前年级
-              <select
-                className="field"
-                disabled={saving}
-                value={grade}
-                onChange={(e) => setGrade(grades[e.target.selectedIndex])}
-              >
-                {grades.map((g) => (
-                  <option key={g}>{g}</option>
-                ))}
-              </select>
+              目标考区
             </label>
+            <SearchCombobox
+              id="orrery-province-combobox"
+              ariaLabel="目标考区"
+              value={code}
+              onChange={setCode}
+              options={provinceOptions}
+              disabled={saving}
+              placeholder="选择目标考区"
+              searchPlaceholder="搜索省份、卷区或简码…"
+              emptyText="未找到匹配考区"
+            />
+          </div>
+
+          {!teacher && (
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-[var(--ink-2)]">
+                当前年级
+              </span>
+              <SegmentedControl
+                ariaLabel="当前年级"
+                options={GRADE_OPTIONS}
+                value={grade}
+                onChange={(next) => {
+                  if (!saving) setGrade(next)
+                }}
+                tone="indigo"
+                size="md"
+                fullWidth
+                layoutId="orrery-settings-grade"
+              />
+            </div>
           )}
         </div>
-        {profile.error && <ErrorNotice error={profile.error} retry={profile.reload} />}
+
+        {profile.error && (
+          <ErrorNotice error={profile.error} retry={profile.reload} />
+        )}
         {profile.loading && !region && <Loading />}
+
         {region && (
-          <div>
-            <div className="space-y-2 rounded-lg bg-[var(--paper)] p-4 leading-relaxed">
-              <div className="row justify-between">
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="badge blue">{region.exam_region || '全国通用'}</span>
                 <button
                   type="button"
@@ -126,69 +302,146 @@ export function ProvinceSettings({ onClose, onSaved }: Close & { onSaved: (user:
                   <ArrowRight size={13} />
                 </button>
               </div>
-              <p className="flex items-start gap-2 font-semibold">
-                <MapPin size={17} className="mt-0.5 shrink-0 text-[var(--blue)]" />
-                {region.exam_mode}
+              <p className="flex items-start gap-2 text-sm font-semibold text-[var(--ink)]">
+                <MapPin
+                  size={16}
+                  className="mt-0.5 shrink-0 text-[var(--indigo)]"
+                />
+                <span>{region.exam_mode}</span>
               </p>
-              <p className="muted flex items-start gap-2 text-sm">
-                <BookOpen size={17} className="mt-0.5 shrink-0" />
-                {region.textbook_version}
+              <p className="flex items-start gap-2 text-xs leading-relaxed text-[var(--muted)]">
+                <BookOpen size={15} className="mt-0.5 shrink-0" />
+                <span>{region.textbook_version}</span>
               </p>
             </div>
-            {subjects.map(({ key, name, Icon }) => (
-              <section
-                key={key}
-                className="space-y-2 border-b border-[var(--line)] py-5 last:pb-0 last:border-0"
-              >
-                <h3 className="flex items-center gap-2 text-base font-semibold">
-                  <Icon size={18} className="text-[var(--teal)]" />
-                  {name}
-                </h3>
-                <p className="leading-7">
-                  <MathText
-                    text={region[(key + '_style') as 'math_style' | 'physics_style' | 'chemistry_style']}
-                  />
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {region.high_freq_topics[key]?.map((topic) => (
-                    <span key={topic} className="badge">
-                      <MathText text={topic} />
-                    </span>
-                  ))}
-                </div>
-              </section>
-            ))}
+
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] divide-y divide-[var(--line)]">
+              {SUBJECTS.map(({ key, name, Icon, accent }) => {
+                const styleText =
+                  region[
+                    (key + '_style') as
+                      | 'math_style'
+                      | 'physics_style'
+                      | 'chemistry_style'
+                  ]
+                const topics = region.high_freq_topics[key] ?? []
+                return (
+                  <section key={key} className="p-3.5 space-y-2">
+                    <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                      <Icon size={15} style={{ color: accent }} />
+                      {name}
+                    </h3>
+                    <p className="text-xs leading-6 text-[var(--ink-2)]">
+                      <MathText text={styleText} />
+                    </p>
+                    {topics.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {topics.map((topic) => (
+                          <span key={topic} className="badge text-[11.5px]">
+                            <MathText text={topic} />
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
           </div>
         )}
+
         {error && <ErrorNotice error={error} />}
-        <div className="row province-actions sticky bottom-0 justify-end border-t border-line bg-[var(--surface)] py-4">
-          <button type="button" className="btn ghost" onClick={onClose}>
-            取消
-          </button>
-          <button className="btn primary" disabled={saving || !region}>
-            <Check size={16} />
-            {saving ? '保存中…' : '保存设置'}
-          </button>
-        </div>
       </form>
-    </Modal>
+    </SpatialDrawer>
   )
 }
 
-function ChatGPTOAuthModal({
-  accounts,
-  activeAccount,
-  onClose,
-  onSuccess,
+export function ModelSettings({ onClose }: Close) {
+  const { data, loading, error, reload } = useLoad(
+    async () => (await api.get<LLMCatalog>('/api/llm/catalog')).data,
+    [],
+  )
+
+  return (
+    <SpatialDrawer
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+      direction="right"
+      sectionMarker="§ 书房设置"
+      title="模型与连接设置"
+      description="管理订阅直连、自定义接口与默认思考深度"
+      className="orrery-drawer-content--legacy"
+    >
+      {loading && !data ? (
+        <Loading />
+      ) : error && !data ? (
+        <ErrorNotice error={error} retry={reload} />
+      ) : data ? (
+        <ModelSettingsContent catalog={data} reload={reload} />
+      ) : (
+        <ErrorNotice error="暂无模型目录" retry={reload} />
+      )}
+    </SpatialDrawer>
+  )
+}
+
+function TestResultCard({ res }: { res: LLMTestResponse }) {
+  return (
+    <div
+      className="rounded-xl border p-3.5 text-xs space-y-1.5"
+      style={{
+        background: res.ok ? 'var(--emerald-soft)' : 'var(--crimson-soft)',
+        borderColor: res.ok
+          ? 'color-mix(in srgb, var(--emerald) 30%, transparent)'
+          : 'color-mix(in srgb, var(--crimson) 30%, transparent)',
+        color: res.ok ? 'var(--emerald)' : 'var(--crimson)',
+      }}
+    >
+      <div className="flex items-center gap-2 font-semibold">
+        {res.ok ? <CircleCheck size={15} /> : <CircleAlert size={15} />}
+        <span>
+          {res.ok ? '连通性测试通过' : '连通性测试失败'} · {res.model_name}
+        </span>
+        <span className="ml-auto font-mono orrery-tabular">{res.latency_ms} ms</span>
+      </div>
+      <p className="break-words leading-relaxed opacity-90">{res.message}</p>
+    </div>
+  )
+}
+
+function ModelSettingsContent({
+  catalog,
+  reload,
 }: {
-  accounts: ChatGPTAccountInfo[]
-  activeAccount?: ChatGPTAccountInfo | null
-  onClose: () => void
-  onSuccess: () => void
+  catalog: LLMCatalog
+  reload: () => void
 }) {
   const { notify } = useWorkspace()
-  const [selectedVal, setSelectedVal] = useState<string>(activeAccount ? String(activeAccount.id) : 'add')
-  const [allowBg, setAllowBg] = useState<boolean>(activeAccount?.allow_background ?? false)
+  const [view, setView] = useState<DrawerView>({ kind: 'root' })
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  const [testRes, setTestRes] = useState<LLMTestResponse | null>(null)
+
+  // Provider editor state
+  const [baseUrl, setBaseUrl] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [showKey, setShowKey] = useState(false)
+  const [customModel, setCustomModel] = useState('')
+
+  // ChatGPT OAuth sub-view state
+  const active = catalog.active
+  const sub = catalog.subscriptions[0]
+  const oauthAccounts = sub?.accounts ?? []
+  const activeOAuth = sub?.active_account ?? null
+
+  const [selectedOAuthVal, setSelectedOAuthVal] = useState<string>(
+    activeOAuth ? String(activeOAuth.id) : 'add',
+  )
+  const [allowBg, setAllowBg] = useState<boolean>(
+    activeOAuth?.allow_background ?? false,
+  )
   const [pendingSession, setPendingSession] = useState<{
     session_id: string
     auth_url: string
@@ -196,11 +449,28 @@ function ChatGPTOAuthModal({
   } | null>(null)
   const [manualUrl, setManualUrl] = useState('')
   const [showManual, setShowManual] = useState(false)
-  const [busy, setBusy] = useState('')
-  const [err, setErr] = useState('')
 
-  const selectedAccount = accounts.find((a) => String(a.id) === selectedVal) ?? null
+  // Keep selected OAuth account synchronized when catalog refreshes
+  useEffect(() => {
+    if (selectedOAuthVal === 'add') {
+      if (activeOAuth && oauthAccounts.length > 0 && view.kind === 'root') {
+        setSelectedOAuthVal(String(activeOAuth.id))
+        setAllowBg(activeOAuth.allow_background)
+      }
+      return
+    }
+    const found = oauthAccounts.find((a) => String(a.id) === selectedOAuthVal)
+    if (!found) {
+      if (activeOAuth) {
+        setSelectedOAuthVal(String(activeOAuth.id))
+        setAllowBg(activeOAuth.allow_background)
+      } else {
+        setSelectedOAuthVal('add')
+      }
+    }
+  }, [activeOAuth, oauthAccounts, selectedOAuthVal, view.kind])
 
+  // Poll pending browser OAuth session
   useEffect(() => {
     if (!pendingSession) return
     let alive = true
@@ -210,27 +480,112 @@ function ChatGPTOAuthModal({
           status: 'pending' | 'succeeded' | 'failed' | 'expired'
           account?: ChatGPTAccountInfo
           error?: string
-        }>('/api/oauth/chatgpt/status/' + encodeURIComponent(pendingSession.session_id))
+        }>(
+          '/api/oauth/chatgpt/status/' +
+            encodeURIComponent(pendingSession.session_id),
+        )
         if (!alive) return
         if (data.status === 'succeeded' && data.account) {
           window.clearInterval(timer)
           setPendingSession(null)
-          notify(`已授权连接 ChatGPT 账号：${data.account.email}`)
-          onSuccess()
+          setManualUrl('')
+          setShowManual(false)
+          setSelectedOAuthVal(String(data.account.id))
+          setAllowBg(data.account.allow_background)
+          notify(`已连接 ChatGPT 账号：${data.account.email}`)
+          reload()
         } else if (data.status === 'failed' || data.status === 'expired') {
           window.clearInterval(timer)
           setPendingSession(null)
           setErr(data.error || 'ChatGPT 浏览器授权未完成，请重试。')
         }
       } catch {
-        /* keep polling */
+        /* keep polling softly */
       }
     }, 1500)
     return () => {
       alive = false
       window.clearInterval(timer)
     }
-  }, [pendingSession, notify, onSuccess])
+  }, [pendingSession, notify, reload])
+
+  const effort = normalizeEffort(active.reasoning_effort)
+  const selectedOAuthAccount =
+    oauthAccounts.find((a) => String(a.id) === selectedOAuthVal) ?? null
+  const editingProvider =
+    view.kind === 'provider'
+      ? catalog.api_providers.find((p) => p.id === view.providerId) ?? null
+      : null
+
+  function goRoot() {
+    setView({ kind: 'root' })
+    setErr('')
+    setTestRes(null)
+    setShowKey(false)
+  }
+
+  function openChatGPTView() {
+    setErr('')
+    setTestRes(null)
+    setSelectedOAuthVal(activeOAuth ? String(activeOAuth.id) : 'add')
+    setAllowBg(activeOAuth?.allow_background ?? false)
+    setView({ kind: 'chatgpt' })
+  }
+
+  function openProviderView(p: LLMCatalog['api_providers'][number]) {
+    setBaseUrl(p.base_url || '')
+    setApiKey('')
+    setShowKey(false)
+    setCustomModel(
+      active.provider === p.id && active.model_name
+        ? active.model_name
+        : p.models[0] || '',
+    )
+    setTestRes(null)
+    setErr('')
+    setView({ kind: 'provider', providerId: p.id })
+  }
+
+  async function activateModel(
+    provider: string,
+    modelName: string,
+    nextEffort: ReasoningEffort = effort,
+  ) {
+    setBusy('switch')
+    setErr('')
+    try {
+      await api.post<LLMConfigOut>('/api/llm/switch', {
+        provider,
+        model_name: modelName,
+        reasoning_effort: nextEffort,
+      })
+      notify(`已将 ${modelName} 设为当前默认`)
+      reload()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function updateEffort(nextEffort: ReasoningEffort) {
+    if (active.source === 'unconfigured' || nextEffort === effort || busy) return
+    setBusy('effort')
+    setErr('')
+    try {
+      await api.post<LLMConfigOut>('/api/llm/switch', {
+        provider: active.provider,
+        model_name: active.model_name,
+        reasoning_effort: nextEffort,
+      })
+      notify(`默认思考深度已调整为「${EFFORT_LABEL[nextEffort]}」`)
+      reload()
+    } catch (e) {
+      setErr(errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
 
   async function startBrowserAuth() {
     setBusy('auth')
@@ -263,8 +618,11 @@ function ChatGPTOAuthModal({
         { session_id: pendingSession.session_id, callback_url: manualUrl.trim() },
       )
       setPendingSession(null)
-      notify(`已授权连接 ChatGPT 账号：${data.account.email}`)
-      onSuccess()
+      setManualUrl('')
+      setShowManual(false)
+      setSelectedOAuthVal(String(data.account.id))
+      notify(`已连接 ChatGPT 账号：${data.account.email}`)
+      reload()
     } catch (ex) {
       setErr(errorMessage(ex))
     } finally {
@@ -272,13 +630,13 @@ function ChatGPTOAuthModal({
     }
   }
 
-  async function switchAccount(id: number) {
-    setBusy('select')
+  async function selectChatGPTAccount(accountId: number) {
+    setBusy('acct')
     setErr('')
     try {
-      await api.post(`/api/oauth/chatgpt/accounts/${id}/select`)
-      notify('已切换当前 ChatGPT 授权账号')
-      onSuccess()
+      await api.post(`/api/oauth/chatgpt/accounts/${accountId}/select`)
+      notify('已切换当前 ChatGPT 账号')
+      reload()
     } catch (e) {
       setErr(errorMessage(e))
     } finally {
@@ -288,256 +646,31 @@ function ChatGPTOAuthModal({
 
   async function toggleBackground(next: boolean) {
     setAllowBg(next)
-    if (selectedAccount) {
+    if (selectedOAuthAccount) {
       try {
-        await api.patch(`/api/oauth/chatgpt/accounts/${selectedAccount.id}`, { allow_background: next })
+        await api.patch(`/api/oauth/chatgpt/accounts/${selectedOAuthAccount.id}`, {
+          allow_background: next,
+        })
       } catch {
         /* non-blocking */
       }
     }
   }
 
-  async function removeAccount(id: number) {
-    if (!confirm('确认断开此 ChatGPT 授权账号并清除本地凭据？')) return
-    setBusy('delete')
+  async function removeChatGPTAccount(account: ChatGPTAccountInfo) {
+    const ok = await confirmAction({
+      title: '断开此 ChatGPT 账号？',
+      description: `将移除 ${account.email} 的本机授权凭据，后续可随时重新连接。`,
+      confirmLabel: '确认断开',
+      cancelLabel: '取消',
+      tone: 'danger',
+    })
+    if (!ok) return
+    setBusy('delete_oauth')
     setErr('')
     try {
-      await api.delete(`/api/oauth/chatgpt/accounts/${id}`)
+      await api.delete(`/api/oauth/chatgpt/accounts/${account.id}`)
       notify('已断开该 ChatGPT 账号')
-      onSuccess()
-    } catch (e) {
-      setErr(errorMessage(e))
-    } finally {
-      setBusy('')
-    }
-  }
-
-  return (
-    <Modal title="ChatGPT" onClose={onClose}>
-      <div className="stack">
-        <select
-          className="field w-full"
-          aria-label="选择或添加 ChatGPT 账号"
-          value={selectedVal}
-          onChange={(e) => {
-            setSelectedVal(e.target.value)
-            const hit = accounts.find((a) => String(a.id) === e.target.value)
-            if (hit) setAllowBg(hit.allow_background)
-          }}
-        >
-          <option value="add">Add another account or workspace（添加新 ChatGPT 账号）</option>
-          {accounts.map((a) => (
-            <option key={a.id} value={String(a.id)}>
-              {a.email} · {a.plan_type.toUpperCase()} {a.is_active ? '（当前生效）' : ''}
-            </option>
-          ))}
-        </select>
-
-        <p className="muted text-xs leading-6">
-          Orrery 将您的 ChatGPT OAuth 授权凭据保存在本机数据库中，<strong>无需安装任何 CLI</strong>。
-          启用此连接后，相关对话上下文与教材内容将通过官方加密通道直接发送至 OpenAI，用量遵循您的
-          ChatGPT Plus / Pro 订阅计划限额。
-        </p>
-
-        <label className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-3.5 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={allowBg}
-            onChange={(e) => void toggleBackground(e.target.checked)}
-            className="mt-1"
-          />
-          <span className="text-xs leading-5">
-            <strong className="block text-sm text-[var(--ink)]">
-              Allow background use for all ChatGPT accounts
-            </strong>
-            <span className="muted">允许异步出题、错题巩固等后台任务使用您的 ChatGPT 订阅额度。</span>
-          </span>
-        </label>
-
-        <div className="row text-xs muted gap-4">
-          <a
-            href="https://openai.com/policies/privacy-policy"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline hover:text-[var(--ink)]"
-          >
-            OpenAI privacy
-          </a>
-          <a
-            href="https://chatgpt.com/#settings/Subscription"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline hover:text-[var(--ink)]"
-          >
-            Manage usage
-          </a>
-        </div>
-
-        {pendingSession && (
-          <div className="rounded-xl border border-[var(--blue)] bg-[var(--soft)] p-3.5 space-y-2.5 text-xs">
-            <div className="row justify-between font-semibold text-[var(--blue)]">
-              <span className="row">
-                <RefreshCw size={14} className="animate-spin" />
-                正在等待浏览器完成 OpenAI 登录授权…
-              </span>
-              <a
-                href={pendingSession.auth_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="link text-xs"
-              >
-                重新打开登录页
-                <ExternalLink size={12} />
-              </a>
-            </div>
-            <p className="muted leading-5">
-              已在新标签页打开 <code>auth.openai.com</code>。登录您的 ChatGPT 账号并确认授权后，本窗口会自动完成绑定。
-            </p>
-            <button
-              type="button"
-              className="link text-xs"
-              onClick={() => setShowManual((v) => !v)}
-            >
-              {showManual ? '收起手动回调输入' : '远程服务器部署 / 无法自动回跳？点此粘贴回调链接'}
-            </button>
-            {showManual && (
-              <form className="flex gap-2 pt-1" onSubmit={submitManualCallback}>
-                <input
-                  className="field flex-1"
-                  value={manualUrl}
-                  onChange={(e) => setManualUrl(e.target.value)}
-                  placeholder="粘贴浏览器跳转后的 http://localhost:1455/auth/callback?code=... 完整地址"
-                />
-                <button className="btn primary text-xs" disabled={busy === 'manual' || !manualUrl.trim()}>
-                  完成授权
-                </button>
-              </form>
-            )}
-          </div>
-        )}
-
-        {err && <ErrorNotice error={err} />}
-
-        <div className="row justify-between border-t border-[var(--line)] pt-4">
-          <div className="row">
-            {selectedAccount && (
-              <>
-                {!selectedAccount.is_active && (
-                  <button
-                    type="button"
-                    className="btn text-xs"
-                    disabled={!!busy}
-                    onClick={() => void switchAccount(selectedAccount.id)}
-                  >
-                    设为当前账号
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn ghost text-xs text-[var(--rose)]"
-                  disabled={!!busy}
-                  onClick={() => void removeAccount(selectedAccount.id)}
-                >
-                  <Trash2 size={13} />
-                  移除
-                </button>
-              </>
-            )}
-          </div>
-          <div className="row">
-            <button type="button" className="btn ghost" onClick={onClose}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busy === 'auth'}
-              onClick={() => void startBrowserAuth()}
-            >
-              <Sparkles size={15} />
-              {busy === 'auth' ? '正在打开 OpenAI…' : 'Continue with ChatGPT'}
-            </button>
-          </div>
-        </div>
-      </div>
-    </Modal>
-  )
-}
-
-export function ModelSettings({ onClose }: Close) {
-  const { data, loading, error, reload } = useLoad(
-    async () => (await api.get<LLMCatalog>('/api/llm/catalog')).data,
-    [],
-  )
-
-  return (
-    <Modal drawer title="模型中转站与订阅中心" onClose={onClose}>
-      {loading && !data ? (
-        <Loading />
-      ) : error && !data ? (
-        <ErrorNotice error={error} retry={reload} />
-      ) : data ? (
-        <RelayHub catalog={data} reload={reload} />
-      ) : (
-        <ErrorNotice error="暂无模型目录" retry={reload} />
-      )}
-    </Modal>
-  )
-}
-
-function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void }) {
-  const { notify } = useWorkspace()
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [showChatGPTModal, setShowChatGPTModal] = useState(false)
-  const [baseUrl, setBaseUrl] = useState('')
-  const [apiKey, setApiKey] = useState('')
-  const [customModel, setCustomModel] = useState('')
-  const [busy, setBusy] = useState('')
-  const [testRes, setTestRes] = useState<LLMTestResponse | null>(null)
-  const [err, setErr] = useState('')
-  const [runtimeInfo, setRuntimeInfo] = useState<DesktopRuntimeInfo | null>(null)
-
-  useEffect(() => {
-    void getDesktopRuntimeInfo().then(setRuntimeInfo)
-  }, [])
-
-  const active = catalog.active
-  const sub = catalog.subscriptions[0]
-  const oauthAccounts = sub?.accounts ?? []
-  const activeOAuth = sub?.active_account ?? null
-
-  function openEditor(p: LLMCatalog['api_providers'][number]) {
-    setEditingId(p.id)
-    setBaseUrl(p.base_url || '')
-    setApiKey('')
-    setCustomModel(p.models[0] || '')
-    setTestRes(null)
-    setErr('')
-  }
-
-  async function activateModel(provider: string, modelName: string, effort = active.reasoning_effort || 'medium') {
-    setBusy('switch')
-    setErr('')
-    try {
-      await api.post<LLMConfigOut>('/api/llm/switch', {
-        provider,
-        model_name: modelName,
-        reasoning_effort: effort,
-      })
-      notify(`已启用 ${modelName}`)
-      reload()
-    } catch (e) {
-      setErr(errorMessage(e))
-    } finally {
-      setBusy('')
-    }
-  }
-
-  async function selectChatGPTAccount(accountId: number) {
-    setBusy('acct')
-    try {
-      await api.post(`/api/oauth/chatgpt/accounts/${accountId}/select`)
-      notify('已切换 ChatGPT 订阅账号')
       reload()
     } catch (e) {
       setErr(errorMessage(e))
@@ -552,7 +685,7 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
     setErr('')
     try {
       await api.post(`/api/oauth/chatgpt/accounts/${activeOAuth.id}/refresh-models`)
-      notify('已从 OpenAI 同步最新订阅模型目录')
+      notify('已同步最新订阅模型目录')
       reload()
     } catch (e) {
       setErr(errorMessage(e))
@@ -561,10 +694,14 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
     }
   }
 
-  async function saveProvider(provider: LLMCatalog['api_providers'][number], activate: boolean) {
-    setBusy('save')
+  async function saveProvider(
+    provider: LLMCatalog['api_providers'][number],
+    activate: boolean,
+  ) {
+    setBusy(activate ? 'save_activate' : 'save')
     setErr('')
     setTestRes(null)
+    const shortName = shortProviderName(provider.name)
     try {
       await api.put('/api/llm/credentials/' + provider.id, {
         base_url: baseUrl.trim() || undefined,
@@ -576,10 +713,12 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
       if (isTauriDesktop() && apiKey.trim()) {
         await saveKeychainSecret(provider.id, apiKey.trim())
       }
-      notify(activate ? `已接入并启用 ${provider.name.split('（')[0]}` : `已保存 ${provider.name.split('（')[0]} 密钥`)
+      notify(
+        activate ? `已保存并将 ${shortName} 设为当前默认` : `已保存 ${shortName} 配置`,
+      )
       setApiKey('')
-      setEditingId(null)
       reload()
+      if (activate) goRoot()
     } catch (e) {
       setErr(errorMessage(e))
     } finally {
@@ -591,8 +730,10 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
     setBusy('fetch:' + providerId)
     setErr('')
     try {
-      const { data } = await api.post<{ count: number }>(`/api/llm/credentials/${providerId}/fetch-models`)
-      notify(`已同步 ${data.count} 个远程可用模型`)
+      const { data } = await api.post<{ count: number }>(
+        `/api/llm/credentials/${providerId}/fetch-models`,
+      )
+      notify(`已同步 ${data.count} 个可用模型`)
       reload()
     } catch (e) {
       setErr(errorMessage(e))
@@ -601,7 +742,12 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
     }
   }
 
-  async function testProvider(providerId: string, modelName: string, base?: string, key?: string) {
+  async function testProvider(
+    providerId: string,
+    modelName: string,
+    base?: string,
+    key?: string,
+  ) {
     setBusy('test:' + providerId)
     setErr('')
     setTestRes(null)
@@ -621,16 +767,26 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
     }
   }
 
-  async function removeProvider(providerId: string) {
-    if (!confirm('确认移除此提供商的已存密钥？')) return
-    setBusy('del:' + providerId)
+  async function removeProvider(provider: LLMCatalog['api_providers'][number]) {
+    const shortName = shortProviderName(provider.name)
+    const ok = await confirmAction({
+      title: `移除 ${shortName} 密钥？`,
+      description: '已保存的接口地址与密钥将从本机配置中清除，不会影响其他模型通道。',
+      confirmLabel: '移除密钥',
+      cancelLabel: '取消',
+      tone: 'danger',
+    })
+    if (!ok) return
+    setBusy('del:' + provider.id)
+    setErr('')
     try {
-      await api.delete('/api/llm/credentials/' + providerId)
+      await api.delete('/api/llm/credentials/' + provider.id)
       if (isTauriDesktop()) {
-        await deleteKeychainSecret(providerId)
+        await deleteKeychainSecret(provider.id)
       }
-      notify('已移除该提供商密钥')
+      notify(`已移除 ${shortName} 密钥`)
       reload()
+      goRoot()
     } catch (e) {
       setErr(errorMessage(e))
     } finally {
@@ -640,6 +796,7 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
 
   async function resetActive() {
     setBusy('reset')
+    setErr('')
     try {
       await api.delete('/api/llm/config')
       notify('已恢复为内置演示引擎')
@@ -651,352 +808,936 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
     }
   }
 
-  return (
-    <div className="stack">
-      {/* Active Model Banner */}
-      <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4">
-        <div className="row justify-between">
-          <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-            当前对话生效模型
-          </span>
-          <span className={active.source === 'unconfigured' ? 'badge' : 'badge teal'}>
-            {active.source === 'unconfigured'
-              ? '内置演示引擎'
-              : active.provider === 'chatgpt_oauth'
-                ? 'ChatGPT 浏览器授权'
-                : 'API 通道'}
-          </span>
-        </div>
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <strong className="text-base">
-            {active.source === 'unconfigured' ? '尚未选择外部模型' : active.model_name}
-          </strong>
-          {active.source !== 'unconfigured' && (
-            <span className="badge blue">思考深度: {active.reasoning_effort || 'medium'}</span>
-          )}
-        </div>
-        <p className="muted mt-1 text-xs">
-          支持直接浏览器登录 ChatGPT 授权账号，同时保留多个 API 密钥；在讲堂与星图底部随时一键切换。
-        </p>
-        {runtimeInfo && (
-          <div className="mt-3 pt-2.5 border-t border-[var(--line)] flex items-center justify-between gap-2 flex-wrap text-[11px]">
-            <span className="inline-flex items-center gap-1.5 text-[var(--ink)] font-medium">
-              {runtimeInfo.mode === 'tauri_desktop' ? (
-                <ShieldCheck size={13} className="text-[#2D6A5B]" />
-              ) : (
-                <Monitor size={13} className="text-[var(--muted)]" />
-              )}
-              {runtimeInfo.mode === 'tauri_desktop'
-                ? `Orrery Desktop v${runtimeInfo.app_version} · ${runtimeInfo.keychain_backend}`
-                : 'Web / PWA 运行模式 · 支持 desktop/ 一键构建 Tauri 轻量桌面端'}
-            </span>
-            <span className="muted font-mono">{runtimeInfo.platform}</span>
-          </div>
-        )}
-      </div>
+  const rootOAuthAccountOptions: SelectFieldOption[] = useMemo(
+    () => [
+      ...oauthAccounts.map((a) => ({
+        value: String(a.id),
+        label: a.email,
+        hint: `${a.plan_type.toUpperCase()}${a.is_active ? ' · 当前账号' : ''}`,
+      })),
+      {
+        value: 'manage',
+        label: '管理或添加其他账号…',
+      },
+    ],
+    [oauthAccounts],
+  )
 
-      {/* SECTION 1: SUBSCRIPTIONS (LearnHarness-Style Direct Browser OAuth) */}
-      {sub && (
-        <section className="space-y-3">
-          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-            SUBSCRIPTIONS · 直接授权订阅
-          </div>
-          <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="row">
-                <Sparkles size={16} className="text-[var(--teal)]" />
-                <strong>ChatGPT</strong>
-                {activeOAuth ? (
-                  <select
-                    className="field !py-1 !px-2.5 text-xs"
-                    aria-label="切换已授权 ChatGPT 账号"
-                    value={String(activeOAuth.id)}
-                    onChange={(e) => {
-                      if (e.target.value === 'add') setShowChatGPTModal(true)
-                      else void selectChatGPTAccount(Number(e.target.value))
-                    }}
-                  >
-                    {oauthAccounts.map((a) => (
-                      <option key={a.id} value={String(a.id)}>
-                        {a.email} ({a.plan_type.toUpperCase()})
-                      </option>
-                    ))}
-                    <option value="add">+ 添加另一个账号…</option>
-                  </select>
-                ) : (
-                  <span className="badge">未授权</span>
-                )}
+  const subViewOAuthOptions: SelectFieldOption[] = useMemo(
+    () => [
+      ...oauthAccounts.map((a) => ({
+        value: String(a.id),
+        label: a.email,
+        hint: `${a.plan_type.toUpperCase()}${a.is_active ? ' · 当前生效' : ''}`,
+      })),
+      {
+        value: 'add',
+        label: '连接新的 ChatGPT 账号',
+        hint: '通过浏览器授权绑定其他账号或工作区',
+      },
+    ],
+    [oauthAccounts],
+  )
+
+  const configuredApiCount = catalog.api_providers.filter((p) => p.configured).length
+
+  const activeProviderLabel =
+    active.source === 'unconfigured'
+      ? '内置演示引擎'
+      : active.provider === 'chatgpt_oauth'
+        ? activeOAuth
+          ? `ChatGPT · ${activeOAuth.email}`
+          : 'ChatGPT 订阅'
+        : shortProviderName(
+            catalog.api_providers.find((p) => p.id === active.provider)?.name ??
+              active.provider,
+          )
+
+  const viewKey =
+    view.kind === 'provider' ? `provider:${view.providerId}` : view.kind
+
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      {view.kind === 'root' && (
+        <motion.div
+          key={viewKey}
+          initial={{ opacity: 0, x: -10 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: -10 }}
+          transition={EASE_OUT_FAST}
+          className="space-y-6"
+        >
+          {/* Current Default Model Summary */}
+          <section className="rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--muted)]">
+                当前默认模型
+              </span>
+              <span
+                className={
+                  active.source === 'unconfigured' ? 'badge' : 'badge teal'
+                }
+              >
+                {active.source === 'unconfigured'
+                  ? '内置演示'
+                  : active.provider === 'chatgpt_oauth'
+                    ? '订阅直连'
+                    : '自定义接口'}
+              </span>
+            </div>
+
+            <div className="space-y-0.5">
+              <div
+                className="text-base font-semibold text-[var(--ink)] break-words"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                {active.source === 'unconfigured'
+                  ? '尚未配置外部模型'
+                  : active.model_name}
               </div>
-              <div className="row">
-                {activeOAuth && (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="同步 OpenAI 订阅模型目录"
-                    disabled={!!busy}
-                    onClick={() => void refreshChatGPTModels()}
-                  >
-                    <RefreshCw size={14} className={busy === 'refresh_oauth' ? 'animate-spin' : ''} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={activeOAuth ? 'btn text-xs' : 'btn primary text-xs'}
-                  onClick={() => setShowChatGPTModal(true)}
-                >
-                  {activeOAuth ? 'Manage...' : 'Connect ChatGPT'}
-                </button>
+              <div className="text-xs text-[var(--muted)]">
+                {active.source === 'unconfigured'
+                  ? '当前由内置演示引擎提供基础示例，连接外部模型后即可启用完整推导与识图能力。'
+                  : activeProviderLabel}
               </div>
             </div>
 
-            <p className="muted text-xs leading-5">{sub.notes}</p>
-
-            {activeOAuth && (
-              <>
-                <div className="flex flex-wrap gap-1.5">
-                  {sub.models.map((m) => {
-                    const isCur =
-                      active.source !== 'unconfigured' &&
-                      active.provider === 'chatgpt_oauth' &&
-                      active.model_name === m.id
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        disabled={!!busy}
-                        className={isCur ? 'badge teal' : 'badge'}
-                        onClick={() => void activateModel('chatgpt_oauth', m.id)}
-                      >
-                        {isCur && <Check size={12} />}
-                        {m.id}
-                      </button>
-                    )
-                  })}
-                </div>
-                <div className="row justify-between pt-1">
-                  <button
-                    type="button"
-                    className="btn text-xs"
-                    disabled={!!busy}
-                    onClick={() =>
-                      void testProvider(
-                        'chatgpt_oauth',
-                        active.provider === 'chatgpt_oauth' ? active.model_name : sub.models[0]?.id || 'gpt-6.3-astra',
-                      )
-                    }
-                  >
-                    <Activity size={14} />
-                    {busy === 'test:chatgpt_oauth' ? '正在测试授权连接…' : '测试 ChatGPT 授权连通性'}
-                  </button>
-                  <span className="muted text-xs">直接 HTTPS 流式通信 · 无需 CLI</span>
-                </div>
-              </>
+            {active.source !== 'unconfigured' && (
+              <div className="pt-2.5 border-t border-[var(--line)] flex items-center justify-between gap-3 flex-wrap">
+                <span className="text-xs font-medium text-[var(--ink-2)]">
+                  默认思考深度
+                </span>
+                <SegmentedControl
+                  ariaLabel="默认思考深度"
+                  options={EFFORT_OPTIONS}
+                  value={effort}
+                  onChange={(next) => void updateEffort(next)}
+                  size="xs"
+                  tone="indigo"
+                  layoutId="orrery-settings-effort"
+                />
+              </div>
             )}
-          </div>
-        </section>
-      )}
+          </section>
 
-      {/* SECTION 2: MODEL API KEYS (Multi-Provider Vault) */}
-      <section className="space-y-2.5">
-        <div className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-          MODEL API KEYS · 多源 API 与中转站库
-        </div>
-        <div className="space-y-2">
-          {catalog.api_providers.map((p) => {
-            const isEditing = editingId === p.id
-            const isCurProvider = active.source !== 'unconfigured' && active.provider === p.id
-            return (
-              <div
-                key={p.id}
-                className={
-                  'rounded-xl border p-3.5 transition-colors ' +
-                  (isCurProvider
-                    ? 'border-[var(--blue)] bg-[var(--soft)]'
-                    : 'border-[var(--line)] bg-[var(--surface-2)]')
-                }
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="row">
-                      <KeyRound size={14} className={p.configured ? 'text-[var(--teal)]' : 'text-[var(--muted)]'} />
-                      <strong className="text-sm truncate">{p.name.split('（')[0]}</strong>
-                      {p.configured && <span className="badge teal">已接入</span>}
-                    </div>
-                    <div className="muted mt-0.5 text-xs font-mono truncate">
-                      {p.masked_api_key ? `${p.masked_api_key} · ` : ''}
-                      {p.models.length} 个模型
-                    </div>
-                  </div>
-                  <div className="row shrink-0">
-                    {p.configured && (
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title="同步远程 /models 列表"
-                        disabled={!!busy}
-                        onClick={() => void fetchRemote(p.id)}
+          {/* § 01 订阅直连 */}
+          {sub && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h3 className="flex items-baseline gap-2 text-sm font-semibold text-[var(--ink)]">
+                  <span className="orrery-section-num">§ 01</span>
+                  <span style={{ fontFamily: 'var(--font-serif)' }}>订阅直连</span>
+                </h3>
+                <span className="text-xs text-[var(--muted)]">
+                  {activeOAuth ? `已连接 ${oauthAccounts.length} 个账号` : '未连接'}
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] overflow-hidden">
+                <div className="p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-[var(--line)]"
+                        style={{
+                          background: activeOAuth
+                            ? 'var(--emerald-soft)'
+                            : 'var(--surface-2)',
+                          color: activeOAuth ? 'var(--emerald)' : 'var(--muted)',
+                        }}
                       >
-                        <RefreshCw size={14} className={busy === 'fetch:' + p.id ? 'animate-spin' : ''} />
-                      </button>
+                        <Sparkles size={15} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <strong className="text-sm text-[var(--ink)]">
+                            ChatGPT
+                          </strong>
+                          <span
+                            className={activeOAuth ? 'badge teal' : 'badge'}
+                          >
+                            {activeOAuth ? '已连接' : '未连接'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--muted)] truncate">
+                          {activeOAuth
+                            ? `${activeOAuth.email} · ${activeOAuth.plan_type.toUpperCase()}`
+                            : '点击「连接 ChatGPT 账号」在浏览器完成登录授权'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {activeOAuth ? (
+                      <TactileButton
+                        variant="outline"
+                        size="xs"
+                        iconRight={<ChevronRight size={14} />}
+                        onClick={openChatGPTView}
+                      >
+                        ChatGPT 订阅管理
+                      </TactileButton>
+                    ) : (
+                      <TactileButton
+                        variant="primary"
+                        size="xs"
+                        iconRight={<ChevronRight size={14} />}
+                        onClick={openChatGPTView}
+                      >
+                        连接 ChatGPT 账号
+                      </TactileButton>
                     )}
+                  </div>
+
+                  {activeOAuth && (
+                    <>
+                      {oauthAccounts.length > 1 && (
+                        <SelectField
+                          ariaLabel="切换已连接 ChatGPT 账号"
+                          size="sm"
+                          value={String(activeOAuth.id)}
+                          options={rootOAuthAccountOptions}
+                          disabled={!!busy}
+                          onChange={(val) => {
+                            if (val === 'manage') openChatGPTView()
+                            else void selectChatGPTAccount(Number(val))
+                          }}
+                        />
+                      )}
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {sub.models.map((m) => {
+                          const isCur =
+                            active.source !== 'unconfigured' &&
+                            active.provider === 'chatgpt_oauth' &&
+                            active.model_name === m.id
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              disabled={!!busy}
+                              title={
+                                isCur
+                                  ? '当前默认模型'
+                                  : `将 ${m.id} 设为当前默认`
+                              }
+                              className={
+                                (isCur ? 'badge blue' : 'badge') +
+                                ' cursor-pointer hover:border-[var(--indigo)] transition-colors'
+                              }
+                              onClick={() =>
+                                void activateModel('chatgpt_oauth', m.id)
+                              }
+                            >
+                              {isCur && <Check size={12} />}
+                              {m.id}
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--line)]">
+                        <TactileButton
+                          variant="ghost"
+                          size="xs"
+                          loading={busy === 'test:chatgpt_oauth'}
+                          disabled={!!busy && busy !== 'test:chatgpt_oauth'}
+                          iconLeft={<Activity size={13} />}
+                          onClick={() =>
+                            void testProvider(
+                              'chatgpt_oauth',
+                              active.provider === 'chatgpt_oauth'
+                                ? active.model_name
+                                : sub.models[0]?.id || 'gpt-6.3-astra',
+                            )
+                          }
+                        >
+                          测试连通性
+                        </TactileButton>
+                        <TactileButton
+                          variant="ghost"
+                          size="xs"
+                          disabled={!!busy}
+                          iconLeft={
+                            <RefreshCw
+                              size={13}
+                              className={
+                                busy === 'refresh_oauth' ? 'animate-spin' : ''
+                              }
+                            />
+                          }
+                          onClick={() => void refreshChatGPTModels()}
+                        >
+                          同步目录
+                        </TactileButton>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* § 02 自定义接口 */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <h3 className="flex items-baseline gap-2 text-sm font-semibold text-[var(--ink)]">
+                <span className="orrery-section-num">§ 02</span>
+                <span style={{ fontFamily: 'var(--font-serif)' }}>自定义接口</span>
+              </h3>
+              <span className="text-xs text-[var(--muted)] orrery-tabular">
+                {`${configuredApiCount} / ${catalog.api_providers.length} 已配置`}
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] divide-y divide-[var(--line)] overflow-hidden">
+              {catalog.api_providers.map((p) => {
+                const isCurProvider =
+                  active.source !== 'unconfigured' && active.provider === p.id
+                const shortName = shortProviderName(p.name)
+                const metaText = p.masked_api_key
+                  ? `${p.masked_api_key} · ${p.models.length} 个模型`
+                  : `${p.models.length} 个模型`
+
+                return (
+                  <div
+                    key={p.id}
+                    className="transition-colors"
+                    style={{
+                      background: isCurProvider ? 'var(--indigo-wash)' : undefined,
+                    }}
+                  >
                     <button
                       type="button"
-                      className="btn text-xs"
-                      onClick={() => (isEditing ? setEditingId(null) : openEditor(p))}
+                      className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[var(--surface-2)]/60 transition-colors cursor-pointer"
+                      onClick={() => openProviderView(p)}
                     >
-                      {isEditing ? '收起' : p.configured ? '管理' : '接入'}
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <KeyRound
+                          size={15}
+                          className="shrink-0"
+                          style={{
+                            color: isCurProvider
+                              ? 'var(--indigo)'
+                              : p.configured
+                                ? 'var(--emerald)'
+                                : 'var(--muted)',
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-medium text-[var(--ink)] truncate">
+                              {shortName}
+                            </span>
+                            {isCurProvider ? (
+                              <span className="badge blue">当前默认</span>
+                            ) : p.configured ? (
+                              <span className="badge teal">已配置</span>
+                            ) : null}
+                          </div>
+                          <div className="mt-0.5 text-xs font-mono text-[var(--muted)] truncate orrery-tabular">
+                            {metaText}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1 shrink-0 text-xs text-[var(--muted)]">
+                        {p.configured ? '编辑接口' : '配置'}
+                        <ChevronRight size={14} />
+                      </span>
                     </button>
+
+                    {p.configured && p.models.length > 0 && (
+                      <div className="px-4 pb-3 -mt-1 flex flex-wrap items-center gap-1.5">
+                        {p.models.slice(0, 4).map((m) => {
+                          const isActiveModel =
+                            isCurProvider && active.model_name === m
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              disabled={!!busy}
+                              title={
+                                isActiveModel
+                                  ? '当前默认模型'
+                                  : `将 ${m} 设为当前默认`
+                              }
+                              className={
+                                (isActiveModel ? 'badge blue' : 'badge') +
+                                ' cursor-pointer hover:border-[var(--indigo)] transition-colors'
+                              }
+                              onClick={() => void activateModel(p.id, m)}
+                            >
+                              {isActiveModel && <Check size={11} />}
+                              {m}
+                            </button>
+                          )
+                        })}
+                        {p.models.length > 4 && (
+                          <button
+                            type="button"
+                            className="text-[11.5px] text-[var(--muted)] hover:text-[var(--indigo)] px-1.5 py-0.5 cursor-pointer"
+                            onClick={() => openProviderView(p)}
+                          >
+                            +{p.models.length - 4} 更多
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+
+          {err && <ErrorNotice error={err} />}
+          {testRes && <TestResultCard res={testRes} />}
+
+          {active.source === 'user_byok' && (
+            <div className="pt-2 border-t border-[var(--line)]">
+              <TactileButton
+                variant="ghost"
+                size="xs"
+                disabled={!!busy}
+                loading={busy === 'reset'}
+                iconLeft={<RotateCcw size={13} />}
+                onClick={() => void resetActive()}
+              >
+                恢复内置演示引擎
+              </TactileButton>
+            </div>
+          )}
+        </motion.div>
+      )}
+
+      {view.kind === 'chatgpt' && (
+        <motion.div
+          key={viewKey}
+          initial={{ opacity: 0, x: 16 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: 16 }}
+          transition={EASE_OUT_FAST}
+          className="space-y-5"
+        >
+          {/* Hierarchical Sub-View Header */}
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--line)]">
+            <TactileButton
+              variant="ghost"
+              size="xs"
+              iconLeft={<ChevronLeft size={15} />}
+              onClick={goRoot}
+            >
+              返回设置
+            </TactileButton>
+            <span
+              className="text-sm font-semibold text-[var(--ink)]"
+              style={{ fontFamily: 'var(--font-serif)' }}
+            >
+              ChatGPT 订阅管理
+            </span>
+          </div>
+
+          {oauthAccounts.length > 0 && (
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-[var(--ink-2)]">
+                已连接账号
+              </span>
+              <SelectField
+                ariaLabel="选择或添加 ChatGPT 账号"
+                value={selectedOAuthVal}
+                options={subViewOAuthOptions}
+                disabled={!!busy}
+                onChange={(val) => {
+                  setSelectedOAuthVal(val)
+                  const hit = oauthAccounts.find((a) => String(a.id) === val)
+                  if (hit) setAllowBg(hit.allow_background)
+                }}
+              />
+            </div>
+          )}
+
+          <p className="text-xs leading-6 text-[var(--muted)]">
+            授权凭据仅保存在本机。点击「连接 ChatGPT 账号」后将在浏览器打开官方登录页，授权完成即可直接调用您的 ChatGPT Plus / Pro 订阅额度。
+          </p>
+
+          <label className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allowBg}
+              onChange={(e) => void toggleBackground(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span className="text-xs leading-5 space-y-0.5">
+              <strong className="block text-[13px] font-medium text-[var(--ink)]">
+                允许后台任务使用订阅额度
+              </strong>
+              <span className="text-[var(--muted)]">
+                用于异步出题、讲义生成与错题巩固等后台任务。
+              </span>
+            </span>
+          </label>
+
+          {selectedOAuthAccount && (
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-[var(--ink)] truncate">
+                    {selectedOAuthAccount.email}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                    <span className="badge">
+                      {selectedOAuthAccount.plan_type.toUpperCase()}
+                    </span>
+                    {selectedOAuthAccount.is_active && (
+                      <span className="badge teal">当前生效账号</span>
+                    )}
                   </div>
                 </div>
+                <div className="flex items-center gap-1.5">
+                  {!selectedOAuthAccount.is_active && (
+                    <TactileButton
+                      variant="outline"
+                      size="xs"
+                      disabled={!!busy}
+                      loading={busy === 'acct'}
+                      onClick={() =>
+                        void selectChatGPTAccount(selectedOAuthAccount.id)
+                      }
+                    >
+                      设为当前账号
+                    </TactileButton>
+                  )}
+                  <TactileButton
+                    variant="ghost"
+                    size="xs"
+                    disabled={!!busy}
+                    className="!text-[var(--crimson)]"
+                    iconLeft={<Trash2 size={13} />}
+                    onClick={() =>
+                      void removeChatGPTAccount(selectedOAuthAccount)
+                    }
+                  >
+                    断开
+                  </TactileButton>
+                </div>
+              </div>
 
-                {p.configured && !isEditing && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {p.models.slice(0, 6).map((m) => {
-                      const isActiveModel = isCurProvider && active.model_name === m
+              {sub && sub.models.length > 0 && selectedOAuthAccount.is_active && (
+                <div className="space-y-2 pt-2.5 border-t border-[var(--line)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--ink-2)]">
+                      选择订阅模型（点击设为当前默认）
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      className="link text-xs"
+                      onClick={() => void refreshChatGPTModels()}
+                    >
+                      <RefreshCw
+                        size={12}
+                        className={busy === 'refresh_oauth' ? 'animate-spin' : ''}
+                      />
+                      同步目录
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sub.models.map((m) => {
+                      const isCur =
+                        active.source !== 'unconfigured' &&
+                        active.provider === 'chatgpt_oauth' &&
+                        active.model_name === m.id
                       return (
                         <button
-                          key={m}
+                          key={m.id}
                           type="button"
                           disabled={!!busy}
-                          className={isActiveModel ? 'badge blue' : 'badge'}
-                          onClick={() => void activateModel(p.id, m)}
+                          className={
+                            (isCur ? 'badge blue' : 'badge') +
+                            ' cursor-pointer hover:border-[var(--indigo)] transition-colors'
+                          }
+                          onClick={() =>
+                            void activateModel('chatgpt_oauth', m.id)
+                          }
                         >
-                          {isActiveModel && <Check size={12} />}
-                          {m}
+                          {isCur && <Check size={12} />}
+                          {m.id}
                         </button>
                       )
                     })}
                   </div>
-                )}
+                </div>
+              )}
 
-                {isEditing && (
-                  <div className="mt-3 space-y-3 border-t border-[var(--line)] pt-3">
-                    <p className="muted text-xs">{p.notes}</p>
-                    <label className="grid gap-1 text-xs">
-                      接口地址（Base URL，可填官方或任意兼容中转站）
-                      <input
-                        className="field"
-                        type="url"
-                        value={baseUrl}
-                        placeholder="https://api.openai.com/v1"
-                        onChange={(e) => setBaseUrl(e.target.value)}
-                      />
-                    </label>
-                    {p.requires_api_key && (
-                      <label className="grid gap-1 text-xs">
-                        API Key
-                        <input
-                          className="field"
-                          type="password"
-                          autoComplete="new-password"
-                          value={apiKey}
-                          placeholder={p.masked_api_key ? `已保存 ${p.masked_api_key}，留空沿用` : '输入 sk-... 密钥'}
-                          onChange={(e) => setApiKey(e.target.value)}
-                        />
-                      </label>
-                    )}
-                    <label className="grid gap-1 text-xs">
-                      默认 / 自定义模型 ID
-                      <input
-                        className="field"
-                        value={customModel}
-                        placeholder={p.models[0] || '如 gpt-5 / deepseek-reasoner'}
-                        onChange={(e) => setCustomModel(e.target.value)}
-                      />
-                    </label>
-                    <div className="row justify-between pt-1">
-                      <div className="row">
-                        <button
-                          type="button"
-                          className="btn text-xs"
-                          disabled={!!busy}
-                          onClick={() =>
-                            void testProvider(
-                              p.id,
-                              customModel.trim() || p.models[0] || 'gpt-4o-mini',
-                              baseUrl.trim(),
-                              apiKey.trim(),
-                            )
-                          }
-                        >
-                          <Activity size={13} />
-                          测试
-                        </button>
-                        {p.configured && (
-                          <button
-                            type="button"
-                            className="btn ghost text-xs text-[var(--rose)]"
-                            disabled={!!busy}
-                            onClick={() => void removeProvider(p.id)}
-                          >
-                            <Trash2 size={13} />
-                            移除
-                          </button>
-                        )}
-                      </div>
-                      <div className="row">
-                        <button
-                          type="button"
-                          className="btn text-xs"
-                          disabled={!!busy}
-                          onClick={() => void saveProvider(p, false)}
-                        >
-                          仅保存密钥
-                        </button>
-                        <button
-                          type="button"
-                          className="btn primary text-xs"
-                          disabled={!!busy}
-                          onClick={() => void saveProvider(p, true)}
-                        >
-                          <Check size={13} />
-                          保存并启用
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
+              {selectedOAuthAccount.is_active && (
+                <div className="pt-2 border-t border-[var(--line)]">
+                  <TactileButton
+                    variant="outline"
+                    size="xs"
+                    loading={busy === 'test:chatgpt_oauth'}
+                    disabled={!!busy && busy !== 'test:chatgpt_oauth'}
+                    iconLeft={<Activity size={13} />}
+                    onClick={() =>
+                      void testProvider(
+                        'chatgpt_oauth',
+                        active.provider === 'chatgpt_oauth'
+                          ? active.model_name
+                          : sub?.models[0]?.id || 'gpt-6.3-astra',
+                      )
+                    }
+                  >
+                    测试连通性
+                  </TactileButton>
+                </div>
+              )}
+            </div>
+          )}
+
+          {pendingSession && (
+            <div
+              className="rounded-xl border p-4 space-y-3 text-xs"
+              style={{
+                borderColor: 'color-mix(in srgb, var(--indigo) 38%, var(--line))',
+                background: 'var(--indigo-wash)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2 font-medium text-[var(--indigo)]">
+                <span className="inline-flex items-center gap-2">
+                  <RefreshCw size={14} className="animate-spin" />
+                  正在等待浏览器完成授权…
+                </span>
+                <a
+                  href={pendingSession.auth_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="link text-xs"
+                >
+                  重新打开授权页
+                  <ExternalLink size={12} />
+                </a>
               </div>
-            )
-          })}
-        </div>
-      </section>
+              <p className="text-[var(--ink-2)] leading-5">
+                已在新标签页打开 OpenAI 登录页。登录并确认授权后，此处将自动完成绑定。
+              </p>
+              <button
+                type="button"
+                className="link text-xs"
+                onClick={() => setShowManual((v) => !v)}
+              >
+                {showManual
+                  ? '收起手动回调输入'
+                  : '无法自动回跳？点此手动粘贴回调链接'}
+              </button>
+              {showManual && (
+                <form className="flex gap-2 pt-1" onSubmit={submitManualCallback}>
+                  <input
+                    className="field flex-1 text-xs"
+                    value={manualUrl}
+                    onChange={(e) => setManualUrl(e.target.value)}
+                    placeholder="粘贴跳转后的完整回调地址"
+                  />
+                  <TactileButton
+                    type="submit"
+                    variant="primary"
+                    size="xs"
+                    loading={busy === 'manual'}
+                    disabled={!manualUrl.trim()}
+                  >
+                    完成授权
+                  </TactileButton>
+                </form>
+              )}
+            </div>
+          )}
 
-      {err && <ErrorNotice error={err} />}
-      {testRes && (
-        <div
-          className={
-            'rounded-lg p-3 text-sm ' +
-            (testRes.ok ? 'bg-[var(--mint)] text-[var(--teal)]' : 'bg-[var(--alert)] text-[var(--rose)]')
-          }
-        >
-          <div className="flex items-center gap-2 font-medium">
-            {testRes.ok ? <CircleCheck size={16} /> : <CircleAlert size={16} />}
-            {testRes.ok ? '连接成功' : '连接失败'}（{testRes.model_name}）
-            <span className="ml-auto tabular-nums">{testRes.latency_ms} ms</span>
+          {err && <ErrorNotice error={err} />}
+          {testRes && <TestResultCard res={testRes} />}
+
+          <div className="space-y-3 pt-2 border-t border-[var(--line)]">
+            <TactileButton
+              variant="primary"
+              size="md"
+              className="w-full"
+              loading={busy === 'auth'}
+              disabled={!!busy && busy !== 'auth'}
+              iconLeft={<Sparkles size={15} />}
+              onClick={() => void startBrowserAuth()}
+            >
+              {busy === 'auth' ? '正在前往授权页…' : '连接 ChatGPT 账号'}
+            </TactileButton>
+
+            <div className="flex items-center justify-center gap-5 text-xs text-[var(--muted)]">
+              <a
+                href="https://openai.com/policies/privacy-policy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-[var(--ink)] underline underline-offset-2"
+              >
+                OpenAI 隐私说明
+              </a>
+              <a
+                href="https://chatgpt.com/#settings/Subscription"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-[var(--ink)] underline underline-offset-2"
+              >
+                查看订阅用量
+              </a>
+            </div>
           </div>
-          <p className="mt-1 break-words text-xs leading-relaxed">{testRes.message}</p>
-        </div>
+        </motion.div>
       )}
 
-      {active.source === 'user_byok' && (
-        <button type="button" className="btn ghost self-start text-xs" disabled={!!busy} onClick={() => void resetActive()}>
-          <RotateCcw size={14} />
-          切换回内置演示引擎
-        </button>
-      )}
+      {view.kind === 'provider' && editingProvider && (
+        <motion.div
+          key={viewKey}
+          initial={{ opacity: 0, x: 16 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: 16 }}
+          transition={EASE_OUT_FAST}
+          className="space-y-5"
+        >
+          {/* Hierarchical Sub-View Header */}
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--line)]">
+            <TactileButton
+              variant="ghost"
+              size="xs"
+              iconLeft={<ChevronLeft size={15} />}
+              onClick={goRoot}
+            >
+              返回设置
+            </TactileButton>
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="text-sm font-semibold text-[var(--ink)] truncate"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                {shortProviderName(editingProvider.name)}
+              </span>
+              <span
+                className={editingProvider.configured ? 'badge teal' : 'badge'}
+              >
+                {editingProvider.configured ? '已配置' : '未配置'}
+              </span>
+            </div>
+          </div>
 
-      {showChatGPTModal && (
-        <ChatGPTOAuthModal
-          accounts={oauthAccounts}
-          activeAccount={activeOAuth}
-          onClose={() => setShowChatGPTModal(false)}
-          onSuccess={() => {
-            setShowChatGPTModal(false)
-            reload()
-          }}
-        />
+          <p className="text-xs leading-6 text-[var(--muted)]">
+            {PROVIDER_SUMMARY[editingProvider.id] ?? editingProvider.notes}
+          </p>
+
+          <div className="space-y-3.5">
+            <label className="grid gap-1.5 text-xs font-medium text-[var(--ink-2)]">
+              接口地址（Base URL）
+              <input
+                className="field font-mono text-[13px]"
+                type="url"
+                value={baseUrl}
+                placeholder="https://api.openai.com/v1"
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </label>
+
+            {editingProvider.requires_api_key && (
+              <div className="grid gap-1.5">
+                <label
+                  htmlFor="orrery-provider-apikey"
+                  className="text-xs font-medium text-[var(--ink-2)]"
+                >
+                  API 密钥
+                </label>
+                <div className="relative">
+                  <input
+                    id="orrery-provider-apikey"
+                    className="field w-full pr-10 font-mono text-[13px]"
+                    type={showKey ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={apiKey}
+                    placeholder={
+                      editingProvider.masked_api_key
+                        ? `已保存 ${editingProvider.masked_api_key}，留空沿用`
+                        : '输入 API Key（如 sk-...）'
+                    }
+                    onChange={(e) => setApiKey(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showKey ? '隐藏密钥' : '显示密钥'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 grid h-7 w-7 place-items-center rounded text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                    onClick={() => setShowKey((v) => !v)}
+                  >
+                    {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {editingProvider.models.length > 0 && (
+              <div className="grid gap-1.5">
+                <span className="text-xs font-medium text-[var(--ink-2)]">
+                  选择常用模型
+                </span>
+                <SelectField
+                  ariaLabel="选择常用模型"
+                  value={
+                    editingProvider.models.includes(customModel)
+                      ? customModel
+                      : ''
+                  }
+                  placeholder="从预设或已同步目录选择…"
+                  options={editingProvider.models.map((m) => ({
+                    value: m,
+                    label: m,
+                    hint:
+                      active.provider === editingProvider.id &&
+                      active.model_name === m
+                        ? '当前默认'
+                        : undefined,
+                  }))}
+                  disabled={!!busy}
+                  onChange={(val) => setCustomModel(val)}
+                />
+              </div>
+            )}
+
+            <label className="grid gap-1.5 text-xs font-medium text-[var(--ink-2)]">
+              默认或自定义模型 ID
+              <input
+                className="field font-mono text-[13px]"
+                value={customModel}
+                placeholder={
+                  editingProvider.models[0] || '如 gpt-5 / deepseek-reasoner'
+                }
+                onChange={(e) => setCustomModel(e.target.value)}
+              />
+            </label>
+          </div>
+
+          {/* Connectivity Test & Sync (clearly separated from Save / Set Default) */}
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-[var(--line)]">
+            <div className="flex items-center gap-2 flex-wrap">
+              <TactileButton
+                variant="outline"
+                size="xs"
+                loading={busy === 'test:' + editingProvider.id}
+                disabled={!!busy && busy !== 'test:' + editingProvider.id}
+                iconLeft={<Activity size={13} />}
+                onClick={() =>
+                  void testProvider(
+                    editingProvider.id,
+                    customModel.trim() ||
+                      editingProvider.models[0] ||
+                      'gpt-4o-mini',
+                    baseUrl.trim(),
+                    apiKey.trim(),
+                  )
+                }
+              >
+                测试连通性
+              </TactileButton>
+              {editingProvider.configured && (
+                <TactileButton
+                  variant="ghost"
+                  size="xs"
+                  disabled={!!busy}
+                  iconLeft={
+                    <RefreshCw
+                      size={13}
+                      className={
+                        busy === 'fetch:' + editingProvider.id
+                          ? 'animate-spin'
+                          : ''
+                      }
+                    />
+                  }
+                  onClick={() => void fetchRemote(editingProvider.id)}
+                >
+                  同步模型列表
+                </TactileButton>
+              )}
+            </div>
+
+            {editingProvider.configured && (
+              <TactileButton
+                variant="ghost"
+                size="xs"
+                className="!text-[var(--crimson)]"
+                disabled={!!busy}
+                iconLeft={<Trash2 size={13} />}
+                onClick={() => void removeProvider(editingProvider)}
+              >
+                移除密钥
+              </TactileButton>
+            )}
+          </div>
+
+          {err && <ErrorNotice error={err} />}
+          {testRes && <TestResultCard res={testRes} />}
+
+          {/* Primary Save / Set Default Actions */}
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--line)]">
+            <TactileButton
+              variant="outline"
+              size="sm"
+              loading={busy === 'save'}
+              disabled={!!busy && busy !== 'save'}
+              onClick={() => void saveProvider(editingProvider, false)}
+            >
+              仅保存配置
+            </TactileButton>
+            <TactileButton
+              variant="primary"
+              size="sm"
+              loading={busy === 'save_activate'}
+              disabled={!!busy && busy !== 'save_activate'}
+              iconLeft={<Check size={14} />}
+              onClick={() => void saveProvider(editingProvider, true)}
+            >
+              保存并设为当前默认
+            </TactileButton>
+          </div>
+
+          {/* Direct Default Model Switcher for Already-Configured Provider */}
+          {editingProvider.configured && editingProvider.models.length > 0 && (
+            <section className="space-y-2 pt-2 border-t border-[var(--line)]">
+              <div className="text-xs font-medium text-[var(--muted)]">
+                切换该通道下的默认模型
+              </div>
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] divide-y divide-[var(--line)] overflow-hidden">
+                {editingProvider.models.map((m) => {
+                  const isCurrent =
+                    active.source !== 'unconfigured' &&
+                    active.provider === editingProvider.id &&
+                    active.model_name === m
+                  return (
+                    <div
+                      key={m}
+                      className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                    >
+                      <span className="font-mono text-[var(--ink)] truncate">
+                        {m}
+                      </span>
+                      {isCurrent ? (
+                        <span className="badge blue shrink-0">
+                          <Check size={11} />
+                          当前默认
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!!busy}
+                          className="link text-xs shrink-0"
+                          onClick={() => void activateModel(editingProvider.id, m)}
+                        >
+                          设为当前默认
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          )}
+        </motion.div>
       )}
-    </div>
+    </AnimatePresence>
   )
 }

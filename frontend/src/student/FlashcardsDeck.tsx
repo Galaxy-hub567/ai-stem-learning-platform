@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  ArrowRight,
   CheckCircle2,
   Lightbulb,
   Plus,
@@ -18,10 +19,12 @@ import {
   SPRING_MORPH,
   SpatialModal,
   TactileButton,
+  confirmAction,
   type FolioTabItem,
 } from '../design'
 import { MarkdownMath } from '../MarkdownMath'
-import { ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
+import { ErrorNotice, MathText, useLoad, useWorkspace } from '../ui'
+import './practice.css'
 
 type Subject = 'math' | 'physics' | 'chemistry'
 type FilterSubject = 'all' | Subject
@@ -137,8 +140,73 @@ function cleanCardFront(raw: string): string {
   return cleaned || sanitized
 }
 
+function formatCatalogPreview(raw: string): string {
+  return cleanCardFront(raw)
+    // Preserve every formula intact by converting display blocks to inline math inside catalog cards
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, inner: string) => `$${inner.replace(/\s*\n\s*/g, ' ').trim()}$`)
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner: string) => `$${inner.replace(/\s*\n\s*/g, ' ').trim()}$`)
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
+
+function FlashcardsSkeleton() {
+  return (
+    <div className="space-y-6" role="status" aria-busy="true">
+      <span className="sr-only">正在加载每日复习卡…</span>
+      <article
+        aria-hidden="true"
+        className="relative overflow-hidden rounded-[var(--radius-lg,14px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] shadow-[var(--shadow-sm)]"
+      >
+        <div
+          className="h-[2.5px] w-full opacity-55"
+          style={{ background: 'var(--vermilion, #B84A32)' }}
+        />
+        <div className="p-6 sm:p-8 space-y-6">
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--line,#DFD7C5)]">
+            <div className="flex items-center gap-3">
+              <div className="wrong-skeleton h-4 w-24" />
+              <div className="wrong-skeleton h-3.5 w-16" />
+            </div>
+            <div className="wrong-skeleton h-3.5 w-20" />
+          </div>
+          <div className="min-h-[144px] flex flex-col justify-center gap-3 py-2">
+            <div className="wrong-skeleton h-3 w-14" />
+            <div className="wrong-skeleton h-6 w-11/12 max-w-[540px]" />
+            <div className="wrong-skeleton h-6 w-3/4 max-w-[420px]" />
+          </div>
+          <div className="flex flex-col items-center gap-2 pt-3 border-t border-[var(--line,#DFD7C5)]">
+            <div className="wrong-skeleton h-10 w-44 rounded-[8px]" />
+            <div className="wrong-skeleton h-3 w-36" />
+          </div>
+        </div>
+      </article>
+
+      <div aria-hidden="true" className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+        {Array.from({ length: 4 }, (_, idx) => (
+          <div
+            key={idx}
+            className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] px-4 py-3.5 space-y-2.5"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="wrong-skeleton h-3 w-12" />
+              <div className="wrong-skeleton h-3 w-20" />
+            </div>
+            <div className="wrong-skeleton h-4 w-11/12" />
+            <div className="wrong-skeleton h-4 w-2/3" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export default function FlashcardsDeck({ embedded = false }: { embedded?: boolean }) {
   const { notify } = useWorkspace()
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const [subjectFilter, setSubjectFilter] = useState<FilterSubject>('all')
   const [flipped, setFlipped] = useState(false)
   const [showHint, setShowHint] = useState(false)
@@ -149,6 +217,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
   const [frontDraft, setFrontDraft] = useState('')
   const [backDraft, setBackDraft] = useState('')
   const [newSub, setNewSub] = useState<Subject>('physics')
+  const [pendingWrongCount, setPendingWrongCount] = useState<number | null>(null)
 
   const url = subjectFilter === 'all' ? '/api/flashcards/due' : `/api/flashcards/due?subject=${subjectFilter}`
   const { data, loading, error, reload } = useLoad<DueResponse>(
@@ -160,6 +229,29 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
   const allCards = data?.all_cards ?? []
   const stats = data?.stats ?? { due_count: 0, total_count: 0, reviewed_today: 0, mastered_count: 0 }
   const activeCard = due[0] ?? null
+
+  // Fetch unmastered wrong question count quietly when due cards finish, to enrich the study continuity bridge
+  useEffect(() => {
+    if (!data || activeCard) return
+    let alive = true
+    setPendingWrongCount(null)
+    api
+      .get<{ total: number }>('/api/wrong-questions/my', {
+        params: {
+          mastered: false,
+          subject: subjectFilter === 'all' ? undefined : subjectFilter,
+        },
+      })
+      .then(({ data: res }) => {
+        if (alive && typeof res?.total === 'number') setPendingWrongCount(res.total)
+      })
+      .catch(() => {
+        // Non-blocking: bridge link remains available even if count lookup fails
+      })
+    return () => {
+      alive = false
+    }
+  }, [data, activeCard, subjectFilter])
 
   async function syncFromGraph() {
     setSyncing(true)
@@ -197,19 +289,28 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
     [activeCard, reviewing, notify, reload],
   )
 
-  // Keyboard shortcuts: Space to flip, 1-4 to rate, H to reveal hint
+  // Keyboard shortcuts: Space to flip, 1-4 to rate, H to reveal hint (IME-safe and overlay-safe)
   useEffect(() => {
     if (!activeCard || creating) return
     function onKeyDown(e: KeyboardEvent) {
+      if (e.isComposing || e.keyCode === 229) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
+      const root = rootRef.current
+      if (!root || root.closest('[hidden]') !== null) return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
       if (
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
-        target?.isContentEditable
+        target?.isContentEditable ||
+        target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
       ) {
+        return
+      }
+      if (e.code === 'Space' && target?.closest('button, a, [role="tab"]')) {
         return
       }
 
@@ -262,8 +363,19 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
   }
 
   async function removeCard(id: number) {
+    const ok = await confirmAction({
+      title: '删除这张复习卡？',
+      description: '删除后无法恢复。',
+      confirmLabel: '删除',
+      tone: 'danger',
+    })
+    if (!ok) return
     try {
       await api.delete(`/api/flashcards/${id}`)
+      if (activeCard?.id === id) {
+        setFlipped(false)
+        setShowHint(false)
+      }
       notify('已移除该复习卡')
       reload()
     } catch (e) {
@@ -274,7 +386,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
   const activeMeta = activeCard ? SUB_META[activeCard.subject] : null
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 pb-16 md:pb-10">
+    <div ref={rootRef} className="max-w-4xl mx-auto space-y-6 pb-16 md:pb-10">
       {/* Quiet Editorial Header + Single Status Line (Zero 4-Card Admin KPI Wall) */}
       <header className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -295,39 +407,47 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                 每日复习卡
               </h1>
             )}
-            <NumberTickerGroup>
-              <p className="m-0 text-[13.5px] text-[var(--muted,#7B7263)] flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span>
-                  今日待复习{' '}
-                  <strong className="font-mono font-semibold text-[var(--vermilion,#B84A32)]">
-                    <NumberTicker value={stats.due_count} />
-                  </strong>{' '}
-                  张
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  已掌握{' '}
-                  <strong className="font-mono font-semibold text-[var(--emerald,#2B6E57)]">
-                    <NumberTicker value={stats.mastered_count} />
-                  </strong>{' '}
-                  张
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {stats.reviewed_today > 0 ? (
-                    <>
-                      连续打卡（今日已巩固{' '}
-                      <strong className="font-mono font-semibold text-[var(--ink,#1B1A17)]">
-                        <NumberTicker value={stats.reviewed_today} />
-                      </strong>{' '}
-                      张）
-                    </>
-                  ) : (
-                    '连续打卡'
-                  )}
-                </span>
-              </p>
-            </NumberTickerGroup>
+            {data ? (
+              <NumberTickerGroup>
+                <p className="m-0 text-[13.5px] text-[var(--muted,#7B7263)] flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>
+                    今日待复习{' '}
+                    <strong className="font-mono font-semibold text-[var(--vermilion,#B84A32)]">
+                      <NumberTicker value={stats.due_count} />
+                    </strong>{' '}
+                    张
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    已掌握{' '}
+                    <strong className="font-mono font-semibold text-[var(--emerald,#2B6E57)]">
+                      <NumberTicker value={stats.mastered_count} />
+                    </strong>{' '}
+                    张
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {stats.reviewed_today > 0 ? (
+                      <>
+                        连续打卡（今日已巩固{' '}
+                        <strong className="font-mono font-semibold text-[var(--ink,#1B1A17)]">
+                          <NumberTicker value={stats.reviewed_today} />
+                        </strong>{' '}
+                        张）
+                      </>
+                    ) : (
+                      '连续打卡'
+                    )}
+                  </span>
+                </p>
+              </NumberTickerGroup>
+            ) : (
+              <div className="flex items-center gap-2 pt-0.5" aria-hidden="true">
+                <div className="wrong-skeleton h-4 w-24" />
+                <div className="wrong-skeleton h-4 w-20" />
+                <div className="wrong-skeleton h-4 w-16" />
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -370,7 +490,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
         </div>
       </header>
 
-      {loading && !data && <Loading />}
+      {loading && !data && <FlashcardsSkeleton />}
       {error && <ErrorNotice error={error} retry={reload} />}
 
       {/* Tactile Archival Paper Flashcard Stage */}
@@ -572,14 +692,14 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                   className="m-0 text-[20px] font-semibold text-[var(--ink,#1B1A17)]"
                   style={{ fontFamily: 'var(--font-serif)' }}
                 >
-                  {stats.total_count > 0 ? '今日复习卡已全部巩固完毕' : '卡盒里还没有复习卡'}
+                  {stats.total_count > 0 ? '今日卡片已复习完' : '卡盒里还没有复习卡'}
                 </h3>
                 <p className="m-0 text-[14px] text-[var(--muted,#7B7263)] max-w-md mx-auto leading-relaxed">
                   {stats.total_count > 0
-                    ? '所有概念都已按记忆曲线安排下次复测，可以回到书房继续探索新的专题。'
+                    ? '所有概念都已按记忆曲线安排下次复测，可以趁热去重做待巩固错题，或回到书房继续探索。'
                     : '在书房完成探究并点亮个人星图后，点击「同步星图卡片」即可自动生成复习卡。'}
                 </p>
-                <div className="flex items-center justify-center gap-2.5 pt-2">
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                   <TactileButton
                     variant="outline"
                     size="sm"
@@ -589,6 +709,17 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                   >
                     同步星图卡片
                   </TactileButton>
+                  <Link
+                    to="/me/review?kind=wrong"
+                    className="orrery-btn orrery-btn--subtle orrery-btn--sm no-underline"
+                  >
+                    <span>
+                      {pendingWrongCount !== null && pendingWrongCount > 0
+                        ? `去重做待巩固错题（${pendingWrongCount}）`
+                        : '去重做待巩固错题'}
+                    </span>
+                    <ArrowRight size={13.5} />
+                  </Link>
                   <Link
                     to="/learn"
                     className="orrery-btn orrery-btn--primary orrery-btn--sm no-underline"
@@ -620,13 +751,13 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {allCards.slice(0, 24).map((c) => {
               const sm = SUB_META[c.subject] ?? SUB_META.math
-              const cleanedTitle = cleanCardFront(c.front_md)
+              const previewText = formatCatalogPreview(c.front_md)
               return (
                 <div
                   key={c.id}
                   className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] px-4 py-3 flex items-start justify-between gap-3 transition-colors hover:border-[var(--line-strong,#C5B9A1)]"
                 >
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px]">
                       <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-2,#4A443A)]">
                         <span
@@ -650,8 +781,8 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                         {c.repetitions} 次
                       </span>
                     </div>
-                    <div className="text-[14px] leading-snug line-clamp-2 text-[var(--ink,#1B1A17)]">
-                      <MathText text={cleanedTitle} />
+                    <div className="flashcard-catalog-preview">
+                      <MathText text={previewText} />
                     </div>
                   </div>
                   <TactileButton

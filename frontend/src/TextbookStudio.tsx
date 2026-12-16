@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
+  ArrowRight,
   ArrowUp,
   BookmarkPlus,
   BookOpen,
   BookOpenText,
-  Bot,
+  ChevronDown,
+  Plus,
   ChartNoAxesCombined,
   Check,
   ClipboardPaste,
@@ -30,17 +32,15 @@ import {
   Loading,
   MathText,
   Modal,
-  PageTitle,
-  ProvinceOptions,
   useLoad,
   useWorkspace,
 } from './ui'
 import { MarkdownMath } from './MarkdownMath'
 import ModelSwitcher from './ModelSwitcher'
 import DynamicSimPlayer from './DynamicSimPlayer'
-import { SubjectFilter, subjects, useInitialSubject } from './student/Practice'
+import { confirmAction, ScrollArea, SegmentedControl, SelectField, TactileButton } from './design'
+import { subjects, useInitialSubject } from './student/Practice'
 import type {
-  LLMConfigOut,
   TextbookExplainRequest,
   TextbookImportLectureRequest,
   TextbookImportTextRequest,
@@ -86,24 +86,16 @@ interface Detail extends Book {
 
 const root = '/api/textbooks'
 const styles: Record<LectureStyle, string> = {
-  intuitive: '零门槛直觉精讲',
-  exam_sprint: '高考压轴速讲',
-  derivation: '严格推导建构',
+  intuitive: '直观讲解',
+  exam_sprint: '考前复习',
+  derivation: '逐步推导',
 }
+
+const subjectOptions = Object.entries(subjects).map(([value, label]) => ({ value, label }))
 
 function modeLabel(mode: string) {
-  if (mode === 'chatgpt_oauth') return 'ChatGPT 授权直连'
-  if (mode === 'codex_cli') return 'GPT 订阅 · Codex'
-  if (mode === 'chatgpt_web') return 'ChatGPT 网页订阅回流'
-  if (mode === 'live_llm') return '实时大模型'
-  return '内置演示引擎'
-}
-
-function engineSummary(cfg?: LLMConfigOut) {
-  if (!cfg || cfg.source === 'unconfigured') return '内置演示引擎 · 点击授权 ChatGPT'
-  if (cfg.provider === 'chatgpt_oauth') return `ChatGPT 授权直连 · ${cfg.model_name}`
-  if (cfg.provider === 'codex_cli') return `GPT 订阅 · ${cfg.model_name}`
-  return `${cfg.provider.toUpperCase()} · ${cfg.model_name}`
+  if (mode === 'chatgpt_web') return '外部讲解'
+  return mode === 'demo_engine' ? '示例讲解' : '本章讲解'
 }
 
 function ImportBook({
@@ -121,6 +113,7 @@ function ImportBook({
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
   const [sub, choose] = useState(subject || 'math')
+  const [province, setProvince] = useState(user.province_code || 'ALL')
 
   async function submit(form: HTMLFormElement) {
     const fd = new FormData(form)
@@ -167,21 +160,13 @@ function ImportBook({
               : '导入的课本仅自己可见。'}{' '}
             请保留章标题。扫描版 PDF 需先识别文字。
           </p>
-          <div className="subjects self-start">
-            {['上传文件', '粘贴文本'].map((s, i) => (
-              <button
-                key={s}
-                type="button"
-                aria-pressed={paste === !!i}
-                onClick={() => {
-                  toggle(!!i)
-                  fail('')
-                }}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            ariaLabel="导入方式"
+            className="self-start"
+            value={paste ? 'text' : 'file'}
+            options={[{ value: 'file', label: '上传文件' }, { value: 'text', label: '粘贴文本' }]}
+            onChange={(method) => { toggle(method === 'text'); fail('') }}
+          />
           {paste ? (
             <textarea
               className="field"
@@ -220,15 +205,20 @@ function ImportBook({
             />
           </label>
           <div className="grid grid-cols-2 gap-3">
-            <SubjectFilter all={false} value={sub} onChange={choose} />
-            <select
-              className="field"
+            <SelectField ariaLabel="学科" value={sub} options={subjectOptions} onChange={choose} disabled={busy} />
+            <SelectField
               name="province_code"
-              aria-label="考区"
-              defaultValue={user.province_code}
-            >
-              <ProvinceOptions provinces={provinces} />
-            </select>
+              ariaLabel="考区"
+              value={province}
+              disabled={busy}
+              onChange={setProvince}
+              options={[
+                { value: 'ALL', label: '全国通用' },
+                ...provinces.filter((p) => p.code !== 'ALL').map((p) => ({
+                  value: p.code, label: p.name, group: p.exam_region,
+                })),
+              ]}
+            />
           </div>
           <label>
             适用年级
@@ -279,7 +269,7 @@ function ImportChatGPTModal({
         chapter_index: chapterIndex,
         question: question.trim(),
         answer_md: answerMd.trim(),
-        source_label: 'ChatGPT 网页订阅精讲',
+        source_label: '外部讲解',
       }
       await api.post(root + '/' + bookId + '/import-lecture', payload)
       onSaved()
@@ -291,10 +281,10 @@ function ImportChatGPTModal({
   }
 
   return (
-    <Modal title="回流存档 ChatGPT 网页精讲" onClose={() => !busy && onClose()}>
+    <Modal title="保存外部讲解" onClose={() => !busy && onClose()}>
       <form className="stack" onSubmit={save}>
         <p className="muted text-sm leading-6">
-          在 ChatGPT 网页版听完讲解后，直接复制其回复并粘贴到这里。系统会自动用 KaTeX 渲染所有数理化公式，并永久保存在本章课堂记录中。
+          粘贴外部讲解，保存后可在本章对话中查阅。
         </p>
         <label className="grid gap-1.5">
           提问主题
@@ -306,13 +296,13 @@ function ImportChatGPTModal({
           />
         </label>
         <label className="grid gap-1.5">
-          ChatGPT 讲解正文（支持 Markdown 与 LaTeX 公式）
+          讲解正文（支持 Markdown 与 LaTeX 公式）
           <textarea
             className="field w-full"
             rows={9}
             required
             minLength={4}
-            placeholder="将 ChatGPT 网页版的讲解内容粘贴到此处…"
+            placeholder="粘贴讲解内容…"
             value={answerMd}
             onChange={(e) => setAnswerMd(e.target.value)}
           />
@@ -332,78 +322,144 @@ function ImportChatGPTModal({
   )
 }
 
+type ReadingPlace = { bookId: number; index: number; chapter: string }
+const readingKey = (userId: string) => 'orrery:textbooks:last:' + userId
+
+function lastRead(userId: string): ReadingPlace | null {
+  try {
+    const place = JSON.parse(localStorage.getItem(readingKey(userId)) || 'null')
+    return Number.isInteger(place?.bookId) && Number.isInteger(place.index) && typeof place.chapter === 'string'
+      ? place : null
+  } catch {
+    return null
+  }
+}
+
+function ShelfBook({ book, read }: { book: Book; read: (book: Book, index?: number) => void }) {
+  const [preview, setPreview] = useState<'closed' | 'peek' | 'open'>('closed')
+  const [requested, setRequested] = useState(false)
+  const contents = useLoad(async () => {
+    if (!requested) return
+    const { data } = await api.get<Detail>(root + '/' + book.id)
+    return data.chapters.map(({ index, title }) => ({ index, title }))
+  }, [book.id, requested])
+  function reveal() {
+    setRequested(true)
+    setPreview((current) => current === 'open' ? current : 'peek')
+  }
+  const builtIn = book.source_origin.includes('内置')
+  const title = builtIn ? book.title.replace(/^.*? · /, '').replace(/全本精讲（.*）$/, '') : book.title
+  const topics = builtIn ? book.title.match(/全本精讲（(.*)）$/)?.[1] : undefined
+  return (
+    <article
+      className={'shelf-book shelf-book--' + book.subject}
+      onPointerEnter={(event) => { if (event.pointerType === 'mouse') reveal() }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === 'mouse' && !event.currentTarget.contains(document.activeElement)) setPreview('closed')
+      }}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setPreview('closed') }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.currentTarget.querySelector('button')?.focus()
+          setPreview('closed')
+        }
+      }}
+    >
+      <button className="shelf-cover" onFocus={reveal} onClick={() => read(book)} title={book.title}>
+        <span className="shelf-byline">
+          {subjects[book.subject]} · {builtIn ? book.title.split(' · ')[0] : book.is_public ? '教师共享' : '我的课本'}
+          <BookOpenText size={17} />
+        </span>
+        <strong><MathText text={title} /></strong>
+        {topics && <span className="shelf-topics">{topics}</span>}
+      </button>
+      <div className="shelf-imprint">
+        <span>{book.grade_hint} · {book.chapter_count} 章</span>
+        <button className="link" aria-expanded={preview !== 'closed'} aria-controls={'contents-' + book.id}
+          onClick={() => {
+            setRequested(true)
+            setPreview(preview === 'open' ? 'closed' : 'open')
+          }}>
+          {preview === 'open' ? '收起' : '目录'} <ChevronDown size={14} />
+        </button>
+      </div>
+      <div id={'contents-' + book.id} className="shelf-preview" hidden={preview === 'closed'}>
+        {contents.loading ? <Loading /> : <ErrorNotice error={contents.error} retry={contents.reload} />}
+        {!!contents.data?.length && (
+          <ScrollArea maxHeight={250} ariaLabel={book.title + '目录'}>
+            {contents.data.map((chapter) => (
+              <button key={chapter.index} onClick={() => read(book, chapter.index)}>
+                <MathText text={chapter.title} />
+              </button>
+            ))}
+          </ScrollArea>
+        )}
+        {contents.data?.length === 0 && <p className="muted">暂无章节</p>}
+      </div>
+    </article>
+  )
+}
+
 export default function TextbookStudio() {
   const [params, set] = useSearchParams()
-  const { settings } = useWorkspace()
+  const { user } = useWorkspace()
   const subject = useInitialSubject()
   const id = Number(params.get('book'))
   const [show, open] = useState(false)
   const books = useLoad(
     async () =>
-      id ? undefined : (await api.get<Book[]>(root, { params: { subject: subject || undefined } })).data,
-    [id, subject],
+      id > 0 ? undefined : (await api.get<Book[]>(root, { params: { subject: subject || undefined } })).data,
+    [id, subject, user.id],
   )
-  const llm = useLoad(async () => (await api.get<LLMConfigOut>('/api/llm/config')).data, [id])
   const shelf: Record<string, string> = subject ? { subject } : {}
 
-  function read(b: Book) {
+  function read(b: Book, index = 0) {
     open(false)
-    set({ subject: b.subject, book: String(b.id) })
+    set({ ...shelf, book: String(b.id), chapter: String(index) })
   }
 
-  if (id > 0) return <Reader key={id} id={id} back={() => set(shelf)} />
+  if (id > 0) return <Reader key={user.id + ':' + id} id={id} back={() => set(shelf)} />
 
+  const place = lastRead(user.id)
+  const recent = place && books.data?.find((b) => b.id === place.bookId && place.index < b.chapter_count)
   return (
-    <div className="stack">
-      <PageTitle
-        title="AI 课本精讲馆"
-        description="全屏 ChatGPT 式沉浸讲堂：支持本机 GPT 订阅直连、ChatGPT 网页联动与课本原文随时对照。"
-      >
-        <button className="btn" onClick={() => settings('model')}>
-          <Bot size={16} />
-          {engineSummary(llm.data)}
+    <div className="textbook-library stack">
+      <nav className="row text-[13px] muted" aria-label="面包屑">
+        <Link to="/explore" className="hover:underline">探索</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">课本精读</span>
+      </nav>
+      <header className="row justify-between">
+        <h1>我的书架</h1>
+        <TactileButton variant="outline" iconLeft={<Plus size={15} />} onClick={() => open(true)}>
+          导入课本
+        </TactileButton>
+      </header>
+      {place && recent && (
+        <button className="shelf-resume" onClick={() => read(recent, place.index)}>
+          <BookOpen size={17} />
+          <strong>继续阅读</strong>
+          <span className="truncate"><MathText text={recent.title} /></span>
+          <span className="truncate"><MathText text={place.chapter} /></span>
+          <ArrowRight size={16} />
         </button>
-        <SubjectFilter value={subject} onChange={(s) => set(s ? { subject: s } : {})} />
-        <button className="btn primary" onClick={() => open(true)}>
-          <Upload />
-          导入整本课本
-        </button>
-      </PageTitle>
+      )}
+      <div className="row justify-between">
+        <SegmentedControl
+          options={[{ value: 'all', label: '全部' }, ...subjectOptions]}
+          ariaLabel="按学科筛选课本"
+          value={subject || 'all'}
+          onChange={(value) => set(value === 'all' ? {} : { subject: value })}
+        />
+        {books.data && <span className="muted text-sm">共 {books.data.length} 册</span>}
+      </div>
       <ErrorNotice error={books.error} retry={books.reload} />
       {books.loading && <Loading />}
       {books.data?.length === 0 && (
         <Empty title="这个学科还没有课本" description="导入课本后，系统会自动划分章节。" />
       )}
-      <div className="shelf">
-        {books.data?.map((b) => (
-          <article key={b.id} className={'book-cover ' + b.subject}>
-            <div className="row justify-between">
-              <span>
-                {b.source_origin.includes('内置') ? '内置精讲' : b.is_public ? '教师共享' : '我的课本'} ·{' '}
-                {subjects[b.subject]}
-              </span>
-              <BookOpenText />
-            </div>
-            <h2>
-              <MathText text={b.title} />
-            </h2>
-            <small>
-              {b.grade_hint}　{b.chapter_count} 章 · {b.char_count.toLocaleString()} 字
-            </small>
-            <div className="row">
-              <button className="btn primary" onClick={() => read(b)}>
-                <Sparkles size={15} />
-                打开沉浸讲堂
-              </button>
-              <button
-                className="link"
-                onClick={() => set({ subject: b.subject, book: String(b.id), view: 'analysis' })}
-              >
-                全书分析
-              </button>
-            </div>
-          </article>
-        ))}
+      <div className="textbook-shelf">
+        {books.data?.map((book) => <ShelfBook key={book.id} book={book} read={read} />)}
       </div>
       {show && <ImportBook subject={subject} close={() => open(false)} done={read} />}
     </div>
@@ -412,15 +468,14 @@ export default function TextbookStudio() {
 
 function Reader({ id, back }: { id: number; back: () => void }) {
   const [params, set] = useSearchParams()
-  const { user, provinces, settings, notify } = useWorkspace()
+  const { user, provinces, notify } = useWorkspace()
   const book = useLoad(async () => (await api.get<Detail>(root + '/' + id)).data, [id])
-  const llm = useLoad(async () => (await api.get<LLMConfigOut>('/api/llm/config')).data, [id])
   const b = book.data
   const [analysis, update] = useState<Analysis>()
   const [removing, setRemoving] = useState(false)
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia('(max-width: 820px)').matches)
   const [sourceOpen, setSourceOpen] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [showImportBook, setShowImportBook] = useState(false)
@@ -431,14 +486,28 @@ function Reader({ id, back }: { id: number; back: () => void }) {
   const provName = provinces.find((p) => p.code === user.province_code)?.name || user.province_code
 
   useEffect(() => {
+    if (!chapter || analyzing) return
+    const place: ReadingPlace = { bookId: id, index: chapter.index, chapter: chapter.title }
+    try {
+      localStorage.setItem(readingKey(user.id), JSON.stringify(place))
+    } catch {
+      // Private browsing may disallow persistent bookmarks.
+    }
+  }, [id, user.id, chapter, analyzing])
+
+  useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && fullscreen) setFullscreen(false)
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      if (sourceOpen) setSourceOpen(false)
+      else if (sidebarOpen && window.matchMedia('(max-width: 820px)').matches) setSidebarOpen(false)
+      else if (fullscreen) setFullscreen(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [fullscreen])
+  }, [fullscreen, sourceOpen, sidebarOpen])
 
   function view(index?: number) {
+    if (window.matchMedia('(max-width: 820px)').matches) setSidebarOpen(false)
     const next = new URLSearchParams(params)
     if (index == null) next.set('view', 'analysis')
     else {
@@ -461,7 +530,13 @@ function Reader({ id, back }: { id: number; back: () => void }) {
   }
 
   async function remove() {
-    if (!b || removing || !confirm('确认删除导入的课本及其讲解记录？此操作无法撤销。')) return
+    if (!b || removing) return
+    if (!(await confirmAction({
+      title: '删除《' + b.title + '》？',
+      description: '将一并删除本书的讲解记录，删除后无法恢复。',
+      confirmLabel: '删除课本',
+      tone: 'danger',
+    }))) return
     setRemoving(true)
     try {
       await api.delete(root + '/' + id)
@@ -491,6 +566,9 @@ function Reader({ id, back }: { id: number; back: () => void }) {
   return (
     <div className={'gpt-studio' + (fullscreen ? ' is-fullscreen' : '')}>
       {sidebarOpen && (
+        <button className="reader-scrim" aria-label="关闭章节目录" onClick={() => setSidebarOpen(false)} />
+      )}
+      {sidebarOpen && (
         <aside className="gpt-sidebar" aria-label="课本章节导航">
           <div className="gpt-sidebar-top">
             <button className="gpt-nav-btn" onClick={back} title="返回课本书架">
@@ -505,6 +583,7 @@ function Reader({ id, back }: { id: number; back: () => void }) {
             >
               <Upload size={16} />
             </button>
+            <button className="icon-btn reader-close" aria-label="收起目录" onClick={() => setSidebarOpen(false)}><X size={16} /></button>
           </div>
 
           <div className="gpt-book-meta">
@@ -522,7 +601,7 @@ function Reader({ id, back }: { id: number; back: () => void }) {
               onClick={() => view()}
             >
               <ChartNoAxesCombined size={15} />
-              <span>整书深度分析与备考路线</span>
+              <span>全书分析与复习路线</span>
             </button>
             <Link className="gpt-chapter-btn" to={'/subjects/' + b.subject}>
               <BookOpenText size={15} />
@@ -530,7 +609,7 @@ function Reader({ id, back }: { id: number; back: () => void }) {
             </Link>
           </div>
 
-          <div className="gpt-chapter-heading">章节课堂（每章独立对话）</div>
+          <div className="gpt-chapter-heading">章节目录</div>
           <nav className="gpt-chapter-list">
             {b.chapters.map((c) => {
               const active = !analyzing && chapter?.index === c.index
@@ -551,16 +630,6 @@ function Reader({ id, back }: { id: number; back: () => void }) {
           </nav>
 
           <div className="gpt-sidebar-foot">
-            <button
-              className="gpt-engine-pill"
-              onClick={() => {
-                settings('model')
-                setTimeout(() => llm.reload(), 1200)
-              }}
-            >
-              <Bot size={16} />
-              <span className="truncate">{engineSummary(llm.data)}</span>
-            </button>
             {!b.source_origin.includes('内置') && b.owner_id === user.id && (
               <button className="gpt-danger-link" disabled={removing} onClick={remove}>
                 <Trash2 size={14} />
@@ -582,7 +651,7 @@ function Reader({ id, back }: { id: number; back: () => void }) {
               >
                 <PanelLeft size={18} />
               </button>
-              <strong className="truncate">整书深度分析 · {b.title}</strong>
+              <strong className="truncate">全书分析 · {b.title}</strong>
               <div className="gpt-header-right">
                 <button disabled={busy} className="btn primary" onClick={analyze}>
                   <Sparkles size={15} />
@@ -593,7 +662,7 @@ function Reader({ id, back }: { id: number; back: () => void }) {
                 </button>
                 <button
                   className="icon-btn"
-                  title={fullscreen ? '退出全屏' : '全屏沉浸模式'}
+                  title={fullscreen ? '退出全屏' : '全屏阅读'}
                   onClick={() => setFullscreen((v) => !v)}
                 >
                   {fullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
@@ -604,7 +673,7 @@ function Reader({ id, back }: { id: number; back: () => void }) {
               <div className="gpt-analysis-inner stack">
                 {report && (
                   <p className="muted text-sm">
-                    分析引擎：{modeLabel(report.mode)} · 共 {b.chapter_count} 章
+                    共 {b.chapter_count} 章{report.mode === 'demo_engine' ? ' · 示例分析' : ''}
                   </p>
                 )}
                 <ErrorNotice error={error} />
@@ -613,7 +682,7 @@ function Reader({ id, back }: { id: number; back: () => void }) {
                 ) : (
                   <Empty
                     title="尚未生成全书结构分析"
-                    description="点击右上角「开始全书分析」，AI 将提炼全书核心公式、高考权重与三阶段学习路线。"
+                    description="选择「开始全书分析」，整理核心公式、章节重点与复习顺序。"
                   />
                 )}
               </div>
@@ -626,7 +695,6 @@ function Reader({ id, back }: { id: number; back: () => void }) {
             chapter={chapter}
             provName={provName}
             grade={user.grade}
-            onRefreshLlm={llm.reload}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((v) => !v)}
             sourceOpen={sourceOpen}
@@ -684,7 +752,6 @@ function ChatLectureStage({
   chapter,
   provName,
   grade,
-  onRefreshLlm,
   sidebarOpen,
   onToggleSidebar,
   sourceOpen,
@@ -696,7 +763,6 @@ function ChatLectureStage({
   chapter: { index: number; title: string; content: string }
   provName: string
   grade: string
-  onRefreshLlm: () => void
   sidebarOpen: boolean
   onToggleSidebar: () => void
   sourceOpen: boolean
@@ -724,31 +790,31 @@ function ChatLectureStage({
   useEffect(() => () => requestRef.current?.abort(), [])
   useEffect(() => {
     const el = feedRef.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (el && (pendingPrompt || history.data?.length)) el.scrollTop = el.scrollHeight
   }, [streamText, history.data, pendingPrompt])
 
   const starters = [
     {
-      title: '零门槛讲透本章核心',
-      desc: '用直觉图像 + 生活类比拆解本章本质与定义由来',
+      title: '理解本章核心概念',
+      desc: '从图像和生活例子理解定义',
       style: 'intuitive' as LectureStyle,
       prompt: `请用零门槛直觉精讲风格，结合课本原文系统讲透《${chapter.title}》的核心概念、物理/几何图像与关键易错点。`,
     },
     {
-      title: '梳理本省高考压轴套路',
-      desc: `结合${provName}考情提炼高频题型、二级结论与踩分规范`,
+      title: '梳理本省常考题型',
+      desc: `结合${provName}考情，整理常见问法与得分点`,
       style: 'exam_sprint' as LectureStyle,
       prompt: `请结合「${provName}」高考考情，帮我系统梳理《${chapter.title}》的高频考法、压轴模型、核心二级结论与阅卷避坑清单。`,
     },
     {
-      title: '一步步严格推导公式',
-      desc: '不跳步还原课本公式定理的完整逻辑推导链',
+      title: '推导关键公式',
+      desc: '从定义出发，逐步说明每次变形',
       style: 'derivation' as LectureStyle,
       prompt: `请用严格推导建构风格，从最基础定义出发，一步步完整推导《${chapter.title}》中的核心公式与关键变形（所有公式用规范 LaTeX）。`,
     },
     {
-      title: '出 2 道典型例题边讲边练',
-      desc: '1 道基础巩固 + 1 道高考变式，分步点拨思路',
+      title: '练两道例题',
+      desc: '先练基础，再试一道高考变式',
       style: 'exam_sprint' as LectureStyle,
       prompt: `请围绕《${chapter.title}》给我出 2 道由浅入深的典型高考风格例题（先给破题启发，再给规范满分步骤与总结）。`,
     },
@@ -815,9 +881,9 @@ function ChatLectureStage({
     ].join('\n\n')
     try {
       await navigator.clipboard.writeText(fullPrompt)
-      notify('已复制完整教材上下文 Prompt，并为你打开 ChatGPT 网页版！讲完后可点「回流存档」保存回本课堂。')
+      notify('已复制问题与原文节选。返回后可用「回存讲解」保存回答。')
     } catch {
-      notify('已为你打开 ChatGPT 网页版；讲完后可点击「回流存档」保存回本课堂。')
+      notify('可用「回存讲解」将网页回答保存到本章。')
     }
     const shortQ = fullPrompt.slice(0, 1800)
     window.open('https://chatgpt.com/?q=' + encodeURIComponent(shortQ), '_blank', 'noopener,noreferrer')
@@ -825,7 +891,12 @@ function ChatLectureStage({
 
   async function clearThread() {
     if (clearing || !history.data?.length) return
-    if (!confirm('确认清空本章对话，开启全新一轮讲解？')) return
+    if (!(await confirmAction({
+      title: '清空本章对话？',
+      description: '本章的提问和讲解将永久删除，已保存的笔记不受影响。',
+      confirmLabel: '清空对话',
+      tone: 'danger',
+    }))) return
     setClearing(true)
     try {
       await api.delete(root + '/' + book.id + '/lectures', {
@@ -883,7 +954,7 @@ function ChatLectureStage({
           >
             <PanelLeft size={18} />
           </button>
-          <ModelSwitcher onChanged={onRefreshLlm} align="down" />
+          <ModelSwitcher align="down" compact />
         </div>
 
         <div className="gpt-header-right">
@@ -898,18 +969,18 @@ function ChatLectureStage({
           <button
             className="gpt-tool-btn"
             onClick={openInChatGPTWeb}
-            title="携带本章课本原文与考区考情，直接去 ChatGPT 网页版继续精讲"
+            title="在 ChatGPT 中打开问题与本章原文节选"
           >
             <ExternalLink size={15} />
-            <span>ChatGPT 网页精讲</span>
+            <span>外部讲解</span>
           </button>
           <button
             className="gpt-tool-btn"
             onClick={() => setShowImportWeb(true)}
-            title="将 ChatGPT 网页版的讲解粘贴回流，渲染公式并永久存档"
+            title="粘贴并保存外部讲解"
           >
             <ClipboardPaste size={15} />
-            <span>回流存档</span>
+            <span>回存讲解</span>
           </button>
           {messages.length > 0 && (
             <button
@@ -925,31 +996,35 @@ function ChatLectureStage({
           <button
             className="icon-btn"
             onClick={onToggleFullscreen}
-            title={fullscreen ? '退出全屏 (Esc)' : '全屏沉浸讲堂'}
-            aria-label={fullscreen ? '退出全屏' : '全屏沉浸讲堂'}
+            title={fullscreen ? '退出全屏 (Esc)' : '全屏阅读'}
+            aria-label={fullscreen ? '退出全屏' : '全屏阅读'}
           >
             {fullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
           </button>
         </div>
       </header>
 
-      <div className="gpt-feed" ref={feedRef}>
+      <ScrollArea className="gpt-feed" ref={feedRef} ariaLabel="本章讲解">
         <div className="gpt-feed-inner">
           <ErrorNotice error={history.error} retry={history.reload} />
 
+          {history.loading && !history.data && <Loading />}
           {isEmpty ? (
             <div className="gpt-hero">
-              <div className="gpt-hero-badge">
-                <Sparkles size={24} />
-              </div>
               <h1>
                 <MathText text={chapter.title} />
               </h1>
               <p className="gpt-hero-sub">
                 《{book.title}》 · {provName}
-                {grade ? ` · ${grade}` : ''} · 像在 ChatGPT 中一样自由追问，所有公式自动高清排版
+                {grade ? ` · ${grade}` : ''}
               </p>
 
+              <div className="reader-excerpt">
+                <MarkdownMath markdown={chapter.content.slice(0, 720).split('\n', 4).join('\n')} />
+                <button className="link text-sm" onClick={onToggleSource}>
+                  {sourceOpen ? '收起原文' : '对照完整原文'} <BookOpen size={14} />
+                </button>
+              </div>
               <div className="gpt-starter-grid">
                 {starters.map((card) => (
                   <button
@@ -1068,7 +1143,7 @@ function ChatLectureStage({
 
           <ErrorNotice error={error} />
         </div>
-      </div>
+      </ScrollArea>
 
       <div className="gpt-composer-dock">
         <form
@@ -1123,10 +1198,9 @@ function ChatLectureStage({
               </button>
             </div>
             <div className="row shrink-0">
-              <ModelSwitcher onChanged={onRefreshLlm} align="up" compact />
               <button
                 type="submit"
-                className={'gpt-send-btn' + (pendingPrompt ? ' is-stop' : '')}
+                className={'reader-send-btn' + (pendingPrompt ? ' is-stop' : '')}
                 aria-label={pendingPrompt ? '停止生成' : '发送消息'}
                 title={pendingPrompt ? '停止生成' : question.trim() ? '发送追问 (Enter)' : '开始精讲本章'}
               >
@@ -1135,9 +1209,6 @@ function ChatLectureStage({
             </div>
           </div>
         </form>
-        <p className="gpt-composer-hint">
-          支持在「模型设置」点击 Continue with ChatGPT 直接浏览器授权账号，或接入 DeepSeek / OpenAI / Gemini API 自由切换。
-        </p>
       </div>
 
       {showImportWeb && (
@@ -1149,7 +1220,7 @@ function ChatLectureStage({
           onClose={() => setShowImportWeb(false)}
           onSaved={() => {
             setShowImportWeb(false)
-            notify('已将 ChatGPT 网页精讲存档至本章课堂')
+            notify('讲解已保存至本章')
             history.reload()
           }}
         />

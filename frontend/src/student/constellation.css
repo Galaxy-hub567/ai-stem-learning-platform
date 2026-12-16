@@ -1,0 +1,1003 @@
+/* ==========================================================================
+   Orrery Style C — Paper-Native Celestial Armillary / Copperplate Knowledge Chart
+   Transparently printed on archival cotton paper (Paper) & charcoal parchment (Night Lamp).
+   Zero black boxes. Zero neon. Hairline editorial rules & machined brass accents.
+   ========================================================================== */
+
+.armillary-folio {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding-bottom: 16px;
+  color: var(--ink);
+}
+
+/* Standalone /graph subtle masthead (not shown inside /me hub) */
+.armillary-standalone-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-bottom: 12px;
+}
+
+.armillary-standalone-head__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(21px, 2.2vw, 25px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+   Top Single-Row Hairline Utility Strip (directly on cotton paper)
+   -------------------------------------------------------------------------- */
+.armillary-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.armillary-toolbar__left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.armillary-toolbar__right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-left: auto;
+}
+
+/* Compact inline FolioTabs override (keep hairline crisp) */
+.armillary-subject-tabs {
+  border-bottom: none !important;
+  gap: 2px !important;
+}
+
+.armillary-subject-tabs .orrery-tab--sm {
+  padding: 0.28rem 0.62rem;
+  font-size: 13px;
+}
+
+.armillary-subject-tabs .orrery-tab__indicator--underline {
+  bottom: -10px;
+}
+
+/* Quiet archival inline search field */
+.armillary-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 196px;
+  padding: 4px 8px 4px 9px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid transparent;
+  border-bottom-color: var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  color: var(--ink);
+  transition:
+    border-color 150ms var(--ease-out),
+    background-color 150ms var(--ease-out),
+    width 180ms var(--ease-out);
+}
+
+.armillary-search:hover {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.armillary-search:focus-within {
+  width: 232px;
+  border-color: var(--indigo);
+  background: var(--surface);
+  box-shadow: 0 0 0 2.5px var(--indigo-soft);
+}
+
+.armillary-search__icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.armillary-search input {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.armillary-search input::placeholder {
+  color: var(--muted);
+}
+
+.armillary-search__kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.armillary-search:focus-within .armillary-search__kbd {
+  opacity: 0;
+}
+
+.armillary-search__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.armillary-search__clear:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+/* Quiet tabular stats inline */
+.armillary-stats {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+
+.armillary-stats strong {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+/* Chain filter trigger & popover */
+.armillary-chain-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.armillary-chain-trigger:hover {
+  border-color: var(--brass);
+  color: var(--ink);
+}
+
+.armillary-chain-trigger[data-active='true'] {
+  border-color: var(--brass);
+  background: var(--brass-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.armillary-chain-popover {
+  width: 276px;
+  padding: 6px !important;
+}
+
+.armillary-chain-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+  font-family: var(--font-serif);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.armillary-chain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 268px;
+  overflow-y: auto;
+}
+
+.armillary-chain-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.armillary-chain-item:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.armillary-chain-item[data-active='true'] {
+  background: var(--brass-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.armillary-chain-item__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.armillary-chain-item__count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* --------------------------------------------------------------------------
+   Main Frameless Bookplate Stage (Canvas + Right Marginalia Folio Column)
+   -------------------------------------------------------------------------- */
+.armillary-plate {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 284px;
+  align-items: stretch;
+  min-height: clamp(520px, calc(100dvh - 230px), 740px);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.armillary-plate--collapsed {
+  grid-template-columns: minmax(0, 1fr) 0px;
+}
+
+.armillary-stage {
+  position: relative;
+  min-width: 0;
+  min-height: clamp(500px, calc(100dvh - 230px), 740px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: transparent;
+}
+
+/* Canvas container — 100% transparent over cotton paper / night lamp */
+.constellation-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+.constellation-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+
+.constellation-canvas:active {
+  cursor: grabbing;
+}
+
+/* Active filter pill banner tucked softly at top-left of canvas (only when chain or search active) */
+.armillary-filter-ribbon {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.armillary-filter-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(6px);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.armillary-filter-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  cursor: pointer;
+}
+
+.armillary-filter-chip button:hover {
+  color: var(--vermilion);
+}
+
+/* Tucked bottom-right zoom & fit controls */
+.armillary-zoom-controls {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.armillary-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.armillary-zoom-btn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.armillary-zoom-divider {
+  width: 1px;
+  height: 15px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+/* Collapse/expand marginalia toggle button tucked at top-right of canvas on desktop */
+.armillary-folio-toggle {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.armillary-folio-toggle:hover {
+  border-color: var(--brass);
+  color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+   Serene Copperplate Empty State (0 nodes or empty subject slice)
+   -------------------------------------------------------------------------- */
+.armillary-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+}
+
+.armillary-empty__plate {
+  pointer-events: auto;
+  max-width: 440px;
+  width: 100%;
+  padding: 26px 28px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 90%, var(--surface));
+  backdrop-filter: blur(6px);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.armillary-empty__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.armillary-empty__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.72;
+  color: var(--ink-2);
+}
+
+.armillary-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.armillary-empty__catalog-link {
+  margin-top: 4px;
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 4px;
+}
+
+.armillary-empty__catalog-link:hover {
+  color: var(--indigo);
+  text-decoration-color: var(--indigo);
+}
+
+/* --------------------------------------------------------------------------
+   Quiet Archival Marginalia Inspector (Right Folio Column on Desktop)
+   -------------------------------------------------------------------------- */
+.armillary-inspector {
+  border-left: 1px solid var(--line);
+  padding: 16px 0 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-height: clamp(520px, calc(100dvh - 230px), 740px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: transparent;
+}
+
+.armillary-plate--collapsed .armillary-inspector {
+  display: none;
+}
+
+.armillary-inspector__kicker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.armillary-inspector__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.armillary-inspector__close:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.armillary-inspector__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.armillary-inspector__meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+/* Subject pigment tag & mastery glyph pill */
+.armillary-subject-pill,
+.armillary-mastery-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs, 4px);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+.armillary-subject-pill[data-subject='math'] {
+  color: var(--indigo);
+  background: var(--indigo-soft);
+  border-color: color-mix(in srgb, var(--indigo) 28%, transparent);
+}
+
+.armillary-subject-pill[data-subject='physics'] {
+  color: var(--vermilion);
+  background: var(--vermilion-soft);
+  border-color: color-mix(in srgb, var(--vermilion) 28%, transparent);
+}
+
+.armillary-subject-pill[data-subject='chemistry'] {
+  color: var(--emerald);
+  background: var(--emerald-soft);
+  border-color: color-mix(in srgb, var(--emerald) 28%, transparent);
+}
+
+.armillary-mastery-pill[data-mastery='mastered'] {
+  color: var(--emerald);
+  border-color: color-mix(in srgb, var(--emerald) 30%, transparent);
+  background: var(--emerald-soft);
+}
+
+.armillary-mastery-pill[data-mastery='learning'] {
+  color: var(--brass);
+  border-color: color-mix(in srgb, var(--brass) 34%, transparent);
+  background: var(--brass-soft);
+}
+
+.armillary-inspector__statement {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-2);
+  padding-left: 11px;
+  border-left: 1.5px solid var(--line-strong);
+}
+
+/* Connected prerequisites & next concepts */
+.armillary-rel-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.armillary-rel-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.armillary-rel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.armillary-rel-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.armillary-rel-chip:hover {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.armillary-rel-chip__arrow {
+  margin-left: auto;
+  color: var(--muted);
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.armillary-rel-chip:hover .armillary-rel-chip__arrow {
+  color: var(--brass);
+  opacity: 1;
+}
+
+/* Source attribution line */
+.armillary-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.armillary-source__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--indigo);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.armillary-source__link:hover {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+}
+
+/* Action buttons in inspector */
+.armillary-inspector__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.armillary-hover-note {
+  font-size: 11.5px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* --------------------------------------------------------------------------
+   Editorial Index State (when no node is selected/hovered)
+   -------------------------------------------------------------------------- */
+.armillary-index__section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.armillary-index__section + .armillary-index__section {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.armillary-index__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.armillary-subject-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.armillary-subject-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.armillary-subject-row:hover {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.armillary-subject-row[data-active='true'] {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.armillary-subject-row__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.armillary-subject-row__count {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.armillary-index-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.armillary-index-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.armillary-index-entry:hover {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.armillary-index-entry__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.armillary-index-entry__deg {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+/* Quiet semantic mastery legend (○ 初识 · ◐ 学习中 · ● 已掌握) */
+.armillary-legend {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.armillary-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Inline SVG glyph icons matching Canvas mastery glyphs */
+.armillary-glyph {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Mobile (<1024px): Full-Width Star Chart + Smooth Slide-Up Archival Sheet
+   -------------------------------------------------------------------------- */
+.armillary-mobile-sheet-backdrop {
+  display: none;
+}
+
+.armillary-mobile-sheet {
+  display: none;
+}
+
+.armillary-mobile-legend-bar {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .armillary-plate,
+  .armillary-plate--collapsed {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: clamp(390px, calc(100dvh - 300px), 560px);
+  }
+
+  .armillary-stage {
+    min-height: clamp(390px, calc(100dvh - 300px), 560px);
+  }
+
+  .armillary-inspector,
+  .armillary-folio-toggle {
+    display: none;
+  }
+
+  .armillary-mobile-legend-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+    padding: 10px 2px 4px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+
+  .armillary-mobile-sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 64;
+    background: var(--backdrop);
+  }
+
+  .armillary-mobile-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 65;
+    max-height: min(76dvh, 540px);
+    overflow-y: auto;
+    padding: 12px 18px calc(20px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line-strong);
+    border-radius: 16px 16px 0 0;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .armillary-mobile-sheet__handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--line-strong);
+    margin: 0 auto 2px;
+    flex-shrink: 0;
+  }
+
+  .armillary-search {
+    width: 168px;
+  }
+
+  .armillary-search:focus-within {
+    width: 204px;
+  }
+}
+
+@media (max-width: 640px) {
+  .armillary-toolbar {
+    gap: 8px;
+    padding: 4px 0 10px;
+  }
+
+  .armillary-toolbar__left {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .armillary-toolbar__right {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+
+  .armillary-search,
+  .armillary-search:focus-within {
+    width: 100%;
+    flex: 1;
+    min-width: 130px;
+  }
+
+  .armillary-subject-tabs .orrery-tab__indicator--underline {
+    bottom: -2px;
+  }
+
+  .armillary-zoom-controls {
+    top: 10px;
+    right: 10px;
+    bottom: auto;
+  }
+}

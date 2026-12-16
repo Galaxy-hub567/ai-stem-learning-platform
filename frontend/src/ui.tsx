@@ -4,13 +4,12 @@ import {
   useState,
   useEffect,
   useRef,
-  useId,
   useCallback,
   type ReactNode,
 } from 'react'
-import { createPortal } from 'react-dom'
-import { CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, Settings2, X } from 'lucide-react'
+import { CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, Settings2 } from 'lucide-react'
 import { api, errorMessage } from './api'
+import { SpatialDrawer, SpatialModal } from './design'
 import type { AsyncTaskOut, UserOut, ProvinceOut } from './types'
 import { MathText, plainMathLabel } from './MathText'
 export { MathText, plainMathLabel }
@@ -102,44 +101,39 @@ export function Modal({
   wide?: boolean
   drawer?: boolean
 }) {
-  const el = useRef<HTMLDialogElement>(null)
-  const label = useId()
-  useEffect(() => {
-    const dialog = el.current!
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    dialog.showModal()
-    return () => {
-      dialog.close()
-      document.body.style.overflow = previous
-    }
-  }, [])
-  return createPortal(
-    <dialog
-      ref={el}
-      aria-labelledby={label}
-      className={'modal' + (wide ? ' wide' : '') + (drawer ? ' drawer' : '')}
-      onCancel={(e) => {
-        e.preventDefault()
-        onClose()
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) onClose()
+    },
+    [onClose],
+  )
+
+  if (drawer) {
+    return (
+      <SpatialDrawer
+        open
+        onOpenChange={handleOpenChange}
+        direction="right"
+        title={<MathText text={title} />}
+        className={wide ? 'orrery-drawer-content--wide' : 'orrery-drawer-content--legacy'}
+        bodyClassName="modal-body"
+      >
+        {children}
+      </SpatialDrawer>
+    )
+  }
+
+  return (
+    <SpatialModal
+      open
+      onOpenChange={handleOpenChange}
+      title={<MathText text={title} />}
+      size={wide ? 'lg' : 'md'}
+      className={wide ? 'orrery-modal--wide' : undefined}
+      bodyClassName="modal-body"
     >
-      <div className="modal-inner">
-        <header className="row justify-between">
-          <h2 id={label} className="section-title">
-            <MathText text={title} />
-          </h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
-            <X size={19} />
-          </button>
-        </header>
-        <div className="modal-body">{children}</div>
-      </div>
-    </dialog>,
-    document.body,
+      {children}
+    </SpatialModal>
   )
 }
 

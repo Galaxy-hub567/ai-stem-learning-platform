@@ -74,6 +74,8 @@ export default function ShareArtifactPage() {
   useEffect(() => {
     let live = true
     setLoading(true)
+    setItem(null)
+    setCopied(false)
     setError("")
     setLiveState(null)
     api
@@ -132,7 +134,7 @@ export default function ShareArtifactPage() {
   }
 
   async function forkToStudio() {
-    if (!item || forking) return
+    if (!item || item.slug !== slug || forking) return
     setForking(true)
     try {
       const body = liveState
@@ -175,9 +177,9 @@ export default function ShareArtifactPage() {
             <span className="orrery-share-brand__sep" aria-hidden="true">
               /
             </span>
-            <Link to="/gallery" className="orrery-share-back">
+            <Link to="/explore" className="orrery-share-back">
               <ArrowLeft size={13} />
-              <span>科学展馆</span>
+              <span>实验展馆</span>
             </Link>
           </div>
 
@@ -194,12 +196,12 @@ export default function ShareArtifactPage() {
               variant="primary"
               size="sm"
               loading={forking}
-              disabled={!item}
+              disabled={!item || loading || item.slug !== slug}
               onClick={() => void forkToStudio()}
               iconLeft={<GitFork size={14} />}
               iconRight={<ArrowRight size={13} />}
             >
-              {forking ? "正在复刻…" : "复刻进书房继续推演"}
+              {forking ? "正在复刻…" : isDirty ? "按当前参数复刻" : "复刻进书房"}
             </TactileButton>
           </div>
         </div>
@@ -230,10 +232,10 @@ export default function ShareArtifactPage() {
                   <span className="orrery-share-meta__dot" aria-hidden="true">
                     ·
                   </span>
-                  <span className="orrery-tabular">v{item.version}</span>
-                  <span className="orrery-share-meta__dot" aria-hidden="true">
-                    ·
-                  </span>
+                  <span className="orrery-tabular">第 {item.version} 版</span>
+                  {(isDirty || effectiveVerification) && (
+                    <span className="orrery-share-meta__dot" aria-hidden="true">·</span>
+                  )}
                   {isDirty ? (
                     <span
                       className="orrery-share-live-badge orrery-share-live-badge--dirty"
@@ -331,6 +333,7 @@ export default function ShareArtifactPage() {
               />
             ) : (
               <SandboxArtifactFrame
+                embedded
                 artifact={item.payload as SandboxArtifact}
                 problemText={item.title}
                 allowRefine={false}

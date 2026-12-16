@@ -1,557 +1,2133 @@
-import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { AnimatePresence, motion } from 'motion/react'
 import {
+  ArrowUpRight,
   BookOpenText,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Columns2,
   Copy,
   Download,
+  Eye,
   FileText,
-  Globe2,
-  Library,
-  NotebookPen,
+  Hash,
+  ListChecks,
+  PanelLeft,
   PenLine,
   Plus,
   Save,
+  Search,
   Sparkles,
   Star,
+  Table2,
   Trash2,
+  X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { askCopilot } from '../CopilotDrawer'
 import { MarkdownMath } from '../MarkdownMath'
-import { ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
+import {
+  OriginPopover,
+  SPRING_TACTILE,
+  ScrollArea,
+  SegmentedControl,
+  SelectField,
+  SpatialDrawer,
+  TAP_PRESS,
+  TactileButton,
+  confirmAction,
+  type SegmentedControlOption,
+  type SelectFieldOption,
+} from '../design'
+import { ErrorNotice, Loading, MathText, plainMathLabel, useLoad, useWorkspace } from '../ui'
 import type {
   NoteAIAssistRequest,
   NoteAIAssistResponse,
   ResourceDetailOut,
   StudyNoteCreate,
   StudyNoteOut,
+  StudyNoteUpdate,
 } from '../types'
-import { getOverview } from './curriculum'
-import { SubjectFilter, subjects, useInitialSubject } from './Practice'
-import Knowledge from './Knowledge'
+import { getOverview, type CurriculumChapterOverview } from './curriculum'
+import { subjects, useInitialSubject } from './Practice'
 import './studio.css'
 
 type Subject = NonNullable<StudyNoteCreate['subject']>
-const tabs = [
-  ['', '精读讲义与我的笔记', NotebookPen],
-  ['directory', '权威公开资源库', Globe2],
-  ['resources', '本校全部资料', Library],
-  ['bank', '全量题库', FileText],
-] as const
-const blocks = [
-  ['H2', '\n## 小节标题\n'],
-  ['行内公式', '$x^2$'],
-  ['独立公式块', '\n$$\nF=ma\n$$\n'],
-  ['化学可逆反应', '\n$$2\\mathrm{SO_2}+\\mathrm{O_2}\\rightleftharpoons 2\\mathrm{SO_3}$$\n'],
-  ['对比表格', '\n| 项目 | 方法一 | 方法二 |\n| --- | --- | --- |\n| 适用条件 |  |  |\n'],
-  ['易错提示', '\n> **易错提示** 请注意单位和取值范围。\n'],
-]
-const actions = [
-  ['summarize', '提炼速记'],
-  ['expand_formulas', '补全公式表'],
-  ['make_flashcards', '生成自测闪卡'],
-] as const
-export default function NotesStudio() {
-  const [params, setParams] = useSearchParams()
-  const rawTab = params.get('tab') || ''
-  const tab = tabs.some(([id]) => id && rawTab === id) ? rawTab : ''
-  return (
-    <div className="stack pb-12 md:pb-6">
-      <nav
-        className="studio-tabs !gap-5 !border-b !border-[var(--line,#DFD7C5)]"
-        aria-label="资料栏目"
-      >
-        {tabs.map(([id, title, Icon]) => {
-          const isActive = tab === id
-          return (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={isActive}
-              aria-current={isActive ? 'page' : undefined}
-              className={
-                'relative -mb-px inline-flex items-center gap-2 !py-2.5 text-[13.5px] transition-colors cursor-pointer bg-transparent border-0 border-b-2 focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--indigo)] focus-visible:outline-offset-2 ' +
-                (isActive
-                  ? '!border-[var(--vermilion,#B84A32)] !text-[var(--ink,#1B1A17)] !font-semibold'
-                  : '!border-transparent !text-[var(--muted,#7B7263)] font-medium hover:!text-[var(--ink,#1B1A17)] hover:!border-[var(--line-strong,#C5B9A1)]')
-              }
-              onClick={() => {
-                if (tab !== id) setParams(id ? { tab: id } : {})
-              }}
-            >
-              <Icon
-                size={16}
-                className={isActive ? 'text-[var(--vermilion,#B84A32)]' : 'opacity-75'}
-              />
-              <span>{title}</span>
-            </button>
-          )
-        })}
-      </nav>
-      {tabs.some(([id]) => id && tab === id) ? <Knowledge embedded /> : <Documents />}
-    </div>
-  )
+type SubjectFilterValue = '' | Subject
+type EditorViewMode = 'write' | 'split' | 'preview'
+type AIAssistAction = NonNullable<NoteAIAssistRequest['action']>
+
+interface NoteDraftFields {
+  title: string
+  subject: Subject
+  tags: string
+  pinned: boolean
+  content_md: string
 }
 
-function Documents() {
-  const { navigate, notify } = useWorkspace()
-  const [params, set] = useSearchParams()
-  const initial = useInitialSubject()
-  const [subject, filter] = useState(initial)
-  const [search, find] = useState('')
-  const [busy, wait] = useState(false)
-  const [dir, toggle] = useState(false)
-  const notes = useLoad(async () => (await api.get<StudyNoteOut[]>('/api/notes')).data, [])
-  const overview = useLoad(getOverview, [])
-  const chapters = overview.data?.chapters || []
-  const noteId = Number(params.get('note'))
-  const fallback = chapters.find((c) => c.subject === (initial || 'math')) || chapters[0]
-  const bookId = noteId ? 0 : Number(params.get('handbook') || fallback?.handbook_resource_id || 0)
-  const chapter = chapters.find((c) => c.handbook_resource_id === bookId)
-  const quiz = chapter?.quizzes[0]
-  const book = useLoad(
-    async () => (bookId ? (await api.get<ResourceDetailOut>('/api/resources/' + bookId)).data : undefined),
-    [bookId],
-  )
-  const doc = book.data
-  const note = notes.data?.find((n) => n.id === noteId)
-  const filtered = notes.data?.filter(
-    (n) =>
-      (!subject || subject === n.subject) &&
-      [n.title, n.content_md, ...n.tags].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
-  )
-  const mounted = useRef(true)
-  useEffect(
-    () => () => {
-      mounted.current = false
-    },
-    [],
-  )
-  const current = useRef('')
-  current.current = params.toString()
-  function open(target: Record<string, string>) {
-    set(target)
-    toggle(false)
-    window.scrollTo(0, 0)
+interface DraftSession {
+  key: string
+  subject: Subject
+}
+
+const SUBJECT_FILTER_OPTIONS: ReadonlyArray<SegmentedControlOption<SubjectFilterValue>> = [
+  { value: '', label: '全部' },
+  { value: 'math', label: '数学' },
+  { value: 'physics', label: '物理' },
+  { value: 'chemistry', label: '化学' },
+]
+
+const SUBJECT_SELECT_OPTIONS: ReadonlyArray<SelectFieldOption> = [
+  { value: 'math', label: '数学' },
+  { value: 'physics', label: '物理' },
+  { value: 'chemistry', label: '化学' },
+]
+
+const VIEW_MODE_OPTIONS: ReadonlyArray<SegmentedControlOption<EditorViewMode>> = [
+  { value: 'write', label: '编辑', icon: <PenLine size={13} /> },
+  { value: 'split', label: '分栏', icon: <Columns2 size={13} /> },
+  { value: 'preview', label: '预览', icon: <Eye size={13} /> },
+]
+
+const FORMULA_CHIPS: ReadonlyArray<{
+  label: string
+  snippet: string
+  select?: string
+}> = [
+  { label: '行内公式', snippet: '$x^2$', select: 'x^2' },
+  { label: '独立公式', snippet: '\n$$\nF = ma\n$$\n', select: 'F = ma' },
+  {
+    label: '化学可逆',
+    snippet: '\n$$2\\mathrm{SO_2} + \\mathrm{O_2} \\rightleftharpoons 2\\mathrm{SO_3}$$\n',
+  },
+  {
+    label: '对比表',
+    snippet: '\n| 项目 | 方法一 | 方法二 |\n| --- | --- | --- |\n| 适用条件 |  |  |\n',
+  },
+  {
+    label: '易错注',
+    snippet: '\n> **易错注** 请核对定义域、单位制与取等条件。\n',
+    select: '请核对定义域、单位制与取等条件。',
+  },
+]
+
+const AI_ASSIST_ITEMS: ReadonlyArray<{
+  id: AIAssistAction
+  label: string
+  desc: string
+  icon: typeof Sparkles
+}> = [
+  {
+    id: 'summarize',
+    label: '提炼速记',
+    desc: '梳理考前 3 分钟核心结论与检查清单',
+    icon: ListChecks,
+  },
+  {
+    id: 'expand_formulas',
+    label: '补全公式表',
+    desc: '补齐高频公式、二级结论与典型易错点',
+    icon: Table2,
+  },
+  {
+    id: 'make_flashcards',
+    label: '生成自测闪卡',
+    desc: '基于正文提炼 3 组带解析的考前自测问答',
+    icon: Sparkles,
+  },
+]
+
+const SUBJECT_KEYS: ReadonlyArray<Subject> = ['math', 'physics', 'chemistry']
+
+function isValidSubject(val: string | null | undefined): val is Subject {
+  return val === 'math' || val === 'physics' || val === 'chemistry'
+}
+
+function parseServerDate(iso: string): Date {
+  return new Date(/(Z|[+-]\d\d:\d\d)$/i.test(iso) ? iso : iso + 'Z')
+}
+
+function getTimestamp(iso: string): number {
+  const t = parseServerDate(iso).getTime()
+  return Number.isNaN(t) ? 0 : t
+}
+
+function formatRelativeDate(iso: string): string {
+  const date = parseServerDate(iso)
+  const ts = date.getTime()
+  if (Number.isNaN(ts)) return ''
+  const now = new Date()
+  const diffMs = now.getTime() - ts
+  if (diffMs < 60_000) return '刚刚'
+  if (diffMs < 3_600_000) return `${Math.floor(diffMs / 60_000)} 分钟前`
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const startOfYesterday = startOfToday - 86_400_000
+  const hhmm = date.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  if (ts >= startOfToday) return `今天 ${hhmm}`
+  if (ts >= startOfYesterday) return '昨天'
+  const diffDays = Math.floor((startOfToday - ts) / 86_400_000) + 1
+  if (diffDays < 7) return `${diffDays} 天前`
+
+  const mm = String(date.getMonth() + 1).padStart(2, '0')
+  const dd = String(date.getDate()).padStart(2, '0')
+  if (date.getFullYear() === now.getFullYear()) return `${mm}-${dd}`
+  return `${date.getFullYear()}-${mm}-${dd}`
+}
+
+function formatEditedMeta(iso: string): string {
+  const date = parseServerDate(iso)
+  const ts = date.getTime()
+  if (Number.isNaN(ts)) return ''
+  const now = new Date()
+  const diffMs = now.getTime() - ts
+  if (diffMs < 60_000) return '刚刚编辑'
+  if (diffMs < 3_600_000) return `${Math.floor(diffMs / 60_000)} 分钟前编辑`
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const hhmm = date.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  if (ts >= startOfToday) return `今天 ${hhmm} 编辑`
+  const mm = String(date.getMonth() + 1).padStart(2, '0')
+  const dd = String(date.getDate()).padStart(2, '0')
+  return `${mm}-${dd} ${hhmm} 编辑`
+}
+
+function parseTags(raw: string): string[] {
+  const seen: string[] = []
+  for (const part of raw.split(/[,，]/)) {
+    const clean = part.trim()
+    if (clean && !seen.includes(clean)) seen.push(clean)
   }
-  async function create(copy = false) {
-    const from = current.current
-    wait(true)
-    try {
-      const body: StudyNoteCreate =
-        copy && doc
-          ? {
-              title: doc.title,
-              content_md: doc.extracted_text || '',
-              chapter_id: doc.chapter_id,
-              subject: doc.subject as Subject,
-              tags: doc.knowledge_tags,
-            }
-          : { title: '未命名笔记', subject: (subject || chapter?.subject || 'math') as Subject }
-      const { data } = await api.post<StudyNoteOut>('/api/notes', body)
-      notes.reload()
-      if (mounted.current && current.current === from) {
-        find('')
-        filter('')
-        open({ note: String(data.id) })
+  return seen
+}
+
+function deriveNoteTitle(content: string, subject: Subject): string {
+  for (const rawLine of content.split(/\r?\n/)) {
+    const cleaned = rawLine
+      .replace(/^\s*#{1,6}\s+/, '')
+      .replace(/^\s*>\s*/, '')
+      .replace(/^\s*[-*•]\s+/, '')
+      .replace(/^\s*\d+[.)、]\s*/, '')
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .trim()
+    if (cleaned) return cleaned.slice(0, 60)
+  }
+  return `${subjects[subject] || '学习'}随笔`
+}
+
+function serializeDraft(d: NoteDraftFields): string {
+  return JSON.stringify({
+    title: d.title,
+    subject: d.subject,
+    tags: d.tags,
+    pinned: d.pinned,
+    content_md: d.content_md,
+  })
+}
+
+function sortByRecent(list: ReadonlyArray<StudyNoteOut>): StudyNoteOut[] {
+  return [...list].sort((a, b) => {
+    const diff = getTimestamp(b.updated_at) - getTimestamp(a.updated_at)
+    return diff !== 0 ? diff : b.id - a.id
+  })
+}
+
+function draftStorageKey(userId: string): string {
+  return `zhixu.note.draft.${userId}`
+}
+
+function noteStorageKey(userId: string, noteId: number): string {
+  return `zhixu.note.${userId}.${noteId}`
+}
+
+function readLocalNewDraft(userId: string): NoteDraftFields | null {
+  try {
+    const raw = sessionStorage.getItem(draftStorageKey(userId))
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (
+      parsed &&
+      typeof parsed.title === 'string' &&
+      typeof parsed.content_md === 'string' &&
+      typeof parsed.tags === 'string' &&
+      isValidSubject(parsed.subject)
+    ) {
+      return {
+        title: parsed.title,
+        subject: parsed.subject,
+        tags: parsed.tags,
+        pinned: Boolean(parsed.pinned),
+        content_md: parsed.content_md,
       }
-      notify(copy ? '讲义已复刻到我的笔记' : '已新建笔记')
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return null
+}
+
+function readLocalNoteDraft(note: StudyNoteOut): NoteDraftFields | null {
+  try {
+    const raw = sessionStorage.getItem(noteStorageKey(note.user_id, note.id))
+    if (!raw) return null
+    const local = JSON.parse(raw)
+    if (
+      local?.updated_at === note.updated_at &&
+      typeof local.draft?.content_md === 'string' &&
+      typeof local.draft?.title === 'string' &&
+      typeof local.draft?.tags === 'string'
+    ) {
+      return {
+        title: local.draft.title,
+        subject: isValidSubject(local.draft.subject) ? local.draft.subject : (note.subject as Subject),
+        tags: local.draft.tags,
+        pinned: Boolean(local.draft.pinned),
+        content_md: local.draft.content_md,
+      }
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return null
+}
+
+function countChars(text: string): number {
+  return text.replace(/\s+/g, '').length
+}
+
+export default function NotesStudio() {
+  const { user, navigate, notify } = useWorkspace()
+  const [params, setParams] = useSearchParams()
+  const initialSubject = useInitialSubject()
+
+  const [subjectFilter, setSubjectFilter] = useState<SubjectFilterValue>(
+    isValidSubject(initialSubject) ? initialSubject : '',
+  )
+  const [search, setSearch] = useState('')
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [copyingHandbook, setCopyingHandbook] = useState(false)
+
+  // Local draft session (NO immediate POST /api/notes on "+ 新建笔记")
+  const draftCounterRef = useRef(0)
+  const [draftSession, setDraftSession] = useState<DraftSession | null>(null)
+  // Maps promoted note IDs to their original draft instance key so NoteEditor never remounts mid-typing
+  const stableKeysRef = useRef<Map<number, string>>(new Map())
+
+  // Notes data + flicker-free local state mirror
+  const notesQuery = useLoad(async () => (await api.get<StudyNoteOut[]>('/api/notes')).data, [])
+  const [notesList, setNotesList] = useState<StudyNoteOut[]>([])
+  const notesListRef = useRef<StudyNoteOut[]>([])
+  notesListRef.current = notesList
+  const [notesReady, setNotesReady] = useState(false)
+
+  useEffect(() => {
+    if (notesQuery.data) {
+      setNotesList(notesQuery.data)
+      setNotesReady(true)
+    }
+  }, [notesQuery.data])
+
+  const overviewQuery = useLoad(getOverview, [])
+  const chapters = overviewQuery.data?.chapters || []
+
+  // URL params ONLY for ?note= and ?handbook= (NEVER read or write ?tab=)
+  const rawNoteId = Number(params.get('note'))
+  const urlNoteId = Number.isFinite(rawNoteId) && rawNoteId > 0 ? rawNoteId : 0
+  const rawHandbookId = Number(params.get('handbook'))
+  const urlHandbookId =
+    !urlNoteId && Number.isFinite(rawHandbookId) && rawHandbookId > 0 ? rawHandbookId : 0
+
+  // Collapsible sidebar group states (reference handbooks collapsed by default unless viewing one)
+  const [pinnedOpen, setPinnedOpen] = useState(true)
+  const [recentOpen, setRecentOpen] = useState(true)
+  const [handbooksOpen, setHandbooksOpen] = useState(() => urlHandbookId > 0)
+  const [openHandbookSubjects, setOpenHandbookSubjects] = useState<Record<Subject, boolean>>({
+    math: true,
+    physics: false,
+    chemistry: false,
+  })
+
+  // Exit local draft mode ONLY when URL selection actually changes to a real note/handbook (e.g. Back/Forward)
+  const prevUrlRef = useRef({ note: urlNoteId, handbook: urlHandbookId })
+  useEffect(() => {
+    const changed =
+      prevUrlRef.current.note !== urlNoteId || prevUrlRef.current.handbook !== urlHandbookId
+    prevUrlRef.current = { note: urlNoteId, handbook: urlHandbookId }
+    if (changed && (urlNoteId > 0 || urlHandbookId > 0)) {
+      setDraftSession(null)
+    }
+  }, [urlNoteId, urlHandbookId])
+
+  // Auto-expand reference handbooks when viewing a handbook
+  useEffect(() => {
+    if (urlHandbookId > 0) {
+      setHandbooksOpen(true)
+    }
+  }, [urlHandbookId])
+
+  const updateUrlSelection = useCallback(
+    (patch: { note?: number | null; handbook?: number | null }, replace = false) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (patch.note !== undefined) {
+            if (patch.note === null) next.delete('note')
+            else next.set('note', String(patch.note))
+          }
+          if (patch.handbook !== undefined) {
+            if (patch.handbook === null) next.delete('handbook')
+            else next.set('handbook', String(patch.handbook))
+          }
+          return next
+        },
+        { replace },
+      )
+    },
+    [setParams],
+  )
+
+  const recentOrderedNotes = useMemo(() => sortByRecent(notesList), [notesList])
+  const mostRecentNote = recentOrderedNotes[0] ?? null
+
+  // Resolve active display target:
+  // 1) Local new draft if user clicked "+ 新建笔记"
+  // 2) Explicit ?note=<id>
+  // 3) Explicit ?handbook=<id>
+  // 4) Default to most recent personal note (personal notes first!)
+  // 5) Serene welcome folio if 0 personal notes
+  const activeMode: 'draft' | 'note' | 'handbook' | 'welcome' = draftSession
+    ? 'draft'
+    : urlNoteId > 0
+      ? 'note'
+      : urlHandbookId > 0
+        ? 'handbook'
+        : mostRecentNote
+          ? 'note'
+          : 'welcome'
+
+  const effectiveNoteId = activeMode === 'note' ? (urlNoteId > 0 ? urlNoteId : mostRecentNote?.id ?? 0) : 0
+  const activeNote = useMemo(
+    () => (effectiveNoteId ? notesList.find((n) => n.id === effectiveNoteId) ?? null : null),
+    [effectiveNoteId, notesList],
+  )
+
+  const activeHandbookId = activeMode === 'handbook' ? urlHandbookId : 0
+  const activeChapter = useMemo(
+    () => (activeHandbookId ? chapters.find((c) => c.handbook_resource_id === activeHandbookId) : undefined),
+    [activeHandbookId, chapters],
+  )
+  const activeQuiz = activeChapter?.quizzes[0]
+
+  useEffect(() => {
+    if (activeChapter && isValidSubject(activeChapter.subject)) {
+      const sub = activeChapter.subject
+      setOpenHandbookSubjects((prev) => (prev[sub] ? prev : { ...prev, [sub]: true }))
+    }
+  }, [activeChapter])
+
+  const handbookQuery = useLoad(
+    async () =>
+      activeHandbookId
+        ? (await api.get<ResourceDetailOut>('/api/resources/' + activeHandbookId)).data
+        : undefined,
+    [activeHandbookId],
+  )
+  const handbookDoc = handbookQuery.data
+
+  // Sidebar filtered personal notes split into Pinned & Recent
+  const normalizedQuery = search.trim().toLowerCase()
+  const filteredNotes = useMemo(() => {
+    return recentOrderedNotes.filter((n) => {
+      if (subjectFilter && n.subject !== subjectFilter) return false
+      if (!normalizedQuery) return true
+      const haystack = [n.title, n.content_md, ...n.tags].join(' ').toLowerCase()
+      return haystack.includes(normalizedQuery)
+    })
+  }, [recentOrderedNotes, subjectFilter, normalizedQuery])
+
+  const pinnedNotes = useMemo(() => filteredNotes.filter((n) => n.pinned), [filteredNotes])
+  const unpinnedNotes = useMemo(() => filteredNotes.filter((n) => !n.pinned), [filteredNotes])
+
+  const filteredChaptersBySubject = useMemo(() => {
+    const visibleSubjects = subjectFilter ? [subjectFilter] : SUBJECT_KEYS
+    return visibleSubjects
+      .map((sub) => {
+        const items = chapters.filter((c) => {
+          if (c.subject !== sub) return false
+          if (!normalizedQuery) return true
+          return [c.title, c.book_name, ...c.key_points].join(' ').toLowerCase().includes(normalizedQuery)
+        })
+        return { subject: sub, label: subjects[sub] || sub, items }
+      })
+      .filter((group) => group.items.length > 0)
+  }, [chapters, subjectFilter, normalizedQuery])
+
+  const openNote = useCallback(
+    (noteId: number) => {
+      setDraftSession(null)
+      setDrawerOpen(false)
+      updateUrlSelection({ note: noteId, handbook: null })
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    },
+    [updateUrlSelection],
+  )
+
+  const openHandbook = useCallback(
+    (handbookId: number) => {
+      setDraftSession(null)
+      setHandbooksOpen(true)
+      setDrawerOpen(false)
+      updateUrlSelection({ handbook: handbookId, note: null })
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    },
+    [updateUrlSelection],
+  )
+
+  const startNewDraft = useCallback(() => {
+    const defaultSubject: Subject = isValidSubject(subjectFilter)
+      ? subjectFilter
+      : isValidSubject(activeNote?.subject)
+        ? activeNote.subject
+        : isValidSubject(activeChapter?.subject)
+          ? activeChapter.subject
+          : 'math'
+    const nextKey = `draft-${++draftCounterRef.current}`
+    setDraftSession({ key: nextKey, subject: defaultSubject })
+    setDrawerOpen(false)
+    if (urlNoteId > 0 || urlHandbookId > 0) {
+      updateUrlSelection({ note: null, handbook: null })
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [activeChapter?.subject, activeNote?.subject, subjectFilter, updateUrlSelection, urlHandbookId, urlNoteId])
+
+  const openFirstHandbook = useCallback(() => {
+    const preferredSubject = isValidSubject(subjectFilter)
+      ? subjectFilter
+      : isValidSubject(initialSubject)
+        ? initialSubject
+        : 'math'
+    const candidate =
+      chapters.find((c) => c.subject === preferredSubject && c.handbook_resource_id) ??
+      chapters.find((c) => c.handbook_resource_id)
+    setHandbooksOpen(true)
+    if (candidate?.handbook_resource_id) {
+      openHandbook(candidate.handbook_resource_id)
+    }
+  }, [chapters, initialSubject, openHandbook, subjectFilter])
+
+  const handleNoteCreated = useCallback(
+    (created: StudyNoteOut, originKey?: string) => {
+      if (originKey) {
+        stableKeysRef.current.set(created.id, originKey)
+      }
+      setNotesList((prev) => [created, ...prev.filter((n) => n.id !== created.id)])
+      setNotesReady(true)
+      setDraftSession(null)
+      updateUrlSelection({ note: created.id, handbook: null }, true)
+    },
+    [updateUrlSelection],
+  )
+
+  const handleNoteUpdated = useCallback((updated: StudyNoteOut) => {
+    setNotesList((prev) => {
+      const exists = prev.some((n) => n.id === updated.id)
+      if (!exists) return [updated, ...prev]
+      return prev.map((n) => (n.id === updated.id ? updated : n))
+    })
+  }, [])
+
+  const handleNoteDeleted = useCallback(
+    (deletedId: number) => {
+      const remaining = notesListRef.current.filter((n) => n.id !== deletedId)
+      setNotesList(remaining)
+      stableKeysRef.current.delete(deletedId)
+      const nextNote = sortByRecent(remaining)[0]
+      if (nextNote) {
+        updateUrlSelection({ note: nextNote.id, handbook: null }, true)
+      } else {
+        updateUrlSelection({ note: null, handbook: null }, true)
+      }
+      notify('笔记已删除')
+    },
+    [notify, updateUrlSelection],
+  )
+
+  const handleDiscardDraft = useCallback(() => {
+    try {
+      sessionStorage.removeItem(draftStorageKey(user.id))
+    } catch {
+      /* ignore */
+    }
+    setDraftSession(null)
+    if (mostRecentNote) {
+      updateUrlSelection({ note: mostRecentNote.id, handbook: null }, true)
+    } else {
+      updateUrlSelection({ note: null, handbook: null }, true)
+    }
+  }, [mostRecentNote, updateUrlSelection, user.id])
+
+  const cloneHandbookToNote = useCallback(async () => {
+    if (!handbookDoc || copyingHandbook) return
+    setCopyingHandbook(true)
+    try {
+      const body: StudyNoteCreate = {
+        title: handbookDoc.title,
+        content_md: handbookDoc.extracted_text || handbookDoc.text_preview || '',
+        chapter_id: handbookDoc.chapter_id ?? null,
+        subject: isValidSubject(handbookDoc.subject) ? handbookDoc.subject : 'math',
+        tags: handbookDoc.knowledge_tags || [],
+      }
+      const { data } = await api.post<StudyNoteOut>('/api/notes', body)
+      setNotesList((prev) => [data, ...prev.filter((n) => n.id !== data.id)])
+      setNotesReady(true)
+      setSearch('')
+      setSubjectFilter('')
+      openNote(data.id)
+      notify('讲义已复刻为我的笔记')
     } catch (e) {
       notify(errorMessage(e), 'error')
     } finally {
-      wait(false)
+      setCopyingHandbook(false)
     }
-  }
-  return (
-    <div className="documents">
-      <button className="btn directory-toggle" aria-expanded={dir} onClick={() => toggle(!dir)}>
-        <Library />
-        {dir ? '收起目录' : '打开笔记与讲义目录'}
-      </button>
-      <aside className={'book-tree ' + (dir ? 'expanded' : '')}>
-        <h2 className="row">
-          <NotebookPen size={17} />
-          我的个人学习笔记
-        </h2>
-        <button className="btn w-full my-3" disabled={busy} onClick={() => create()}>
-          <Plus />
+  }, [copyingHandbook, handbookDoc, notify, openNote])
+
+  const sidebarContent = (
+    <div className="notes-sidebar-inner">
+      <div className="notes-sidebar-head">
+        <TactileButton
+          variant="primary"
+          size="sm"
+          className="notes-new-btn"
+          iconLeft={<Plus size={15} strokeWidth={2.1} />}
+          onClick={startNewDraft}
+        >
           新建笔记
-        </button>
-        <input
-          type="search"
-          className="field w-full mb-2"
-          aria-label="筛选笔记"
-          placeholder="搜索标题、正文或标签"
-          value={search}
-          onChange={(e) => find(e.target.value)}
-        />
-        <SubjectFilter value={subject} onChange={filter} />
-        <div className="my-3">
-          {filtered?.map((n) => (
+        </TactileButton>
+
+        <div className="notes-search-wrap">
+          <Search size={14} className="notes-search-icon" aria-hidden="true" />
+          <input
+            type="search"
+            className="notes-search-input"
+            aria-label="筛选笔记与讲义"
+            placeholder="检索标题、正文或标签…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search && (
             <button
-              key={n.id}
-              className="tree-item"
-              aria-pressed={n.id === noteId}
-              onClick={() => open({ note: String(n.id) })}
+              type="button"
+              className="notes-search-clear"
+              aria-label="清空搜索"
+              onClick={() => setSearch('')}
             >
-              {n.pinned ? (
-                <Star size={15} fill="currentColor" className="text-amber-600" />
-              ) : (
-                <FileText size={15} />
-              )}
-              <MathText text={n.title} />
+              <X size={13} />
             </button>
-          ))}
-          {!filtered?.length && !notes.loading && (
-            <p className="muted text-xs py-2">
-              {notes.data?.length ? '没有匹配的笔记' : '从讲义复刻，或新建一篇笔记。'}
-            </p>
           )}
         </div>
-        <ErrorNotice error={notes.error} retry={notes.reload} />
-        <h2 className="row border-t border-line pt-5 mb-3">
-          <BookOpenText size={17} />
-          {chapters.length} 章精读讲义与公式手册
-        </h2>
-        <ErrorNotice error={overview.error} retry={overview.reload} />
-        {Object.entries(subjects).map(([s, label]) => (
-          <details key={s} open={s === chapter?.subject}>
-            <summary>高中{label}</summary>
-            {chapters
-              .filter((c) => c.subject === s)
-              .map((c) => (
-                <button
-                  className="tree-item"
-                  key={c.id}
-                  aria-pressed={c.handbook_resource_id === bookId}
-                  disabled={!c.handbook_resource_id}
-                  onClick={() => open({ handbook: String(c.handbook_resource_id) })}
-                >
-                  <small>{String(c.chapter_no).padStart(2, '0')}</small>
-                  <MathText text={c.title} />
-                </button>
-              ))}
-          </details>
-        ))}
-        <button className="link text-xs mt-4" onClick={() => navigate('/knowledge?tab=curriculum')}>
-          按年级与教材册次浏览
-        </button>
-      </aside>
-      <article className="document">
-        {noteId ? (
-          note ? (
-            <Editor
-              key={note.id}
-              note={note}
-              sync={notes.reload}
-              removed={() => {
-                if (mounted.current && Number(new URLSearchParams(current.current).get('note')) === noteId)
-                  open({})
-                notes.reload()
-              }}
-            />
-          ) : notes.loading ? (
-            <Loading />
-          ) : (
-            <ErrorNotice error={notes.error || '笔记不存在或已被删除'} retry={notes.reload} />
-          )
-        ) : doc ? (
-          <>
-            <header className="doc-tools row">
-              <span className="badge blue">
-                {subjects[doc.subject]} · {chapter?.book_name || '讲义'}
-              </span>
-              <button className="btn" disabled={busy || !doc.extracted_text} onClick={() => create(true)}>
-                <Copy />
-                复刻到我的笔记
-              </button>
-              <button className="btn" disabled={!quiz} onClick={() => navigate('/exams/take/' + quiz?.id)}>
-                <PenLine />
-                关联章节测验
-              </button>
+
+        <SegmentedControl<SubjectFilterValue>
+          options={SUBJECT_FILTER_OPTIONS}
+          value={subjectFilter}
+          onChange={setSubjectFilter}
+          size="xs"
+          tone="indigo"
+          fullWidth
+          ariaLabel="按学科筛选"
+          className="notes-subject-seg"
+        />
+      </div>
+
+      <ScrollArea className="notes-sidebar-scroll" viewportClassName="notes-sidebar-scroll-vp" fadeMasks>
+        <div className="notes-sidebar-groups">
+          {notesQuery.error && <ErrorNotice error={notesQuery.error} retry={notesQuery.reload} />}
+
+          {/* Group 1: Pinned personal notes */}
+          {pinnedNotes.length > 0 && (
+            <section className="notes-group" aria-label="置顶笔记">
               <button
-                className="link"
-                onClick={() =>
-                  askCopilot(
-                    '请结合讲义《' +
-                      doc.title +
-                      '》提炼考点并给出例题。\n' +
-                      doc.extracted_text?.slice(0, 2000),
-                    doc.subject as Subject,
-                  )
-                }
+                type="button"
+                className="notes-group-toggle"
+                aria-expanded={pinnedOpen}
+                onClick={() => setPinnedOpen((v) => !v)}
               >
-                <Sparkles size={15} />问 AI 助教
+                {pinnedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <Star size={12} fill="currentColor" className="notes-pin-glyph" aria-hidden="true" />
+                <span className="notes-group-label">置顶</span>
+                <span className="notes-group-count">{pinnedNotes.length}</span>
               </button>
-            </header>
-            <MarkdownMath className="handbook" markdown={doc.extracted_text || doc.text_preview} />
-          </>
-        ) : book.loading || overview.loading ? (
-          <Loading />
+
+              {pinnedOpen && (
+                <div className="notes-group-list">
+                  {pinnedNotes.map((item) => (
+                    <SidebarNoteRow
+                      key={item.id}
+                      note={item}
+                      active={activeMode === 'note' && item.id === effectiveNoteId}
+                      pinned
+                      onSelect={() => openNote(item.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Group 2: Recent personal notes */}
+          <section className="notes-group" aria-label="最近笔记">
+            <button
+              type="button"
+              className="notes-group-toggle"
+              aria-expanded={recentOpen}
+              onClick={() => setRecentOpen((v) => !v)}
+            >
+              {recentOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <span className="notes-group-label">最近笔记</span>
+              <span className="notes-group-count">
+                {unpinnedNotes.length + (draftSession ? 1 : 0)}
+              </span>
+            </button>
+
+            {recentOpen && (
+              <div className="notes-group-list">
+                {draftSession && (
+                  <button
+                    type="button"
+                    className="notes-row notes-row--draft"
+                    aria-current="page"
+                    onClick={() => setDrawerOpen(false)}
+                  >
+                    <span className="notes-row-title-line">
+                      <span className="notes-draft-dot" aria-hidden="true" />
+                      <span className="notes-row-title">正在撰写新草稿</span>
+                    </span>
+                    <span className="notes-row-meta">
+                      <span className={`notes-subj-tag notes-subj-tag--${draftSession.subject}`}>
+                        {subjects[draftSession.subject]}
+                      </span>
+                      <span>本地草稿</span>
+                    </span>
+                  </button>
+                )}
+
+                {unpinnedNotes.map((item) => (
+                  <SidebarNoteRow
+                    key={item.id}
+                    note={item}
+                    active={activeMode === 'note' && item.id === effectiveNoteId}
+                    onSelect={() => openNote(item.id)}
+                  />
+                ))}
+
+                {!draftSession && filteredNotes.length === 0 && !notesQuery.loading && (
+                  <div className="notes-sidebar-empty">
+                    {notesList.length > 0 ? (
+                      <>
+                        <span>没有匹配的笔记</span>
+                        <button
+                          type="button"
+                          className="notes-inline-link"
+                          onClick={() => {
+                            setSearch('')
+                            setSubjectFilter('')
+                          }}
+                        >
+                          清除筛选
+                        </button>
+                      </>
+                    ) : (
+                      <span>点击上方「新建笔记」，或从下方精读讲义复刻。</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Group 3: Reference Handbooks (collapsed by default unless viewing a handbook) */}
+          <section className="notes-group notes-group--ref" aria-label="参考精读讲义">
+            <button
+              type="button"
+              className="notes-group-toggle"
+              aria-expanded={handbooksOpen}
+              onClick={() => setHandbooksOpen((v) => !v)}
+            >
+              {handbooksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <BookOpenText size={13} className="notes-ref-glyph" aria-hidden="true" />
+              <span className="notes-group-label">参考 · 精读讲义</span>
+              {chapters.length > 0 && <span className="notes-group-count">{chapters.length}</span>}
+            </button>
+
+            {handbooksOpen && (
+              <div className="notes-handbook-tree">
+                {overviewQuery.error && (
+                  <ErrorNotice error={overviewQuery.error} retry={overviewQuery.reload} />
+                )}
+                {overviewQuery.loading && chapters.length === 0 && (
+                  <p className="notes-sidebar-empty">正在载入讲义目录…</p>
+                )}
+                {filteredChaptersBySubject.map(({ subject: sub, label, items }) => {
+                  const subExpanded = Boolean(subjectFilter) || Boolean(normalizedQuery) || openHandbookSubjects[sub]
+                  return (
+                    <div key={sub} className="notes-handbook-sub">
+                      <button
+                        type="button"
+                        className="notes-handbook-sub-toggle"
+                        aria-expanded={subExpanded}
+                        onClick={() =>
+                          setOpenHandbookSubjects((prev) => ({ ...prev, [sub]: !prev[sub] }))
+                        }
+                      >
+                        {subExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        <span className={`notes-subj-dot notes-subj-dot--${sub}`} aria-hidden="true" />
+                        <span>高中{label}</span>
+                        <span className="notes-group-count">{items.length}</span>
+                      </button>
+
+                      {subExpanded && (
+                        <div className="notes-handbook-items">
+                          {items.map((ch) => {
+                            const selected =
+                              activeMode === 'handbook' && ch.handbook_resource_id === activeHandbookId
+                            return (
+                              <button
+                                key={ch.id}
+                                type="button"
+                                className="notes-chapter-row"
+                                aria-current={selected ? 'page' : undefined}
+                                disabled={!ch.handbook_resource_id}
+                                onClick={() =>
+                                  ch.handbook_resource_id && openHandbook(ch.handbook_resource_id)
+                                }
+                              >
+                                <span className="notes-chapter-no">
+                                  {String(ch.chapter_no).padStart(2, '0')}
+                                </span>
+                                <span className="notes-chapter-title">
+                                  <MathText text={ch.title} />
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </ScrollArea>
+
+      <footer className="notes-sidebar-foot">
+        <Link to="/knowledge" className="notes-sidebar-footer-link">
+          <span>浏览公开文库与题库</span>
+          <ArrowUpRight size={13} aria-hidden="true" />
+        </Link>
+      </footer>
+    </div>
+  )
+
+  const editorInstanceKey =
+    activeMode === 'draft' && draftSession
+      ? draftSession.key
+      : activeNote
+        ? (stableKeysRef.current.get(activeNote.id) ?? `note-${activeNote.id}`)
+        : 'empty'
+
+  return (
+    <div className="notes-desk">
+      {/* Desktop persistent 256px sidebar */}
+      <aside className="notes-sidebar" aria-label="笔记与精读讲义目录">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile collapsible left drawer */}
+      <SpatialDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        direction="left"
+        sectionMarker="§ 书斋手札"
+        title="笔记与参考讲义"
+        className="notes-mobile-drawer"
+        bodyClassName="notes-mobile-drawer-body"
+      >
+        {sidebarContent}
+      </SpatialDrawer>
+
+      {/* Main reading & writing pane */}
+      <main className="notes-main" aria-label="笔记工作台">
+        {activeMode === 'draft' && draftSession ? (
+          <NoteEditor
+            key={editorInstanceKey}
+            userId={user.id}
+            note={null}
+            defaultSubject={draftSession.subject}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            onCreated={(created) => handleNoteCreated(created, draftSession.key)}
+            onUpdated={handleNoteUpdated}
+            onDeleted={handleNoteDeleted}
+            onDiscardDraft={handleDiscardDraft}
+          />
+        ) : activeMode === 'note' ? (
+          activeNote ? (
+            <NoteEditor
+              key={editorInstanceKey}
+              userId={user.id}
+              note={activeNote}
+              defaultSubject={isValidSubject(activeNote.subject) ? activeNote.subject : 'math'}
+              onOpenDrawer={() => setDrawerOpen(true)}
+              onCreated={(created) => handleNoteCreated(created)}
+              onUpdated={handleNoteUpdated}
+              onDeleted={handleNoteDeleted}
+              onDiscardDraft={handleDiscardDraft}
+            />
+          ) : notesQuery.loading && !notesReady ? (
+            <div className="notes-state-pane">
+              <MobileToolbarStub onOpenDrawer={() => setDrawerOpen(true)} />
+              <Loading />
+            </div>
+          ) : (
+            <div className="notes-state-pane">
+              <MobileToolbarStub onOpenDrawer={() => setDrawerOpen(true)} />
+              <div className="notes-folio-wrap">
+                <ErrorNotice
+                  error={notesQuery.error || '这篇笔记不存在或已被删除。'}
+                  retry={notesQuery.reload}
+                />
+                <div className="notes-state-actions">
+                  <TactileButton variant="primary" size="sm" iconLeft={<Plus size={14} />} onClick={startNewDraft}>
+                    新建笔记
+                  </TactileButton>
+                  {mostRecentNote && (
+                    <TactileButton
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openNote(mostRecentNote.id)}
+                    >
+                      打开最近笔记
+                    </TactileButton>
+                  )}
+                </div>
+              </div>
+            </div>
+          )
+        ) : activeMode === 'handbook' ? (
+          <HandbookReader
+            doc={handbookDoc}
+            chapter={activeChapter}
+            quiz={activeQuiz}
+            loading={handbookQuery.loading || (overviewQuery.loading && !handbookDoc)}
+            error={handbookQuery.error || overviewQuery.error}
+            copying={copyingHandbook}
+            onRetry={activeHandbookId ? handbookQuery.reload : overviewQuery.reload}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            onClone={cloneHandbookToNote}
+            onAskAtDesk={() => {
+              if (!handbookDoc) return
+              const rawTitle = activeChapter?.title || handbookDoc.title
+              const cleanTitle = plainMathLabel(rawTitle) || rawTitle
+              const sub = isValidSubject(handbookDoc.subject) ? handbookDoc.subject : 'math'
+              navigate(
+                `/learn?q=${encodeURIComponent(`请带我系统梳理并推演：${cleanTitle}`)}&subject=${encodeURIComponent(sub)}`,
+              )
+            }}
+            onTakeQuiz={() => {
+              if (activeQuiz) navigate('/exams/take/' + activeQuiz.id)
+            }}
+          />
+        ) : notesQuery.loading && !notesReady ? (
+          <div className="notes-state-pane">
+            <MobileToolbarStub onOpenDrawer={() => setDrawerOpen(true)} />
+            <Loading />
+          </div>
         ) : (
-          <ErrorNotice
-            error={book.error || overview.error || '未找到该讲义'}
-            retry={bookId ? book.reload : overview.reload}
+          <WelcomeFolio
+            chapterCount={chapters.length}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            onStartWriting={startNewDraft}
+            onBrowseHandbooks={openFirstHandbook}
           />
         )}
-      </article>
+      </main>
     </div>
   )
 }
 
-function Editor({ note, sync, removed }: { note: StudyNoteOut; sync: () => void; removed: () => void }) {
+function SidebarNoteRow({
+  note,
+  active,
+  pinned = false,
+  onSelect,
+}: {
+  note: StudyNoteOut
+  active: boolean
+  pinned?: boolean
+  onSelect: () => void
+}) {
+  const sub: Subject = isValidSubject(note.subject) ? note.subject : 'math'
+  return (
+    <motion.button
+      type="button"
+      className="notes-row"
+      aria-current={active ? 'page' : undefined}
+      whileTap={TAP_PRESS}
+      transition={SPRING_TACTILE}
+      onClick={onSelect}
+    >
+      <span className="notes-row-title-line">
+        {pinned ? (
+          <Star size={12} fill="currentColor" className="notes-row-pin" aria-hidden="true" />
+        ) : (
+          <FileText size={12} className="notes-row-doc-icon" aria-hidden="true" />
+        )}
+        <span className="notes-row-title">
+          <MathText text={note.title || '无标题笔记'} />
+        </span>
+      </span>
+      <span className="notes-row-meta">
+        <span className={`notes-subj-tag notes-subj-tag--${sub}`}>{subjects[sub]}</span>
+        <span className="notes-row-time">{formatRelativeDate(note.updated_at)}</span>
+      </span>
+    </motion.button>
+  )
+}
+
+function MobileToolbarStub({ onOpenDrawer }: { onOpenDrawer: () => void }) {
+  return (
+    <header className="notes-toolbar notes-toolbar--mobile-only">
+      <TactileButton
+        variant="ghost"
+        size="xs"
+        className="notes-drawer-btn"
+        iconLeft={<PanelLeft size={15} />}
+        onClick={onOpenDrawer}
+      >
+        目录
+      </TactileButton>
+    </header>
+  )
+}
+
+function WelcomeFolio({
+  chapterCount,
+  onOpenDrawer,
+  onStartWriting,
+  onBrowseHandbooks,
+}: {
+  chapterCount: number
+  onOpenDrawer: () => void
+  onStartWriting: () => void
+  onBrowseHandbooks: () => void
+}) {
+  return (
+    <div className="notes-state-pane">
+      <MobileToolbarStub onOpenDrawer={onOpenDrawer} />
+      <div className="notes-welcome">
+        <span className="orrery-section-num">§ 书斋手札</span>
+        <h2 className="notes-welcome-title">案头初启，记下第一页思考</h2>
+        <p className="notes-welcome-desc">
+          这里收录你自己的推导手记、公式卡片与错题反思。支持 Markdown 与 LaTeX 实时排版、AI
+          提炼速记与自测闪卡，也可随时翻阅并复刻 {chapterCount || 30} 章精读讲义。
+        </p>
+        <div className="notes-welcome-actions">
+          <TactileButton
+            variant="primary"
+            size="md"
+            iconLeft={<PenLine size={15} />}
+            onClick={onStartWriting}
+          >
+            开始写第一篇笔记
+          </TactileButton>
+          <TactileButton
+            variant="outline"
+            size="md"
+            iconLeft={<BookOpenText size={15} />}
+            onClick={onBrowseHandbooks}
+          >
+            翻阅精读讲义
+          </TactileButton>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function HandbookReader({
+  doc,
+  chapter,
+  quiz,
+  loading,
+  error,
+  copying,
+  onRetry,
+  onOpenDrawer,
+  onClone,
+  onAskAtDesk,
+  onTakeQuiz,
+}: {
+  doc?: ResourceDetailOut
+  chapter?: CurriculumChapterOverview
+  quiz?: { id: number; title: string; province_code: string }
+  loading: boolean
+  error: string
+  copying: boolean
+  onRetry: () => void
+  onOpenDrawer: () => void
+  onClone: () => void
+  onAskAtDesk: () => void
+  onTakeQuiz: () => void
+}) {
+  const sub: Subject = isValidSubject(doc?.subject) ? doc.subject : 'math'
+  const rawMarkdown = doc ? doc.extracted_text || doc.text_preview || '' : ''
+  const hasLeadingH1 = /^\s*#\s+/.test(rawMarkdown)
+
+  return (
+    <div className="notes-reader-shell">
+      <header className="notes-toolbar">
+        <div className="notes-toolbar-left">
+          <TactileButton
+            variant="ghost"
+            size="xs"
+            className="notes-drawer-btn"
+            iconLeft={<PanelLeft size={15} />}
+            onClick={onOpenDrawer}
+          >
+            目录
+          </TactileButton>
+          {doc && (
+            <span className={`notes-monograph-pill notes-monograph-pill--${sub}`}>
+              {subjects[sub]}
+              {chapter?.book_name ? ` · ${chapter.book_name}` : ' · 精读讲义'}
+            </span>
+          )}
+        </div>
+
+        {doc && (
+          <div className="notes-toolbar-right">
+            <TactileButton
+              variant="outline"
+              size="xs"
+              loading={copying}
+              disabled={!doc.extracted_text && !doc.text_preview}
+              iconLeft={<Copy size={13} />}
+              onClick={onClone}
+            >
+              复刻为我的笔记
+            </TactileButton>
+            <TactileButton
+              variant="ghost"
+              size="xs"
+              className="notes-indigo-btn"
+              iconLeft={<Sparkles size={13} />}
+              onClick={onAskAtDesk}
+            >
+              去案头追问本章
+            </TactileButton>
+            <TactileButton
+              variant="subtle"
+              size="xs"
+              disabled={!quiz}
+              iconLeft={<PenLine size={13} />}
+              onClick={onTakeQuiz}
+            >
+              章节测验
+            </TactileButton>
+          </div>
+        )}
+      </header>
+
+      {doc ? (
+        <article className="notes-folio-wrap notes-monograph">
+          <div className="notes-monograph-colophon">
+            <div className="notes-monograph-eyebrow">
+              {chapter && (
+                <span className="orrery-section-num">
+                  § {String(chapter.chapter_no).padStart(2, '0')}
+                </span>
+              )}
+              {chapter?.grade_hint && <span>{chapter.grade_hint}</span>}
+              {chapter?.gaokao_weight && (
+                <>
+                  <span className="notes-meta-sep" aria-hidden="true">·</span>
+                  <span>考频 {chapter.gaokao_weight}</span>
+                </>
+              )}
+              {doc.source_origin && (
+                <>
+                  <span className="notes-meta-sep" aria-hidden="true">·</span>
+                  <span>{doc.source_origin}</span>
+                </>
+              )}
+              <button
+                type="button"
+                className="notes-copilot-link"
+                onClick={() =>
+                  askCopilot(
+                    `请结合讲义《${doc.title}》提炼考点并给出例题。\n` +
+                      (doc.extracted_text || doc.text_preview || '').slice(0, 2000),
+                    sub,
+                  )
+                }
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>问 AI 助教</span>
+              </button>
+            </div>
+
+            {chapter && chapter.key_points.length > 0 && (
+              <div className="notes-monograph-tags" aria-label="核心考点">
+                {chapter.key_points.slice(0, 6).map((kp) => (
+                  <span key={kp} className="notes-marginal-tag">
+                    <MathText text={kp} />
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {!hasLeadingH1 && (
+            <h1 className="notes-monograph-h1">
+              <MathText text={doc.title} />
+            </h1>
+          )}
+
+          <MarkdownMath className="folio-prose" markdown={rawMarkdown} />
+        </article>
+      ) : loading ? (
+        <Loading />
+      ) : (
+        <div className="notes-folio-wrap">
+          <ErrorNotice error={error || '未找到该章节讲义'} retry={onRetry} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function NoteEditor({
+  userId,
+  note,
+  defaultSubject,
+  onOpenDrawer,
+  onCreated,
+  onUpdated,
+  onDeleted,
+  onDiscardDraft,
+}: {
+  userId: string
+  note: StudyNoteOut | null
+  defaultSubject: Subject
+  onOpenDrawer: () => void
+  onCreated: (created: StudyNoteOut) => void
+  onUpdated: (updated: StudyNoteOut) => void
+  onDeleted: (deletedId: number) => void
+  onDiscardDraft: () => void
+}) {
   const { notify } = useWorkspace()
-  const key = 'zhixu.note.' + note.user_id + '.' + note.id
-  const initial = {
-    title: note.title,
-    subject: note.subject as Subject,
-    tags: note.tags.join('，'),
-    pinned: note.pinned,
-    content_md: note.content_md,
-  }
-  const [draft, set] = useState<typeof initial>(() => {
-    try {
-      const local = JSON.parse(sessionStorage.getItem(key) || 'null')
-      if (
-        local?.updated_at === note.updated_at &&
-        typeof local.draft?.content_md === 'string' &&
-        typeof local.draft?.title === 'string' &&
-        typeof local.draft?.tags === 'string'
-      )
-        return local.draft
-    } catch {
-      /* server copy remains available */
+  const rootRef = useRef<HTMLDivElement>(null)
+  const titleInputRef = useRef<HTMLInputElement>(null)
+  const bodyTextareaRef = useRef<HTMLTextAreaElement>(null)
+
+  const [initialData] = useState<{
+    draft: NoteDraftFields
+    saved: string
+    recovered: boolean
+    view: EditorViewMode
+  }>(() => {
+    if (note) {
+      const serverFields: NoteDraftFields = {
+        title: note.title,
+        subject: isValidSubject(note.subject) ? note.subject : 'math',
+        tags: note.tags.join('，'),
+        pinned: note.pinned,
+        content_md: note.content_md,
+      }
+      const recoveredDraft = readLocalNoteDraft(note)
+      const draft = recoveredDraft ?? serverFields
+      return {
+        draft,
+        saved: serializeDraft(serverFields),
+        recovered: Boolean(recoveredDraft),
+        view: draft.content_md.trim() ? 'preview' : 'write',
+      }
     }
-    return initial
+    const recoveredNew = readLocalNewDraft(userId)
+    const blank: NoteDraftFields = recoveredNew ?? {
+      title: '',
+      subject: defaultSubject,
+      tags: '',
+      pinned: false,
+      content_md: '',
+    }
+    return {
+      draft: blank,
+      saved: '',
+      recovered: Boolean(recoveredNew && (recoveredNew.title.trim() || recoveredNew.content_md.trim())),
+      view: 'write',
+    }
   })
-  const [saved, mark] = useState(JSON.stringify(initial))
-  const [updated, stamp] = useState(note.updated_at)
-  const dirty = JSON.stringify(draft) !== saved
-  const [editing, edit] = useState(false)
-  const [busy, wait] = useState('')
-  const [error, fail] = useState('')
-  const editor = useRef<HTMLTextAreaElement>(null)
+
+  const [draft, setDraft] = useState<NoteDraftFields>(initialData.draft)
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(initialData.saved)
+  const [updatedAt, setUpdatedAt] = useState<string | null>(note?.updated_at ?? null)
+  const [viewMode, setViewMode] = useState<EditorViewMode>(initialData.view)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    note ? 'saved' : 'idle',
+  )
+  const [busyAction, setBusyAction] = useState<'' | 'ai' | 'delete'>('')
+  const [aiPopoverOpen, setAiPopoverOpen] = useState(false)
+  const [error, setError] = useState('')
+  const [recoveredNotice, setRecoveredNotice] = useState(initialData.recovered)
+
+  // Stable refs for race-free auto-save and unmount flush
+  const persistedNoteRef = useRef<StudyNoteOut | null>(note)
+  if (note) persistedNoteRef.current = note
+
+  const latestDraftRef = useRef(draft)
+  latestDraftRef.current = draft
+
+  const savedSnapshotRef = useRef(savedSnapshot)
+  savedSnapshotRef.current = savedSnapshot
+
+  const saveInFlightRef = useRef(false)
+  const requeueSaveRef = useRef(false)
+  const deletedRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  const callbacksRef = useRef({ onCreated, onUpdated, onDeleted, onDiscardDraft, notify })
+  callbacksRef.current = { onCreated, onUpdated, onDeleted, onDiscardDraft, notify }
+
   useEffect(() => {
-    try {
-      if (dirty) sessionStorage.setItem(key, JSON.stringify({ draft, updated_at: updated }))
-      else sessionStorage.removeItem(key)
-    } catch {
-      if (dirty) fail('本地草稿空间不足，请及时保存或导出。')
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
     }
-  }, [draft, dirty, updated, key])
-  const { title, subject, content_md, pinned, tags } = draft
-  function insert(value: string) {
-    const el = editor.current
-    const start = el?.selectionStart ?? content_md.length
+  }, [])
+
+  // Auto-focus title on fresh empty local draft
+  useEffect(() => {
+    if (!note && !initialData.draft.title && !initialData.draft.content_md) {
+      requestAnimationFrame(() => titleInputRef.current?.focus())
+    }
+  }, [initialData.draft.content_md, initialData.draft.title, note])
+
+  const serializedDraft = serializeDraft(draft)
+  const isPersisted = persistedNoteRef.current !== null
+  const hasRealContent = Boolean(draft.title.trim() || draft.content_md.trim())
+  const isDirty = isPersisted
+    ? serializedDraft !== savedSnapshot
+    : Boolean(draft.title.trim() || draft.content_md.trim() || draft.tags.trim())
+  const readyForAutoCreate = draft.title.trim().length >= 2 || draft.content_md.trim().length >= 4
+
+  // Persist unsaved edits into sessionStorage for crash/refresh recovery
+  useEffect(() => {
+    const activePersisted = persistedNoteRef.current
+    try {
+      if (activePersisted) {
+        const key = noteStorageKey(activePersisted.user_id, activePersisted.id)
+        if (isDirty) {
+          sessionStorage.setItem(
+            key,
+            JSON.stringify({ draft, updated_at: updatedAt ?? activePersisted.updated_at }),
+          )
+        } else {
+          sessionStorage.removeItem(key)
+        }
+      } else {
+        const key = draftStorageKey(userId)
+        if (hasRealContent) {
+          sessionStorage.setItem(key, JSON.stringify(draft))
+        } else {
+          sessionStorage.removeItem(key)
+        }
+      }
+    } catch {
+      if (isDirty) setError('本地草稿缓存空间不足，请手动保存或导出。')
+    }
+  }, [draft, hasRealContent, isDirty, updatedAt, userId])
+
+  const saveNote = useCallback(
+    async (reason: 'auto' | 'manual' | 'pin') => {
+      if (deletedRef.current) return
+      if (saveInFlightRef.current) {
+        requeueSaveRef.current = true
+        return
+      }
+
+      const payloadDraft = { ...latestDraftRef.current }
+      const payloadSerialized = serializeDraft(payloadDraft)
+      const currentPersisted = persistedNoteRef.current
+
+      if (currentPersisted && payloadSerialized === savedSnapshotRef.current) {
+        if (mountedRef.current) setSaveState('saved')
+        return
+      }
+
+      if (
+        reason === 'auto' &&
+        currentPersisted &&
+        !payloadDraft.title.trim() &&
+        document.activeElement === titleInputRef.current
+      ) {
+        return
+      }
+
+      if (!currentPersisted && !payloadDraft.title.trim() && !payloadDraft.content_md.trim()) {
+        if (reason === 'manual' && mountedRef.current) {
+          setError('请先输入标题或正文内容后再保存。')
+        }
+        return
+      }
+
+      saveInFlightRef.current = true
+      if (mountedRef.current) {
+        setSaveState('saving')
+        setError('')
+      }
+
+      try {
+        const resolvedTitle =
+          payloadDraft.title.trim() || deriveNoteTitle(payloadDraft.content_md, payloadDraft.subject)
+        const tagList = parseTags(payloadDraft.tags)
+
+        if (!currentPersisted) {
+          const createBody: StudyNoteCreate = {
+            title: resolvedTitle,
+            subject: payloadDraft.subject,
+            content_md: payloadDraft.content_md,
+            tags: tagList,
+            pinned: payloadDraft.pinned,
+          }
+          const { data } = await api.post<StudyNoteOut>('/api/notes', createBody)
+          try {
+            sessionStorage.removeItem(draftStorageKey(userId))
+          } catch {
+            /* ignore */
+          }
+          persistedNoteRef.current = data
+          const serverSnap: NoteDraftFields = {
+            title: data.title,
+            subject: isValidSubject(data.subject) ? data.subject : payloadDraft.subject,
+            tags: data.tags.join('，'),
+            pinned: data.pinned,
+            content_md: data.content_md,
+          }
+          const nextSaved = serializeDraft(serverSnap)
+
+          if (mountedRef.current) {
+            setSavedSnapshot(nextSaved)
+            savedSnapshotRef.current = nextSaved
+            setUpdatedAt(data.updated_at)
+            setRecoveredNotice(false)
+            // Keep user's in-flight edits intact; only fill auto-derived title if title is still blank
+            setDraft((cur) => {
+              if (serializeDraft(cur) === payloadSerialized) return serverSnap
+              if (!cur.title.trim()) return { ...cur, title: data.title }
+              return cur
+            })
+            setSaveState('saved')
+          }
+          callbacksRef.current.onCreated(data)
+          if (reason === 'manual') callbacksRef.current.notify('已保存新笔记')
+        } else {
+          const updateBody: StudyNoteUpdate = {
+            title: resolvedTitle,
+            subject: payloadDraft.subject,
+            chapter_id:
+              payloadDraft.subject === currentPersisted.subject ? currentPersisted.chapter_id : null,
+            content_md: payloadDraft.content_md,
+            tags: tagList,
+            pinned: payloadDraft.pinned,
+          }
+          const { data } = await api.put<StudyNoteOut>('/api/notes/' + currentPersisted.id, updateBody)
+          persistedNoteRef.current = data
+          const serverSnap: NoteDraftFields = {
+            title: data.title,
+            subject: isValidSubject(data.subject) ? data.subject : payloadDraft.subject,
+            tags: data.tags.join('，'),
+            pinned: data.pinned,
+            content_md: data.content_md,
+          }
+          const nextSaved = serializeDraft(serverSnap)
+
+          if (mountedRef.current) {
+            setSavedSnapshot(nextSaved)
+            savedSnapshotRef.current = nextSaved
+            setUpdatedAt(data.updated_at)
+            setRecoveredNotice(false)
+            if (serializeDraft(latestDraftRef.current) === payloadSerialized) {
+              setDraft(serverSnap)
+              try {
+                sessionStorage.removeItem(noteStorageKey(data.user_id, data.id))
+              } catch {
+                /* ignore */
+              }
+            }
+            setSaveState('saved')
+          }
+          callbacksRef.current.onUpdated(data)
+          if (reason === 'manual') callbacksRef.current.notify('笔记已保存')
+        }
+      } catch (e) {
+        if (mountedRef.current) {
+          setSaveState('error')
+          setError(errorMessage(e))
+        }
+      } finally {
+        saveInFlightRef.current = false
+        if (requeueSaveRef.current && mountedRef.current && !deletedRef.current) {
+          requeueSaveRef.current = false
+          void saveNote('auto')
+        }
+      }
+    },
+    [userId],
+  )
+
+  // Debounced auto-save
+  useEffect(() => {
+    if (!isDirty || busyAction) return
+    if (!isPersisted && !readyForAutoCreate) return
+    const delay = isPersisted ? 1400 : 1700
+    const timer = window.setTimeout(() => {
+      void saveNote('auto')
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [busyAction, isDirty, isPersisted, readyForAutoCreate, saveNote, serializedDraft])
+
+  // Flush dirty persisted note quietly if user switches notes before debounce fires
+  useEffect(() => {
+    return () => {
+      const target = persistedNoteRef.current
+      if (!target || deletedRef.current || saveInFlightRef.current) return
+      const cur = latestDraftRef.current
+      if (serializeDraft(cur) === savedSnapshotRef.current) return
+      const resolvedTitle = cur.title.trim() || deriveNoteTitle(cur.content_md, cur.subject)
+      const body: StudyNoteUpdate = {
+        title: resolvedTitle,
+        subject: cur.subject,
+        chapter_id: cur.subject === target.subject ? target.chapter_id : null,
+        content_md: cur.content_md,
+        tags: parseTags(cur.tags),
+        pinned: cur.pinned,
+      }
+      api
+        .put<StudyNoteOut>('/api/notes/' + target.id, body)
+        .then(({ data }) => {
+          try {
+            sessionStorage.removeItem(noteStorageKey(data.user_id, data.id))
+          } catch {
+            /* ignore */
+          }
+          callbacksRef.current.onUpdated(data)
+        })
+        .catch(() => {
+          /* sessionStorage copy preserves unsaved edits for next visit */
+        })
+    }
+  }, [])
+
+  // Ctrl/⌘+S shortcut (scoped strictly to visible Notes pane)
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return
+      const root = rootRef.current
+      if (!root || root.closest('[hidden]')) return
+      e.preventDefault()
+      void saveNote('manual')
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [saveNote])
+
+  function updateDraft(patch: Partial<NoteDraftFields>) {
+    setDraft((prev) => ({ ...prev, ...patch }))
+    if (error) setError('')
+  }
+
+  function togglePin() {
+    const nextPinned = !draft.pinned
+    const nextDraft = { ...draft, pinned: nextPinned }
+    latestDraftRef.current = nextDraft
+    setDraft(nextDraft)
+    if (persistedNoteRef.current) {
+      void saveNote('pin')
+    }
+  }
+
+  function insertSnippet(snippet: string, selectText?: string) {
+    if (viewMode === 'preview') setViewMode('write')
+    const el = bodyTextareaRef.current
+    const start = el?.selectionStart ?? draft.content_md.length
     const end = el?.selectionEnd ?? start
-    if (content_md.length - (end - start) + value.length > 100000) {
-      fail('笔记已达到 100,000 字上限。')
+    if (draft.content_md.length - (end - start) + snippet.length > 100_000) {
+      setError('笔记已达到 100,000 字上限。')
       return
     }
-    set({ ...draft, content_md: content_md.slice(0, start) + value + content_md.slice(end) })
+    const nextContent = draft.content_md.slice(0, start) + snippet + draft.content_md.slice(end)
+    updateDraft({ content_md: nextContent })
+
+    const selOffset = selectText ? snippet.indexOf(selectText) : -1
+    const selStart = selOffset >= 0 ? start + selOffset : start + snippet.length
+    const selEnd = selOffset >= 0 && selectText ? selStart + selectText.length : selStart
+
     requestAnimationFrame(() => {
-      editor.current?.focus({ preventScroll: true })
-      editor.current?.setSelectionRange(start + value.length, start + value.length)
+      const target = bodyTextareaRef.current
+      if (!target) return
+      target.focus({ preventScroll: true })
+      target.setSelectionRange(selStart, selEnd)
     })
   }
-  function download() {
-    const url = URL.createObjectURL(
-      new Blob(['# ' + title + '\n\n' + content_md], { type: 'text/markdown;charset=utf-8' }),
-    )
-    const a = Object.assign(document.createElement('a'), {
+
+  function exportMarkdown() {
+    const heading = draft.title.trim() || deriveNoteTitle(draft.content_md, draft.subject)
+    const blob = new Blob([`# ${heading}\n\n${draft.content_md}`], {
+      type: 'text/markdown;charset=utf-8',
+    })
+    const url = URL.createObjectURL(blob)
+    const anchor = Object.assign(document.createElement('a'), {
       href: url,
-      download: (title || '学习笔记') + '.md',
+      download: `${heading.replace(/[\\/:*?"<>|]/g, '_')}.md`,
     })
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 10000)
+    anchor.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
   }
-  async function perform(action: 'save' | 'delete' | NonNullable<NoteAIAssistRequest['action']>) {
-    if (busy || (action === 'delete' && !confirm('删除这篇笔记？此操作无法撤销。'))) return
-    wait(action)
-    fail('')
+
+  async function runAIAssist(action: AIAssistAction) {
+    if (busyAction) return
+    if (draft.content_md.trim().length < 5 || draft.content_md.length > 50_000) {
+      setError('AI 笔记整理需要正文满 5 字且不超过 50,000 字。')
+      return
+    }
+    setAiPopoverOpen(false)
+    setBusyAction('ai')
+    setError('')
     try {
-      if (action === 'delete') {
-        await api.delete('/api/notes/' + note.id)
-        try {
-          sessionStorage.removeItem(key)
-        } catch {
-          /* storage may be disabled */
-        }
-        removed()
-        return
+      const body: NoteAIAssistRequest = {
+        title: draft.title.trim() || deriveNoteTitle(draft.content_md, draft.subject),
+        subject: draft.subject,
+        content_md: draft.content_md,
+        action,
       }
-      if (action === 'save') {
-        const body: StudyNoteCreate = {
-          ...draft,
-          title: title.trim(),
-          chapter_id: subject === note.subject ? note.chapter_id : null,
-          tags: tags
-            .split(/[,，]/)
-            .map((t) => t.trim())
-            .filter(Boolean),
-        }
-        const { data } = await api.put<StudyNoteOut>('/api/notes/' + note.id, body)
-        const next = { ...draft, title: data.title, tags: data.tags.join('，') }
-        set(next)
-        mark(JSON.stringify(next))
-        stamp(data.updated_at)
-        edit(false)
-        sync()
-        return
-      }
-      const body: NoteAIAssistRequest = { title, subject, content_md, action }
       const { data } = await api.post<NoteAIAssistResponse>('/api/notes/ai-assist', body)
-      if (content_md.length + data.result_md.length + 2 > 100000) {
-        fail('追加后会超过 100,000 字，请缩短笔记。')
+      if (latestDraftRef.current.content_md.length + data.result_md.length + 2 > 100_000) {
+        setError('追加整理结果后会超过 100,000 字，请适当精简正文。')
         return
       }
-      set((d) => ({ ...d, content_md: d.content_md + '\n\n' + data.result_md }))
-      notify((data.mode === 'demo_engine' ? '演示引擎' : '实时大模型') + '已将内容追加到文末')
+      setDraft((prev) => ({
+        ...prev,
+        content_md: prev.content_md.trimEnd() + '\n\n' + data.result_md,
+      }))
+      notify((data.mode === 'demo_engine' ? '演示引擎' : '实时大模型') + '已将整理结果追加至文末')
       requestAnimationFrame(() => {
-        if (editor.current) editor.current.scrollTop = editor.current.scrollHeight
+        if (bodyTextareaRef.current) {
+          bodyTextareaRef.current.scrollTop = bodyTextareaRef.current.scrollHeight
+        }
       })
     } catch (e) {
-      fail(errorMessage(e))
+      setError(errorMessage(e))
     } finally {
-      wait('')
+      if (mountedRef.current) setBusyAction('')
     }
   }
+
+  async function handleDelete() {
+    if (busyAction) return
+    const target = persistedNoteRef.current
+
+    if (!target) {
+      if (!hasRealContent) {
+        onDiscardDraft()
+        return
+      }
+      const ok = await confirmAction({
+        title: '放弃这份草稿？',
+        description: '当前草稿尚未保存到云端，放弃后内容将被清空且无法恢复。',
+        confirmLabel: '放弃草稿',
+        cancelLabel: '继续编辑',
+        tone: 'danger',
+      })
+      if (ok) {
+        deletedRef.current = true
+        onDiscardDraft()
+      }
+      return
+    }
+
+    const ok = await confirmAction({
+      title: '删除这篇笔记？',
+      description: `「${draft.title.trim() || target.title}」将被永久移除，此操作无法撤销。`,
+      confirmLabel: '确认删除',
+      cancelLabel: '取消',
+      tone: 'danger',
+    })
+    if (!ok) return
+
+    setBusyAction('delete')
+    setError('')
+    try {
+      await api.delete('/api/notes/' + target.id)
+      deletedRef.current = true
+      try {
+        sessionStorage.removeItem(noteStorageKey(target.user_id, target.id))
+      } catch {
+        /* ignore */
+      }
+      onDeleted(target.id)
+    } catch (e) {
+      if (mountedRef.current) {
+        setError(errorMessage(e))
+        setBusyAction('')
+      }
+    }
+  }
+
+  const aiDisabled =
+    Boolean(busyAction) || draft.content_md.trim().length < 5 || draft.content_md.length > 50_000
+  const charCount = countChars(draft.content_md)
+  const parsedTags = parseTags(draft.tags)
+
+  const statusMeta =
+    saveState === 'saving'
+      ? { tone: 'saving', label: '保存中…' }
+      : saveState === 'error'
+        ? { tone: 'error', label: '保存失败' }
+        : isDirty
+          ? { tone: 'draft', label: '未保存草稿' }
+          : isPersisted
+            ? { tone: 'saved', label: '已保存' }
+            : { tone: 'idle', label: '未保存草稿' }
+
   return (
-    <>
-      <header className="doc-tools row">
-        <small role="status" className="muted">
-          {busy ? '处理中…' : dirty ? '草稿未保存' : '已保存'}
-        </small>
-        <button className="btn" disabled={!!busy} onClick={() => edit(!editing)}>
-          <PenLine />
-          {editing ? '返回精读' : '编辑原文'}
-        </button>
-        {(editing || dirty) && (
-          <button
-            className="btn primary"
-            disabled={!!busy || !dirty || !title.trim()}
-            onClick={() => perform('save')}
+    <div ref={rootRef} className="notes-editor-shell">
+      {/* Hairline Sticky Toolbar */}
+      <header className="notes-toolbar">
+        <div className="notes-toolbar-left">
+          <TactileButton
+            variant="ghost"
+            size="xs"
+            className="notes-drawer-btn"
+            iconLeft={<PanelLeft size={15} />}
+            onClick={onOpenDrawer}
           >
-            <Save />
-            保存
-          </button>
-        )}
-        <button className="btn" onClick={download}>
-          <Download />
-          导出 .md
-        </button>
-        <button
-          className="icon-btn"
-          disabled={!!busy}
-          aria-label="删除笔记"
-          onClick={() => perform('delete')}
-        >
-          <Trash2 />
-        </button>
-      </header>
-      <ErrorNotice error={error} />
-      {!editing ? (
-        <div className="handbook">
-          <h1 className="note-title">
-            <MathText text={title} />
-          </h1>
-          <div className="row muted my-4">
-            <span>{subjects[subject]}</span>
-            <MathText text={tags} />
-            <button
-              className="link"
-              onClick={() => askCopilot('请检查笔记的推导和易错点。\n' + content_md.slice(0, 2300), subject)}
-            >
-              <Sparkles size={15} />问 AI 助教
-            </button>
-          </div>
-          <MarkdownMath markdown={content_md || '点击「编辑原文」开始写笔记。'} />
-        </div>
-      ) : (
-        <fieldset disabled={!!busy} className="note-edit stack">
-          <input
-            className="note-title"
-            aria-label="笔记标题"
-            placeholder="未命名笔记"
-            maxLength={200}
-            value={title}
-            onChange={(e) => set({ ...draft, title: e.target.value })}
+            目录
+          </TactileButton>
+
+          <SegmentedControl<EditorViewMode>
+            options={VIEW_MODE_OPTIONS}
+            value={viewMode}
+            onChange={setViewMode}
+            size="xs"
+            tone="paper"
+            ariaLabel="编辑器视图模式"
+            className="notes-mode-seg"
           />
-          <div className="row">
-            <SubjectFilter
-              all={false}
-              value={subject}
-              onChange={(s) => set({ ...draft, subject: s as Subject })}
-            />
-            <input
-              className="field flex-1"
-              aria-label="标签"
-              placeholder="标签，用逗号分隔"
-              value={tags}
-              onChange={(e) => set({ ...draft, tags: e.target.value })}
-            />
-            <button
-              className="icon-btn"
-              title="置顶笔记"
-              aria-label="置顶笔记"
-              aria-pressed={pinned}
-              onClick={() => set({ ...draft, pinned: !pinned })}
+        </div>
+
+        <div className="notes-toolbar-right">
+          {isDirty && hasRealContent && (
+            <TactileButton
+              variant="primary"
+              size="xs"
+              loading={saveState === 'saving'}
+              disabled={Boolean(busyAction)}
+              iconLeft={<Save size={13} />}
+              title="保存笔记 (Ctrl/⌘+S)"
+              onClick={() => void saveNote('manual')}
             >
-              <Star fill={pinned ? 'currentColor' : 'none'} />
-            </button>
-          </div>
-          <div className="row justify-between">
-            <strong>Markdown / LaTeX 源码编辑</strong>
-            <button
-              className="link text-xs"
-              onClick={() =>
-                askCopilot(
-                  '请帮我检查笔记《' + title + '》的推导和易错点。\n' + content_md.slice(0, 2300),
-                  subject,
-                )
-              }
-            >
-              <Sparkles size={15} />问 AI 助教
-            </button>
-          </div>
-          <div className="row !gap-1.5">
-            {blocks.map(([label, value]) => (
-              <button key={label} className="chip" onClick={() => insert(value)}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="row ai-notes">
-            <strong className="row text-brand">
-              <Sparkles size={15} />
-              AI 笔记助手
-            </strong>
-            {actions.map(([id, label]) => (
-              <button
-                key={id}
-                disabled={content_md.trim().length < 5 || content_md.length > 50000}
-                className="link text-xs"
-                onClick={() => perform(id)}
+              保存
+            </TactileButton>
+          )}
+
+          <OriginPopover
+            open={aiPopoverOpen}
+            onOpenChange={setAiPopoverOpen}
+            side="bottom"
+            align="end"
+            sideOffset={8}
+            contentClassName="notes-ai-popover"
+            ariaLabel="AI 笔记整理"
+            trigger={
+              <TactileButton
+                variant="ghost"
+                size="xs"
+                className="notes-indigo-btn"
+                loading={busyAction === 'ai'}
+                disabled={Boolean(busyAction)}
+                iconLeft={<Sparkles size={14} />}
               >
-                {label}
+                AI 整理
+              </TactileButton>
+            }
+          >
+            <div className="notes-ai-menu">
+              <div className="notes-ai-menu-head">
+                <span className="notes-ai-menu-title">AI 笔记整理</span>
+                <span className="notes-ai-menu-hint">
+                  {draft.content_md.trim().length < 5
+                    ? `正文需满 5 字（当前 ${draft.content_md.trim().length} 字）`
+                    : '结果将追加到文末'}
+                </span>
+              </div>
+
+              <div className="notes-ai-menu-list">
+                {AI_ASSIST_ITEMS.map(({ id, label, desc, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="notes-ai-menu-item"
+                    disabled={aiDisabled}
+                    onClick={() => void runAIAssist(id)}
+                  >
+                    <span className="notes-ai-menu-icon" aria-hidden="true">
+                      <Icon size={14} />
+                    </span>
+                    <span className="notes-ai-menu-copy">
+                      <strong>{label}</strong>
+                      <span>{desc}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="notes-ai-menu-sep" aria-hidden="true" />
+
+              <button
+                type="button"
+                className="notes-ai-menu-copilot"
+                onClick={() => {
+                  setAiPopoverOpen(false)
+                  askCopilot(
+                    `请帮我检查笔记《${draft.title.trim() || '当前学习笔记'}》的推导逻辑与易错点。\n` +
+                      draft.content_md.slice(0, 2300),
+                    draft.subject,
+                  )
+                }}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>问 AI 助教检查推导与易错点</span>
               </button>
-            ))}
-            <small className="muted">正文 5 至 50,000 字可用</small>
+            </div>
+          </OriginPopover>
+
+          <button
+            type="button"
+            className={'notes-tool-icon' + (draft.pinned ? ' is-pinned' : '')}
+            disabled={Boolean(busyAction)}
+            aria-label={draft.pinned ? '取消置顶' : '置顶笔记'}
+            aria-pressed={draft.pinned}
+            title={draft.pinned ? '取消置顶' : '置顶笔记'}
+            onClick={togglePin}
+          >
+            <Star size={15} fill={draft.pinned ? 'currentColor' : 'none'} />
+          </button>
+
+          <button
+            type="button"
+            className="notes-tool-icon"
+            disabled={!hasRealContent}
+            aria-label="导出 Markdown"
+            title="导出 Markdown (.md)"
+            onClick={exportMarkdown}
+          >
+            <Download size={15} />
+          </button>
+
+          <button
+            type="button"
+            className="notes-tool-icon notes-tool-icon--danger"
+            disabled={Boolean(busyAction)}
+            aria-label={isPersisted ? '删除笔记' : '放弃草稿'}
+            title={isPersisted ? '删除笔记' : '放弃草稿'}
+            onClick={() => void handleDelete()}
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
+      </header>
+
+      {/* Editorial Reading & Writing Sheet */}
+      <div className={'notes-folio-wrap' + (viewMode === 'split' ? ' notes-folio-wrap--split' : '')}>
+        {error && <ErrorNotice error={error} />}
+
+        <AnimatePresence initial={false}>
+          {recoveredNotice && (
+            <motion.div
+              className="notes-recovery-banner"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16 }}
+              role="status"
+            >
+              <span>已恢复上次未保存的本地草稿</span>
+              <div className="notes-recovery-actions">
+                {!isPersisted && (
+                  <button
+                    type="button"
+                    className="notes-inline-link"
+                    onClick={() => {
+                      try {
+                        sessionStorage.removeItem(draftStorageKey(userId))
+                      } catch {
+                        /* ignore */
+                      }
+                      setDraft({
+                        title: '',
+                        subject: defaultSubject,
+                        tags: '',
+                        pinned: false,
+                        content_md: '',
+                      })
+                      setRecoveredNotice(false)
+                      requestAnimationFrame(() => titleInputRef.current?.focus())
+                    }}
+                  >
+                    清空重写
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="notes-inline-link"
+                  onClick={() => setRecoveredNotice(false)}
+                >
+                  知道了
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Borderless inline serif title — directly editable in every view mode */}
+        <div className="notes-title-block">
+          <input
+            ref={titleInputRef}
+            type="text"
+            className="notes-title-input"
+            aria-label="笔记标题"
+            placeholder="无标题笔记"
+            maxLength={200}
+            value={draft.title}
+            onChange={(e) => updateDraft({ title: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                if (viewMode === 'preview') setViewMode('write')
+                requestAnimationFrame(() => bodyTextareaRef.current?.focus())
+              }
+            }}
+          />
+          {draft.title.includes('$') && (
+            <div className="notes-title-math-preview" aria-label="标题公式预览">
+              <MathText text={draft.title} />
+            </div>
+          )}
+
+          {/* Quiet metadata line: edit time · subject · save status */}
+          <div className="notes-meta-row">
+            <span className="notes-meta-time">
+              {updatedAt ? formatEditedMeta(updatedAt) : '新建本地草稿'}
+            </span>
+
+            <span className="notes-meta-sep" aria-hidden="true">·</span>
+
+            <div className="notes-meta-subject">
+              <span
+                className={`notes-subj-dot notes-subj-dot--${draft.subject}`}
+                aria-hidden="true"
+              />
+              <SelectField
+                value={draft.subject}
+                onChange={(val) => {
+                  if (isValidSubject(val)) updateDraft({ subject: val })
+                }}
+                options={SUBJECT_SELECT_OPTIONS}
+                size="sm"
+                ariaLabel="笔记学科"
+                className="notes-subject-select"
+              />
+            </div>
+
+            <span className="notes-meta-sep" aria-hidden="true">·</span>
+
+            <span
+              role="status"
+              aria-live="polite"
+              className={`notes-status-pill notes-status-pill--${statusMeta.tone}`}
+            >
+              {statusMeta.tone === 'saved' ? (
+                <Check size={11} strokeWidth={2.4} aria-hidden="true" />
+              ) : (
+                <span className="notes-status-dot" aria-hidden="true" />
+              )}
+              <span>{statusMeta.label}</span>
+            </span>
+
+            {charCount > 0 && (
+              <span className="notes-meta-count" aria-label="正文字数">
+                {charCount.toLocaleString('zh-CN')} 字
+              </span>
+            )}
           </div>
-          <div className="editor-grid">
+
+          {/* Quiet tags strip */}
+          <div className="notes-tags-row">
+            <Hash size={12} className="notes-tags-icon" aria-hidden="true" />
+            {viewMode === 'preview' && parsedTags.length > 0 ? (
+              <div className="notes-tags-chips">
+                {parsedTags.map((tag) => (
+                  <span key={tag} className="notes-marginal-tag">
+                    <MathText text={tag} />
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  className="notes-tags-edit-btn"
+                  onClick={() => setViewMode('write')}
+                >
+                  编辑标签
+                </button>
+              </div>
+            ) : (
+              <input
+                type="text"
+                className="notes-tags-input"
+                aria-label="笔记标签"
+                placeholder="添加标签，用逗号分隔（如：导数放缩，易错点）…"
+                value={draft.tags}
+                onChange={(e) => updateDraft({ tags: e.target.value })}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Quick-insert formula chips in write / split modes */}
+        {viewMode !== 'preview' && (
+          <div className="notes-chips-bar" role="toolbar" aria-label="快捷插入公式与结构">
+            <div className="notes-chips-list">
+              {FORMULA_CHIPS.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  className="notes-formula-chip"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => insertSnippet(item.snippet, item.select)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <span className="notes-shortcut-hint" aria-hidden="true">
+              Ctrl / ⌘ + S 保存
+            </span>
+          </div>
+        )}
+
+        {/* Writing / Split / Preview Body */}
+        {viewMode === 'preview' ? (
+          <div className="notes-preview-surface">
+            {draft.content_md.trim() ? (
+              <MarkdownMath className="folio-prose" markdown={draft.content_md} />
+            ) : (
+              <button
+                type="button"
+                className="notes-empty-body-prompt"
+                onClick={() => {
+                  setViewMode('write')
+                  requestAnimationFrame(() => bodyTextareaRef.current?.focus())
+                }}
+              >
+                <PenLine size={15} aria-hidden="true" />
+                <span>点击此处开始撰写笔记，支持 Markdown 与 KaTeX 数学公式…</span>
+              </button>
+            )}
+          </div>
+        ) : viewMode === 'split' ? (
+          <div className="notes-split-grid">
+            <div className="notes-split-col">
+              <div className="notes-pane-label">Markdown / LaTeX</div>
+              <textarea
+                ref={bodyTextareaRef}
+                className="notes-body-textarea notes-body-textarea--split"
+                aria-label="笔记正文"
+                placeholder="从一道错题、一条推导或关键结论写起… 支持 $x^2$ 与 $$...$$ 公式"
+                maxLength={100_000}
+                disabled={Boolean(busyAction)}
+                data-scroll-area="true"
+                value={draft.content_md}
+                onChange={(e) => updateDraft({ content_md: e.target.value })}
+              />
+            </div>
+            <div className="notes-split-col notes-split-col--preview" data-scroll-area="true">
+              <div className="notes-pane-label">实时排版预览</div>
+              {draft.content_md.trim() ? (
+                <MarkdownMath className="folio-prose" markdown={draft.content_md} />
+              ) : (
+                <p className="notes-split-placeholder">在左侧输入文字或公式，这里将实时呈现排版效果。</p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="notes-write-surface">
             <textarea
-              placeholder="从一道错题、一条公式开始…"
-              ref={editor}
+              ref={bodyTextareaRef}
+              className="notes-body-textarea"
               aria-label="笔记正文"
-              maxLength={100000}
-              value={content_md}
-              onChange={(e) => set({ ...draft, content_md: e.target.value })}
+              placeholder="从一道错题、一条推导或关键结论写起… 支持 $x^2$ 行内公式与 $$...$$ 独立公式块"
+              maxLength={100_000}
+              disabled={Boolean(busyAction)}
+              data-scroll-area="true"
+              value={draft.content_md}
+              onChange={(e) => updateDraft({ content_md: e.target.value })}
             />
-            <h2>排版预览</h2>
-            <MarkdownMath markdown={content_md} />
           </div>
-        </fieldset>
-      )}
-    </>
+        )}
+
+        {/* Quiet archival footnote action */}
+        <footer className="notes-folio-foot">
+          <button
+            type="button"
+            className="notes-copilot-link"
+            onClick={() =>
+              askCopilot(
+                `请帮我检查笔记《${draft.title.trim() || '当前学习笔记'}》的推导和易错点。\n` +
+                  draft.content_md.slice(0, 2300),
+                draft.subject,
+              )
+            }
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span>问 AI 助教检查推导</span>
+          </button>
+
+          {viewMode === 'preview' && draft.content_md.trim() && (
+            <button
+              type="button"
+              className="notes-inline-muted-btn"
+              onClick={() => {
+                setViewMode('write')
+                requestAnimationFrame(() => bodyTextareaRef.current?.focus())
+              }}
+            >
+              <PenLine size={12} aria-hidden="true" />
+              <span>继续编辑</span>
+            </button>
+          )}
+        </footer>
+      </div>
+    </div>
   )
 }

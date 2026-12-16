@@ -1,26 +1,41 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   Check,
-  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleCheck,
+  CircleX,
+  Compass,
+  Eye,
   RotateCcw,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import {
+  NumberTicker,
+  SPRING_MORPH,
+  ScrollArea,
+  SegmentedControl,
+  TactileButton,
+  type SegmentedControlOption,
+} from '../design'
 import { ResourceList } from '../ResourcePreview'
 import { TutorTrigger } from '../TutorPanel'
 import type { RemediationRequest, ResourceSummaryOut } from '../types'
-import { Empty, ErrorNotice, MathText, Loading, PageTitle, TaskProgress, useLoad, useWorkspace } from '../ui'
+import { Empty, ErrorNotice, MathText, TaskProgress, plainMathLabel, useLoad, useWorkspace } from '../ui'
 import {
   ChoiceList,
-  dateLabel,
   Explanation,
+  SubjectFilter,
+  dateLabel,
   levels,
   subjects,
-  SubjectFilter,
   useInitialSubject,
 } from './Practice'
 import type { Question } from './Practice'
@@ -35,42 +50,195 @@ type Entry = Pick<Question, 'stem' | 'options' | 'q_type' | 'difficulty' | 'know
   answer: string
   explanation: string
 }
+
+type ResourceItem = Pick<
+  ResourceSummaryOut,
+  'id' | 'title' | 'subject' | 'resource_type' | 'knowledge_tags' | 'description' | 'source_url' | 'source_origin'
+>
+
 type Book = {
   total: number
   items: Entry[]
-  recommended_resources: Pick<
-    ResourceSummaryOut,
-    'id' | 'title' | 'subject' | 'resource_type' | 'knowledge_tags' | 'description' | 'source_url' | 'source_origin'
-  >[]
+  recommended_resources: ResourceItem[]
+}
+
+type StatusFilter = 'false' | 'true' | 'all'
+
+interface RedoState {
+  pick: string
+  note: string
+  revealed: boolean
+}
+
+interface RemediationState {
+  taskId: string
+  pending: boolean
+  quizId?: number
+  error: string
+  count: number
+}
+
+const EMPTY_REDO: RedoState = { pick: '', note: '', revealed: false }
+const EMPTY_REMEDIATION: RemediationState = { taskId: '', pending: false, error: '', count: 0 }
+
+const SUB_META: Record<string, { label: string; numeral: string; dot: string }> = {
+  math: { label: '数学', numeral: '§ 01', dot: 'var(--indigo, #23486A)' },
+  physics: { label: '物理', numeral: '§ 02', dot: 'var(--vermilion, #B84A32)' },
+  chemistry: { label: '化学', numeral: '§ 03', dot: 'var(--emerald, #2B6E57)' },
+}
+
+const STATUS_OPTIONS: ReadonlyArray<SegmentedControlOption<StatusFilter>> = [
+  { value: 'false', label: '待巩固' },
+  { value: 'true', label: '已掌握' },
+  { value: 'all', label: '全部' },
+]
+
+function normalizeAnswerLetter(raw: string): string {
+  const trimmed = (raw ?? '').trim().toUpperCase()
+  const match = /^[（(]?([A-Z])[）).．、:：]?$/.exec(trimmed)
+  return match ? match[1] : trimmed
+}
+
+function formatIndexPreview(raw: string): string {
+  return (raw ?? '')
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, inner: string) => `$${inner.replace(/\s*\n\s*/g, ' ').trim()}$`)
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner: string) => `$${inner.replace(/\s*\n\s*/g, ' ').trim()}$`)
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
+
+function buildLearnHref(item: Entry): string {
+  const kp = plainMathLabel(item.knowledge_point).trim() || item.knowledge_point.trim()
+  const subName = subjects[item.subject] || item.subject
+  const stemText = item.stem.trim().slice(0, 360)
+  const optionsText =
+    item.q_type === 'mcq' && item.options.length > 0
+      ? `选项：${item.options.join('；').slice(0, 220)}`
+      : ''
+  const prompt = [
+    `请帮我彻底理清这道${subName}错题（知识点：${kp}）：`,
+    stemText,
+    optionsText,
+    '请先带我定位最容易踩坑的地方，再一步步引导我推导出正确思路。',
+  ]
+    .filter(Boolean)
+    .join('\n')
+  return `/learn?q=${encodeURIComponent(prompt)}&subject=${encodeURIComponent(item.subject)}`
+}
+
+function pickRelatedResources(item: Entry, resources: ResourceItem[]): ResourceItem[] {
+  if (!resources.length) return []
+  const kpPlain = plainMathLabel(item.knowledge_point).toLowerCase()
+  const scored = resources.map((r) => {
+    let score = 0
+    if (r.subject === item.subject) score += 2
+    if (
+      kpPlain &&
+      r.knowledge_tags.some((tag) => {
+        const t = plainMathLabel(tag).toLowerCase()
+        return t && (kpPlain.includes(t) || t.includes(kpPlain))
+      })
+    ) {
+      score += 4
+    }
+    return { resource: r, score }
+  })
+  scored.sort((a, b) => b.score - a.score)
+  return scored.slice(0, 4).map((entry) => entry.resource)
+}
+
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 960px)').matches : true,
+  )
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mq = window.matchMedia('(min-width: 960px)')
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches)
+    setIsDesktop(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return isDesktop
+}
+
+function WrongBookSkeleton() {
+  return (
+    <div className="wrong-desk" role="status" aria-busy="true">
+      <span className="sr-only">正在加载错题本…</span>
+      <aside className="wrong-rail" aria-hidden="true">
+        <div className="wrong-rail__controls">
+          <div className="wrong-skeleton h-9 w-full rounded-[var(--radius-sm)]" />
+          <div className="wrong-skeleton h-8 w-full rounded-[var(--radius-sm)]" />
+          <div className="wrong-skeleton h-8 w-full rounded-[var(--radius-md)]" />
+        </div>
+        <div className="wrong-rail__skeleton-list">
+          {Array.from({ length: 5 }, (_, idx) => (
+            <div key={idx} className="wrong-index-skeleton">
+              <div className="flex items-center justify-between gap-2">
+                <div className="wrong-skeleton h-3 w-20" />
+                <div className="wrong-skeleton h-3 w-12" />
+              </div>
+              <div className="wrong-skeleton h-4 w-3/4 mt-2" />
+              <div className="wrong-skeleton h-3 w-full mt-1.5" />
+            </div>
+          ))}
+        </div>
+      </aside>
+      <main className="wrong-stage" aria-hidden="true">
+        <div className="wrong-folio">
+          <div className="flex items-center justify-between gap-3 pb-4 border-b border-[var(--line)]">
+            <div className="wrong-skeleton h-4 w-36" />
+            <div className="wrong-skeleton h-5 w-16 rounded-full" />
+          </div>
+          <div className="space-y-3 py-6">
+            <div className="wrong-skeleton h-5 w-11/12" />
+            <div className="wrong-skeleton h-5 w-4/5" />
+            <div className="wrong-skeleton h-5 w-2/3" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+            {Array.from({ length: 4 }, (_, idx) => (
+              <div key={idx} className="wrong-skeleton h-14 w-full rounded-[var(--radius-md)]" />
+            ))}
+          </div>
+        </div>
+      </main>
+    </div>
+  )
 }
 
 export default function WrongBook({ embedded = false }: { embedded?: boolean }) {
   const { user, notify, navigate } = useWorkspace()
+  const isDesktop = useIsDesktop()
+
   const [subject, setSubject] = useState(useInitialSubject())
-  const [mastered, setMastered] = useState('')
+  const [status, setStatus] = useState<StatusFilter>('all')
   const [search, setSearch] = useState('')
   const [knowledge, setKnowledge] = useState('')
+
+  const [activeId, setActiveId] = useState<number | null>(null)
+  const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list')
   const [selected, setSelected] = useState<number[]>([])
-  const currentSelection = useRef(selected)
   const [saving, setSaving] = useState<number>()
-  const [task, setTask] = useState('')
-  const [pending, setPending] = useState(false)
-  const [quiz, setQuiz] = useState<number>()
-  const [error, setError] = useState('')
+  const [redoById, setRedoById] = useState<Record<number, RedoState>>({})
+  const [rem, setRem] = useState<RemediationState>(EMPTY_REMEDIATION)
+
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const listViewportRef = useRef<HTMLDivElement | null>(null)
+  const itemRowRefs = useRef<Map<number, HTMLDivElement>>(new Map())
+  const mobileListScrollRef = useRef(0)
+  const lastIndexRef = useRef(0)
+  const remSeqRef = useRef(0)
+
   useEffect(() => {
-    const timer = window.setTimeout(() => setKnowledge(search.trim()), 300)
+    const timer = window.setTimeout(() => setKnowledge(search.trim()), 280)
     return () => clearTimeout(timer)
   }, [search])
-  useEffect(() => {
-    setSelected([])
-  }, [subject, mastered, knowledge])
-  useEffect(() => {
-    currentSelection.current = selected
-    setQuiz(undefined)
-    setTask('')
-    setPending(false)
-    setError('')
-  }, [selected])
+
   const {
     data,
     loading,
@@ -83,19 +251,133 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
           params: {
             subject: subject || undefined,
             knowledge_point: knowledge || undefined,
-            mastered: mastered === '' ? undefined : mastered === 'true',
+            mastered: status === 'all' ? undefined : status === 'true',
           },
         })
       ).data,
-    [subject, mastered, knowledge, user.province_code],
+    [subject, status, knowledge, user.province_code],
   )
 
-  async function toggle(item: Entry) {
+  const items = data?.items ?? []
+
+  // Keep activeId valid whenever the filtered list changes, advancing gracefully if removed
+  useEffect(() => {
+    if (!items.length) {
+      setActiveId(null)
+      setMobilePane('list')
+      return
+    }
+    const existingIdx = activeId !== null ? items.findIndex((it) => it.wrong_id === activeId) : -1
+    if (existingIdx >= 0) {
+      lastIndexRef.current = existingIdx
+      return
+    }
+    const fallbackIdx = Math.min(lastIndexRef.current, items.length - 1)
+    const fallback = items[Math.max(0, fallbackIdx)]
+    if (fallback) {
+      setActiveId(fallback.wrong_id)
+      lastIndexRef.current = Math.max(0, fallbackIdx)
+    }
+  }, [items, activeId])
+
+  const activeIndex = useMemo(() => {
+    if (!items.length) return -1
+    if (activeId === null) return 0
+    const idx = items.findIndex((it) => it.wrong_id === activeId)
+    return idx >= 0 ? idx : 0
+  }, [items, activeId])
+
+  const activeItem = activeIndex >= 0 ? items[activeIndex] : null
+  const activeRedo = activeItem ? (redoById[activeItem.wrong_id] ?? EMPTY_REDO) : EMPTY_REDO
+  const normalizedAnswer = activeItem ? normalizeAnswerLetter(activeItem.answer) : ''
+  const isMcq = !!activeItem && activeItem.q_type === 'mcq' && activeItem.options.length > 0
+
+  const relatedResources = useMemo(() => {
+    if (!activeItem || !data?.recommended_resources?.length) return []
+    return pickRelatedResources(activeItem, data.recommended_resources)
+  }, [activeItem, data?.recommended_resources])
+
+  // Scroll ONLY the left index viewport when stepping via J/K — never jumps window scroll!
+  const scrollIndexRowIntoView = useCallback((wrongId: number) => {
+    const viewport = listViewportRef.current
+    const row = itemRowRefs.current.get(wrongId)
+    if (!viewport || !row) return
+    const vRect = viewport.getBoundingClientRect()
+    const rRect = row.getBoundingClientRect()
+    const pad = 10
+    if (rRect.top < vRect.top + pad) {
+      viewport.scrollTop -= vRect.top + pad - rRect.top
+    } else if (rRect.bottom > vRect.bottom - pad) {
+      viewport.scrollTop += rRect.bottom - (vRect.bottom - pad)
+    }
+  }, [])
+
+  const selectItem = useCallback(
+    (wrongId: number, openDetailOnMobile = false) => {
+      const idx = items.findIndex((it) => it.wrong_id === wrongId)
+      if (idx >= 0) lastIndexRef.current = idx
+      setActiveId(wrongId)
+      if (!isDesktop && openDetailOnMobile) {
+        mobileListScrollRef.current = window.scrollY
+        setMobilePane('detail')
+        window.scrollTo({ top: 0, behavior: 'instant' })
+      }
+    },
+    [items, isDesktop],
+  )
+
+  const backToMobileList = useCallback(() => {
+    setMobilePane('list')
+    const savedY = mobileListScrollRef.current
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: savedY, behavior: 'instant' })
+      })
+    })
+  }, [])
+
+  const stepActive = useCallback(
+    (delta: -1 | 1) => {
+      if (!items.length) return
+      const nextIdx = Math.max(0, Math.min(items.length - 1, activeIndex + delta))
+      if (nextIdx === activeIndex) return
+      const next = items[nextIdx]
+      if (!next) return
+      lastIndexRef.current = nextIdx
+      setActiveId(next.wrong_id)
+      window.requestAnimationFrame(() => scrollIndexRowIntoView(next.wrong_id))
+    },
+    [items, activeIndex, scrollIndexRowIntoView],
+  )
+
+  const toggleSelectId = useCallback(
+    (wrongId: number) => {
+      if (rem.pending) return
+      setSelected((prev) => {
+        if (prev.includes(wrongId)) {
+          return prev.filter((id) => id !== wrongId)
+        }
+        if (prev.length >= 10) {
+          notify('单次最多勾选 10 道错题生成变式', 'error')
+          return prev
+        }
+        return [...prev, wrongId]
+      })
+    },
+    [rem.pending, notify],
+  )
+
+  const updateRedo = useCallback((wrongId: number, patch: Partial<RedoState>) => {
+    setRedoById((prev) => ({
+      ...prev,
+      [wrongId]: { ...(prev[wrongId] ?? EMPTY_REDO), ...patch },
+    }))
+  }, [])
+
+  async function toggleMastered(item: Entry) {
     setSaving(item.wrong_id)
     try {
       await api.patch('/api/wrong-questions/' + item.wrong_id + '/mastered', { mastered: !item.mastered })
-      if (mastered !== '')
-        setSelected((ids) => ids.includes(item.wrong_id) ? ids.filter((id) => id !== item.wrong_id) : ids)
       notify(item.mastered ? '已移回待巩固' : '已标记掌握')
       reload()
     } catch (e) {
@@ -104,266 +386,805 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       setSaving(undefined)
     }
   }
+
   async function remediate() {
-    if (!selected.length || pending) return
-    setPending(true)
-    setQuiz(undefined)
-    setTask('')
-    setError('')
+    if (!selected.length || rem.pending) return
+    const idsSnapshot = [...selected]
+    const seq = ++remSeqRef.current
+    setRem({ taskId: '', pending: true, quizId: undefined, error: '', count: idsSnapshot.length })
     try {
-      const body: RemediationRequest = { wrong_question_ids: selected, province_code: user.province_code }
-      const { data } = await api.post<{ task_id: string }>('/api/wrong-questions/remediate', body)
-      // A filter change may have cleared the selection while the request was in flight.
-      if (currentSelection.current === selected) setTask(data.task_id)
+      const body: RemediationRequest = { wrong_question_ids: idsSnapshot, province_code: user.province_code }
+      const { data: res } = await api.post<{ task_id: string }>('/api/wrong-questions/remediate', body)
+      // Tracked strictly by request sequence / task_id — completely independent of filter or selection changes
+      if (remSeqRef.current === seq) {
+        setRem((prev) => ({ ...prev, taskId: res.task_id, pending: true, error: '' }))
+      }
     } catch (e) {
-      if (currentSelection.current !== selected) return
-      setError(errorMessage(e))
-      setPending(false)
+      if (remSeqRef.current !== seq) return
+      setRem((prev) => ({ ...prev, pending: false, error: errorMessage(e) }))
     }
   }
-  const filtered = !!(subject || knowledge || mastered)
-  return (
-    <div className="stack pb-24">
-      {embedded ? (
-        <div className="space-y-1">
-          <h2
-            className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink,#1B1A17)]"
-            style={{ fontFamily: 'var(--font-serif)' }}
-          >
-            错题本与巩固
-          </h2>
-          <p className="m-0 text-[13.5px] text-[var(--muted,#7B7263)]">
-            回顾解题思路，勾选错题生成同知识点的变式练习。
-          </p>
+
+  // IME-safe keyboard flow: J/K step active item without scrolling page, X toggles selection, 1-4 / A-D picks MCQ option
+  // Uses capture phase on document so 1-4 works cleanly inside MyStudyHub while WrongBook is visible.
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.isComposing || e.keyCode === 229) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const root = rootRef.current
+      if (!root || root.closest('[hidden]') !== null) return
+      if (!items.length) return
+
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable ||
+        target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
+      ) {
+        return
+      }
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], .orrery-select-popup')) {
+        return
+      }
+
+      const key = e.key
+      if (key === 'j' || key === 'J') {
+        e.preventDefault()
+        stepActive(1)
+        return
+      }
+      if (key === 'k' || key === 'K') {
+        e.preventDefault()
+        stepActive(-1)
+        return
+      }
+      if ((key === 'x' || key === 'X') && activeItem) {
+        e.preventDefault()
+        toggleSelectId(activeItem.wrong_id)
+        return
+      }
+
+      if (activeItem && isMcq && !activeRedo.revealed && (isDesktop || mobilePane === 'detail')) {
+        let optionIdx = -1
+        if (key >= '1' && key <= '4') {
+          optionIdx = Number(key) - 1
+        } else if (/^[a-dA-D]$/.test(key)) {
+          optionIdx = key.toUpperCase().charCodeAt(0) - 65
+        }
+        if (optionIdx >= 0 && optionIdx < activeItem.options.length) {
+          e.preventDefault()
+          updateRedo(activeItem.wrong_id, { pick: String.fromCharCode(65 + optionIdx) })
+        }
+      }
+    }
+
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [items.length, activeItem, activeRedo.revealed, isMcq, isDesktop, mobilePane, stepActive, toggleSelectId, updateRedo])
+
+  const filtered = !!(subject || knowledge || status !== 'all')
+  const showBatchStrip = selected.length > 0 || !!(rem.taskId || rem.pending || rem.quizId || rem.error)
+  const activeMeta = activeItem ? (SUB_META[activeItem.subject] ?? SUB_META.math) : null
+  const activeChecked = activeItem ? selected.includes(activeItem.wrong_id) : false
+  const redoIsRight = isMcq && activeRedo.revealed && !!activeRedo.pick && activeRedo.pick === normalizedAnswer
+  const redoIsWrong = isMcq && activeRedo.revealed && !!activeRedo.pick && activeRedo.pick !== normalizedAnswer
+
+  function clearFilters() {
+    setSubject('')
+    setStatus('all')
+    setSearch('')
+    setKnowledge('')
+  }
+
+  const batchStrip = showBatchStrip ? (
+    <motion.div
+      key="wrong-batch-strip"
+      initial={{ opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -4 }}
+      transition={{ duration: 0.16 }}
+      className="wrong-batch"
+      role="region"
+      aria-label="错题变式批量操作"
+    >
+      {rem.taskId && (
+        <TaskProgress
+          id={rem.taskId}
+          onFailure={(failed) =>
+            setRem((prev) => ({
+              ...prev,
+              taskId: '',
+              pending: false,
+              error: failed.error_msg || '变式巩固题生成失败，请重新尝试。',
+            }))
+          }
+          onSuccess={(result) => {
+            const id = Number(result.result?.quiz_id)
+            if (id) {
+              setRem((prev) => ({ ...prev, pending: false, quizId: id, error: '' }))
+            } else {
+              setRem((prev) => ({
+                ...prev,
+                taskId: '',
+                pending: false,
+                error: '未获取到巩固试卷编号，请重新生成。',
+              }))
+            }
+          }}
+        />
+      )}
+      {rem.error && <ErrorNotice error={rem.error} />}
+      {rem.quizId ? (
+        <div className="wrong-batch__row">
+          <span className="wrong-batch__label text-[var(--emerald)]">
+            <CircleCheck size={14} />
+            变式巩固卷已就绪
+          </span>
+          <div className="wrong-batch__actions">
+            <TactileButton
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                remSeqRef.current += 1
+                setRem(EMPTY_REMEDIATION)
+              }}
+            >
+              关闭
+            </TactileButton>
+            <TactileButton
+              variant="primary"
+              size="xs"
+              iconRight={<ArrowRight size={13} />}
+              onClick={() => navigate('/exams/take/' + rem.quizId + '?mode=remediation')}
+            >
+              进入测验
+            </TactileButton>
+          </div>
+        </div>
+      ) : rem.pending ? (
+        <div className="wrong-batch__row">
+          <span className="wrong-batch__label">
+            <Sparkles size={13.5} className="text-[var(--indigo)]" />
+            正在为 {rem.count || selected.length} 题生成变式…
+          </span>
+          {rem.taskId && (
+            <TactileButton
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                remSeqRef.current += 1
+                setRem(EMPTY_REMEDIATION)
+                setSelected([])
+                notify('已转入后台生成，可在任务中心进入巩固测验。')
+              }}
+            >
+              转到后台
+            </TactileButton>
+          )}
         </div>
       ) : (
-        <PageTitle title="错题本与巩固" description="回顾解题思路，勾选错题生成同知识点的变式练习。" />
+        <div className="wrong-batch__row">
+          <span className="wrong-batch__label tabular-nums">
+            已选{' '}
+            <strong className="font-mono text-[var(--indigo)]">
+              <NumberTicker value={selected.length} />
+            </strong>
+            /10
+          </span>
+          <div className="wrong-batch__actions">
+            <TactileButton
+              variant="primary"
+              size="xs"
+              iconLeft={<Sparkles size={12.5} />}
+              disabled={!selected.length || loading || !!loadError}
+              onClick={() => void remediate()}
+            >
+              生成变式
+            </TactileButton>
+            <TactileButton
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setSelected([])
+                if (rem.error || (!rem.pending && rem.taskId)) setRem(EMPTY_REMEDIATION)
+              }}
+            >
+              清空
+            </TactileButton>
+          </div>
+        </div>
       )}
-      <div className="row">
-        <SubjectFilter value={subject} onChange={setSubject} />
-        <select
-          className="field practice-filter"
-          value={mastered}
-          aria-label="掌握情况"
-          onChange={(e) => setMastered(e.target.value)}
-        >
-          <option value="">全部状态</option>
-          <option value="false">待巩固</option>
-          <option value="true">已掌握</option>
-        </select>
-        <label className="relative min-w-44 flex-1 sm:max-w-xs">
-          <Search size={16} className="muted pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="search"
-            aria-label="搜索知识点"
-            placeholder="搜索知识点"
-            value={search}
-            className="field w-full !pl-9"
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        {filtered && (
-          <button
-            className="btn ghost"
-            onClick={() => {
-              setSubject('')
-              setMastered('')
-              setSearch('')
-              setKnowledge('')
-            }}
-          >
-            清除筛选
-          </button>
+    </motion.div>
+  ) : null
+
+  return (
+    <div ref={rootRef} className="wrong-root">
+      {/* Calm Editorial Header */}
+      <header className="wrong-header">
+        <div className="space-y-1">
+          <div className="orrery-section-num">§ 错题重做 · 主动纠偏</div>
+          {embedded ? (
+            <h2
+              className="m-0 text-[20px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink)]"
+              style={{ fontFamily: 'var(--font-serif)' }}
+            >
+              错题重做台
+            </h2>
+          ) : (
+            <h1
+              className="m-0 text-[24px] sm:text-[27px] font-semibold tracking-[-0.02em] text-[var(--ink)]"
+              style={{ fontFamily: 'var(--font-serif)' }}
+            >
+              错题本与巩固
+            </h1>
+          )}
+          <p className="m-0 text-[13.5px] text-[var(--muted)]">
+            逐题重做核对解析，勾选薄弱错题可生成同知识点变式巩固卷。
+          </p>
+        </div>
+        {data && (
+          <div className="wrong-header__count font-mono tabular-nums">
+            当前列表 <strong className="text-[var(--ink)]">{data.total}</strong> 道
+          </div>
         )}
-        {data && <span className="muted ml-auto text-[13px]">共 {data.total} 道</span>}
-      </div>
+      </header>
+
       {loadError && <ErrorNotice error={loadError} retry={reload} />}
-      {loading && !data && <Loading />}
-      {data &&
-        (!data.total ? (
-          <section className="card">
+
+      {loading && !data ? (
+        <WrongBookSkeleton />
+      ) : data && data.total === 0 ? (
+        <div className="space-y-4">
+          {/* Keep filters accessible when empty so student can switch right back */}
+          <div className="wrong-empty-filters">
+            <label className="wrong-search">
+              <Search size={14} className="wrong-search__icon" />
+              <input
+                type="search"
+                aria-label="搜索知识点"
+                placeholder="搜索知识点…"
+                value={search}
+                className="wrong-search__input"
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {search && (
+                <button
+                  type="button"
+                  className="wrong-search__clear"
+                  aria-label="清空搜索"
+                  onClick={() => setSearch('')}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </label>
+            <SubjectFilter value={subject} onChange={setSubject} size="sm" />
+            <SegmentedControl
+              options={STATUS_OPTIONS}
+              value={status}
+              onChange={setStatus}
+              size="xs"
+              tone="paper"
+              layoutId="orrery-wrongbook-status-empty"
+              ariaLabel="掌握情况"
+            />
+            {filtered && (
+              <TactileButton variant="ghost" size="xs" onClick={clearFilters}>
+                清除筛选
+              </TactileButton>
+            )}
+          </div>
+
+          <AnimatePresence initial={false}>{batchStrip}</AnimatePresence>
+
+          <section className="wrong-empty-folio">
             <Empty
               title={filtered ? '没有符合筛选条件的错题' : '还没有错题'}
               description={
                 filtered
-                  ? '试试其他知识点，或清除筛选条件。'
+                  ? '试试切换学科、状态或清除搜索词。'
                   : '完成在线测验或自适应练习后，答错的题目会自动收录到这里。'
               }
             />
-            {!filtered && (
-              <div className="flex justify-center pb-4">
-                <button className="btn" onClick={() => navigate('/exams')}>
+            <div className="flex items-center justify-center gap-2.5 pt-2">
+              {filtered ? (
+                <TactileButton variant="outline" size="sm" onClick={clearFilters}>
+                  查看全部错题
+                </TactileButton>
+              ) : (
+                <TactileButton
+                  variant="primary"
+                  size="sm"
+                  iconRight={<ArrowRight size={14} />}
+                  onClick={() => navigate('/exams')}
+                >
                   去测验
-                  <ArrowRight size={16} />
-                </button>
-              </div>
-            )}
+                </TactileButton>
+              )}
+            </div>
           </section>
-        ) : (
-          <div className="practice-split pb-8">
-            <div className="stack min-w-0">
-              {data.items.map((item, i) => {
-                const id = item.wrong_id,
-                  checked = selected.includes(id)
-                return (
-                  <article className={'card stack wrong-entry' + (checked ? ' selected' : '')} key={id}>
-                    <div className="row justify-between">
-                      <label className="flex min-w-0 cursor-pointer items-center gap-3">
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 shrink-0 accent-[var(--blue)]"
-                          aria-label={'选择第 ' + (i + 1) + ' 道错题'}
-                          checked={checked}
-                          disabled={pending || (!checked && selected.length >= 10)}
-                          onChange={() =>
-                            setSelected(checked ? selected.filter((v) => v !== id) : [...selected, id])
-                          }
-                        />
-                        <strong>{subjects[item.subject]}</strong>
-                        <span className="badge blue">
-                          <MathText text={item.knowledge_point} />
-                        </span>
-                        <span className="muted text-[13px]">{levels[item.difficulty]}</span>
-                      </label>
-                      <span className={item.mastered ? 'badge teal' : 'badge rose'}>
-                        {item.mastered ? (
-                          <>
-                            <CircleCheck size={14} />
-                            已掌握
-                          </>
-                        ) : (
-                          '答错 ' + item.wrong_count + ' 次'
-                        )}
-                      </span>
-                    </div>
-                    <MathText text={item.stem} className="stem" />
-                    {item.q_type === 'mcq' && <ChoiceList options={item.options} />}
-                    <details className="wrong-details">
-                      <summary>
-                        <ChevronDown size={16} /> 答案与解析
-                      </summary>
-                      <Explanation answer={item.answer} explanation={item.explanation} />
-                    </details>
-                    <div className="row justify-between border-t pt-4">
-                      <span className="muted text-xs">
-                        {item.mastered && '答错 ' + item.wrong_count + ' 次 · '}最近错答{' '}
-                        {dateLabel(item.last_wrong_at)}
-                      </span>
-                      <div className="row gap-2">
-                        <TutorTrigger
-                          questionId={item.question_id}
-                          stem={item.stem}
-                          knowledgePoint={item.knowledge_point}
-                        />
-                        <button
-                          className="btn"
-                          disabled={saving !== undefined || pending}
-                          onClick={() => toggle(item)}
+        </div>
+      ) : data ? (
+        <div className="wrong-desk">
+          {/* Left Index Column (Desktop always visible; Mobile visible when mobilePane === 'list') */}
+          {(isDesktop || mobilePane === 'list') && (
+            <aside className="wrong-rail" aria-label="错题目录">
+              <div className="wrong-rail__controls">
+                <label className="wrong-search">
+                  <Search size={14} className="wrong-search__icon" />
+                  <input
+                    type="search"
+                    aria-label="搜索知识点"
+                    placeholder="搜索知识点…"
+                    value={search}
+                    className="wrong-search__input"
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      className="wrong-search__clear"
+                      aria-label="清空搜索"
+                      onClick={() => setSearch('')}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </label>
+
+                <div className="wrong-rail__filter-row">
+                  <SubjectFilter
+                    value={subject}
+                    onChange={setSubject}
+                    size="sm"
+                    className="wrong-rail__subject"
+                  />
+                  {filtered && (
+                    <button
+                      type="button"
+                      className="wrong-rail__reset"
+                      onClick={clearFilters}
+                    >
+                      重置
+                    </button>
+                  )}
+                </div>
+
+                <SegmentedControl
+                  options={STATUS_OPTIONS}
+                  value={status}
+                  onChange={setStatus}
+                  size="xs"
+                  tone="paper"
+                  fullWidth
+                  layoutId="orrery-wrongbook-status"
+                  ariaLabel="掌握情况"
+                />
+
+                <AnimatePresence initial={false}>{batchStrip}</AnimatePresence>
+              </div>
+
+              <ScrollArea
+                ref={listViewportRef}
+                className="wrong-rail__scroll"
+                ariaLabel="错题列表"
+                role="list"
+              >
+                <div className="wrong-index-list">
+                  {items.map((item, idx) => {
+                    const id = item.wrong_id
+                    const isActive = activeItem?.wrong_id === id
+                    const isChecked = selected.includes(id)
+                    const sm = SUB_META[item.subject] ?? SUB_META.math
+                    const itemRedo = redoById[id]
+                    const itemNormalized = normalizeAnswerLetter(item.answer)
+                    const sessionDone =
+                      itemRedo?.revealed &&
+                      (item.q_type !== 'mcq' || !itemRedo.pick || itemRedo.pick === itemNormalized)
+
+                    return (
+                      <div
+                        key={id}
+                        role="listitem"
+                        ref={(el) => {
+                          if (el) itemRowRefs.current.set(id, el)
+                          else itemRowRefs.current.delete(id)
+                        }}
+                        className={
+                          'wrong-index-row' +
+                          (isActive ? ' is-active' : '') +
+                          (isChecked ? ' is-checked' : '')
+                        }
+                      >
+                        <label
+                          className="wrong-index-row__check"
+                          title={isChecked ? '取消勾选变式 (X)' : '勾选生成变式 (X)'}
                         >
-                          {item.mastered ? (
-                            <>
-                              <RotateCcw size={15} />
-                              移回待巩固
-                            </>
-                          ) : (
-                            <>
-                              <Check size={15} />
-                              标记已掌握
-                            </>
-                          )}
+                          <input
+                            type="checkbox"
+                            aria-label={'选择第 ' + (idx + 1) + ' 道错题'}
+                            checked={isChecked}
+                            disabled={rem.pending || (!isChecked && selected.length >= 10)}
+                            onChange={() => toggleSelectId(id)}
+                          />
+                        </label>
+
+                        <button
+                          type="button"
+                          className="wrong-index-row__body"
+                          aria-current={isActive ? 'true' : undefined}
+                          onClick={() => selectItem(id, true)}
+                        >
+                          <div className="wrong-index-row__meta">
+                            <span className="wrong-index-row__sub">
+                              <span
+                                aria-hidden="true"
+                                className="wrong-index-row__dot"
+                                style={{ backgroundColor: sm.dot }}
+                              />
+                              <span>{sm.label}</span>
+                              {levels[item.difficulty] && (
+                                <span className="wrong-index-row__diff">· {levels[item.difficulty]}</span>
+                              )}
+                            </span>
+
+                            <span
+                              className={
+                                'wrong-index-row__status font-mono tabular-nums ' +
+                                (item.mastered ? 'is-mastered' : 'is-pending')
+                              }
+                            >
+                              {item.mastered ? (
+                                <>
+                                  <CircleCheck size={11.5} />
+                                  已掌握
+                                </>
+                              ) : (
+                                <>
+                                  {sessionDone && <Check size={11} className="text-[var(--emerald)]" />}
+                                  错 {item.wrong_count} 次
+                                </>
+                              )}
+                            </span>
+                          </div>
+
+                          <div className="wrong-index-row__kp">
+                            <MathText text={formatIndexPreview(item.knowledge_point)} />
+                          </div>
+
+                          <div className="wrong-index-row__stem">
+                            <MathText text={formatIndexPreview(item.stem)} />
+                          </div>
                         </button>
                       </div>
-                    </div>
-                  </article>
-                )
-              })}
-            </div>
-            <aside className="card practice-rail">
-              <h2 className="section-title mb-3 flex items-center gap-2">
-                <BookOpen size={18} />
-                薄弱知识点推荐
-              </h2>
-              {data.recommended_resources.length ? (
-                <ResourceList items={data.recommended_resources} />
-              ) : (
-                <p className="muted py-2 text-[13px] leading-6">
-                  当前错题暂无匹配资料，可到知识库查找相关内容。
-                </p>
-              )}
+                    )
+                  })}
+                </div>
+              </ScrollArea>
             </aside>
-          </div>
-        ))}
-      {(!!data?.total || task || error || pending) && (
-        <section className="card wrong-bar !bottom-[72px] md:!bottom-3">
-          {task && (
-            <TaskProgress
-              id={task}
-              onFailure={() => setPending(false)}
-              onSuccess={(result) => {
-                setPending(false)
-                const id = Number(result.result?.quiz_id)
-                if (id) setQuiz(id)
-                else setError('未获取到巩固试卷编号，请重新生成。')
-              }}
-            />
           )}
-          {error && <ErrorNotice error={error} />}
-          <div className="row justify-between">
-            <div className="row">
-              <span>
-                已选 <strong className="text-[var(--blue)]">{selected.length}</strong> / 10 题
-              </span>
-              {!!selected.length && !pending && (
-                <button className="muted text-[13px]" onClick={() => setSelected([])}>
-                  清空
-                </button>
+
+          {/* Right Focused Redo Folio (Desktop always visible; Mobile visible when mobilePane === 'detail') */}
+          {(isDesktop || mobilePane === 'detail') && activeItem && activeMeta && (
+            <main className="wrong-stage" aria-label="错题重做区">
+              {!isDesktop && (
+                <div className="wrong-mobile-bar">
+                  <TactileButton
+                    variant="ghost"
+                    size="sm"
+                    iconLeft={<ArrowLeft size={15} />}
+                    onClick={backToMobileList}
+                  >
+                    返回列表
+                  </TactileButton>
+                  <span className="font-mono text-[12px] text-[var(--muted)] tabular-nums">
+                    {activeIndex + 1} / {items.length}
+                  </span>
+                </div>
               )}
-              {pending && task && (
-                <button
-                  className="link"
-                  onClick={() => {
-                    setTask('')
-                    setPending(false)
-                    setSelected([])
-                    notify('已转入后台生成，可在任务中心进入巩固测验。')
-                  }}
-                >
-                  转到后台
-                </button>
-              )}
-            </div>
-            {quiz ? (
-              <div className="row">
-                <button
-                  className="btn"
-                  onClick={() => {
-                    setTask('')
-                    setQuiz(undefined)
-                  }}
-                >
-                  重新选择
-                </button>
-                <button
-                  className="btn primary"
-                  onClick={() => navigate('/exams/take/' + quiz + '?mode=remediation')}
-                >
-                  立即进入巩固测验
-                  <ArrowRight size={16} />
-                </button>
-              </div>
-            ) : (
-              <button
-                className="btn primary"
-                disabled={!selected.length || pending || loading || !!loadError || saving !== undefined}
-                onClick={remediate}
+
+              <motion.article
+                key={activeItem.wrong_id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                className="wrong-folio"
               >
-                <Sparkles size={16} />
-                {pending ? '正在生成巩固题' : '针对已选错题生成变式巩固题'}
-              </button>
-            )}
-          </div>
-        </section>
-      )}
+                {/* Folio Header */}
+                <div className="wrong-folio__head">
+                  <div className="wrong-folio__crumbs">
+                    <span className="orrery-section-num">
+                      {activeMeta.numeral} · {activeMeta.label}
+                    </span>
+                    {levels[activeItem.difficulty] && (
+                      <span className="wrong-folio__diff">{levels[activeItem.difficulty]}</span>
+                    )}
+                    <span className="wrong-folio__kp">
+                      <MathText text={activeItem.knowledge_point} />
+                    </span>
+                  </div>
+
+                  <div className="wrong-folio__head-right">
+                    <span className="font-mono text-[12px] text-[var(--muted)] tabular-nums">
+                      {activeIndex + 1} / {items.length}
+                    </span>
+                    <span className={activeItem.mastered ? 'badge teal' : 'badge rose'}>
+                      {activeItem.mastered ? (
+                        <>
+                          <CircleCheck size={13} />
+                          已掌握
+                        </>
+                      ) : (
+                        `错 ${activeItem.wrong_count} 次`
+                      )}
+                    </span>
+                    <TactileButton
+                      variant={activeChecked ? 'subtle' : 'ghost'}
+                      size="xs"
+                      active={activeChecked}
+                      disabled={rem.pending || (!activeChecked && selected.length >= 10)}
+                      onClick={() => toggleSelectId(activeItem.wrong_id)}
+                      title="勾选加入变式练习 (快捷键 X)"
+                    >
+                      <span>{activeChecked ? '已选变式' : '选入变式'}</span>
+                      {isDesktop && <kbd className="orrery-kbd">X</kbd>}
+                    </TactileButton>
+                  </div>
+                </div>
+
+                {/* Question Stem */}
+                <div className="wrong-folio__body">
+                  <MathText text={activeItem.stem} className="stem wrong-folio__stem" />
+
+                  {/* Interactive Redo Stage */}
+                  {isMcq ? (
+                    <div className="wrong-folio__redo">
+                      <ChoiceList
+                        options={activeItem.options}
+                        value={activeRedo.pick}
+                        correct={activeRedo.revealed ? normalizedAnswer : undefined}
+                        onChange={
+                          activeRedo.revealed
+                            ? undefined
+                            : (letter) => updateRedo(activeItem.wrong_id, { pick: letter })
+                        }
+                      />
+
+                      {!activeRedo.revealed ? (
+                        <div className="wrong-folio__check-row">
+                          <TactileButton
+                            variant="primary"
+                            size="md"
+                            sound="thunk"
+                            disabled={!activeRedo.pick}
+                            onClick={() => updateRedo(activeItem.wrong_id, { revealed: true })}
+                          >
+                            核对答案
+                          </TactileButton>
+                          <TactileButton
+                            variant="ghost"
+                            size="sm"
+                            iconLeft={<Eye size={14} />}
+                            onClick={() => updateRedo(activeItem.wrong_id, { revealed: true })}
+                          >
+                            直接看解析
+                          </TactileButton>
+                          {!activeRedo.pick && isDesktop && (
+                            <span className="wrong-folio__hint">点选选项或按 1–4 键作答</span>
+                          )}
+                        </div>
+                      ) : (
+                        <div
+                          className={
+                            'wrong-verdict ' +
+                            (redoIsRight
+                              ? 'wrong-verdict--right'
+                              : redoIsWrong
+                                ? 'wrong-verdict--wrong'
+                                : 'wrong-verdict--neutral')
+                          }
+                        >
+                          <div className="wrong-verdict__copy">
+                            {redoIsRight ? (
+                              <>
+                                <CircleCheck size={17} className="shrink-0" />
+                                <span>重做命中参考答案（{normalizedAnswer}），这道题的思路稳住了。</span>
+                              </>
+                            ) : redoIsWrong ? (
+                              <>
+                                <CircleX size={17} className="shrink-0" />
+                                <span>
+                                  本次选择了 <strong>{activeRedo.pick}</strong>，参考答案为{' '}
+                                  <strong>{normalizedAnswer}</strong>，对照下方解析找出分叉点。
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye size={16} className="shrink-0" />
+                                <span>已展开参考答案与解析。</span>
+                              </>
+                            )}
+                          </div>
+                          <div className="wrong-verdict__actions">
+                            {redoIsRight && !activeItem.mastered && (
+                              <TactileButton
+                                variant="primary"
+                                size="xs"
+                                loading={saving === activeItem.wrong_id}
+                                disabled={saving !== undefined}
+                                iconLeft={<Check size={13} />}
+                                onClick={() => void toggleMastered(activeItem)}
+                              >
+                                标记已掌握
+                              </TactileButton>
+                            )}
+                            <TactileButton
+                              variant="ghost"
+                              size="xs"
+                              iconLeft={<RotateCcw size={12.5} />}
+                              onClick={() => updateRedo(activeItem.wrong_id, EMPTY_REDO)}
+                            >
+                              再做一遍
+                            </TactileButton>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="wrong-folio__redo">
+                      {!activeRedo.revealed ? (
+                        <>
+                          <textarea
+                            rows={3}
+                            aria-label="写下重做思路或答案"
+                            placeholder="先写下你的解题关键步骤或最终结果（可选），再核对标准解析…"
+                            value={activeRedo.note}
+                            onChange={(e) => updateRedo(activeItem.wrong_id, { note: e.target.value })}
+                            className="field w-full text-[14.5px] leading-relaxed"
+                          />
+                          <div className="wrong-folio__check-row">
+                            <TactileButton
+                              variant="primary"
+                              size="md"
+                              sound="thunk"
+                              onClick={() => updateRedo(activeItem.wrong_id, { revealed: true })}
+                            >
+                              核对答案
+                            </TactileButton>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="wrong-verdict wrong-verdict--neutral">
+                          <div className="wrong-verdict__copy">
+                            <Eye size={16} className="shrink-0" />
+                            <span>已展开参考答案与解题分析，对照检验你的推导步骤。</span>
+                          </div>
+                          <TactileButton
+                            variant="ghost"
+                            size="xs"
+                            iconLeft={<RotateCcw size={12.5} />}
+                            onClick={() => updateRedo(activeItem.wrong_id, EMPTY_REDO)}
+                          >
+                            重新作答
+                          </TactileButton>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Revealed Explanation & Recommended Resources */}
+                  <AnimatePresence initial={false}>
+                    {activeRedo.revealed && (
+                      <motion.div
+                        key="folio-reveal"
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={SPRING_MORPH}
+                        className="wrong-folio__reveal"
+                      >
+                        <Explanation
+                          answer={activeItem.answer}
+                          explanation={activeItem.explanation}
+                          response={
+                            !isMcq && activeRedo.note.trim() ? activeRedo.note.trim() : undefined
+                          }
+                        />
+
+                        {relatedResources.length > 0 && (
+                          <section className="wrong-folio__resources">
+                            <h3 className="wrong-folio__resources-title">
+                              <BookOpen size={15} />
+                              <span>薄弱知识点推荐资料</span>
+                            </h3>
+                            <ResourceList items={relatedResources} />
+                          </section>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                {/* Folio Footer */}
+                <footer className="wrong-folio__foot">
+                  <div className="wrong-folio__actions">
+                    <TactileButton
+                      variant="outline"
+                      size="sm"
+                      iconLeft={<Compass size={14} />}
+                      onClick={() => navigate(buildLearnHref(activeItem))}
+                    >
+                      带着这道错题追问
+                    </TactileButton>
+                    <TutorTrigger
+                      questionId={activeItem.question_id}
+                      stem={activeItem.stem}
+                      knowledgePoint={activeItem.knowledge_point}
+                      wrongAnswer={redoIsWrong ? activeRedo.pick : undefined}
+                    />
+                    <TactileButton
+                      variant={activeItem.mastered ? 'outline' : 'subtle'}
+                      size="sm"
+                      loading={saving === activeItem.wrong_id}
+                      disabled={saving !== undefined}
+                      iconLeft={
+                        activeItem.mastered ? <RotateCcw size={14} /> : <Check size={14} />
+                      }
+                      onClick={() => void toggleMastered(activeItem)}
+                    >
+                      {activeItem.mastered ? '移回待巩固' : '标记已掌握'}
+                    </TactileButton>
+                  </div>
+
+                  <div className="wrong-folio__subfoot">
+                    <span className="text-[12px] text-[var(--muted)]">
+                      {activeItem.mastered && `曾错 ${activeItem.wrong_count} 次 · `}最近错答{' '}
+                      {dateLabel(activeItem.last_wrong_at)}
+                    </span>
+
+                    <div className="wrong-folio__nav">
+                      {isDesktop && (
+                        <span className="wrong-folio__kbd-legend" aria-hidden="true">
+                          <kbd className="orrery-kbd">J</kbd>/<kbd className="orrery-kbd">K</kbd> 切题
+                          <span>·</span>
+                          <kbd className="orrery-kbd">1-4</kbd> 选选项
+                          <span>·</span>
+                          <kbd className="orrery-kbd">X</kbd> 勾选
+                        </span>
+                      )}
+                      <div className="inline-flex items-center gap-1">
+                        <TactileButton
+                          variant="ghost"
+                          size="xs"
+                          disabled={activeIndex <= 0}
+                          onClick={() => stepActive(-1)}
+                          aria-label="上一道错题"
+                        >
+                          <ChevronLeft size={14} />
+                          上一题
+                        </TactileButton>
+                        <TactileButton
+                          variant="ghost"
+                          size="xs"
+                          disabled={activeIndex >= items.length - 1}
+                          onClick={() => stepActive(1)}
+                          aria-label="下一道错题"
+                        >
+                          下一题
+                          <ChevronRight size={14} />
+                        </TactileButton>
+                      </div>
+                    </div>
+                  </div>
+                </footer>
+              </motion.article>
+            </main>
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }

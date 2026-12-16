@@ -1,73 +1,88 @@
-# Orrery v5 Design System & Architecture Specification
+# Orrery v6 ｜ 产品与交互规范
 
-> Locked via Grill-Me + Joint Gemini × GPT-6.3-Astra Audit + Live Sandbox Benchmarks.
-> Every component, page, and interactive instrument MUST obey this specification.
+> **每一个页面，遮住产品名称、功能标题和介绍文案之后，用户仍然应该能立即看懂自己正在观察什么、可以操作什么，以及操作之后会发生什么。**
 
-## 1. Visual World: Mathematician's Private Study (Style C)
+打开星图就能读出概念间的关系，打开错题就能重新作答，打开书本就能继续阅读，打开班级就能看到任务，打开实验就能亲手改变一条曲线。这是设计评审的第一项检查。
 
-- **Primary World (`paper`, default)**: Archival cotton paper (`#F6F1E7`) with subtle drafting-paper micro-texture, warm ivory elevated folio (`#FCF9F2`), recessed copperplate paper (`#EFE8D9`), hairline ink dividers (`#DFD7C5`), deep carbon-ink typography (`#1B1A17`), and warm sepia marginalia (`#7B7263`).
-- **Secondary Reading World (`night-lamp`, 夜读台灯)**: Warm obsidian desk (`#161513`), lamp-lit folio (`#1E1C19`), recessed slate-ink (`#12110F`), warm parchment text (`#ECE4D4`), antique brass accent (`#D8A34F`). Knowledge Constellation canvas always remains deep night sky (`#090B0E`).
-- **Anti-Reference (Strictly Banned)**: Nested dark/grey rounded admin boxes inside boxes, 3–4 column KPI stat walls on home, marketing/defense jargon (`POE-T 递进精讲`, `摸底探针`, `L3 科学计算内核校验`, `SKILL.md`, `最近一轮约 XX tokens`), glowing neon gradients, or duplicate titles/CTAs.
+## 1. 页面所有权
 
-## 2. Semantic Color Tokens (Zero Color Collapse)
+同一个学习对象只有一个正式工作面。一个页面只有一个完整主标题，同一操作只有一个常驻入口。组合组件时直接移除重复结构，禁止把工具栏藏在另一层工具栏里。
 
-| Token | Paper (Default) | Night Lamp | Role |
-|---|---|---|---|
-| `--bg` | `#F6F1E7` | `#161513` | Main archival desk / folio canvas |
-| `--surface` | `#FCF9F2` | `#1E1C19` | Elevated folio sheet, popovers, dialogs |
-| `--surface-2` | `#EFE8D9` | `#12110F` | Subtle drafting recess, secondary input wells |
-| `--rail` | `#EFE9DB` | `#12110F` | 56px slim left navigation rail |
-| `--ink` | `#1B1A17` | `#ECE4D4` | Primary headings & ink text |
-| `--ink-2` | `#4A443A` | `#C8BDA9` | Secondary prose & reading body |
-| `--muted` | `#7B7263` | `#938876` | Marginalia, captions, calibration ticks |
-| `--line` | `#DFD7C5` | `#2F2B25` | Hairline rules, book-spine divider, table rules |
-| `--line-strong` | `#C5B9A1` | `#4A4338` | Interactive control boundaries (≥ 3:1 non-text) |
-| `--indigo` / `--primary` | `#23486A` | `#6E9EC9` | Primary interactive actions, selected state, N₂ curve |
-| `--vermilion` | `#B84A32` | `#E0785E` | `§` numerals, active navigation ink rule, NH₃ curve |
-| `--brass` | `#B67822` | `#D8A34F` | Tactile slider diamond thumb, time probe, H₂ curve, warm hover |
-| `--emerald` | `#2B6E57` | `#5AB895` | Verified math/physics/chemistry check, correct answer |
-| `--crimson` | `#B43C38` | `#E06B67` | Wrong answer, stale/failed validation, destructive actions |
+| 层级 | 独占职责 | 禁止重复提供 |
+| --- | --- | --- |
+| App Shell 应用外壳 | 三个空间、账号、主题、声音、全局命令 | 业务标题、页面工具栏 |
+| Workspace 工作区 | 当前对象、唯一主标题、工作区导航、分享和收起 | 全局导航副本、子页面入口墙 |
+| Content 内容 | 原题、书稿、讲义、图谱、选择与阅读位置 | 整页工具栏、已展开实验的大卡片 |
+| Instrument 仪器 | 科学画布、读数、参数、基线和记录观察 | 嵌入时的外框、主标题、分享和关闭 |
+| Overlay 浮层 | 当前操作的选项、引用、详情或确认，关闭后归还焦点 | 第二套应用导航、叠加多层设置窗口 |
 
-## 3. Typography & Hierarchy
+**禁止卡片套卡片，禁止 KPI 墙，禁止用六宫格代替导航。** 同一张纸上用字级、留白和细线区分章节。数字靠近它解释的图形或任务。只有可以独立选择、拿取或分享的对象才使用独立边界。教师端允许高密度表格和证据矩阵，首屏优先显示待处理的教学工作。
 
-- **Inquiry & Editorial Titles**: `--font-serif` (`'Source Serif 4', 'Noto Serif SC', 'Songti SC', Georgia, serif`), tight tracking `-0.02em`, `text-wrap: balance`.
-- **Explanations & Controls**: `--font-sans` (`'Inter', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif`), `15px–16px` body with unitless `line-height: 1.65`, capped measure `60–72ch`.
-- **Measurements & Scientific Readouts**: `--font-mono`, strictly `font-variant-numeric: tabular-nums`.
-- **Marginalia Notes**: `12.5px` warm sepia (`--muted`), left/margin annotations in the study folio.
+## 2. 三个空间与兼容地址
 
-## 4. Tier 3 Expressive Spatial Motion (Arc / Craft Benchmark)
+| 空间 | 正式路径 | 用户到达后能做什么 |
+| --- | --- | --- |
+| 学习 | `/learn`、`/learn/:id`、`/snap`、`/exams` | 提问、识题、实验、作答和复盘 |
+| 探索 | `/explore`、`/subjects/:subject`、`/textbooks`、`/provinces` | 打开实验标本，查阅课本和考情 |
+| 我的 | `/me`、`/me/review`、`/me/notes` | 在星图、复习、笔记间切换 |
+| 班级任务 | `/me/classes` | 从书房页头的「班级 ↗」进入，查看个人任务 |
+| 分享、教研 | `/share/:slug`、`/teacher/*` | 打开持链标本，或进入独立的教师工作区 |
 
-- **Core Library**: `motion/react` (`motion@^12.0.0`), `@base-ui/react`, `@number-flow/react`, `sonner`, `vaul`, `cmdk`, `react-resizable-panels`.
-- **Press & Hover Tactility**:
-  - Buttons press to `scale(0.935)` with snappy spring (`stiffness: 420, damping: 24, mass: 0.75`), hover lift `y: -1.5px` with warm brass/ink micro-shadow (guarded behind `@media (hover: hover)`).
-  - Active navigation / segmented tabs glide via `motion.span layoutId` with elastic overshoot (`duration: 0.44, bounce: 0.30`).
-  - Popovers & scholarly `§` citation slips originate from their trigger (`--transform-origin`) with subtle `blur(4px) → 0` + spring (`duration: 0.36, bounce: 0.32`).
-  - Experiment cards expand into full instrument stages via shared-element spatial transitions (`duration: 0.48, bounce: 0.24`).
-  - Live telemetry numerals animate via `NumberFlow` (`@number-flow/react`).
-- **Hard Guardrails**:
-  1. **UI springs NEVER distort scientific truth**: chemical equilibrium curves, RK4 trajectories, and Mafs plots compute exact physical values with ZERO artificial overshoot.
-  2. **Long-form reading prose stays calm**: streaming text never yanks a user who scrolled up.
-  3. **Full `prefers-reduced-motion` support**: wrap root in `<MotionConfig reducedMotion="user">`.
+侧栏、命令面板与站内新链接一律使用正式地址。旧地址用 replace 重定向，保留无关查询参数、锚点和文档标识。
 
-## 5. Defeating Style C's #1 Risk ("Static Textbook Illusion")
+| 旧入口 | 目标 |
+| --- | --- |
+| `/graph`、`/me?tab=graph` | `/me` |
+| `/flashcards`、`/me?tab=flashcards` | `/me/review?kind=cards` |
+| `/wrong`、`/wrong-book`、`/me?tab=wrong` | `/me/review?kind=wrong` |
+| `/notes`、`/me?tab=notes` | `/me/notes`，保留 `note`、`handbook` 和资料筛选 |
+| `/classes`、`/me?tab=classes` | `/me/classes` |
+| `/gallery`、`/me?tab=archive` | `/explore` |
 
-To guarantee Style C feels like a **living precision drafting instrument** rather than a static PDF:
-1. **Live Interactive Hint Chrome on Canvas**: Subtle machined brass circular grip on the vertical time probe (`⇄ 拖动探针`), hairline crosshair + live hover readout tooltip on canvas pointer move, and a subtle pulse-free brass ring cursor cue.
-2. **Tactile Drafting-Ruler Sliders**: Visible engraved ruler tick marks, raised machined brass diamond thumb (`rotate(45deg)`), hover/drag scale feedback + subtle optional Web Audio detent click, plus click-to-edit exact numeric value inline.
-3. **Ghost Baseline Comparison (`锁定 1× 基线`)**: One click pins the current curve as a dashed sepia/vermilion ghost baseline (`1× 基线`) while dragging parameters (`2× 催化剂` → `4×`) immediately reveals delta arrows (`4.61 → 2.30 τ₀`, `40.63% → 40.63%`) right in the monograph table.
-4. **Live Visual Previews in Gallery**: Every card in `探索 · 科学展馆` renders an actual crisp SVG/Canvas scientific specimen thumbnail (ammonia curve, benzene/methane 3D wireframe, charged-particle trajectory, parameter derivative curve) — ZERO text-only admin cards!
+复习默认进入「今日闪卡」，可切换「错题重做」。书房按路径确定主栏目。资料子栏目只在笔记路径内解析。首次访问时挂载，切换后保持组件、当前查询、缩放、筛选、草稿与阅读位置。隐藏内容不得响应快捷键。
 
-## 6. Three Pure Spaces (Student IA) & Teacher Isolation
+跨页面提问使用 `/learn?q=…&subject=…&intent=scan`。带题目时只开课一次，成功后替换为会话地址，失败保留题目和学科。缺少题目时允许输入或附图。不要在星图底部再放一套问答框。
 
-- **56px Slim Left Rail**:
-  - Top: `BrandMark` (`Orrery`)
-  - Primary 3 Spaces: **学习** (`/learn`), **探索** (`/explore` + `/gallery`), **我的** (`/me` unifying Knowledge Constellation `/graph`, Flashcards `/flashcards`, Wrong Book, Notes, Classes)
-  - Bottom utility: `⌘K` Command Palette trigger, Night Study Lamp toggle (`paper` ↔ `night-lamp`), Opt-in Tactile Sound toggle, Account/Role switcher.
-- **Teacher Space** (`/teacher/*`): Cleanly isolated under teacher role, never polluting the student study desk.
+## 3. Style C ｜ 两种光线下的同一间书房
 
-## 7. P0 Data Contract Guarantees
+**废除「星图永久黑夜」特例。** 所有可视化必须同时适配 Paper 棉纸白昼和 Night Lamp 夜读台灯。SVG、Canvas、地图、公式、嵌入实验和预览图随根主题重绘，保留视角和参数。画布底色继承纸面，坐标轴、刻度、选中态和提示沿用语义色。禁止独立黑底、霓虹星尘、发光描边和玻璃面板。
 
-1. `POST /api/shares`: `is_public_gallery` defaults to `False` (private share link unless user explicitly opts into public gallery).
-2. `POST /api/shares/{slug}/fork`: accepts optional `{ payload_override, verification_override, title_override }` so modified experiment parameters and live verification state are faithfully carried into the forked `LearningSession`.
-3. Every interactive scene immediately marks verification stale on any parameter edit, propagates live snapshot + verification up to `ShareArtifactPage` via `onStateChange`, and guards async re-verification with monotonic `requestId` against race conditions.
-4. All `slug` values strictly obey `<= 24` chars.
+| 用途 | 语义变量 | Paper | Night Lamp |
+| --- | --- | --- | --- |
+| 案头、浮页、凹面 | `--bg` / `--surface` / `--surface-2` | #F6F1E7 / #FCF9F2 / #EFE8D9 | #161513 / #1E1C19 / #12110F |
+| 主墨、正文、边注 | `--ink` / `--ink-2` / `--muted` | #1B1A17 / #4A443A / #7B7263 | #ECE4D4 / #C8BDA9 / #938876 |
+| 分隔、控件边界 | `--line` / `--line-strong` | #DFD7C5 / #C5B9A1 | #2F2B25 / #4A4338 |
+| 靛蓝选择、黄铜操控、朱砂标记 | `--indigo` / `--brass` / `--vermilion` | #23486A / #B67822 / #B84A32 | #6E9EC9 / #D8A34F / #E0785E |
+| 核验通过、错误或危险 | `--emerald` / `--crimson` | #2B6E57 / #B43C38 | #5AB895 / #E06B67 |
+
+组件只引用令牌。标题用宋体或衬线体 `--font-serif`，正文用 `--font-sans`，15–16px，行高 1.65–1.8，行宽 60–72ch。刻度与读数用等宽数字和明确的单位。公式走 MathText 或 MarkdownMath。状态同时用文字、线型或形状区分，不能只靠颜色。
+
+## 4. 首屏硬性预算
+
+以 CSS 像素、默认分栏、100% 缩放验收。桌面侧栏 56px，讲堂顶栏含边线固定 44px，书脊占位约 1px，其余空间全部归两页。默认左 42%、右 58%，可拖动、可键盘调整并记住比例。右页宿主标题和工具栏占用 **0px**。
+
+| 视口 | 顶栏下可用高度 | 右页约宽 | 首屏硬门槛 |
+| --- | ---: | ---: | --- |
+| 1024×640 | 596px | 561px | 完整坐标轴、主滑块、关键读数、记录入口同时可见 |
+| 1280×720 | 676px | 709px | 左页正文与右页完整画布、读数、三个主要条件、记录操作同屏 |
+| 1440×900 | 856px | 802px | 书稿可舒适阅读，实验与基线差值同屏，不拉长正文行宽 |
+
+1280×720 的垂直预算为顶栏 44、反应式与留白 60、画布 260、关键读数 48、参数 174、操作 56，合计 642px，余 78px 供边距及换行。低屏先收次要说明，按仪器实际容器宽高重排。禁止裁坐标轴、锁死溢出或把正文缩至 11px 过关。
+
+- 书房的 20 节点样本无需缩放即可辨读。1024px 宽至少六个概念名互不遮挡，覆盖所有非空学科。节点由 12 增至 13 时标签不能集体消失。
+- 讲堂左页唯一完整课题名置于 h1。顶栏只放案头、历史、阶段与步数、分享、动态演示、更多。正文用一行定位已展开的实验。来源放在题下，核验细节按需展开。
+- 390×844 或高倍缩放时单页切换书稿和实验，两页保持挂载，主参数和图同屏。桌面两页分别滚动，外壳不再滚动。常规页面用一个主滚动区，保留系统滚动条和键盘滚动能力。
+
+## 5. 交互与数据契约
+
+1. 仪器接收 `embedded`。宿主拥有分享与面板显隐。仪器通过 `onStateChange` 报告当前场景、校验和脏状态。收起、窗口缩放、换主题均保留同一实例和基线。
+2. 每次编辑立即使旧核验失效，递增请求序号。只有当前轮次、当前参数的最新核验能生效。读数与曲线同帧重算，计算值禁止弹簧过冲。锁定基线后以虚线和数值差比较。
+3. 分享只取当前实验的最新快照，默认 `isPublicGallery: false`，服务端 `is_public_gallery` 默认关闭。持链可见，公开进展馆必须显式选择。复刻传递 `payload_override` 和 `verification_override`，分享标识最多 24 字符。
+4. 复刻来源保存在元数据中。历史消息只处理可识别的复刻模板，保留代码、反引号与原记录。学生正文不得展示内部技能名、原始路由、模型计费、工程缩写或过时按钮指令。
+5. 班级详情与热力图由服务器裁剪。学生只能读取自己的具名记录、任务和匿名汇总。班级所属教师可以查看完整名单与矩阵。非成员或其他教师不得访问。
+6. 流式输出仅在读者停留于底部时跟随。上翻后只提示新内容。Ctrl/⌘+K 优先列出当前工作区操作，Esc 关闭最上层并归还焦点。输入法组字、考试、编辑与浮层快捷键隔离。危险操作明确对象、后果和取消方式。
+7. 反馈只服务于操作。声音和振动默认关闭，尊重减少动态效果与强制颜色。所有主操作支持键盘，焦点可见，移动端不依赖悬停。
+
+## 6. 放行检查
+
+两套主题分别检查 1024×640、1280×720、1440×900 和 390×844，再复核 Windows 125%、浏览器 200%、强制颜色与减少动态效果。使用真实长标题、空数据、20 个节点、多人班级和慢速网络。逐项验证旧链接与返回、栏目切换、调参后旧响应晚到、收起再展开、私密分享再复刻、学生与教师响应差异。自动测试和实际视口检查分别记录。

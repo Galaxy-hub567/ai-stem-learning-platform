@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Orrery v5 — Style C "Mathematician's Private Study" Design Tokens & Styles
+   Orrery v6 — Style C "Mathematician's Private Study" Design Tokens & Styles
    Locked via DESIGN.md. Zero color collapse. Paper default + Night Lamp.
    ========================================================================== */
 
@@ -13,16 +13,31 @@
   --surface: #FCF9F2;
   --surface-2: #EFE8D9;
   --rail: #EFE9DB;
-  --constellation-sky: #090B0E;
 
-  /* --- Ink & Marginalia --- */
+  /* --- Ink & Marginalia (WCAG AA Upgraded: --muted ~5.75:1 on #F6F1E7) --- */
   --ink: #1B1A17;
-  --ink-2: #4A443A;
-  --muted: #7B7263;
+  --ink-2: #3F3931;
+  --muted: #665D50;
 
   /* --- Hairline Rules & Interactive Control Boundaries (>= 3:1) --- */
   --line: #DFD7C5;
-  --line-strong: #C5B9A1;
+  --line-strong: #B5A78C;
+
+  /* --- Archival Star-Chart Tokens (Copperplate Ink on Cotton Paper) --- */
+  --chart-bg: #F3ECDD;
+  --chart-arc: rgba(63, 57, 49, 0.24);
+  --chart-grid: rgba(102, 93, 80, 0.14);
+  --chart-ink: #1B1A17;
+  --chart-muted: #665D50;
+  --chart-math: #23486A;
+  --chart-physics: #2B6E57;
+  --chart-chemistry: #B67822;
+  --chart-selected: #B84A32;
+
+  /* --- Archival Scrollbar Tokens --- */
+  --scrollbar-thumb: color-mix(in srgb, var(--ink) 24%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--ink) 42%, transparent);
+  --scrollbar-thumb-active: color-mix(in srgb, var(--ink) 54%, transparent);
 
   /* --- Five Distinct Semantic Pigments (Zero Color Collapse) --- */
   --indigo: #23486A;
@@ -146,14 +161,29 @@
   --surface: #1E1C19;
   --surface-2: #12110F;
   --rail: #12110F;
-  --constellation-sky: #090B0E;
 
   --ink: #ECE4D4;
   --ink-2: #C8BDA9;
-  --muted: #938876;
+  --muted: #A09582;
 
   --line: #2F2B25;
-  --line-strong: #4A4338;
+  --line-strong: #534B3E;
+
+  /* --- Archival Star-Chart Tokens (Warm Observatory Parchment on Charcoal) --- */
+  --chart-bg: #181613;
+  --chart-arc: rgba(216, 163, 79, 0.24);
+  --chart-grid: rgba(236, 228, 212, 0.10);
+  --chart-ink: #ECE4D4;
+  --chart-muted: #A09582;
+  --chart-math: #6E9EC9;
+  --chart-physics: #5AB895;
+  --chart-chemistry: #D8A34F;
+  --chart-selected: #E0785E;
+
+  /* --- Archival Scrollbar Tokens --- */
+  --scrollbar-thumb: color-mix(in srgb, var(--ink) 24%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--ink) 42%, transparent);
+  --scrollbar-thumb-active: color-mix(in srgb, var(--brass) 58%, transparent);
 
   --indigo: #6E9EC9;
   --vermilion: #E0785E;
@@ -414,6 +444,13 @@
   box-shadow: var(--shadow-sm);
 }
 
+.orrery-btn--danger {
+  background: var(--crimson);
+  color: var(--on-crimson);
+  border-color: color-mix(in srgb, var(--crimson) 82%, var(--ink));
+  box-shadow: var(--shadow-sm);
+}
+
 .orrery-btn--brass {
   background: linear-gradient(180deg, var(--brass-hi) 0%, var(--brass-mid) 100%);
   color: var(--on-brass);
@@ -480,6 +517,12 @@
   .orrery-btn--vermilion:not(:disabled):hover {
     background: color-mix(in srgb, var(--vermilion) 90%, var(--ink));
     box-shadow: var(--shadow-hover);
+  }
+  .orrery-btn--danger:not(:disabled):hover {
+    background: color-mix(in srgb, var(--crimson) 88%, var(--ink));
+    box-shadow:
+      0 6px 16px -6px color-mix(in srgb, var(--crimson) 42%, transparent),
+      0 2px 6px rgba(27, 26, 23, 0.10);
   }
   .orrery-btn--brass:not(:disabled):hover {
     filter: brightness(1.04);
@@ -681,7 +724,8 @@
    ========================================================================== */
 
 .orrery-popover-positioner {
-  z-index: 70;
+  z-index: 95;
+  pointer-events: auto;
 }
 
 .orrery-popover {
@@ -1083,6 +1127,7 @@
 .orrery-modal--sm { max-width: 420px; }
 .orrery-modal--md { max-width: 560px; }
 .orrery-modal--lg { max-width: 740px; }
+.orrery-modal--wide { max-width: 830px; }
 .orrery-modal--xl { max-width: 960px; }
 
 .orrery-modal__header {
@@ -1120,6 +1165,8 @@
 }
 
 .orrery-modal__body {
+  flex: 1;
+  min-height: 0;
   padding: 1.1rem 1.25rem;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1162,17 +1209,25 @@
   }
 }
 
-/* Vaul SpatialDrawer */
+/* SpatialDrawer (Unified Base UI Dialog + Motion Spring Sheet) */
 .orrery-drawer-overlay {
   position: fixed;
   inset: 0;
   z-index: 80;
   background: var(--backdrop);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.orrery-drawer-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 81;
+  pointer-events: none;
 }
 
 .orrery-drawer-content {
+  pointer-events: auto;
   position: fixed;
   z-index: 81;
   display: flex;
@@ -1183,6 +1238,7 @@
   box-shadow: var(--shadow-lg);
   overscroll-behavior: contain;
   outline: none;
+  will-change: transform, opacity;
 }
 
 .orrery-drawer-content--bottom {
@@ -1207,7 +1263,7 @@
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(440px, 92vw);
+  width: min(440px, 94vw);
   border-right: none;
   border-radius: var(--radius-lg) 0 0 var(--radius-lg);
 }
@@ -1216,9 +1272,17 @@
   top: 0;
   left: 0;
   bottom: 0;
-  width: min(440px, 92vw);
+  width: min(440px, 94vw);
   border-left: none;
   border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+
+.orrery-drawer-content--legacy {
+  width: min(488px, 100vw);
+}
+
+.orrery-drawer-content--wide {
+  width: min(640px, 100vw);
 }
 
 .orrery-drawer__handle {
@@ -1237,7 +1301,7 @@
 .orrery-cmdk-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 100;
   background: var(--backdrop);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
@@ -1246,7 +1310,7 @@
 .orrery-cmdk-shell {
   position: fixed;
   inset: 0;
-  z-index: 91;
+  z-index: 101;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -1462,6 +1526,720 @@
 }
 
 /* ==========================================================================
+   Global Ultra-Thin Warm Archival Scrollbars (Zero Fat Windows Bars)
+   ========================================================================== */
+
+:root,
+body,
+[data-scroll-area] {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 24%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background-clip: content-box;
+  transition: background-color 140ms var(--ease-out);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ==========================================================================
+   Primitive: SelectField & SearchCombobox (.orrery-select-* / .orrery-combobox-*)
+   ========================================================================== */
+
+.orrery-select-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-weight: 450;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color 140ms var(--ease-out),
+    background-color 140ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+
+.orrery-select-trigger--sm {
+  min-height: 32px;
+  padding: 0.3rem 0.62rem 0.3rem 0.72rem;
+  font-size: 0.8125rem;
+}
+
+.orrery-select-trigger--md {
+  min-height: 38px;
+  padding: 0.44rem 0.7rem 0.44rem 0.82rem;
+  font-size: 0.875rem;
+}
+
+.orrery-select-trigger:focus-visible,
+.orrery-select-trigger[data-popup-open] {
+  outline: none;
+  border-color: var(--indigo);
+  box-shadow: 0 0 0 3px var(--indigo-soft);
+}
+
+.orrery-select-trigger:disabled {
+  background: var(--surface-2);
+  color: var(--muted);
+  border-color: var(--line);
+  opacity: 0.68;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-select-trigger:not(:disabled):not([data-popup-open]):hover {
+    border-color: color-mix(in srgb, var(--ink) 38%, var(--line-strong));
+  }
+}
+
+.orrery-select-trigger__value {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orrery-select-trigger__text {
+  color: var(--ink);
+}
+
+.orrery-select-trigger__placeholder {
+  color: var(--muted);
+}
+
+.orrery-select-trigger__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 180ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.orrery-select-trigger[data-popup-open] .orrery-select-trigger__icon {
+  transform: rotate(180deg);
+  color: var(--indigo);
+}
+
+.orrery-select-positioner {
+  z-index: 95;
+  pointer-events: auto;
+}
+
+.orrery-select-popup,
+.orrery-combobox-popup {
+  min-width: max(var(--anchor-width, 180px), 176px);
+  max-width: min(380px, calc(100vw - 24px));
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  transform-origin: var(--transform-origin, center top);
+  will-change: transform, opacity, filter;
+}
+
+.orrery-combobox-popup {
+  min-width: max(var(--anchor-width, 220px), 236px);
+}
+
+.orrery-select-list {
+  max-height: min(300px, 46dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.32rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.orrery-combobox-list {
+  max-height: min(276px, 42dvh);
+}
+
+.orrery-select-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.orrery-select-group-label {
+  padding: 0.42rem 0.62rem 0.22rem;
+  font-family: var(--font-serif);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  user-select: none;
+}
+
+.orrery-select-separator {
+  height: 1px;
+  margin: 0.3rem 0.42rem;
+  background: var(--line);
+}
+
+.orrery-select-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.46rem 0.62rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  transition: background-color 110ms var(--ease-out), color 110ms var(--ease-out);
+}
+
+.orrery-select-item[data-highlighted] {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.orrery-select-item[data-selected] {
+  background: var(--indigo-wash);
+  color: var(--indigo);
+  font-weight: 600;
+}
+
+.orrery-select-item[data-selected][data-highlighted] {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+}
+
+.orrery-select-item[data-disabled],
+.orrery-select-item:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+}
+
+.orrery-select-item__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.orrery-select-item__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orrery-select-item__hint {
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orrery-select-item__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--indigo);
+}
+
+.orrery-select-empty {
+  padding: 1.35rem 0.85rem;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+/* SearchCombobox input bar */
+.orrery-combobox-search {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.52rem 0.68rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.orrery-combobox-search__icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.orrery-combobox-search__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.835rem;
+  line-height: 1.4;
+}
+
+.orrery-combobox-search__input::placeholder {
+  color: var(--muted);
+}
+
+.orrery-combobox-search__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-combobox-search__clear:hover {
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+}
+
+/* ==========================================================================
+   Primitive: SegmentedControl (.orrery-segmented)
+   Tactile recessed tray + spring-sliding raised cotton-paper pill
+   ========================================================================== */
+
+.orrery-segmented {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 2px rgba(27, 26, 23, 0.06);
+  max-width: 100%;
+}
+
+.orrery-segmented--full {
+  display: flex;
+  width: 100%;
+}
+
+.orrery-segmented--full .orrery-segmented__item {
+  flex: 1;
+}
+
+.orrery-segmented__item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  z-index: 0;
+  border-radius: calc(var(--radius-md) - 3px);
+  transition: color 140ms var(--ease-out);
+}
+
+.orrery-segmented--xs .orrery-segmented__item {
+  padding: 0.2rem 0.56rem;
+  font-size: 0.75rem;
+}
+
+.orrery-segmented--sm .orrery-segmented__item {
+  padding: 0.32rem 0.78rem;
+  font-size: 0.8125rem;
+}
+
+.orrery-segmented--md .orrery-segmented__item {
+  padding: 0.44rem 0.96rem;
+  font-size: 0.875rem;
+}
+
+.orrery-segmented__item:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+.orrery-segmented__item:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+}
+
+.orrery-segmented__item[data-selected='true'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.orrery-segmented--tone-indigo .orrery-segmented__item[data-selected='true'] {
+  color: var(--indigo);
+}
+
+.orrery-segmented--tone-vermilion .orrery-segmented__item[data-selected='true'] {
+  color: var(--vermilion);
+}
+
+.orrery-segmented--tone-brass .orrery-segmented__item[data-selected='true'] {
+  color: var(--brass);
+}
+
+.orrery-segmented__thumb {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 253, 248, 0.7),
+    var(--shadow-sm);
+}
+
+:root[data-theme='night-lamp'] .orrery-segmented__thumb,
+:root[data-theme='aurora'] .orrery-segmented__thumb {
+  box-shadow:
+    inset 0 1px 0 rgba(236, 228, 212, 0.08),
+    var(--shadow-sm);
+}
+
+.orrery-segmented__label {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.36rem;
+}
+
+.orrery-segmented__badge {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0.03rem 0.34rem;
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.orrery-segmented__item[data-selected='true'] .orrery-segmented__badge {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+}
+
+.orrery-segmented--tone-vermilion .orrery-segmented__item[data-selected='true'] .orrery-segmented__badge {
+  background: var(--vermilion-soft);
+  color: var(--vermilion);
+}
+
+.orrery-segmented--tone-brass .orrery-segmented__item[data-selected='true'] .orrery-segmented__badge {
+  background: var(--brass-soft);
+  color: var(--brass);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-segmented__item:not(:disabled):not([data-selected='true']):hover {
+    color: var(--ink);
+  }
+}
+
+/* ==========================================================================
+   Primitive: ConfirmDialog (.orrery-confirm-*)
+   Replaces native window.confirm() with archival Style C AlertDialog
+   ========================================================================== */
+
+.orrery-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  pointer-events: auto;
+  background: var(--backdrop);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.orrery-confirm-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 111;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  pointer-events: none;
+}
+
+.orrery-confirm-popup {
+  pointer-events: auto;
+  width: min(420px, 100%);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  outline: none;
+  will-change: transform, opacity, filter;
+}
+
+.orrery-confirm-popup__rule {
+  height: 2.5px;
+  width: 100%;
+  background: var(--indigo);
+}
+
+.orrery-confirm-popup--danger .orrery-confirm-popup__rule {
+  background: linear-gradient(90deg, var(--crimson) 0%, var(--vermilion) 100%);
+}
+
+.orrery-confirm-popup__body {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+  padding: 1.25rem 1.3rem 1.15rem;
+}
+
+.orrery-confirm-popup__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+}
+
+.orrery-confirm-popup__icon--default {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+  border: 1px solid color-mix(in srgb, var(--indigo) 26%, transparent);
+}
+
+.orrery-confirm-popup__icon--danger {
+  background: var(--crimson-soft);
+  color: var(--crimson);
+  border: 1px solid color-mix(in srgb, var(--crimson) 30%, transparent);
+}
+
+.orrery-confirm-popup__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.orrery-confirm-popup__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.38;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.orrery-confirm-popup__desc {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.orrery-confirm-popup__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  padding: 0.82rem 1.3rem;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+/* ==========================================================================
+   Primitive: ScrollArea (.orrery-scroll-area)
+   Archival thin scrollbar + dynamic overflow edge fade masks
+   ========================================================================== */
+
+.orrery-scroll-area {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.orrery-scroll-area__viewport {
+  width: 100%;
+  height: 100%;
+  overscroll-behavior: contain;
+}
+
+.orrery-scroll-area__viewport--vertical {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.orrery-scroll-area__viewport--horizontal {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.orrery-scroll-area__viewport--both {
+  overflow: auto;
+}
+
+.orrery-scroll-area__viewport--masked {
+  --fade-t: 0px;
+  --fade-b: 0px;
+  --fade-l: 0px;
+  --fade-r: 0px;
+}
+
+.orrery-scroll-area__viewport--masked[data-fade-top='true'] {
+  --fade-t: 18px;
+}
+
+.orrery-scroll-area__viewport--masked[data-fade-bottom='true'] {
+  --fade-b: 18px;
+}
+
+.orrery-scroll-area__viewport--masked[data-fade-left='true'] {
+  --fade-l: 18px;
+}
+
+.orrery-scroll-area__viewport--masked[data-fade-right='true'] {
+  --fade-r: 18px;
+}
+
+.orrery-scroll-area__viewport--masked.orrery-scroll-area__viewport--vertical {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-t),
+    #000 calc(100% - var(--fade-b)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-t),
+    #000 calc(100% - var(--fade-b)),
+    transparent 100%
+  );
+}
+
+.orrery-scroll-area__viewport--masked.orrery-scroll-area__viewport--horizontal {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fade-l),
+    #000 calc(100% - var(--fade-r)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fade-l),
+    #000 calc(100% - var(--fade-r)),
+    transparent 100%
+  );
+}
+
+.orrery-scroll-area__viewport--masked.orrery-scroll-area__viewport--both {
+  -webkit-mask-image:
+    linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 var(--fade-t),
+      #000 calc(100% - var(--fade-b)),
+      transparent 100%
+    ),
+    linear-gradient(
+      to right,
+      transparent 0,
+      #000 var(--fade-l),
+      #000 calc(100% - var(--fade-r)),
+      transparent 100%
+    );
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 var(--fade-t),
+      #000 calc(100% - var(--fade-b)),
+      transparent 100%
+    ),
+    linear-gradient(
+      to right,
+      transparent 0,
+      #000 var(--fade-l),
+      #000 calc(100% - var(--fade-r)),
+      transparent 100%
+    );
+  mask-composite: intersect;
+}
+
+/* ==========================================================================
    Utility: Screen-reader only & Tabular numerals
    ========================================================================== */
 
@@ -1493,8 +2271,35 @@
 }
 
 /* ==========================================================================
-   Accessibility: Reduced Motion Override
+   Accessibility: High-Contrast / Forced-Colors & Reduced Motion Guards
    ========================================================================== */
+
+@media (forced-colors: active) {
+  :root,
+  body,
+  [data-scroll-area] {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  .orrery-select-trigger,
+  .orrery-select-popup,
+  .orrery-combobox-popup,
+  .orrery-segmented,
+  .orrery-segmented__thumb,
+  .orrery-confirm-popup,
+  .orrery-modal,
+  .orrery-drawer-content {
+    border-color: CanvasText;
+  }
+
+  .orrery-select-trigger:focus-visible,
+  .orrery-segmented__item:focus-visible,
+  .orrery-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .orrery-btn,
@@ -1503,6 +2308,11 @@
   .orrery-brass-slider__readout,
   .orrery-modal__close,
   .orrery-cmdk__item,
+  .orrery-select-trigger,
+  .orrery-select-trigger__icon,
+  .orrery-select-item,
+  .orrery-combobox-search__clear,
+  .orrery-segmented__item,
   .orrery-monograph-table tbody tr {
     transition-duration: 0.01ms !important;
   }
