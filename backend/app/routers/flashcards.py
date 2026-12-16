@@ -1,14 +1,4 @@
-"""
-Evidence-Driven Spaced Repetition Flashcards API (`/api/flashcards`) — Orrery v4 P2 Retention Loop.
-
-Clean-room SM-2 algorithm (`rating`: 1=Again, 2=Hard, 3=Good, 4=Easy):
-  - `POST /api/flashcards/sync`: converts earned personal Knowledge Graph nodes (`ExtractedConceptNode`)
-    and POE-T `LearningEvidence` into active-recall flashcards (idempotent via `source_node_slug`).
-  - `GET  /api/flashcards/due`: lists cards due now + all cards summary & daily stats.
-  - `POST /api/flashcards`: create a custom flashcard.
-  - `POST /api/flashcards/{card_id}/review`: applies SM-2 scheduling and updates linked Knowledge Graph mastery.
-  - `DELETE /api/flashcards/{card_id}`: remove a card.
-"""
+"""Personal flashcards. Only independent transfer evidence can promote a graph node."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -20,6 +10,9 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
+from app.services import fsrs_service as fsrs
+from app.services.personal_vault_service import lock_user
+from app.models import FlashcardReviewLog, new_id
 from app.models import ExtractedConceptNode, Flashcard, LearningEvidence, LearningSession, User, utc_now
 
 router = APIRouter(prefix="/api/flashcards", tags=["Orrery Evidence Spaced-Repetition Flashcards"])
@@ -35,6 +28,8 @@ class FlashcardCreateRequest(BaseModel):
 
 
 class FlashcardReviewRequest(BaseModel):
+    client_review_id: str | None = Field(None, min_length=1, max_length=128)
+    client_request_id: str | None = Field(None, min_length=1, max_length=128)
     rating: Literal[1, 2, 3, 4]  # 1=重来(Again), 2=困难(Hard), 3=良好(Good), 4=轻松(Easy)
 
 
@@ -98,9 +93,17 @@ def _serialize_card(c: Flashcard, now: datetime) -> dict:
         "ease_factor": c.ease_factor,
         "interval_days": c.interval_days,
         "repetitions": c.repetitions,
-        "due_at": c.due_at.isoformat(),
-        "is_due": c.due_at <= now,
-        "last_reviewed_at": c.last_reviewed_at.isoformat() if c.last_reviewed_at else None,
+        "due_at": fsrs.utc(c.due_at).isoformat(),
+        "scheduler_version": c.scheduler_version,
+        "fsrs_stability": c.fsrs_stability,
+        "fsrs_difficulty": c.fsrs_difficulty,
+        "fsrs_state": c.fsrs_state,
+        "fsrs_step": c.fsrs_step,
+        "fsrs_lapses": c.fsrs_lapses,
+        "retrievability": fsrs.retrievability(c, now),
+        "next_intervals": fsrs.next_intervals(c, now),
+        "is_due": fsrs.utc(c.due_at) <= fsrs.utc(now),
+        "last_reviewed_at": fsrs.utc(c.last_reviewed_at).isoformat() if c.last_reviewed_at else None,
         "created_at": c.created_at.isoformat(),
     }
 
@@ -167,7 +170,7 @@ def sync_flashcards_from_graph(
                 hint_md=hint[:400],
                 source_node_slug=n.slug,
                 source_session_id=session_id,
-                due_at=now,
+                scheduler_version="fsrs5", due_at=now,
             )
         )
         existing_slugs.add(n.slug)
@@ -185,6 +188,8 @@ def sync_flashcards_from_graph(
         if ev_slug in existing_slugs or not prompt_clean or any(m in prompt_clean for m in junk_markers):
             continue
         ls = db.get(LearningSession, ev.session_id)
+        if not ls or ls.user_id != user.id:
+            continue
         subj = ls.subject if ls and ls.subject in {"math", "physics", "chemistry"} else "physics"
         stage_cn = "口述复盘" if ev.stage == "explain" else "迁移检验"
         db.add(
@@ -200,7 +205,7 @@ def sync_flashcards_from_graph(
                 hint_md=f"推演环节：{stage_cn}",
                 source_node_slug=ev_slug,
                 source_session_id=ev.session_id,
-                due_at=now,
+                scheduler_version="fsrs5", due_at=now,
             )
         )
         existing_slugs.add(ev_slug)
@@ -223,21 +228,12 @@ def list_due_flashcards(
     q = select(Flashcard).where(Flashcard.user_id == user.id)
     if subject in {"math", "physics", "chemistry"}:
         q = q.where(Flashcard.subject == subject)
-    raw_cards = db.exec(q.order_by(Flashcard.due_at.asc(), Flashcard.id.asc())).all()
-    seen_titles: set[str] = set()
-    all_cards: list[Flashcard] = []
-    for c in raw_cards:
-        norm = (c.front_md or "").splitlines()[0].replace("**", "").strip()
-        norm = norm.replace("请用自己的话复述核心原理：", "").split("，并说明")[0].strip()
-        if norm and norm in seen_titles:
-            continue
-        if norm:
-            seen_titles.add(norm)
-        all_cards.append(c)
+    # Each row has its own review history and schedule, even when titles match.
+    all_cards = db.exec(q.order_by(Flashcard.due_at.asc(), Flashcard.id.asc())).all()
 
-    due_cards = [c for c in all_cards if c.due_at <= now]
+    due_cards = [c for c in all_cards if fsrs.utc(c.due_at) <= fsrs.utc(now)]
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    reviewed_today = sum(1 for c in all_cards if c.last_reviewed_at and c.last_reviewed_at >= today_start)
+    reviewed_today = sum(1 for c in all_cards if c.last_reviewed_at and fsrs.utc(c.last_reviewed_at) >= fsrs.utc(today_start))
     mastered = sum(1 for c in all_cards if c.repetitions >= 2 and c.interval_days >= 3)
 
     return {
@@ -259,6 +255,10 @@ def create_flashcard(
     db: Session = Depends(get_session),
 ):
     now = utc_now()
+    if body.source_session_id is not None:
+        source = db.get(LearningSession, body.source_session_id)
+        if not source or source.user_id != user.id:
+            raise HTTPException(404, "课堂不存在")
     card = Flashcard(
         user_id=user.id,
         subject=body.subject,
@@ -267,7 +267,7 @@ def create_flashcard(
         hint_md=body.hint_md.strip(),
         source_node_slug=body.source_node_slug.strip(),
         source_session_id=body.source_session_id,
-        due_at=now,
+        scheduler_version="fsrs5", due_at=now,
     )
     db.add(card)
     db.commit()
@@ -275,49 +275,38 @@ def create_flashcard(
     return _serialize_card(card, now)
 
 
-@router.post("/{card_id}/review", summary="提交 SM-2 记忆反馈并更新下次复习时间与星图状态")
+@router.get("/{card_id}")
+def get_card(card_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_session)):
+    card = db.get(Flashcard, card_id)
+    if not card or card.user_id != user.id:
+        raise HTTPException(404, "复习卡片不存在")
+    return _serialize_card(card, utc_now())
+
+
+@router.post("/{card_id}/review", summary="提交 FSRS-5 记忆反馈")
 def review_flashcard(
     card_id: int,
     body: FlashcardReviewRequest,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
-    card = db.get(Flashcard, card_id)
-    if not card or card.user_id != user.id:
-        raise HTTPException(status_code=404, detail="复习卡片不存在")
-
+    lock_user(db, user.id)
+    card = db.exec(select(Flashcard).where(
+        Flashcard.id == card_id, Flashcard.user_id == user.id,
+    ).with_for_update()).first()
+    if not card:
+        raise HTTPException(404, "复习卡片不存在")
     now = utc_now()
-    ef, iv, reps, next_due = apply_sm2_schedule(
-        ease_factor=card.ease_factor,
-        interval_days=card.interval_days,
-        repetitions=card.repetitions,
-        rating=body.rating,
-        now=now,
-    )
-    card.ease_factor = ef
-    card.interval_days = iv
-    card.repetitions = reps
-    card.due_at = next_due
-    card.last_reviewed_at = now
-    db.add(card)
-
-    # Sync mastery reinforcement back to personal Knowledge Graph node if linked
-    if card.source_node_slug:
-        node = db.exec(
-            select(ExtractedConceptNode).where(
-                ExtractedConceptNode.user_id == user.id,
-                ExtractedConceptNode.slug == card.source_node_slug,
-            )
-        ).first()
-        if node:
-            if body.rating == 1:
-                node.mastery = "learning"
-            elif reps >= 2 and body.rating >= 3:
-                node.mastery = "mastered"
-            db.add(node)
-
-    db.commit()
-    db.refresh(card)
+    key = body.client_review_id or body.client_request_id or new_id()
+    logged = db.exec(select(FlashcardReviewLog).where(
+        FlashcardReviewLog.user_id == user.id, FlashcardReviewLog.card_id == card_id,
+        FlashcardReviewLog.client_review_id == key,
+    )).first()
+    if not logged:
+        fsrs.review(db, card, body.rating, now, key)
+        db.commit()
+    elif logged.rating != body.rating:
+        raise HTTPException(409, "本次复习已经提交")
     return _serialize_card(card, now)
 
 

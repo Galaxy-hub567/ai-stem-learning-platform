@@ -44,6 +44,10 @@ def get_current_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"用户不存在：{x_user_id}",
         )
+    # Registered accounts must authenticate. Only the public seed accounts
+    # (and passwordless local fixtures) support the demo identity switch.
+    if user.password_hash and user.id not in {"teacher_1", "student_a", "student_b", "student_c"}:
+        raise HTTPException(status_code=401, detail="请用账号登录")
     return user
 
 

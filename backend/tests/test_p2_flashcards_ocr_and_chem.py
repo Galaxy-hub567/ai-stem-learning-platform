@@ -1,7 +1,7 @@
 """
 Orrery v4 P2 Integration Tests:
-  1. SM-2 Spaced Repetition Flashcards: pure scheduling math + sync from ExtractedConceptNode
-     + review updating interval_days, ease_factor, and linked graph mastery.
+  1. Legacy SM-2 pure scheduling math + sync from ExtractedConceptNode
+     + FSRS review without promotion of linked graph mastery.
   2. License-Clean Exam OCR splitter: multi-question Chinese Gaokao exam parsing & subject detection.
   3. Chemistry L3 native endpoint (`/api/harness/verify-chemistry`), public share & fork loop
      for `chemistry_scene` (`molecule_3d` & `equilibrium_shift`).
@@ -84,12 +84,16 @@ def test_flashcards_sync_and_review_lifecycle():
         assert len(matched) == 1
         card_id = matched[0]["id"]
 
-        # Review twice with Good(3) -> promotes linked graph node to `mastered`!
+        # v7 uses official FSRS steps. Recall is independent of transfer mastery.
         r_rev1 = client.post(f"/api/flashcards/{card_id}/review", headers=headers, json={"rating": 3})
-        assert r_rev1.status_code == 200 and r_rev1.json()["interval_days"] == 1
+        assert r_rev1.status_code == 200 and r_rev1.json()["interval_days"] == 0
+        first = r_rev1.json()
+        assert first["scheduler_version"] == "fsrs5" and first["fsrs_step"] == 1
+        assert (datetime.fromisoformat(first["due_at"]) - datetime.fromisoformat(first["last_reviewed_at"])).total_seconds() == 600
 
         r_rev2 = client.post(f"/api/flashcards/{card_id}/review", headers=headers, json={"rating": 3})
-        assert r_rev2.status_code == 200 and r_rev2.json()["interval_days"] == 6
+        assert r_rev2.status_code == 200 and r_rev2.json()["interval_days"] == 4
+        assert r_rev2.json()["fsrs_state"] == 2 and r_rev2.json()["fsrs_stability"] > first["fsrs_stability"]
 
         with Session(engine) as db:
             refreshed = db.exec(
@@ -98,7 +102,7 @@ def test_flashcards_sync_and_review_lifecycle():
                     ExtractedConceptNode.slug == test_slug,
                 )
             ).first()
-            assert refreshed is not None and refreshed.mastery == "mastered"
+            assert refreshed is not None and refreshed.mastery == "learning"
     finally:
         if card_id:
             client.delete(f"/api/flashcards/{card_id}", headers=headers)

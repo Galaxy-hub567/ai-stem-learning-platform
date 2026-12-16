@@ -17,6 +17,9 @@ from app.routers import (
     knowledge,
     llm,
     notes,
+    personal,
+    study_plan,
+    vault,
     provinces,
     quizzes,
     resources,
@@ -82,5 +85,8 @@ app.include_router(wrong_questions.router)
 app.include_router(adaptive.router)
 app.include_router(tutor.router)
 app.include_router(notes.router)
+app.include_router(personal.router)
+app.include_router(study_plan.router)
+app.include_router(vault.router)
 app.include_router(copilot.router)
 app.include_router(stats_reports.router)

@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from app.database import engine, get_session
+from app.database import get_session
 from app.deps import get_current_user
 from app.llm.providers import get_effective_llm_config
 from app.models import (
@@ -23,6 +23,7 @@ from app.models import (
 )
 from app.services.file_parser import save_and_extract_upload
 from app.services.harness_engine import run_extraction_pipeline
+from app.services.personal_vault_service import pinned_chunk
 from app.services.harness_runtime import (
     execute_harness_turn,
     serialize_session,
@@ -35,7 +36,24 @@ from app.services.learning_evidence import (
 router = APIRouter(prefix="/api/harness", tags=["Orrery Progressive Teaching & Personal Graph"])
 
 
-class SessionCreateRequest(BaseModel):
+class VaultAttachment(BaseModel):
+    use_personal_vault: bool | None = None
+    vault_item_id: str | None = None
+    vault_chunk_id: str | None = None
+    vault_excerpt: str | None = None
+
+    def resolve_pin(self, db, uid):
+        if self.vault_item_id is None and self.vault_chunk_id is None:
+            return None
+        pin = pinned_chunk(db, uid, self.vault_item_id, self.vault_chunk_id)
+        if not pin:
+            raise HTTPException(404, "引用的个人资料不存在或未授权")
+        # Only server-side text may enter the prompt. Keep item-only pins at ordinal 1.
+        return pin[1].id, self.vault_chunk_id
+
+
+class SessionCreateRequest(VaultAttachment):
+    plan_item_id: str | None = None
     topic: str = Field(default="", max_length=2000)
     subject: Literal["math", "physics", "chemistry"] = "physics"
     mode: Literal["teach", "practice"] = "teach"
@@ -53,7 +71,8 @@ class AnswerPayload(BaseModel):
     thinking: Optional[str] = None
 
 
-class SessionRespondRequest(BaseModel):
+class SessionRespondRequest(VaultAttachment):
+    plan_item_id: str | None = None
     message: str = Field(default="", max_length=3000)
     answer: Optional[AnswerPayload] = None
     observation_summary: str = Field(default="", max_length=2000)
@@ -113,6 +132,27 @@ def create_session(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    pin = body.resolve_pin(db, user.id)
+    if body.plan_item_id:
+        from app.services.study_plan_service import owned_task, start
+        task = owned_task(db, user.id, body.plan_item_id)
+        if task.kind == "concept_study":
+            start(db, user.id, task.id)
+            if task.session_id:
+                lesson = db.get(LearningSession, task.session_id)
+                if not lesson or lesson.user_id != user.id:
+                    raise HTTPException(404, "任务课堂不存在")
+                turns = db.exec(select(LearningTurn).where(LearningTurn.session_id == lesson.id).order_by(LearningTurn.id)).all()
+                if body.use_personal_vault is not None:
+                    lesson.use_personal_vault = body.use_personal_vault
+                if pin:
+                    lesson.pinned_vault_item_id, lesson.pinned_vault_chunk_id = pin
+                if body.use_personal_vault is not None or pin:
+                    db.commit()
+                if body.defer_run or any(t.role == "assistant" for t in turns):
+                    return serialize_session(db, lesson, turns)
+                return execute_harness_turn(db, session_id=lesson.id, user_id=user.id, province_code=user.province_code,
+                                            cfg=get_effective_llm_config(db, user.id), initial_run=True)[0]
     clean_topic = body.topic.strip()
     if len(clean_topic) < 2 and not body.image_data_url:
         raise HTTPException(status_code=400, detail="请输入想学习的知识点、题目，或直接粘贴/上传一道题目图片")
@@ -130,6 +170,9 @@ def create_session(
         phase="teaching" if body.skip_probe else "probing",
         textbook_id=body.textbook_id,
         chapter_index=body.chapter_index,
+        use_personal_vault=body.use_personal_vault,
+        pinned_vault_item_id=pin[0] if pin else None,
+        pinned_vault_chunk_id=pin[1] if pin else None,
     )
     db.add(ls)
     db.commit()
@@ -234,6 +277,7 @@ def respond_to_session(
     ls = db.get(LearningSession, session_id)
     if not ls or ls.user_id != user.id:
         raise HTTPException(status_code=404, detail="学习会话不存在")
+    pin = body.resolve_pin(db, user.id)
     cfg = get_effective_llm_config(db, user.id)
     try:
         out, _ = execute_harness_turn(
@@ -249,6 +293,8 @@ def respond_to_session(
             request_native_lab=body.request_native_lab,
             request_video=body.request_video,
             initial_run=body.initial_run,
+            use_personal_vault=body.use_personal_vault,
+            vault_pin=pin,
             image_data_url=body.image_data_url,
             allow_offline_fallback=body.allow_offline_fallback,
         )
@@ -268,8 +314,10 @@ async def stream_session_response(
     if not ls_check or ls_check.user_id != user.id:
         raise HTTPException(status_code=404, detail="学习会话不存在")
 
+    pin = body.resolve_pin(db, user.id)
     user_id = user.id
     prov_code = user.province_code
+    session_bind = db.get_bind()
 
     def _sse(event: str, data: dict) -> str:
         return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -298,7 +346,7 @@ async def stream_session_response(
 
         def worker() -> None:
             try:
-                with Session(engine) as sdb:
+                with Session(session_bind) as sdb:
                     cfg = get_effective_llm_config(sdb, user_id)
                     execute_harness_turn(
                         sdb,
@@ -313,6 +361,8 @@ async def stream_session_response(
                         request_native_lab=body.request_native_lab,
                         request_video=body.request_video,
                         initial_run=body.initial_run,
+                        use_personal_vault=body.use_personal_vault,
+                        vault_pin=pin,
                         image_data_url=body.image_data_url,
                         allow_offline_fallback=body.allow_offline_fallback,
                         bus=bus,

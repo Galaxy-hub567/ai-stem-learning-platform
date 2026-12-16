@@ -7,7 +7,10 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import require_student
-from app.models import AsyncTask, Question, Quiz, User, WrongQuestion
+from app.models import AsyncTask, LearningEvent, Question, Quiz, User, WrongQuestion, utc_now
+from app.personal_schemas import WrongAttemptRequest, WrongAttemptOut
+from app.services.personal_service import memory_out, propose
+from app.services.personal_vault_service import lock_user
 from app.schemas import RemediationRequest, WrongMasteredToggle
 from app.services.stats_report import match_recommended_resources
 
@@ -140,3 +143,63 @@ def remediate_wrong_questions(
         "status": "queued",
         "message": "错题变式巩固任务已提交后台队列，请轮询 /api/tasks/{task_id}",
     }
+
+
+@router.post("/{wrong_id}/attempts", response_model=WrongAttemptOut)
+def attempt(wrong_id: int, body: WrongAttemptRequest, student: User = Depends(require_student),
+            session: Session = Depends(get_session)):
+    uid = student.id
+    lock_user(session, uid)
+    row = session.exec(select(WrongQuestion, Question, Quiz).join(
+        Question, Question.id == WrongQuestion.question_id,
+    ).join(Quiz, Quiz.id == Question.quiz_id).where(
+        WrongQuestion.id == wrong_id, WrongQuestion.student_id == uid,
+    )).first()
+    if not row:
+        raise HTTPException(404, "错题记录不存在")
+    wrong, q, quiz = row
+    if not body.selected_answer.strip() and not body.revealed_before_submit:
+        raise HTTPException(422, "请先提交答案")
+    source_key = f"{wrong_id}:{body.client_request_id or uuid.uuid4().hex}"
+    stmt = select(LearningEvent).where(
+        LearningEvent.user_id == uid, LearningEvent.wrong_id == wrong_id,
+        LearningEvent.event_type == "wrong_attempt",
+    )
+    event = session.exec(stmt.where(LearningEvent.source_key == source_key)).first()
+    candidate = None
+    if not event:
+        verified = q.q_type == "mcq" and bool(q.answer.strip())
+        mark = body.is_correct
+        if verified:
+            def normalize(value):
+                return value.strip().upper().strip("（(）).．、:：")
+            mark = normalize(body.selected_answer) == normalize(q.answer)
+        event = LearningEvent(
+            user_id=uid, event_type="wrong_attempt", source_type="wrong_redo", source_key=source_key,
+            subject=quiz.subject, concept_key=q.knowledge_point, wrong_id=wrong_id, question_id=q.id,
+            is_correct=None if body.revealed_before_submit else mark, duration_seconds=body.elapsed_seconds,
+            verification_kind="revealed" if body.revealed_before_submit else ("objective" if verified else "self_report"),
+            payload_json=body.model_dump_json(),
+        )
+        session.add(event)
+        if event.is_correct is False:
+            wrong.mastered = False
+            wrong.wrong_count += 1
+            wrong.last_wrong_at = utc_now()
+            candidate = propose(
+                session, uid, key=f"wrong:{quiz.subject}:{q.knowledge_point}", subject=quiz.subject,
+                concept=q.knowledge_point, kind="misconception",
+                content=f"重做「{q.knowledge_point}」时再次出错。下次先检查题设条件，再独立作答。",
+                refs=[dict(kind="wrong", id=str(wrong_id), label=q.knowledge_point),
+                      dict(kind="event", id=event.id, label="独立重做记录")],
+            )
+        session.commit()
+    valid = session.exec(stmt.where(LearningEvent.is_correct.is_not(None)).order_by(
+        LearningEvent.occurred_at.desc(),
+    )).all()
+    recent = valid[:10]
+    return dict(event_id=event.id, wrong_id=wrong_id, is_correct=event.is_correct is True,
+                valid_attempt_count=len(valid), recent_correct_count=sum(e.is_correct for e in recent),
+                recent_wrong_count=sum(not e.is_correct for e in recent), mastered=wrong.mastered,
+                suggest_mastered=not wrong.mastered and len(recent) >= 2 and all(e.is_correct for e in recent[:2]),
+                memory_candidate=memory_out(candidate) if candidate else None)

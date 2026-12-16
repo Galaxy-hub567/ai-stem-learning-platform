@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowLeft,
@@ -27,6 +28,7 @@ import {
 } from '../design'
 import { ResourceList } from '../ResourcePreview'
 import { TutorTrigger } from '../TutorPanel'
+import type { PersonalMemoryOut, WrongAttemptOut, WrongAttemptRequest } from '../personal/types'
 import type { RemediationRequest, ResourceSummaryOut } from '../types'
 import { Empty, ErrorNotice, MathText, TaskProgress, plainMathLabel, useLoad, useWorkspace } from '../ui'
 import {
@@ -68,6 +70,17 @@ interface RedoState {
   pick: string
   note: string
   revealed: boolean
+  submitting?: boolean
+  attemptResult?: WrongAttemptOut | null
+  memoryDecision?: 'pending' | 'active' | 'rejected'
+  memorySaving?: boolean
+}
+
+function createClientRequestId(wrongId: number): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `wrong-${wrongId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 interface RemediationState {
@@ -189,7 +202,7 @@ function WrongBookSkeleton() {
           ))}
         </div>
       </aside>
-      <main className="wrong-stage" aria-hidden="true">
+      <section className="wrong-stage" aria-hidden="true">
         <div className="wrong-folio">
           <div className="flex items-center justify-between gap-3 pb-4 border-b border-[var(--line)]">
             <div className="wrong-skeleton h-4 w-36" />
@@ -206,14 +219,19 @@ function WrongBookSkeleton() {
             ))}
           </div>
         </div>
-      </main>
+      </section>
     </div>
   )
 }
 
 export default function WrongBook({ embedded = false }: { embedded?: boolean }) {
   const { user, notify, navigate } = useWorkspace()
+  const [searchParams, setSearchParams] = useSearchParams()
   const isDesktop = useIsDesktop()
+
+  const rawWrongParam = searchParams.get('wrong')
+  const targetWrongId =
+    rawWrongParam && /^[1-9]\d*$/.test(rawWrongParam.trim()) ? Number(rawWrongParam.trim()) : null
 
   const [subject, setSubject] = useState(useInitialSubject())
   const [status, setStatus] = useState<StatusFilter>('all')
@@ -233,6 +251,31 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
   const mobileListScrollRef = useRef(0)
   const lastIndexRef = useRef(0)
   const remSeqRef = useRef(0)
+  const attemptStartedAtRef = useRef<Map<number, number>>(new Map())
+  const handledDeepLinkRef = useRef<number | null>(null)
+  const autoClearedDeepLinkRef = useRef<number | null>(null)
+
+  const filtered = !!(subject || knowledge || status !== 'all')
+
+  const clearWrongParam = useCallback(() => {
+    if (searchParams.has('wrong')) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('wrong')
+          return next
+        },
+        { replace: true },
+      )
+    }
+  }, [searchParams, setSearchParams])
+
+  useEffect(() => {
+    if (targetWrongId === null) {
+      handledDeepLinkRef.current = null
+      autoClearedDeepLinkRef.current = null
+    }
+  }, [targetWrongId])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setKnowledge(search.trim()), 280)
@@ -260,8 +303,51 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
 
   const items = data?.items ?? []
 
-  // Keep activeId valid whenever the filtered list changes, advancing gracefully if removed
+  // Scroll ONLY the left index viewport when stepping via J/K or deep-linking — never jumps window scroll!
+  const scrollIndexRowIntoView = useCallback((wrongId: number) => {
+    const viewport = listViewportRef.current
+    const row = itemRowRefs.current.get(wrongId)
+    if (!viewport || !row) return
+    const vRect = viewport.getBoundingClientRect()
+    const rRect = row.getBoundingClientRect()
+    const pad = 10
+    if (rRect.top < vRect.top + pad) {
+      viewport.scrollTop -= vRect.top + pad - rRect.top
+    } else if (rRect.bottom > vRect.bottom - pad) {
+      viewport.scrollTop += rRect.bottom - (vRect.bottom - pad)
+    }
+  }, [])
+
+  // Keep activeId valid whenever the filtered list changes, prioritizing exact `?wrong=<id>` deep-links
   useEffect(() => {
+    if (
+      targetWrongId !== null &&
+      handledDeepLinkRef.current !== targetWrongId &&
+      data !== undefined
+    ) {
+      const deepIdx = items.findIndex((it) => it.wrong_id === targetWrongId)
+      if (deepIdx >= 0) {
+        handledDeepLinkRef.current = targetWrongId
+        lastIndexRef.current = deepIdx
+        setActiveId(targetWrongId)
+        if (!isDesktop) {
+          setMobilePane('detail')
+          window.scrollTo({ top: 0, behavior: 'instant' })
+        } else {
+          window.requestAnimationFrame(() => scrollIndexRowIntoView(targetWrongId))
+        }
+        return
+      }
+      if (filtered && autoClearedDeepLinkRef.current !== targetWrongId) {
+        autoClearedDeepLinkRef.current = targetWrongId
+        setSubject('')
+        setStatus('all')
+        setSearch('')
+        setKnowledge('')
+        return
+      }
+    }
+
     if (!items.length) {
       setActiveId(null)
       setMobilePane('list')
@@ -278,52 +364,55 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       setActiveId(fallback.wrong_id)
       lastIndexRef.current = Math.max(0, fallbackIdx)
     }
-  }, [items, activeId])
+  }, [data, items, activeId, targetWrongId, filtered, isDesktop, scrollIndexRowIntoView])
 
   const activeIndex = useMemo(() => {
     if (!items.length) return -1
-    if (activeId === null) return 0
-    const idx = items.findIndex((it) => it.wrong_id === activeId)
-    return idx >= 0 ? idx : 0
-  }, [items, activeId])
+    if (activeId !== null) {
+      const idx = items.findIndex((it) => it.wrong_id === activeId)
+      if (idx >= 0) return idx
+    }
+    if (targetWrongId !== null) {
+      const deepIdx = items.findIndex((it) => it.wrong_id === targetWrongId)
+      if (deepIdx >= 0) return deepIdx
+    }
+    return 0
+  }, [items, activeId, targetWrongId])
 
   const activeItem = activeIndex >= 0 ? items[activeIndex] : null
   const activeRedo = activeItem ? (redoById[activeItem.wrong_id] ?? EMPTY_REDO) : EMPTY_REDO
   const normalizedAnswer = activeItem ? normalizeAnswerLetter(activeItem.answer) : ''
   const isMcq = !!activeItem && activeItem.q_type === 'mcq' && activeItem.options.length > 0
 
+  // Start elapsed timer whenever student opens or switches to an unrevealed wrong question
+  useEffect(() => {
+    if (!activeItem) return
+    if (!redoById[activeItem.wrong_id]?.revealed) {
+      attemptStartedAtRef.current.set(activeItem.wrong_id, Date.now())
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeItem?.wrong_id])
+
   const relatedResources = useMemo(() => {
     if (!activeItem || !data?.recommended_resources?.length) return []
     return pickRelatedResources(activeItem, data.recommended_resources)
   }, [activeItem, data?.recommended_resources])
-
-  // Scroll ONLY the left index viewport when stepping via J/K — never jumps window scroll!
-  const scrollIndexRowIntoView = useCallback((wrongId: number) => {
-    const viewport = listViewportRef.current
-    const row = itemRowRefs.current.get(wrongId)
-    if (!viewport || !row) return
-    const vRect = viewport.getBoundingClientRect()
-    const rRect = row.getBoundingClientRect()
-    const pad = 10
-    if (rRect.top < vRect.top + pad) {
-      viewport.scrollTop -= vRect.top + pad - rRect.top
-    } else if (rRect.bottom > vRect.bottom - pad) {
-      viewport.scrollTop += rRect.bottom - (vRect.bottom - pad)
-    }
-  }, [])
 
   const selectItem = useCallback(
     (wrongId: number, openDetailOnMobile = false) => {
       const idx = items.findIndex((it) => it.wrong_id === wrongId)
       if (idx >= 0) lastIndexRef.current = idx
       setActiveId(wrongId)
+      if (targetWrongId !== null && wrongId !== targetWrongId) {
+        clearWrongParam()
+      }
       if (!isDesktop && openDetailOnMobile) {
         mobileListScrollRef.current = window.scrollY
         setMobilePane('detail')
         window.scrollTo({ top: 0, behavior: 'instant' })
       }
     },
-    [items, isDesktop],
+    [items, isDesktop, targetWrongId, clearWrongParam],
   )
 
   const backToMobileList = useCallback(() => {
@@ -345,9 +434,12 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       if (!next) return
       lastIndexRef.current = nextIdx
       setActiveId(next.wrong_id)
+      if (targetWrongId !== null && next.wrong_id !== targetWrongId) {
+        clearWrongParam()
+      }
       window.requestAnimationFrame(() => scrollIndexRowIntoView(next.wrong_id))
     },
-    [items, activeIndex, scrollIndexRowIntoView],
+    [items, activeIndex, targetWrongId, clearWrongParam, scrollIndexRowIntoView],
   )
 
   const toggleSelectId = useCallback(
@@ -373,6 +465,65 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       [wrongId]: { ...(prev[wrongId] ?? EMPTY_REDO), ...patch },
     }))
   }, [])
+
+  const submitMcqCheck = useCallback(
+    async (item: Entry) => {
+      const current = redoById[item.wrong_id] ?? EMPTY_REDO
+      if (!current.pick || current.revealed || current.submitting) return
+      const targetAnswer = normalizeAnswerLetter(item.answer)
+      const isCorrect = current.pick === targetAnswer
+      const startedAt = attemptStartedAtRef.current.get(item.wrong_id)
+      const elapsedSeconds = startedAt
+        ? Math.max(1, Math.min(3600, Math.round((Date.now() - startedAt) / 1000)))
+        : 1
+      const payload: WrongAttemptRequest = {
+        selected_answer: current.pick,
+        is_correct: isCorrect,
+        elapsed_seconds: elapsedSeconds,
+        revealed_before_submit: false,
+        client_request_id: createClientRequestId(item.wrong_id),
+      }
+      updateRedo(item.wrong_id, {
+        revealed: true,
+        submitting: true,
+        attemptResult: null,
+        memoryDecision: 'pending',
+        memorySaving: false,
+      })
+      try {
+        const { data: res } = await api.post<WrongAttemptOut>(
+          `/api/wrong-questions/${item.wrong_id}/attempts`,
+          payload,
+        )
+        updateRedo(item.wrong_id, {
+          submitting: false,
+          attemptResult: res,
+          memoryDecision: res.memory_candidate ? 'pending' : undefined,
+        })
+      } catch (e) {
+        updateRedo(item.wrong_id, { submitting: false })
+        notify(errorMessage(e), 'error')
+      }
+    },
+    [redoById, updateRedo, notify],
+  )
+
+  const decideMemoryCandidate = useCallback(
+    async (wrongId: number, candidate: PersonalMemoryOut, nextStatus: 'active' | 'rejected') => {
+      updateRedo(wrongId, { memorySaving: true })
+      try {
+        await api.patch(`/api/personal/memories/${encodeURIComponent(candidate.id)}`, {
+          status: nextStatus,
+        })
+        updateRedo(wrongId, { memorySaving: false, memoryDecision: nextStatus })
+        notify(nextStatus === 'active' ? '已记入长期学习记忆' : '已忽略该条学习记忆候选')
+      } catch (e) {
+        updateRedo(wrongId, { memorySaving: false })
+        notify(errorMessage(e), 'error')
+      }
+    },
+    [updateRedo, notify],
+  )
 
   async function toggleMastered(item: Entry) {
     setSaving(item.wrong_id)
@@ -465,12 +616,14 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
     return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [items.length, activeItem, activeRedo.revealed, isMcq, isDesktop, mobilePane, stepActive, toggleSelectId, updateRedo])
 
-  const filtered = !!(subject || knowledge || status !== 'all')
   const showBatchStrip = selected.length > 0 || !!(rem.taskId || rem.pending || rem.quizId || rem.error)
   const activeMeta = activeItem ? (SUB_META[activeItem.subject] ?? SUB_META.math) : null
   const activeChecked = activeItem ? selected.includes(activeItem.wrong_id) : false
   const redoIsRight = isMcq && activeRedo.revealed && !!activeRedo.pick && activeRedo.pick === normalizedAnswer
   const redoIsWrong = isMcq && activeRedo.revealed && !!activeRedo.pick && activeRedo.pick !== normalizedAnswer
+  const activeAttempt = activeRedo.attemptResult ?? null
+  const suggestMastered = Boolean(activeAttempt?.suggest_mastered && activeItem && !activeItem.mastered)
+  const memoryCandidate = activeAttempt?.memory_candidate ?? null
 
   function clearFilters() {
     setSubject('')
@@ -782,8 +935,11 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                     const itemRedo = redoById[id]
                     const itemNormalized = normalizeAnswerLetter(item.answer)
                     const sessionDone =
-                      itemRedo?.revealed &&
-                      (item.q_type !== 'mcq' || !itemRedo.pick || itemRedo.pick === itemNormalized)
+                      Boolean(itemRedo?.attemptResult?.is_correct) ||
+                      (Boolean(itemRedo?.revealed) &&
+                        item.q_type === 'mcq' &&
+                        Boolean(itemRedo?.pick) &&
+                        itemRedo?.pick === itemNormalized)
 
                     return (
                       <div
@@ -869,7 +1025,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
 
           {/* Right Focused Redo Folio (Desktop always visible; Mobile visible when mobilePane === 'detail') */}
           {(isDesktop || mobilePane === 'detail') && activeItem && activeMeta && (
-            <main className="wrong-stage" aria-label="错题重做区">
+            <section className="wrong-stage" aria-label="错题重做区">
               {!isDesktop && (
                 <div className="wrong-mobile-bar">
                   <TactileButton
@@ -959,8 +1115,9 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                             variant="primary"
                             size="md"
                             sound="thunk"
-                            disabled={!activeRedo.pick}
-                            onClick={() => updateRedo(activeItem.wrong_id, { revealed: true })}
+                            loading={activeRedo.submitting}
+                            disabled={!activeRedo.pick || activeRedo.submitting}
+                            onClick={() => void submitMcqCheck(activeItem)}
                           >
                             核对答案
                           </TactileButton>
@@ -968,7 +1125,14 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                             variant="ghost"
                             size="sm"
                             iconLeft={<Eye size={14} />}
-                            onClick={() => updateRedo(activeItem.wrong_id, { revealed: true })}
+                            onClick={() =>
+                              updateRedo(activeItem.wrong_id, {
+                                pick: '',
+                                revealed: true,
+                                submitting: false,
+                                attemptResult: null,
+                              })
+                            }
                           >
                             直接看解析
                           </TactileButton>
@@ -977,59 +1141,155 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                           )}
                         </div>
                       ) : (
-                        <div
-                          className={
-                            'wrong-verdict ' +
-                            (redoIsRight
-                              ? 'wrong-verdict--right'
-                              : redoIsWrong
-                                ? 'wrong-verdict--wrong'
-                                : 'wrong-verdict--neutral')
-                          }
-                        >
-                          <div className="wrong-verdict__copy">
-                            {redoIsRight ? (
-                              <>
-                                <CircleCheck size={17} className="shrink-0" />
-                                <span>重做命中参考答案（{normalizedAnswer}），这道题的思路稳住了。</span>
-                              </>
-                            ) : redoIsWrong ? (
-                              <>
-                                <CircleX size={17} className="shrink-0" />
-                                <span>
-                                  本次选择了 <strong>{activeRedo.pick}</strong>，参考答案为{' '}
-                                  <strong>{normalizedAnswer}</strong>，对照下方解析找出分叉点。
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <Eye size={16} className="shrink-0" />
-                                <span>已展开参考答案与解析。</span>
-                              </>
-                            )}
-                          </div>
-                          <div className="wrong-verdict__actions">
-                            {redoIsRight && !activeItem.mastered && (
+                        <div className="space-y-2.5">
+                          <div
+                            className={
+                              'wrong-verdict ' +
+                              (redoIsRight
+                                ? 'wrong-verdict--right'
+                                : redoIsWrong
+                                  ? 'wrong-verdict--wrong'
+                                  : 'wrong-verdict--neutral')
+                            }
+                          >
+                            <div className="wrong-verdict__copy !items-start">
+                              {redoIsRight ? (
+                                <CircleCheck size={17} className="shrink-0 mt-0.5" />
+                              ) : redoIsWrong ? (
+                                <CircleX size={17} className="shrink-0 mt-0.5" />
+                              ) : (
+                                <Eye size={16} className="shrink-0 mt-0.5" />
+                              )}
+                              <div className="min-w-0 space-y-0.5">
+                                <div>
+                                  {redoIsRight ? (
+                                    <span>
+                                      重做命中参考答案（{normalizedAnswer}），这道题的思路稳住了。
+                                    </span>
+                                  ) : redoIsWrong ? (
+                                    <span>
+                                      本次选择了 <strong>{activeRedo.pick}</strong>，参考答案为{' '}
+                                      <strong>{normalizedAnswer}</strong>，对照下方解析找出分叉点。
+                                    </span>
+                                  ) : (
+                                    <span>已展开参考答案与解析（直接查看不计入有效重做）。</span>
+                                  )}
+                                </div>
+                                {activeRedo.submitting ? (
+                                  <div className="text-[12px] opacity-75">正在记录有效重做…</div>
+                                ) : activeAttempt ? (
+                                  <div className="text-[12px] opacity-90 font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <span>
+                                      有效重做 {activeAttempt.valid_attempt_count} 次 · 命中{' '}
+                                      {activeAttempt.recent_correct_count} 次
+                                    </span>
+                                    {suggestMastered && (
+                                      <span className="font-sans font-semibold text-[var(--emerald,#2B6E57)]">
+                                        · 已达掌握建议，可标记已掌握
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="wrong-verdict__actions">
+                              {(redoIsRight || suggestMastered) && !activeItem.mastered && (
+                                <TactileButton
+                                  variant="primary"
+                                  size="xs"
+                                  loading={saving === activeItem.wrong_id}
+                                  disabled={saving !== undefined}
+                                  iconLeft={suggestMastered ? <Sparkles size={13} /> : <Check size={13} />}
+                                  style={
+                                    suggestMastered
+                                      ? {
+                                          backgroundColor: 'var(--emerald, #2B6E57)',
+                                          borderColor: 'var(--emerald, #2B6E57)',
+                                          color: 'var(--on-emerald, #FCF9F2)',
+                                          boxShadow: '0 0 0 3px var(--emerald-soft)',
+                                        }
+                                      : undefined
+                                  }
+                                  onClick={() => void toggleMastered(activeItem)}
+                                >
+                                  标记已掌握
+                                </TactileButton>
+                              )}
                               <TactileButton
-                                variant="primary"
+                                variant="ghost"
                                 size="xs"
-                                loading={saving === activeItem.wrong_id}
-                                disabled={saving !== undefined}
-                                iconLeft={<Check size={13} />}
-                                onClick={() => void toggleMastered(activeItem)}
+                                iconLeft={<RotateCcw size={12.5} />}
+                                onClick={() => {
+                                  attemptStartedAtRef.current.set(activeItem.wrong_id, Date.now())
+                                  updateRedo(activeItem.wrong_id, EMPTY_REDO)
+                                }}
                               >
-                                标记已掌握
+                                再做一遍
                               </TactileButton>
-                            )}
-                            <TactileButton
-                              variant="ghost"
-                              size="xs"
-                              iconLeft={<RotateCcw size={12.5} />}
-                              onClick={() => updateRedo(activeItem.wrong_id, EMPTY_REDO)}
-                            >
-                              再做一遍
-                            </TactileButton>
+                            </div>
                           </div>
+
+                          {memoryCandidate && activeRedo.memoryDecision !== 'rejected' && (
+                            <div
+                              role="status"
+                              className={
+                                activeRedo.memoryDecision === 'active'
+                                  ? 'flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md,10px)] border border-[color-mix(in_srgb,var(--emerald,#2B6E57)_34%,var(--line,#DFD7C5))] bg-[var(--emerald-soft)] px-3.5 py-2 text-[12.5px] text-[var(--emerald,#2B6E57)]'
+                                  : 'flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-md,10px)] border border-[color-mix(in_srgb,var(--brass,#B67822)_44%,var(--line,#DFD7C5))] bg-[var(--brass-soft,rgba(182,120,34,0.11))] px-3.5 py-2.5 text-[13px] text-[var(--ink,#1B1A17)]'
+                              }
+                            >
+                              {activeRedo.memoryDecision === 'active' ? (
+                                <div className="inline-flex items-center gap-1.5 min-w-0">
+                                  <CircleCheck size={14} className="shrink-0" />
+                                  <span>
+                                    已记入学习记忆：
+                                    <MathText text={memoryCandidate.content} />
+                                  </span>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="min-w-0 flex-1 leading-relaxed">
+                                    <span className="font-semibold text-[var(--brass,#B67822)]">
+                                      § 提炼出一条学习记忆候选：
+                                    </span>
+                                    <MathText text={memoryCandidate.content} />
+                                  </div>
+                                  <div className="inline-flex items-center gap-1.5 shrink-0">
+                                    <TactileButton
+                                      variant="primary"
+                                      size="xs"
+                                      loading={activeRedo.memorySaving}
+                                      disabled={activeRedo.memorySaving}
+                                      iconLeft={<Check size={12.5} />}
+                                      onClick={() =>
+                                        void decideMemoryCandidate(
+                                          activeItem.wrong_id,
+                                          memoryCandidate,
+                                          'active',
+                                        )
+                                      }
+                                    >
+                                      确认记住
+                                    </TactileButton>
+                                    <TactileButton
+                                      variant="ghost"
+                                      size="xs"
+                                      disabled={activeRedo.memorySaving}
+                                      onClick={() =>
+                                        void decideMemoryCandidate(
+                                          activeItem.wrong_id,
+                                          memoryCandidate,
+                                          'rejected',
+                                        )
+                                      }
+                                    >
+                                      忽略
+                                    </TactileButton>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1126,12 +1386,33 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                       wrongAnswer={redoIsWrong ? activeRedo.pick : undefined}
                     />
                     <TactileButton
-                      variant={activeItem.mastered ? 'outline' : 'subtle'}
+                      variant={
+                        activeItem.mastered
+                          ? 'outline'
+                          : suggestMastered
+                            ? 'primary'
+                            : 'subtle'
+                      }
                       size="sm"
                       loading={saving === activeItem.wrong_id}
                       disabled={saving !== undefined}
                       iconLeft={
-                        activeItem.mastered ? <RotateCcw size={14} /> : <Check size={14} />
+                        activeItem.mastered ? (
+                          <RotateCcw size={14} />
+                        ) : suggestMastered ? (
+                          <Sparkles size={14} />
+                        ) : (
+                          <Check size={14} />
+                        )
+                      }
+                      style={
+                        suggestMastered
+                          ? {
+                              backgroundColor: 'var(--emerald, #2B6E57)',
+                              borderColor: 'var(--emerald, #2B6E57)',
+                              color: 'var(--on-emerald, #FCF9F2)',
+                            }
+                          : undefined
                       }
                       onClick={() => void toggleMastered(activeItem)}
                     >
@@ -1181,7 +1462,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                   </div>
                 </footer>
               </motion.article>
-            </main>
+            </section>
           )}
         </div>
       ) : null}

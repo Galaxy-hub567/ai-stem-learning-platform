@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{(PROJECT_ROOT / 'app.db').as_posix()}"
     upload_dir: str = str(PROJECT_ROOT / "uploads")
     export_dir: str = str(PROJECT_ROOT / "exports")
+    vault_dir: str = str(PROJECT_ROOT / "data" / "vaults")
     max_upload_mb: int = 10
 
     # Default fallback LLM settings (overridable per-user via BYOK /api/llm/config)

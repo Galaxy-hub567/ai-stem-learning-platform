@@ -15,6 +15,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  BookMarked,
   BookOpen,
   Check,
   CheckCircle2,
@@ -34,7 +35,9 @@ import {
   Orbit,
   PanelRightClose,
   PanelRightOpen,
+  Pause,
   PenTool,
+  Play,
   Plus,
   Share2,
   Sparkles,
@@ -73,7 +76,18 @@ import ChemistryScene, {
 import DrawingPadModal from '../DrawingPadModal'
 import PhysicsScene, { type PhysicsSceneLiveState, type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
 import StemScene, { type StemSceneLiveState, type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
-import { Empty, ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
+import { Empty, ErrorNotice, Loading, MathText, plainMathLabel, useLoad, useWorkspace } from '../ui'
+import TodayPrescriptionStrip from '../personal/TodayPrescriptionStrip'
+import MemoryCandidateBanner from '../personal/MemoryCandidateBanner'
+import type {
+  LearnerProfileOut,
+  PersonalMemoryOut,
+  PersonalVaultChunkOut,
+  PersonalVaultItemDetailOut,
+  TurnCitationOut,
+  VaultItemKind,
+  VaultStatsOut,
+} from '../personal/types'
 import './learn.css'
 
 type Subject = 'math' | 'physics' | 'chemistry'
@@ -192,9 +206,12 @@ interface LearningTurnOut {
     | UserImageWidget
     | null
   usage?: TurnUsage | null
+  citations?: TurnCitationOut[]
   mode: string
   created_at: string
 }
+
+export type TurnItem = LearningTurnOut
 
 interface SessionDetail {
   id: number
@@ -213,7 +230,25 @@ interface SessionDetail {
   extracted_at: string | null
   evidence?: EvidenceSummary
   turns?: LearningTurnOut[]
+  memory_candidates?: PersonalMemoryOut[]
   updated_at: string
+}
+
+interface AttachedVaultRef {
+  itemId: string
+  chunkId?: string
+  title: string
+  kind: VaultItemKind
+  subject: Subject | null
+  locatorLabel: string
+  excerpt: string
+  deepLink: string
+}
+
+interface ClassroomNavState {
+  planItemId?: string
+  initialVaultActive?: boolean
+  vaultPaused?: boolean
 }
 
 type ActiveArtifactState =
@@ -313,6 +348,462 @@ function ComposerModelMenu() {
     >
       <ModelSwitcher align="up" compact />
     </OriginPopover>
+  )
+}
+
+const VAULT_KIND_LABEL: Record<VaultItemKind | 'memory', string> = {
+  document: '私有资料',
+  note: '个人笔记',
+  wrong: '错题档案',
+  card: '记忆闪卡',
+  concept: '概念星图',
+  experiment: '实验手稿',
+  lesson: '历史讲堂',
+  memory: '学习画像记忆',
+  textbook_excerpt: '教材摘录',
+}
+
+function isSubject(val: string | null | undefined): val is Subject {
+  return val === 'math' || val === 'physics' || val === 'chemistry'
+}
+
+function buildVaultLocator(
+  sectionTitle: string | null,
+  pageStart: number | null,
+  pageEnd: number | null,
+  kind: VaultItemKind,
+): string {
+  const parts: string[] = []
+  if (sectionTitle?.trim()) parts.push(sectionTitle.trim())
+  if (pageStart != null) {
+    parts.push(
+      pageEnd != null && pageEnd > pageStart
+        ? `第 ${pageStart}–${pageEnd} 页`
+        : `第 ${pageStart} 页`,
+    )
+  }
+  return parts.length > 0 ? parts.join(' · ') : VAULT_KIND_LABEL[kind]
+}
+
+function citationVariant(c: TurnCitationOut): 'vermilion' | 'brass' | 'indigo' {
+  if (c.kind === 'wrong') return 'vermilion'
+  if (c.kind === 'memory') {
+    const hay = `${c.locator_label || ''} ${c.title || ''}`.toLowerCase()
+    if (hay.includes('misconception') || hay.includes('易错') || hay.includes('误区')) {
+      return 'vermilion'
+    }
+    return 'indigo'
+  }
+  return 'brass'
+}
+
+function citationSourceLabel(c: TurnCitationOut): string {
+  const base = VAULT_KIND_LABEL[c.kind] ?? '个人资料库'
+  if (c.subject && isSubject(c.subject)) return `${base} · ${subCn[c.subject]}`
+  return base
+}
+
+function extractCitationsPayload(evData: Record<string, unknown>): TurnCitationOut[] {
+  const candidate = Array.isArray(evData)
+    ? evData
+    : Array.isArray(evData.citations)
+      ? evData.citations
+      : Array.isArray(evData.items)
+        ? evData.items
+        : Array.isArray(evData.value)
+          ? evData.value
+          : []
+  return candidate.filter(
+    (item): item is TurnCitationOut =>
+      Boolean(item) && typeof item === 'object' && typeof (item as TurnCitationOut).title === 'string',
+  )
+}
+
+function extractMemoryCandidatesPayload(evData: Record<string, unknown>): PersonalMemoryOut[] {
+  const raw = Array.isArray(evData)
+    ? evData
+    : Array.isArray(evData.candidates)
+      ? evData.candidates
+      : Array.isArray(evData.memory_candidates)
+        ? evData.memory_candidates
+        : Array.isArray(evData.value)
+          ? evData.value
+          : evData.candidate && typeof evData.candidate === 'object'
+            ? [evData.candidate]
+            : typeof evData.id === 'string' && typeof evData.content === 'string'
+              ? [evData]
+              : []
+  return raw.filter(
+    (item): item is PersonalMemoryOut =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as PersonalMemoryOut).id === 'string' &&
+      typeof (item as PersonalMemoryOut).content === 'string' &&
+      (item as PersonalMemoryOut).status === 'candidate',
+  )
+}
+
+function sanitizeVaultExcerptPreview(raw: string): string {
+  if (!raw) return ''
+  let s = raw
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/(?:^|\s)#{1,6}\s+/g, ' ')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/`/g, '')
+    .replace(/\[第\s*\d+\s*页\]\s*/g, '')
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  if (s.length > 180) s = s.slice(0, 180).trimEnd() + '…'
+  const ddParts = s.split('$$')
+  if (ddParts.length % 2 === 0) {
+    s = ddParts.slice(0, -1).join('$$').trimEnd() + '…'
+  }
+  const withoutDd = s.replace(/\$\$[\s\S]*?\$\$/g, '')
+  if (((withoutDd.match(/(?<!\\)\$/g) || []).length % 2) === 1) {
+    const lastIdx = s.lastIndexOf('$')
+    if (lastIdx >= 0) s = s.slice(0, lastIdx).trimEnd() + '…'
+  }
+  return s
+}
+
+function usePersonalVaultControl(initialPaused = false) {
+  const { user, notify } = useWorkspace()
+  const feedback = useTactileFeedback()
+  const [profile, setProfile] = useState<LearnerProfileOut | null>(null)
+  const [stats, setStats] = useState<VaultStatsOut | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [pausedForTurn, setPausedForTurn] = useState(initialPaused)
+  const [saving, setSaving] = useState(false)
+
+  const refreshStats = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const { data } = await api.get<VaultStatsOut>('/api/vault/stats', {
+        timeout: 6000,
+        signal,
+      })
+      if (!signal?.aborted && data && typeof data.total_items === 'number') {
+        setStats(data)
+      }
+    } catch {
+      // Silent graceful degradation
+    }
+  }, [])
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    setLoaded(false)
+    Promise.allSettled([
+      api.get<LearnerProfileOut>('/api/personal/profile', {
+        timeout: 4500,
+        signal: ctrl.signal,
+      }),
+      api.get<VaultStatsOut>('/api/vault/stats', {
+        timeout: 4500,
+        signal: ctrl.signal,
+      }),
+    ]).then(([profRes, statsRes]) => {
+      if (ctrl.signal.aborted) return
+      if (profRes.status === 'fulfilled' && profRes.value.data) {
+        setProfile(profRes.value.data)
+      }
+      if (statsRes.status === 'fulfilled' && statsRes.value.data) {
+        setStats(statsRes.value.data)
+      }
+      setLoaded(true)
+    })
+    return () => ctrl.abort()
+  }, [user.id])
+
+  const enableVault = useCallback(async () => {
+    if (saving) return false
+    feedback.toggle(true)
+    setSaving(true)
+    try {
+      const { data } = await api.patch<LearnerProfileOut>(
+        '/api/personal/profile',
+        { vault_context_enabled: true },
+        { timeout: 10000 },
+      )
+      setProfile(data)
+      setPausedForTurn(false)
+      void refreshStats()
+      notify('已开启个人库联动，后续推演将标注「§ 个人库引用」')
+      return true
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }, [feedback, notify, refreshStats, saving])
+
+  const disableVault = useCallback(async () => {
+    if (saving) return false
+    feedback.toggle(false)
+    setSaving(true)
+    try {
+      const { data } = await api.patch<LearnerProfileOut>(
+        '/api/personal/profile',
+        { vault_context_enabled: false },
+        { timeout: 10000 },
+      )
+      setProfile(data)
+      setPausedForTurn(false)
+      notify('已关闭个人库全局联动')
+      return true
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }, [feedback, notify, saving])
+
+  const togglePauseForTurn = useCallback(() => {
+    setPausedForTurn((prev) => {
+      const next = !prev
+      feedback.toggle(!next)
+      notify(next ? '已为当前推演暂停个人库联动' : '已恢复当前推演的个人库联动')
+      return next
+    })
+  }, [feedback, notify])
+
+  const vaultEnabled = Boolean(profile?.vault_context_enabled)
+  const vaultActive = vaultEnabled && !pausedForTurn
+
+  return {
+    profile,
+    stats,
+    loaded,
+    saving,
+    vaultEnabled,
+    pausedForTurn,
+    vaultActive,
+    enableVault,
+    disableVault,
+    togglePauseForTurn,
+    refreshStats,
+  }
+}
+
+function VaultComposerToggle({
+  vault,
+  compact = false,
+  disabled = false,
+}: {
+  vault: ReturnType<typeof usePersonalVaultControl>
+  compact?: boolean
+  disabled?: boolean
+}) {
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+
+  const triggerLabel = vault.vaultEnabled
+    ? vault.pausedForTurn
+      ? '本轮已暂停'
+      : '已关联个人库'
+    : '关联个人库'
+
+  const triggerTitle = vault.vaultEnabled
+    ? vault.pausedForTurn
+      ? '个人库联动本轮已暂停（点击恢复或管理）'
+      : '已关联个人知识库与确认记忆（点击查看详情或暂停）'
+    : '开启个人库联动，让 AI 导师结合你的笔记、错题与资料回答'
+
+  const triggerClass = compact
+    ? [
+        'learn-vault-pill',
+        'is-compact',
+        vault.vaultActive ? 'is-linked' : vault.pausedForTurn ? 'is-paused' : 'is-unlinked',
+      ].join(' ')
+    : [
+        'learn-tool-btn',
+        'learn-vault-pill',
+        vault.vaultActive ? 'is-linked' : vault.pausedForTurn ? 'is-paused' : 'is-unlinked',
+      ].join(' ')
+
+  return (
+    <OriginPopover
+      open={open}
+      onOpenChange={setOpen}
+      side={compact ? 'top' : 'bottom'}
+      align={compact ? 'end' : 'start'}
+      sideOffset={8}
+      ariaLabel="个人知识库联动设置"
+      contentClassName="learn-vault-pop"
+      trigger={
+        <button
+          type="button"
+          className={triggerClass}
+          disabled={disabled}
+          title={triggerTitle}
+          aria-label={triggerLabel}
+        >
+          {vault.vaultEnabled ? (
+            <span
+              className={'learn-vault-dot' + (vault.pausedForTurn ? ' is-paused' : '')}
+              aria-hidden="true"
+            />
+          ) : (
+            <BookMarked size={13} className="shrink-0" />
+          )}
+          <span className="learn-vault-pill__label">{triggerLabel}</span>
+        </button>
+      }
+    >
+      {vault.vaultEnabled ? (
+        <div className="learn-vault-pop__body">
+          <div className="learn-vault-pop__head">
+            <span className="orrery-section-num">§ 个人库联动</span>
+            <span className={'learn-vault-status' + (vault.pausedForTurn ? ' is-paused' : '')}>
+              {vault.pausedForTurn ? '本轮已暂停' : '生效中'}
+            </span>
+          </div>
+
+          {vault.stats && (
+            <div className="learn-vault-pop__stats orrery-tabular">
+              <span>已确认记忆 {vault.stats.active_memories} 条</span>
+              <span aria-hidden="true">·</span>
+              <span>资料条目 {vault.stats.total_items} 份</span>
+              {vault.stats.candidate_memories > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[var(--vermilion)]">
+                    待确认 {vault.stats.candidate_memories} 条
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          <p className="learn-vault-pop__desc">
+            推演时将按需检索你授权的笔记、错题与资料，并在回答下方以「§ 个人库」标注来源；新画像仍需你逐条确认。
+          </p>
+
+          <div className="learn-vault-pop__actions">
+            <TactileButton
+              variant="outline"
+              size="xs"
+              iconLeft={vault.pausedForTurn ? <Play size={12} /> : <Pause size={12} />}
+              onClick={() => {
+                vault.togglePauseForTurn()
+                setOpen(false)
+              }}
+            >
+              {vault.pausedForTurn ? '恢复本轮关联' : '本轮暂停关联'}
+            </TactileButton>
+
+            <button
+              type="button"
+              className="learn-vault-pop__link"
+              onClick={() => {
+                setOpen(false)
+                navigate('/me/vault')
+              }}
+            >
+              <span>个人资料库</span>
+              <ArrowUpRight size={12} />
+            </button>
+          </div>
+
+          <div className="learn-vault-pop__foot">
+            <button
+              type="button"
+              className="learn-vault-pop__disable"
+              disabled={vault.saving}
+              onClick={async () => {
+                const ok = await vault.disableVault()
+                if (ok) setOpen(false)
+              }}
+            >
+              关闭全局联动
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="learn-vault-pop__body">
+          <div className="learn-vault-pop__head">
+            <span className="orrery-section-num">§ 个人库联动</span>
+            <span className="learn-vault-status is-paused">未开启</span>
+          </div>
+
+          <p className="learn-vault-pop__desc">
+            开启后，AI 导师将在每次推演时检索你授权的个人笔记、错题与私有资料，并在回答中标注「§ 个人库引用」；新增长期记忆仍需你逐条确认。
+          </p>
+
+          <div className="learn-vault-pop__actions">
+            <TactileButton
+              variant="primary"
+              size="sm"
+              loading={vault.saving}
+              onClick={async () => {
+                const ok = await vault.enableVault()
+                if (ok) setOpen(false)
+              }}
+            >
+              开启个人库联动
+            </TactileButton>
+
+            <button
+              type="button"
+              className="learn-vault-pop__link"
+              onClick={() => {
+                setOpen(false)
+                navigate('/me/vault')
+              }}
+            >
+              <span>个人资料库</span>
+              <ArrowUpRight size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+    </OriginPopover>
+  )
+}
+
+function TurnCitationsRow({ citations }: { citations: TurnCitationOut[] }) {
+  const navigate = useNavigate()
+  if (!citations.length) return null
+
+  return (
+    <div className="learn-turn-citations" aria-label="个人库引用来源">
+      <span className="learn-turn-citations__lead">书房引据</span>
+      <div className="learn-turn-citations__chips">
+        {citations.map((c, idx) => {
+          const isMemory = c.kind === 'memory'
+          const marker = isMemory ? '§ 记忆' : '§ 个人库'
+          const sourceLabel = citationSourceLabel(c)
+          return (
+            <ScholarCitation
+              key={c.id || `${c.turn_id}-${idx}`}
+              marker={marker}
+              variant={citationVariant(c)}
+              title={plainMathLabel(c.title || sourceLabel)}
+              source={sourceLabel}
+              location={c.locator_label || undefined}
+              quote={c.quote ? <MathText text={c.quote} /> : undefined}
+              side="top"
+              align="start"
+            >
+              {c.deep_link && (
+                <div className="learn-citation-slip-foot">
+                  <button
+                    type="button"
+                    className="learn-citation-open-btn"
+                    onClick={() => navigate(c.deep_link)}
+                  >
+                    <span>打开原件</span>
+                    <ArrowUpRight size={13} />
+                  </button>
+                </div>
+              )}
+            </ScholarCitation>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -450,24 +941,42 @@ export default function LearnStudio({ commandsRef }: LessonCommands) {
       key={search}
       initialTopic={params.get('q')?.trim() ?? ''}
       initialSubject={subject === 'math' || subject === 'chemistry' ? subject : 'physics'}
+      hasExplicitSubject={subject === 'math' || subject === 'physics' || subject === 'chemistry'}
       scan={params.get('intent') === 'scan'}
+      planItemId={params.get('plan_item')?.trim() ?? ''}
+      vaultItemId={params.get('vault_item')?.trim() ?? ''}
+      vaultChunkId={params.get('vault_chunk')?.trim() ?? ''}
     />
   )
 }
 
-function FocusedLauncher({ initialTopic, initialSubject, scan }: {
+function FocusedLauncher({
+  initialTopic,
+  initialSubject,
+  hasExplicitSubject,
+  scan,
+  planItemId,
+  vaultItemId,
+  vaultChunkId,
+}: {
   initialTopic: string
   initialSubject: Subject
+  hasExplicitSubject: boolean
   scan: boolean
+  planItemId: string
+  vaultItemId: string
+  vaultChunkId: string
 }) {
   const placeholder = useComposerPlaceholder()
   const navigate = useNavigate()
   const { user, notify } = useWorkspace()
   const feedback = useTactileFeedback()
+  const vault = usePersonalVaultControl()
   const [greeting] = useState(() => pickRandomGreeting(user.display_name))
   const [subject, setSubject] = useState<Subject>(initialSubject)
   const [topic, setTopic] = useState(initialTopic)
   const [pastedImg, setPastedImg] = useState<string | null>(null)
+  const [attachedVaultRef, setAttachedVaultRef] = useState<AttachedVaultRef | null>(null)
   const [skipProbe, setSkipProbe] = useState(true)
   const [busy, setBusy] = useState(false)
   const [sketchOpen, setSketchOpen] = useState(false)
@@ -476,17 +985,111 @@ function FocusedLauncher({ initialTopic, initialSubject, scan }: {
   const fileRef = useRef<HTMLInputElement>(null)
   const ocrFileRef = useRef<HTMLInputElement>(null)
   const launchRequest = useRef<AbortController | null>(null)
+  const autoLaunchedRef = useRef(false)
+
+  // Deep-link reference from Personal Vault (?vault_item=...&vault_chunk=...)
+  useEffect(() => {
+    if (!vaultChunkId && !vaultItemId) {
+      setAttachedVaultRef(null)
+      return
+    }
+    const ctrl = new AbortController()
+    let active = true
+
+    async function loadVaultRef() {
+      let refObj: AttachedVaultRef | null = null
+
+      if (vaultChunkId) {
+        try {
+          const { data } = await api.get<PersonalVaultChunkOut>(
+            `/api/vault/chunks/${encodeURIComponent(vaultChunkId)}`,
+            { timeout: 10000, signal: ctrl.signal },
+          )
+          if (data && data.item_id) {
+            refObj = {
+              itemId: data.item_id,
+              chunkId: data.id,
+              title: data.item_title,
+              kind: data.item_kind,
+              subject: isSubject(data.subject) ? data.subject : null,
+              locatorLabel: buildVaultLocator(
+                data.section_title,
+                data.page_start,
+                data.page_end,
+                data.item_kind,
+              ),
+              excerpt: (data.text || '').trim(),
+              deepLink: `/me/vault?item=${encodeURIComponent(data.item_id)}&chunk=${encodeURIComponent(data.id)}`,
+            }
+          }
+        } catch {
+          // Fall through to item fetch if available
+        }
+      }
+
+      if (!refObj && vaultItemId && !ctrl.signal.aborted) {
+        try {
+          const { data } = await api.get<PersonalVaultItemDetailOut>(
+            `/api/vault/items/${encodeURIComponent(vaultItemId)}`,
+            { timeout: 10000, signal: ctrl.signal },
+          )
+          if (data && data.id) {
+            const firstChunk = Array.isArray(data.chunks) ? data.chunks[0] : undefined
+            refObj = {
+              itemId: data.id,
+              chunkId: firstChunk?.id,
+              title: data.title,
+              kind: data.kind,
+              subject: isSubject(data.subject) ? data.subject : null,
+              locatorLabel: buildVaultLocator(
+                firstChunk?.section_title ?? null,
+                firstChunk?.page_start ?? null,
+                firstChunk?.page_end ?? null,
+                data.kind,
+              ),
+              excerpt: (firstChunk?.text || data.snippet || '').trim(),
+              deepLink: `/me/vault?item=${encodeURIComponent(data.id)}`,
+            }
+          }
+        } catch {
+          // Silent degradation when backend is unavailable
+        }
+      }
+
+      if (!active || ctrl.signal.aborted || !refObj) return
+      setAttachedVaultRef(refObj)
+      if (!hasExplicitSubject && refObj.subject) {
+        setSubject(refObj.subject)
+      }
+      if (!initialTopic) {
+        const cleanTitle = plainMathLabel(refObj.title)
+        const loc = refObj.locatorLabel ? `（${refObj.locatorLabel}）` : ''
+        const starter = `请结合我引用的个人资料《${cleanTitle}》${loc}，带我梳理核心思路并分步推演`
+        setTopic((prev) => (prev.trim() ? prev : starter))
+      }
+    }
+
+    void loadVaultRef()
+    return () => {
+      active = false
+      ctrl.abort()
+    }
+  }, [hasExplicitSubject, initialTopic, vaultChunkId, vaultItemId])
 
   useEffect(() => {
+    if (initialTopic.length < 2 || !vault.loaded || autoLaunchedRef.current) return
     // Defer one tick so Strict Mode's initial cleanup never creates a second lesson.
     const timer = window.setTimeout(() => {
-      if (initialTopic.length >= 2) void launch(initialTopic, initialSubject, true)
+      if (autoLaunchedRef.current) return
+      autoLaunchedRef.current = true
+      void launch(initialTopic, initialSubject, true)
     }, 0)
     return () => {
       window.clearTimeout(timer)
       launchRequest.current?.abort()
     }
-  }, [initialTopic, initialSubject])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTopic, initialSubject, vault.loaded])
 
   async function attachFile(file: File | null) {
     if (!file) return
@@ -523,13 +1126,21 @@ function FocusedLauncher({ initialTopic, initialSubject, scan }: {
   }
 
   async function launch(customTopic?: string, customSubject?: Subject, fromLink = false) {
-    const t = (customTopic ?? topic).trim()
+    const refForLaunch = customTopic ? null : attachedVaultRef
+    const rawT = (customTopic ?? topic).trim()
+    const t =
+      rawT.length >= 2
+        ? rawT
+        : refForLaunch
+          ? `结合《${plainMathLabel(refForLaunch.title)}》展开分步推演`
+          : rawT
     const img = customTopic ? null : pastedImg
     if ((t.length < 2 && !img) || launchRequest.current) return
     const request = new AbortController()
     launchRequest.current = request
     if (!fromLink) feedback.click()
     setBusy(true)
+    const effectiveVaultActive = vault.vaultActive || Boolean(refForLaunch)
     try {
       const { data } = await api.post<SessionDetail>(
         '/api/harness/sessions',
@@ -540,11 +1151,30 @@ function FocusedLauncher({ initialTopic, initialSubject, scan }: {
           skip_probe: skipProbe,
           defer_run: true,
           image_data_url: img || undefined,
+          use_personal_vault: effectiveVaultActive,
+          ...(planItemId ? { plan_item_id: planItemId } : {}),
+          ...(refForLaunch
+            ? {
+                vault_item_id: refForLaunch.itemId,
+                vault_chunk_id: refForLaunch.chunkId || undefined,
+                vault_excerpt: refForLaunch.excerpt
+                  ? refForLaunch.excerpt.slice(0, 600)
+                  : undefined,
+              }
+            : {}),
         },
         { timeout: 30000, signal: request.signal },
       )
       if (!request.signal.aborted) {
-        navigate('/learn/' + data.id, { replace: fromLink || Boolean(initialTopic) })
+        const navState: ClassroomNavState = {
+          planItemId: planItemId || undefined,
+          initialVaultActive: effectiveVaultActive,
+          vaultPaused: vault.pausedForTurn,
+        }
+        navigate('/learn/' + data.id, {
+          replace: fromLink || Boolean(initialTopic),
+          state: navState,
+        })
       }
     } catch (e) {
       if (!request.signal.aborted) {
@@ -581,6 +1211,40 @@ function FocusedLauncher({ initialTopic, initialSubject, scan }: {
             void launch()
           }}
         >
+          {attachedVaultRef && (
+            <div className="learn-vault-ref-chip" role="note" aria-label="已引用个人资料">
+              <div className="learn-vault-ref-chip__head">
+                <span className="orrery-section-num learn-vault-ref-chip__title">
+                  § 引用个人资料：<MathText text={attachedVaultRef.title} />
+                </span>
+                {attachedVaultRef.locatorLabel && (
+                  <span className="learn-vault-ref-chip__loc">
+                    {attachedVaultRef.locatorLabel}
+                  </span>
+                )}
+                <div className="learn-vault-ref-chip__tools">
+                  <Link to={attachedVaultRef.deepLink} className="learn-vault-ref-chip__open">
+                    <span>打开原件</span>
+                    <ArrowUpRight size={12} />
+                  </Link>
+                  <button
+                    type="button"
+                    className="learn-vault-ref-chip__close"
+                    aria-label="移除个人资料引用"
+                    onClick={() => setAttachedVaultRef(null)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              </div>
+              {attachedVaultRef.excerpt && (
+                <p className="learn-vault-ref-chip__excerpt">
+                  <MathText text={sanitizeVaultExcerptPreview(attachedVaultRef.excerpt)} />
+                </p>
+              )}
+            </div>
+          )}
+
           {pastedImg && (
             <div className="flex items-center gap-2.5 pb-2.5 border-b border-[var(--line)]">
               <div className="relative inline-block">
@@ -617,7 +1281,12 @@ function FocusedLauncher({ initialTopic, initialSubject, scan }: {
               }
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (
+                e.key === 'Enter' &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                e.keyCode !== 229
+              ) {
                 e.preventDefault()
                 void launch()
               }
@@ -708,6 +1377,8 @@ function FocusedLauncher({ initialTopic, initialSubject, scan }: {
                 <Sparkles size={13} />
                 <span>直觉预判</span>
               </button>
+
+              <VaultComposerToggle vault={vault} disabled={busy} />
             </div>
 
             <div className="learn-bar-right">
@@ -715,7 +1386,7 @@ function FocusedLauncher({ initialTopic, initialSubject, scan }: {
               <motion.button
                 type="submit"
                 className="learn-go-btn"
-                disabled={busy || (topic.trim().length < 2 && !pastedImg)}
+                disabled={busy || (topic.trim().length < 2 && !pastedImg && !attachedVaultRef)}
                 aria-label="开始推演"
                 title="开始推演"
                 whileTap={TAP_PRESS}
@@ -759,6 +1430,8 @@ function FocusedLauncher({ initialTopic, initialSubject, scan }: {
             </div>
           </div>
         )}
+
+        <TodayPrescriptionStrip />
 
         <section className="learn-specimen-grid" aria-label="精选推演标本">
           {curatedSpecimens.map((spec) => (
@@ -811,10 +1484,20 @@ function FocusedLauncher({ initialTopic, initialSubject, scan }: {
 /** Layer 2 -> 3: Open-Folio Study Session with Resizable Book-Spine Split & Non-Hijacking Scroll */
 function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & LessonCommands) {
   const navigate = useNavigate()
+  const location = useLocation()
+  const navState = (location.state as ClassroomNavState | null) ?? null
+  const activePlanItemId =
+    new URLSearchParams(location.search).get('plan_item')?.trim() ||
+    navState?.planItemId ||
+    ''
   const { notify } = useWorkspace()
   const feedback = useTactileFeedback()
   const isDesktop = useMinWidth(900)
   const placeholder = useComposerPlaceholder()
+  const vault = usePersonalVaultControl(Boolean(navState?.vaultPaused))
+  const effectiveVaultActive = vault.loaded
+    ? vault.vaultActive
+    : Boolean(navState?.initialVaultActive)
 
   const { data, loading, error, reload } = useLoad(
     async () => (await api.get<SessionDetail>('/api/harness/sessions/' + sessionId)).data,
@@ -838,6 +1521,10 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
   const [extracting, setExtracting] = useState(false)
   const [liveLog, setLiveLog] = useState<ThinkingLog | null>(null)
   const [streamDelta, setStreamDelta] = useState('')
+  const [streamCitations, setStreamCitations] = useState<TurnCitationOut[]>([])
+  const streamCitationsRef = useRef<TurnCitationOut[]>([])
+  const [sessionCandidates, setSessionCandidates] = useState<PersonalMemoryOut[]>([])
+  const [memoryRefreshKey, setMemoryRefreshKey] = useState(0)
   const [activeArtifact, setActiveArtifact] = useState<ActiveArtifactState | null>(null)
   const [stageCollapsed, setStageCollapsed] = useState(false)
   const [mobilePane, setMobilePane] = useState<'prose' | 'stage'>('prose')
@@ -900,7 +1587,17 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
   }
 
   useEffect(() => {
-    if (data) setSession(data)
+    if (!data) return
+    setSession(data)
+    if (Array.isArray(data.memory_candidates) && data.memory_candidates.length > 0) {
+      setSessionCandidates((prev) => {
+        const map = new Map(prev.map((m) => [m.id, m]))
+        for (const cand of data.memory_candidates ?? []) {
+          if (cand.status === 'candidate') map.set(cand.id, cand)
+        }
+        return Array.from(map.values())
+      })
+    }
   }, [data])
 
   // Load recent study sessions when history drawer opens
@@ -963,13 +1660,14 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
   // Auto-trigger initial run after defer_run navigation
   useEffect(() => {
     if (!session || autoStartedRef.current || busy) return
+    if (!vault.loaded && navState?.initialVaultActive === undefined) return
     const ts = session.turns || []
     if (ts.length > 0 && ts.every((t) => t.role === 'user')) {
       autoStartedRef.current = true
       void respond({ initial_run: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.id, session?.turns?.length])
+  }, [session?.id, session?.turns?.length, vault.loaded])
 
   // Only follow a stream that the reader has left at the bottom.
   useEffect(() => {
@@ -986,12 +1684,15 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
     liveLog?.steps.length,
     liveLog?.thoughtText.length,
     streamDelta.length,
+    streamCitations.length,
   ])
 
   function stopStreaming() {
     abortRef.current?.abort()
     abortRef.current = null
     setStreamDelta('')
+    setStreamCitations([])
+    streamCitationsRef.current = []
     setBusy(false)
     setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
     notify('已停止当前推演')
@@ -1012,6 +1713,8 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
     abortRef.current = ctrl
     setBusy(true)
     setStreamDelta('')
+    setStreamCitations([])
+    streamCitationsRef.current = []
     setLiveLog({
       steps: [],
       thoughtText: '',
@@ -1019,10 +1722,21 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
       running: true,
     })
 
+    const useVaultForTurn = payload.initial_run
+      ? !vault.pausedForTurn &&
+        (effectiveVaultActive || Boolean(navState?.initialVaultActive))
+      : effectiveVaultActive
+
+    const requestBody: Record<string, unknown> = {
+      ...payload,
+      use_personal_vault: useVaultForTurn,
+      ...(activePlanItemId ? { plan_item_id: activePlanItemId } : {}),
+    }
+
     try {
       await postSSE(
         `/api/harness/sessions/${sessionId}/stream`,
-        payload as Record<string, unknown>,
+        requestBody,
         {
           signal: ctrl.signal,
           onEvent: (ev, evData) => {
@@ -1082,14 +1796,60 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                   prev ? { ...prev, thoughtText: prev.thoughtText + delta } : prev,
                 )
               }
+            } else if (ev === 'citations') {
+              const parsed = extractCitationsPayload(evData)
+              if (parsed.length > 0) {
+                streamCitationsRef.current = parsed
+                setStreamCitations(parsed)
+              }
+            } else if (ev === 'memory_candidate' || ev === 'memory_candidates') {
+              const incoming = extractMemoryCandidatesPayload(evData)
+              if (incoming.length > 0) {
+                setSessionCandidates((prev) => {
+                  const map = new Map(prev.map((m) => [m.id, m]))
+                  for (const item of incoming) map.set(item.id, item)
+                  return Array.from(map.values())
+                })
+              }
             } else if (ev === 'delta') {
               const delta = String(evData.delta || '')
               if (delta) setStreamDelta((prev) => prev + delta)
             } else if (ev === 'session') {
               if (payload.message && payload.message === input.trim()) setInput('')
               if (payload.image_data_url) setChatImg(null)
-              setSession(evData as unknown as SessionDetail)
+              const nextSession = evData as unknown as SessionDetail
+              if (
+                streamCitationsRef.current.length > 0 &&
+                Array.isArray(nextSession.turns) &&
+                nextSession.turns.length > 0
+              ) {
+                const turnsCopy = [...nextSession.turns]
+                for (let i = turnsCopy.length - 1; i >= 0; i--) {
+                  if (turnsCopy[i].role === 'assistant') {
+                    if (!turnsCopy[i].citations || turnsCopy[i].citations?.length === 0) {
+                      turnsCopy[i] = { ...turnsCopy[i], citations: streamCitationsRef.current }
+                    }
+                    break
+                  }
+                }
+                nextSession.turns = turnsCopy
+              }
+              if (
+                Array.isArray(nextSession.memory_candidates) &&
+                nextSession.memory_candidates.length > 0
+              ) {
+                setSessionCandidates((prev) => {
+                  const map = new Map(prev.map((m) => [m.id, m]))
+                  for (const item of nextSession.memory_candidates ?? []) {
+                    if (item.status === 'candidate') map.set(item.id, item)
+                  }
+                  return Array.from(map.values())
+                })
+              }
+              setSession(nextSession)
               setStreamDelta('')
+              setStreamCitations([])
+              streamCitationsRef.current = []
             } else if (ev === 'error') {
               notify(String(evData.message || '推演失败'), 'error')
             }
@@ -1105,6 +1865,9 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
       abortRef.current = null
       setBusy(false)
       setStreamDelta('')
+      setStreamCitations([])
+      streamCitationsRef.current = []
+      setMemoryRefreshKey((k) => k + 1)
       setLiveLog((prev) => {
         if (!prev) return null
         const steps = [...prev.steps]
@@ -1408,6 +2171,10 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                   <article className="learn-ai-turn">
                     <MarkdownMath markdown={turn.id === fork?.id ? fork.text : turn.content_md} />
 
+                    {turn.citations && turn.citations.length > 0 && (
+                      <TurnCitationsRow citations={turn.citations} />
+                    )}
+
                     {turn.widget?.kind === 'quiz' && (
                       <InlineQuizCard
                         turnId={turn.id}
@@ -1444,14 +2211,29 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                 onStop={busy ? stopStreaming : undefined}
                 defaultOpen={busy}
               />
-              {streamDelta && (
+              {(streamDelta || streamCitations.length > 0) && (
                 <article className="learn-ai-turn">
-                  <MarkdownMath markdown={streamDelta} streaming />
-                  <span aria-hidden="true" className="learn-stream-cursor" />
+                  {streamDelta && (
+                    <>
+                      <MarkdownMath markdown={streamDelta} streaming />
+                      <span aria-hidden="true" className="learn-stream-cursor" />
+                    </>
+                  )}
+                  {streamCitations.length > 0 && (
+                    <TurnCitationsRow citations={streamCitations} />
+                  )}
                 </article>
               )}
             </div>
           )}
+
+          <MemoryCandidateBanner
+            sessionId={session.id}
+            subject={session.subject}
+            externalCandidates={sessionCandidates}
+            refreshKey={memoryRefreshKey}
+            onMemoryConfirmed={() => void vault.refreshStats()}
+          />
         </div>
       </div>
 
@@ -1559,6 +2341,11 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
             value={input}
             disabled={busy}
             onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                e.preventDefault()
+              }
+            }}
             onPaste={(e) => {
               const f = getPastedImageFile(e)
               if (f) {
@@ -1568,6 +2355,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
             }}
             placeholder={placeholder}
           />
+          <VaultComposerToggle vault={vault} compact disabled={busy} />
           <ComposerModelMenu />
           {busy ? (
             <button

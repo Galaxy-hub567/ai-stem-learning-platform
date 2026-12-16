@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowRight,
@@ -43,6 +43,35 @@ interface FlashcardOut {
   due_at: string
   is_due: boolean
   last_reviewed_at: string | null
+  fsrs_stability?: number | null
+  fsrs_difficulty?: number | null
+  retrievability?: number | null
+  fsrs_lapses?: number
+  scheduler_version?: string
+  next_intervals?: Record<string, string>
+}
+
+function hasValidFsrsRetention(
+  card: FlashcardOut | null | undefined,
+): card is FlashcardOut & { retrievability: number; scheduler_version: 'fsrs5' } {
+  return (
+    !!card &&
+    card.scheduler_version === 'fsrs5' &&
+    card.retrievability != null &&
+    typeof card.retrievability === 'number' &&
+    Number.isFinite(card.retrievability)
+  )
+}
+
+function formatFsrsMarginalia(card: FlashcardOut): string {
+  if (
+    card.fsrs_stability != null &&
+    typeof card.fsrs_stability === 'number' &&
+    Number.isFinite(card.fsrs_stability)
+  ) {
+    return `FSRS-5 · 稳定度 ${card.fsrs_stability.toFixed(1)} 天`
+  }
+  return 'FSRS-5 间隔记忆'
 }
 
 interface DueResponse {
@@ -206,6 +235,7 @@ function FlashcardsSkeleton() {
 
 export default function FlashcardsDeck({ embedded = false }: { embedded?: boolean }) {
   const { notify } = useWorkspace()
+  const [searchParams, setSearchParams] = useSearchParams()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [subjectFilter, setSubjectFilter] = useState<FilterSubject>('all')
   const [flipped, setFlipped] = useState(false)
@@ -218,6 +248,27 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
   const [backDraft, setBackDraft] = useState('')
   const [newSub, setNewSub] = useState<Subject>('physics')
   const [pendingWrongCount, setPendingWrongCount] = useState<number | null>(null)
+  const [deepLinkCard, setDeepLinkCard] = useState<FlashcardOut | null>(null)
+  const [fetchedDeepLinkId, setFetchedDeepLinkId] = useState<number | null>(null)
+
+  const rawCardParam = searchParams.get('card')
+  const targetCardId =
+    rawCardParam && /^[1-9]\d*$/.test(rawCardParam.trim()) ? Number(rawCardParam.trim()) : null
+
+  const clearCardParam = useCallback(() => {
+    setDeepLinkCard(null)
+    setFetchedDeepLinkId(null)
+    if (searchParams.has('card')) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('card')
+          return next
+        },
+        { replace: true },
+      )
+    }
+  }, [searchParams, setSearchParams])
 
   const url = subjectFilter === 'all' ? '/api/flashcards/due' : `/api/flashcards/due?subject=${subjectFilter}`
   const { data, loading, error, reload } = useLoad<DueResponse>(
@@ -228,7 +279,63 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
   const due = data?.due ?? []
   const allCards = data?.all_cards ?? []
   const stats = data?.stats ?? { due_count: 0, total_count: 0, reviewed_today: 0, mastered_count: 0 }
-  const activeCard = due[0] ?? null
+  const dueHeadId = data?.due?.[0]?.id ?? null
+
+  useEffect(() => {
+    if (targetCardId === null) {
+      setDeepLinkCard(null)
+      setFetchedDeepLinkId(null)
+      return
+    }
+    setFlipped(false)
+    setShowHint(false)
+  }, [targetCardId])
+
+  useEffect(() => {
+    if (targetCardId === null || !data) return
+    if (dueHeadId === targetCardId) {
+      setDeepLinkCard(null)
+      setFetchedDeepLinkId(targetCardId)
+      return
+    }
+    if (fetchedDeepLinkId === targetCardId) return
+    let alive = true
+    api
+      .get<FlashcardOut>(`/api/flashcards/${targetCardId}`)
+      .then(({ data: card }) => {
+        if (!alive) return
+        setDeepLinkCard(card && card.id === targetCardId ? card : null)
+        setFetchedDeepLinkId(targetCardId)
+      })
+      .catch(() => {
+        if (!alive) return
+        setDeepLinkCard(null)
+        setFetchedDeepLinkId(targetCardId)
+      })
+    return () => {
+      alive = false
+    }
+  }, [targetCardId, data, dueHeadId, fetchedDeepLinkId])
+
+  const dueMatch = targetCardId !== null ? due.find((c) => c.id === targetCardId) ?? null : null
+  const allMatch = targetCardId !== null ? allCards.find((c) => c.id === targetCardId) ?? null : null
+  const matchedDeepLink =
+    targetCardId !== null && deepLinkCard?.id === targetCardId ? deepLinkCard : null
+  const waitingForDeepLink =
+    targetCardId !== null &&
+    data !== undefined &&
+    dueHeadId !== targetCardId &&
+    !matchedDeepLink &&
+    !dueMatch &&
+    !allMatch &&
+    fetchedDeepLinkId !== targetCardId
+
+  const activeCard =
+    targetCardId !== null
+      ? matchedDeepLink ?? dueMatch ?? allMatch ?? (waitingForDeepLink ? null : due[0] ?? null)
+      : due[0] ?? null
+  const isDeepLinkedActive =
+    targetCardId !== null && activeCard !== null && activeCard.id === targetCardId
 
   // Fetch unmastered wrong question count quietly when due cards finish, to enrich the study continuity bridge
   useEffect(() => {
@@ -271,13 +378,29 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
       if (!activeCard || reviewing) return
       setReviewing(true)
       try {
-        const { data: updated } = await api.post<FlashcardOut>(`/api/flashcards/${activeCard.id}/review`, { rating })
+        const clientRequestId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `card-${activeCard.id}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+        const { data: updated } = await api.post<FlashcardOut>(`/api/flashcards/${activeCard.id}/review`, {
+          rating,
+          client_request_id: clientRequestId,
+        })
+        const predictedLabel = activeCard.next_intervals?.[String(rating)]?.trim()
+        const withAfter = (label: string) => (label.endsWith('后') ? label : `${label}后`)
         setFlipped(false)
         setShowHint(false)
+        if (targetCardId !== null && activeCard.id === targetCardId) {
+          clearCardParam()
+        }
         const msg =
           rating === 1
-            ? '已标记重来 · 10 分钟后再次巩固'
-            : `已安排 ${updated.interval_days} 天后再次复习`
+            ? `已标记重来 · ${predictedLabel ? withAfter(predictedLabel) : '10 分钟后'}再次巩固`
+            : updated.interval_days > 0
+              ? `已安排 ${updated.interval_days} 天后再次复习`
+              : predictedLabel
+                ? `已安排 ${withAfter(predictedLabel)}再次复习`
+                : '已更新复习间隔'
         notify(msg)
         reload()
       } catch (e) {
@@ -286,7 +409,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
         setReviewing(false)
       }
     },
-    [activeCard, reviewing, notify, reload],
+    [activeCard, reviewing, targetCardId, clearCardParam, notify, reload],
   )
 
   // Keyboard shortcuts: Space to flip, 1-4 to rate, H to reveal hint (IME-safe and overlay-safe)
@@ -375,6 +498,9 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
       if (activeCard?.id === id) {
         setFlipped(false)
         setShowHint(false)
+      }
+      if (targetCardId !== null && id === targetCardId) {
+        clearCardParam()
       }
       notify('已移除该复习卡')
       reload()
@@ -476,6 +602,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
             items={FILTER_TABS}
             value={subjectFilter}
             onChange={(sub) => {
+              if (targetCardId !== null) clearCardParam()
               setSubjectFilter(sub)
               setFlipped(false)
               setShowHint(false)
@@ -490,11 +617,11 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
         </div>
       </header>
 
-      {loading && !data && <FlashcardsSkeleton />}
+      {((loading && !data) || waitingForDeepLink) && <FlashcardsSkeleton />}
       {error && <ErrorNotice error={error} retry={reload} />}
 
       {/* Tactile Archival Paper Flashcard Stage */}
-      {data && (
+      {data && !waitingForDeepLink && (
         <section aria-label="复习卡台面">
           <AnimatePresence mode="wait">
             {activeCard && activeMeta ? (
@@ -516,16 +643,44 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                 <div className="p-6 sm:p-8 space-y-6">
                   {/* Card Index Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--line,#DFD7C5)] text-[12.5px]">
-                    <div className="inline-flex items-center gap-2.5">
+                    <div className="inline-flex flex-wrap items-center gap-2.5">
                       <span className="orrery-section-num">
                         {activeMeta.numeral} · {activeMeta.label}
                       </span>
                       <span className="text-[var(--muted,#7B7263)] tabular-nums">
                         已巩固 {activeCard.repetitions} 次
                       </span>
+                      {hasValidFsrsRetention(activeCard) && (
+                        <span
+                          className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--line,#DFD7C5)] bg-[var(--surface-2,#EFE8D9)]/75 px-2 py-0.5 text-[11.5px] font-mono tabular-nums text-[var(--ink-2,#4A443A)]"
+                          title={formatFsrsMarginalia(activeCard)}
+                        >
+                          <span>预计记忆留存 {Math.round(activeCard.retrievability * 100)}%</span>
+                          {activeCard.fsrs_stability != null &&
+                            Number.isFinite(activeCard.fsrs_stability) && (
+                              <span className="text-[11px] text-[var(--muted,#7B7263)]">
+                                · FSRS-5 · 稳定度 {activeCard.fsrs_stability.toFixed(1)} 天
+                              </span>
+                            )}
+                        </span>
+                      )}
+                      {isDeepLinkedActive && !activeCard.is_due && (
+                        <span className="rounded-[4px] border border-[var(--line,#DFD7C5)] bg-[var(--indigo-soft,rgba(35,72,106,0.10))] px-2 py-0.5 text-[11px] text-[var(--indigo,#23486A)]">
+                          指定直达 · 提前复习
+                        </span>
+                      )}
                     </div>
 
                     <div className="inline-flex items-center gap-3 text-[var(--muted,#7B7263)]">
+                      {isDeepLinkedActive && due.length > 0 && due[0]?.id !== activeCard.id && (
+                        <button
+                          type="button"
+                          onClick={clearCardParam}
+                          className="text-[12px] text-[var(--indigo,#23486A)] bg-transparent border-0 p-0 cursor-pointer underline underline-offset-4 hover:opacity-80"
+                        >
+                          返回待复习队列
+                        </button>
+                      )}
                       <span className="tabular-nums font-mono text-[12px]">
                         剩余{' '}
                         <strong className="text-[var(--ink,#1B1A17)]">
@@ -647,30 +802,34 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                             评估回忆清晰度，系统自动安排下次复习间隔
                           </div>
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                            {RATING_OPTIONS.map((opt) => (
-                              <TactileButton
-                                key={opt.rating}
-                                variant="outline"
-                                size="md"
-                                sound="click"
-                                disabled={reviewing}
-                                onClick={() => void rateCard(opt.rating)}
-                                className="!flex-col !h-auto !py-2.5 !px-3 !gap-0.5 w-full"
-                                style={{
-                                  borderColor: `color-mix(in srgb, ${opt.colorVar} 46%, var(--line))`,
-                                  backgroundColor: opt.softVar,
-                                  color: opt.colorVar,
-                                }}
-                              >
-                                <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold">
-                                  <span>{opt.label}</span>
-                                  <kbd className="orrery-kbd">{opt.keyHint}</kbd>
-                                </span>
-                                <span className="text-[11px] opacity-80 font-normal">
-                                  {opt.hint}
-                                </span>
-                              </TactileButton>
-                            ))}
+                            {RATING_OPTIONS.map((opt) => {
+                              const predictedInterval =
+                                activeCard.next_intervals?.[String(opt.rating)]?.trim() || opt.hint
+                              return (
+                                <TactileButton
+                                  key={opt.rating}
+                                  variant="outline"
+                                  size="md"
+                                  sound="click"
+                                  disabled={reviewing}
+                                  onClick={() => void rateCard(opt.rating)}
+                                  className="!flex-col !h-auto !py-2.5 !px-3 !gap-0.5 w-full"
+                                  style={{
+                                    borderColor: `color-mix(in srgb, ${opt.colorVar} 46%, var(--line))`,
+                                    backgroundColor: opt.softVar,
+                                    color: opt.colorVar,
+                                  }}
+                                >
+                                  <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold">
+                                    <span>{opt.label}</span>
+                                    <kbd className="orrery-kbd">{opt.keyHint}</kbd>
+                                  </span>
+                                  <span className="text-[11px] opacity-80 font-normal tabular-nums">
+                                    {predictedInterval}
+                                  </span>
+                                </TactileButton>
+                              )
+                            })}
                           </div>
                         </div>
                       </motion.div>
@@ -780,6 +939,14 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                       <span className="text-[var(--muted,#7B7263)] font-mono tabular-nums">
                         {c.repetitions} 次
                       </span>
+                      {hasValidFsrsRetention(c) && (
+                        <span
+                          className="text-[var(--muted,#7B7263)] font-mono tabular-nums"
+                          title={formatFsrsMarginalia(c)}
+                        >
+                          留存 {Math.round(c.retrievability * 100)}%
+                        </span>
+                      )}
                     </div>
                     <div className="flashcard-catalog-preview">
                       <MathText text={previewText} />

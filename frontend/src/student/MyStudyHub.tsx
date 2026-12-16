@@ -8,16 +8,18 @@ const KnowledgeGraph = lazy(() => import('./KnowledgeGraph'))
 const FlashcardsDeck = lazy(() => import('./FlashcardsDeck'))
 const WrongBook = lazy(() => import('./WrongBook'))
 const NotesStudio = lazy(() => import('./NotesStudio'))
+const PersonalVaultPage = lazy(() => import('../personal/PersonalVaultPage'))
 const Classes = lazy(() => import('../Classes'))
 
-type HubTab = 'graph' | 'review' | 'notes'
+type HubTab = 'graph' | 'review' | 'notes' | 'vault'
 type ReviewKind = 'cards' | 'wrong'
-type Page = 'graph' | ReviewKind | 'notes' | 'classes'
+type Page = 'graph' | ReviewKind | 'notes' | 'vault' | 'classes'
 
 const tabs: ReadonlyArray<FolioTabItem<HubTab>> = [
   { id: 'graph', label: '星图' },
   { id: 'review', label: '复习' },
   { id: 'notes', label: '笔记' },
+  { id: 'vault', label: '资料库' },
 ]
 const kinds: ReadonlyArray<FolioTabItem<ReviewKind>> = [
   { id: 'cards', label: '今日闪卡' },
@@ -28,9 +30,10 @@ const pages = {
   cards: <FlashcardsDeck embedded />,
   wrong: <WrongBook embedded />,
   notes: <NotesStudio />,
+  vault: <PersonalVaultPage />,
   classes: <Classes embedded />,
 }
-const paths = { graph: '/me', review: '/me/review', notes: '/me/notes' }
+const paths = { graph: '/me', review: '/me/review', notes: '/me/notes', vault: '/me/vault' }
 
 // NotesStudio reads tab, while its embedded Knowledge view reads section.
 // Keep those local to the document even when another workspace changes the URL.
@@ -51,8 +54,22 @@ export default function MyStudyHub() {
   const params = new URLSearchParams(location.search)
   const review = path === paths.review
   const kind: ReviewKind = params.get('kind') === 'wrong' ? 'wrong' : 'cards'
-  const page: Page = review ? kind : path === paths.notes ? 'notes' : path === '/me/classes' ? 'classes' : 'graph'
-  const tab: HubTab = review ? 'review' : page === 'notes' ? 'notes' : 'graph'
+  const page: Page = review
+    ? kind
+    : path === paths.notes
+      ? 'notes'
+      : path === paths.vault
+        ? 'vault'
+        : path === '/me/classes'
+          ? 'classes'
+          : 'graph'
+  const tab: HubTab = review
+    ? 'review'
+    : page === 'notes'
+      ? 'notes'
+      : page === 'vault'
+        ? 'vault'
+        : 'graph'
   const visited = useRef<Partial<Record<Page, Location>>>({})
   const lastReview = useRef<ReviewKind>('cards')
   const scroll = useRef<Partial<Record<Page, number>>>({})
@@ -79,8 +96,9 @@ export default function MyStudyHub() {
       const spaceOnControl = e.code === 'Space' && target?.closest('button, a, [role="tab"]')
       const deckKey = e.code === 'Space' || /^[1-4h]$/i.test(e.key)
       const graphKey = e.key === '/' || e.key === 'Escape'
-      if ((deckKey && (page !== 'cards' || overlay || spaceOnControl || e.isComposing)) ||
-          (graphKey && (page !== 'graph' || overlay || e.isComposing))) {
+      const composing = e.isComposing || e.keyCode === 229
+      if ((deckKey && (page !== 'cards' || overlay || spaceOnControl || composing)) ||
+          (graphKey && (page !== 'graph' || overlay || composing))) {
         e.stopPropagation()
       }
     }

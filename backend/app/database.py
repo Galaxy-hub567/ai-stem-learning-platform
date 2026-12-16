@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from sqlalchemy import event, text
+from sqlalchemy import event, inspect, text
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.config import settings
@@ -48,7 +48,7 @@ engine = _build_engine(settings.database_url)
 
 
 def _ensure_additive_columns(target_engine) -> None:
-    """Safely add new columns to existing SQLite tables without wiping user data."""
+    """Idempotent upgrades. Existing due_at and review history stay untouched."""
     migrations = [
         ("province_profiles", "exam_region", "VARCHAR(32) DEFAULT '新课标 I 卷'"),
         ("resources", "chapter_id", "INTEGER"),
@@ -67,9 +67,36 @@ def _ensure_additive_columns(target_engine) -> None:
         ("shared_artifacts", "teacher_verified", "BOOLEAN DEFAULT 0"),
         ("shared_artifacts", "endorsed_by", "VARCHAR(80) DEFAULT ''"),
         ("shared_artifacts", "tags_json", "TEXT DEFAULT '[]'"),
+        ("flashcards", "fsrs_stability", "FLOAT"),
+        ("flashcards", "fsrs_difficulty", "FLOAT"),
+        ("flashcards", "fsrs_state", "INTEGER NOT NULL DEFAULT 0"),
+        ("flashcards", "fsrs_step", "INTEGER"),
+        ("flashcards", "fsrs_lapses", "INTEGER NOT NULL DEFAULT 0"),
+        ("flashcards", "scheduler_version", "VARCHAR(24) NOT NULL DEFAULT 'sm2'"),
+        ("learning_sessions", "use_personal_vault", "BOOLEAN"),
+        ("learning_sessions", "pinned_vault_item_id", "VARCHAR"),
+        ("learning_sessions", "pinned_vault_chunk_id", "VARCHAR"),
+        ("personal_memories", "allow_ai", "BOOLEAN NOT NULL DEFAULT 1"),
+        ("personal_memories", "offline_allowed", "BOOLEAN NOT NULL DEFAULT 1"),
     ]
     with target_engine.begin() as conn:
+        dialect = conn.dialect.name
+        if dialect == "sqlite":
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        inspector = inspect(conn)
+        legacy_flags = set()
+        if inspector.has_table("personal_memories") and inspector.has_table("personal_vault_items"):
+            legacy_flags = {"allow_ai", "offline_allowed"} - {
+                column["name"] for column in inspector.get_columns("personal_memories")
+            }
         for table_name, col_name, col_def in migrations:
+            if dialect == "postgresql":
+                if col_def.startswith("BOOLEAN"):
+                    col_def = col_def.replace("DEFAULT 1", "DEFAULT TRUE").replace("DEFAULT 0", "DEFAULT FALSE")
+                conn.execute(text(f"ALTER TABLE IF EXISTS {table_name} ADD COLUMN IF NOT EXISTS {col_name} {col_def}"))
+                continue
+            if dialect != "sqlite":
+                continue
             rows = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
             if not rows:
                 continue
@@ -77,13 +104,24 @@ def _ensure_additive_columns(target_engine) -> None:
             if col_name not in existing:
                 conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}"))
 
+        # Before this upgrade only the projection recorded a memory's opt-outs.
+        for flag in legacy_flags:
+            conn.execute(text(f"""
+                UPDATE personal_memories SET {flag} = FALSE
+                WHERE EXISTS (
+                    SELECT 1 FROM personal_vault_items AS item
+                    WHERE item.user_id = personal_memories.user_id
+                      AND item.source_type = 'personal_memory'
+                      AND item.source_key = personal_memories.id AND item.{flag} = FALSE
+                )
+            """))
+
 
 def create_db_and_tables(target_engine=None) -> None:
     import app.models  # noqa: F401 - register all SQLModel tables
     eng = target_engine or engine
     SQLModel.metadata.create_all(eng)
-    if str(eng.url).startswith("sqlite"):
-        _ensure_additive_columns(eng)
+    _ensure_additive_columns(eng)
 
 
 def get_session() -> Generator[Session, None, None]:

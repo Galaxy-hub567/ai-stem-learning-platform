@@ -15,6 +15,7 @@ import {
   PanelRightOpen,
   PenLine,
   Plus,
+  Route,
   Search,
   Sparkles,
   X,
@@ -24,11 +25,15 @@ import {
   FolioTabs,
   OriginPopover,
   SPRING_TACTILE,
+  SegmentedControl,
+  SpatialDrawer,
   SpatialModal,
   TAP_PRESS,
   TactileButton,
   type FolioTabItem,
+  type SegmentedControlOption,
 } from '../design'
+import type { StudyPlanPathOut } from '../personal/types'
 import ConstellationCanvas, {
   normalizeMastery,
   type ConstellationCanvasHandle,
@@ -96,6 +101,19 @@ const MASTERY_LABEL: Record<MasteryLevel, string> = {
   learning: '学习中',
   mastered: '已掌握',
 }
+
+const MASTERY_COLOR: Record<MasteryLevel, string> = {
+  new: 'var(--muted, #7B7263)',
+  learning: 'var(--brass, #B67822)',
+  mastered: 'var(--emerald, #2B6E57)',
+}
+
+const PATH_SUBJECT_OPTIONS: ReadonlyArray<SegmentedControlOption<SubjectFilter>> = [
+  { value: 'all', label: '全部' },
+  { value: 'math', label: '数学' },
+  { value: 'physics', label: '物理' },
+  { value: 'chemistry', label: '化学' },
+]
 
 function sanitizeStatement(raw: string | undefined): string {
   return (raw || '')
@@ -386,6 +404,260 @@ function ExtractFilesModal({
   )
 }
 
+function StageLearningPathDrawer({
+  open,
+  onOpenChange,
+  initialSubject,
+  provinceCode,
+  onNavigateStage,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  initialSubject: SubjectFilter
+  provinceCode?: string
+  onNavigateStage: (targetRoute: string) => void
+}) {
+  const [subFilter, setSubFilter] = useState<SubjectFilter>(initialSubject)
+
+  useEffect(() => {
+    if (open) {
+      setSubFilter(initialSubject)
+    }
+  }, [open, initialSubject])
+
+  const { data, loading, error, reload } = useLoad<StudyPlanPathOut | undefined>(
+    async () => (open ? (await api.get<StudyPlanPathOut>('/api/study-plan/path')).data : undefined),
+    [open, provinceCode],
+  )
+
+  const visibleStages = useMemo(() => {
+    const stages = data?.stages ?? []
+    if (subFilter === 'all') return stages
+    return stages.filter((s) => s.subject === subFilter)
+  }, [data, subFilter])
+
+  const summary = useMemo(() => {
+    let mastered = 0
+    let learning = 0
+    let wrong = 0
+    let due = 0
+    for (const st of visibleStages) {
+      const m = normalizeMastery(st.mastery_state)
+      if (m === 'mastered') mastered += 1
+      else if (m === 'learning') learning += 1
+      wrong += st.wrong_unmastered ?? 0
+      due += st.due_cards ?? 0
+    }
+    return { mastered, learning, wrong, due }
+  }, [visibleStages])
+
+  return (
+    <SpatialDrawer
+      open={open}
+      onOpenChange={onOpenChange}
+      direction="right"
+      sectionMarker="§ 阶段学习路径"
+      title="分省考纲与掌握脉络"
+      description={
+        data
+          ? `${data.province_name} · ${data.exam_region}`
+          : '结合考区考纲权重与个人真实学习轨迹生成的阶段路径'
+      }
+      className="orrery-drawer-content--wide"
+    >
+      <div className="space-y-4">
+        <div className="flex flex-col gap-3">
+          {data && (
+            <div className="flex flex-wrap items-baseline justify-between gap-2 text-[12.5px] text-[var(--muted)]">
+              <span className="font-medium text-[var(--ink-2)]">
+                {data.province_name} · {data.exam_region}
+              </span>
+              <span className="font-mono tabular-nums text-[12px]">
+                共 <strong className="text-[var(--ink)]">{visibleStages.length}</strong> 个阶段 ·
+                已掌握 <strong className="text-[var(--emerald)]">{summary.mastered}</strong> ·
+                学习中 <strong className="text-[var(--brass)]">{summary.learning}</strong>
+              </span>
+            </div>
+          )}
+
+          <SegmentedControl
+            options={PATH_SUBJECT_OPTIONS}
+            value={subFilter}
+            onChange={setSubFilter}
+            size="xs"
+            tone="paper"
+            fullWidth
+            layoutId="orrery-stage-path-subject"
+            ariaLabel="按学科筛选阶段学习路径"
+          />
+        </div>
+
+        {loading && !data && <Loading />}
+        {error && <ErrorNotice error={error} retry={reload} />}
+
+        {data && visibleStages.length === 0 && (
+          <div className="rounded-[var(--radius-md,10px)] border border-[var(--line)] bg-[var(--bg)]/60 px-5 py-8 text-center space-y-2">
+            <div
+              className="text-[15px] font-semibold text-[var(--ink)]"
+              style={{ fontFamily: 'var(--font-serif)' }}
+            >
+              该学科暂无阶段路径条目
+            </div>
+            <p className="m-0 text-[12.5px] text-[var(--muted)]">
+              可切换至「全部」查看当前考区的完整数理化阶段脉络。
+            </p>
+            {subFilter !== 'all' && (
+              <div className="pt-1">
+                <TactileButton variant="outline" size="xs" onClick={() => setSubFilter('all')}>
+                  查看全部学科
+                </TactileButton>
+              </div>
+            )}
+          </div>
+        )}
+
+        {data && visibleStages.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--muted)]">
+              <div className="inline-flex items-center gap-3">
+                <span className="inline-flex items-center gap-1">
+                  <MasteryGlyph level="new" color={MASTERY_COLOR.new} size={8} />
+                  <span>初识</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <MasteryGlyph level="learning" color={MASTERY_COLOR.learning} size={8} />
+                  <span>学习中</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <MasteryGlyph level="mastered" color={MASTERY_COLOR.mastered} size={8} />
+                  <span>已掌握</span>
+                </span>
+              </div>
+              <span className="font-mono tabular-nums">
+                待巩固错题 {summary.wrong} · 待复习卡片 {summary.due}
+              </span>
+            </div>
+
+            <div
+              role="list"
+              aria-label="分省阶段学习路径清单"
+              className="border-y border-[var(--line)] divide-y divide-[var(--line)]"
+            >
+              {visibleStages.map((stage, idx) => {
+                const meta = SUBJECT_META[stage.subject] ?? SUBJECT_META.math
+                const mastery = normalizeMastery(stage.mastery_state)
+                const hasRetrievability =
+                  stage.avg_retrievability != null &&
+                  typeof stage.avg_retrievability === 'number' &&
+                  Number.isFinite(stage.avg_retrievability)
+                const retentionPct = hasRetrievability
+                  ? Math.round(stage.avg_retrievability! * 100)
+                  : null
+
+                return (
+                  <div
+                    key={`${stage.subject}-${stage.topic}-${idx}`}
+                    role="listitem"
+                    className="py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 transition-colors hover:bg-[var(--bg)]/50 px-1.5 -mx-1.5 rounded-[var(--radius-sm,6px)]"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]">
+                        <span
+                          className="inline-flex items-center gap-1.5 font-medium"
+                          style={{ color: meta.colorVar }}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: meta.colorVar }}
+                          />
+                          <span>{stage.subject_label || meta.short}</span>
+                        </span>
+
+                        {stage.province_weight && (
+                          <span className="rounded-[4px] border border-[var(--line)] bg-[var(--bg)] px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-[var(--ink-2)]">
+                            {stage.province_weight}
+                          </span>
+                        )}
+
+                        <span
+                          className="inline-flex items-center gap-1 text-[11.5px] font-medium"
+                          style={{ color: MASTERY_COLOR[mastery] }}
+                        >
+                          <MasteryGlyph level={mastery} color={MASTERY_COLOR[mastery]} size={9} />
+                          <span>{MASTERY_LABEL[mastery]}</span>
+                        </span>
+                      </div>
+
+                      <div
+                        className="text-[15px] font-semibold leading-snug text-[var(--ink)]"
+                        style={{ fontFamily: 'var(--font-serif)' }}
+                      >
+                        <MathText text={stage.topic} />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] font-mono tabular-nums text-[var(--muted)]">
+                        <span
+                          className={
+                            stage.wrong_unmastered > 0
+                              ? 'text-[var(--crimson,#B43C38)] font-medium'
+                              : undefined
+                          }
+                        >
+                          待巩固错题 {stage.wrong_unmastered}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={
+                            stage.due_cards > 0
+                              ? 'text-[var(--indigo,#23486A)] font-medium'
+                              : undefined
+                          }
+                        >
+                          待复习卡片 {stage.due_cards}
+                        </span>
+                        {retentionPct !== null && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={
+                                retentionPct >= 85
+                                  ? 'text-[var(--emerald,#2B6E57)]'
+                                  : retentionPct < 70
+                                    ? 'text-[var(--vermilion,#B84A32)]'
+                                    : 'text-[var(--ink-2)]'
+                              }
+                            >
+                              平均留存 {retentionPct}%
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 flex sm:justify-end">
+                      <TactileButton
+                        variant={
+                          stage.wrong_unmastered > 0 || stage.due_cards > 0 ? 'subtle' : 'outline'
+                        }
+                        size="xs"
+                        iconRight={<ArrowRight size={12.5} />}
+                        onClick={() => onNavigateStage(stage.target_route)}
+                      >
+                        {stage.recommended_action}
+                      </TactileButton>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </SpatialDrawer>
+  )
+}
+
 function CurriculumCatalogModal({
   open,
   onClose,
@@ -652,7 +924,7 @@ function truncateCluster(label: string): string {
 export default function KnowledgeGraph() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const { notify } = useWorkspace()
+  const { user, notify } = useWorkspace()
 
   const canvasRef = useRef<ConstellationCanvasHandle>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -662,6 +934,7 @@ export default function KnowledgeGraph() {
   const [searchQuery, setSearchQuery] = useState('')
   const [activeChainId, setActiveChainId] = useState('')
   const [chainsOpen, setChainsOpen] = useState(false)
+  const [stagePathOpen, setStagePathOpen] = useState(false)
   const [selected, setSelected] = useState<ConstellationNode | null>(null)
   const [hovered, setHovered] = useState<ConstellationNode | null>(null)
   const [folioCollapsed, setFolioCollapsed] = useState(false)
@@ -806,6 +1079,14 @@ export default function KnowledgeGraph() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
+      if (
+        stagePathOpen ||
+        extractOpen ||
+        catalogOpen ||
+        document.querySelector('[role="dialog"], [role="alertdialog"]')
+      ) {
+        return
+      }
       const target = e.target as HTMLElement | null
       const inEditable =
         target &&
@@ -824,7 +1105,7 @@ export default function KnowledgeGraph() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selected])
+  }, [selected, stagePathOpen, extractOpen, catalogOpen])
 
   const handleSelect = useCallback((node: ConstellationNode | null) => {
     setSelected(node)
@@ -1102,6 +1383,19 @@ export default function KnowledgeGraph() {
                   </div>
                 </OriginPopover>
               )}
+
+              <button
+                type="button"
+                className="armillary-chain-trigger"
+                data-active={stagePathOpen ? 'true' : undefined}
+                onClick={() => {
+                  setChainsOpen(false)
+                  setStagePathOpen(true)
+                }}
+              >
+                <Route size={13} />
+                <span>阶段路径</span>
+              </button>
 
               <TactileButton
                 variant="outline"
@@ -1500,6 +1794,17 @@ export default function KnowledgeGraph() {
           </AnimatePresence>
         </>
       )}
+
+      <StageLearningPathDrawer
+        open={stagePathOpen}
+        onOpenChange={setStagePathOpen}
+        initialSubject={subjectFilter}
+        provinceCode={user.province_code}
+        onNavigateStage={(targetRoute) => {
+          setStagePathOpen(false)
+          if (targetRoute) navigate(targetRoute)
+        }}
+      />
 
       <ExtractFilesModal
         open={extractOpen}

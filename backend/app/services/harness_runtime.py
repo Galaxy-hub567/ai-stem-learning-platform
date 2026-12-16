@@ -26,8 +26,11 @@ from app.models import (
     LearningTurn,
     ProvinceProfile,
     Textbook,
+    TurnCitation,
     utc_now,
 )
+from app.services.personal_context_service import build_personal_context, citations_for, persist_citations
+from app.services.personal_service import propose, memory_out
 from app.services.file_parser import retrieve_relevant_excerpts
 from app.services.harness_engine import (
     generate_direct_agent_reply,
@@ -73,6 +76,8 @@ def serialize_session(
         "phase": ls.phase,
         "textbook_id": ls.textbook_id,
         "chapter_index": ls.chapter_index,
+        "pinned_vault_item_id": ls.pinned_vault_item_id,
+        "pinned_vault_chunk_id": ls.pinned_vault_chunk_id,
         "plan": plan,
         "current_node_id": ls.current_node_id,
         "extracted_at": ls.extracted_at.isoformat() if ls.extracted_at else None,
@@ -82,10 +87,12 @@ def serialize_session(
     if include_evidence and ls.id is not None:
         out["evidence"] = summarize_session_evidence(db, ls.id)
     if turns is not None:
+        refs = citations_for(db, ls.user_id, [t.id for t in turns])
         out["turns"] = [
             {
                 "id": t.id,
                 "role": t.role,
+                "citations": refs.get(t.id, []),
                 "phase": t.phase,
                 "content_md": t.content_md,
                 "widget": _safe_json(t.widget_json, None),
@@ -342,6 +349,8 @@ def execute_harness_turn(
     request_native_lab: bool = False,
     request_video: bool = False,
     initial_run: bool = False,
+    use_personal_vault: Optional[bool] = None,
+    vault_pin: tuple[str, str | None] | None = None,
     image_data_url: Optional[str] = None,
     allow_offline_fallback: bool = False,
     bus: Optional[TurnStreamBus] = None,
@@ -367,6 +376,8 @@ def execute_harness_turn(
     ls = db.get(LearningSession, session_id)
     if not ls or ls.user_id != user_id:
         raise ValueError("学习会话不存在")
+    if vault_pin:
+        ls.pinned_vault_item_id, ls.pinned_vault_chunk_id = vault_pin
 
     prov = db.get(ProvinceProfile, province_code)
     prov_name = prov.name if prov else province_code
@@ -381,6 +392,28 @@ def execute_harness_turn(
     next_node = nodes[cur_idx + 1] if cur_idx + 1 < len(nodes) else None
 
     query_text = " ".join(p for p in [ls.title, current_node.get("title", ""), message, observation_summary] if p)
+    enabled = ls.use_personal_vault if use_personal_vault is None else use_personal_vault
+    if initial_run and ls.use_personal_vault is False:
+        enabled = False
+    if initial_run:
+        opening = db.exec(select(LearningTurn).where(
+            LearningTurn.session_id == session_id, LearningTurn.role == "user",
+        ).order_by(LearningTurn.id)).first()
+        if opening:
+            query_text = opening.content_md + " " + query_text
+    if answer:
+        query_text += " " + str(answer.get("text") or answer.get("thinking") or "")
+    personal = build_personal_context(
+        db, user_id=user_id, session_id=session_id, subject=ls.subject, query=query_text, enabled=enabled,
+        pinned_vault_item_id=ls.pinned_vault_item_id, pinned_vault_chunk_id=ls.pinned_vault_chunk_id,
+    )
+    if personal.province_code:
+        target = db.get(ProvinceProfile, personal.province_code)
+        if target:
+            prov_name = target.name
+    if personal.prompt:
+        usage.add_prompt(personal.prompt)
+        usage.record_tool("personal_vault")
     excerpt, citations = load_grounded_textbook_context(
         db,
         user_id=user_id,
@@ -395,6 +428,20 @@ def execute_harness_turn(
             "label": f"已检索教材 {len(citations)} 个关联片段（含页码溯源）",
             "detail": ", ".join(c["page_hint"] for c in citations[:4]),
         })
+
+    def _commit_reply(candidate=None):
+        if cancel_event and cancel_event.is_set():
+            db.rollback()
+            return
+        reply = next(t for t in db.new if isinstance(t, LearningTurn) and t.role == "assistant")
+        db.flush()
+        persist_citations(db, user_id, reply, personal)
+        db.commit()
+        refs = citations_for(db, user_id, [reply.id]).get(reply.id, [])
+        if refs:
+            emit("citations", {"turn_id": reply.id, "citations": refs})
+        if candidate:
+            emit("memory_candidates", {"candidates": [json.loads(json.dumps(memory_out(candidate), default=str))]})
 
     def _emit_session_now() -> None:
         emit("session", serialize_session(db, ls, _fetch_turns(db, session_id)))
@@ -581,6 +628,7 @@ def execute_harness_turn(
                     prov_name=prov_name,
                     probe_summary="学生请求系统规划与分步精讲",
                     source_excerpt=excerpt,
+                    personal_context=personal.prompt,
                     image_data_url=opening_img,
                     on_event=emit,
                 )
@@ -600,7 +648,7 @@ def execute_harness_turn(
                         mode=mode,
                     )
                 )
-                db.commit()
+                _commit_reply()
                 _emit_session_now()
             else:
                 emit("status", {
@@ -614,6 +662,7 @@ def execute_harness_turn(
                     prov_name=prov_name,
                     user_message=opening_text,
                     source_excerpt=excerpt,
+                    personal_context=personal.prompt,
                     image_data_url=opening_img,
                     allow_offline_fallback=allow_offline_fallback,
                     on_event=emit,
@@ -650,7 +699,7 @@ def execute_harness_turn(
                             mode="inline_artifact",
                         )
                     )
-                db.commit()
+                _commit_reply()
                 _emit_session_now()
 
             if (
@@ -682,6 +731,7 @@ def execute_harness_turn(
                 subject=ls.subject,
                 prov_name=prov_name,
                 source_excerpt=excerpt,
+                personal_context=personal.prompt,
                 image_data_url=opening_img,
                 on_event=emit if cfg.source != "unconfigured" else None,
             )
@@ -699,7 +749,7 @@ def execute_harness_turn(
                     mode=mode,
                 )
             )
-            db.commit()
+            _commit_reply()
 
         final_turns = _fetch_turns(db, session_id)
         snap = usage.snapshot()
@@ -853,6 +903,7 @@ def execute_harness_turn(
             prov_name=prov_name,
             probe_summary=learner_summary,
             source_excerpt=excerpt,
+            personal_context=personal.prompt,
             image_data_url=image_data_url,
             on_event=emit,
         )
@@ -873,7 +924,7 @@ def execute_harness_turn(
                 mode=mode,
             )
         )
-        db.commit()
+        _commit_reply()
         _emit_session_now()
 
         if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title) or should_use_native_physics(ls.subject, ls.title) or should_use_native_chemistry(ls.subject, ls.title):
@@ -887,7 +938,12 @@ def execute_harness_turn(
     else:
         prior_turns = _fetch_turns(db, session_id)
         recent_hist: list[dict] = []
+        private_turns = set(db.exec(select(TurnCitation.turn_id).where(
+            TurnCitation.user_id == user_id, TurnCitation.turn_id.in_([t.id for t in prior_turns[-10:]]),
+        )))
         for t in prior_turns[-10:]:
+            if t.id in private_turns:
+                continue
             if t.role == "demo_artifact":
                 dw = _safe_json(t.widget_json, {})
                 dtitle = (dw or {}).get("title") or t.content_md[:60]
@@ -917,6 +973,8 @@ def execute_harness_turn(
             next_node=next_node,
             learner_input=learner_summary or ("请识别我粘贴的图片并精准讲解" if image_data_url else "请为我动态演示这一步的变化过程"),
             recent_history=recent_hist,
+            source_excerpt=excerpt,
+            personal_context=personal.prompt,
             request_demo=request_demo or request_native_lab,
             has_structured_answer=has_structured,
             allow_offline_fallback=allow_offline_fallback,
@@ -978,6 +1036,19 @@ def execute_harness_turn(
             plan["nodes"] = nodes
             ls.plan_json = json.dumps(plan, ensure_ascii=False)
 
+        candidate = None
+        if answered_role == "transfer" or (advance and has_transfer_pass):
+            node_title = current_node.get("title") or ls.title
+            passed = transfer_verified_this_turn if answered_role == "transfer" else has_transfer_pass
+            result = "已通过本次迁移检验，可换一道题验证。" if passed else "本次迁移检验未通过，复习时先核对适用条件。"
+            candidate = propose(
+                db, user_id, key=f"transfer:{session_id}:{current_node.get('id')}:{passed}",
+                subject=ls.subject, concept=node_title, kind="strength" if passed else "strategy",
+                content=f"「{node_title}」{result}", refs=[
+                    dict(kind="session", id=str(session_id), label=ls.title),
+                    dict(kind="turn", id=str(answered_turn_id), label="迁移检验"),
+                ] if answered_turn_id else [dict(kind="session", id=str(session_id), label=ls.title)],
+            )
         ls.updated_at = utc_now()
         db.add(ls)
         db.add(
@@ -1004,7 +1075,7 @@ def execute_harness_turn(
                     mode="inline_artifact",
                 )
             )
-        db.commit()
+        _commit_reply(candidate)
         _emit_session_now()
 
         if inline_widget is None and (demo_brief or request_demo or request_native_lab):

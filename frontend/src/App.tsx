@@ -12,6 +12,7 @@ import {
   CloudOff,
   Command as CommandIcon,
   Compass,
+  Database,
   FileCheck2,
   Files,
   FlaskConical,
@@ -261,12 +262,13 @@ const fallbackUsers: UserOut[] = [
 
 export const shortName = (name: string) => name.split(/[（(]/)[0]
 
-const studyPaths = new Set(['/me', '/me/review', '/me/notes', '/me/classes'])
+const studyPaths = new Set(['/me', '/me/review', '/me/notes', '/me/vault', '/me/classes'])
 const legacyStudyTabs: Record<string, string> = {
   graph: '/me',
   flashcards: '/me/review?kind=cards',
   wrong: '/me/review?kind=wrong',
   notes: '/me/notes',
+  vault: '/me/vault',
   classes: '/me/classes',
   archive: '/explore',
 }
@@ -318,6 +320,7 @@ function resolvePageTitle(pathname: string, isTeacher: boolean): string {
   if (pathname === '/me') return '知识星图'
   if (pathname === '/me/review') return '复习'
   if (pathname === '/me/notes') return '讲义与笔记'
+  if (pathname === '/me/vault') return '个人资料库'
   if (pathname === '/me/classes') return '我的班级'
   if (pathname === '/textbooks') return 'AI 课本精讲'
   if (pathname === '/provinces') return '全国考情地图'
@@ -652,6 +655,15 @@ function Session({
           onSelect: () => navigate('/me/notes'),
         },
         {
+          id: 'mod-vault',
+          group: '§ 03 · 研习档案与工具',
+          label: '个人资料库与 AI 记忆',
+          description: '检索私有资料切片、透明编辑 AI 记忆并导出可携带库',
+          icon: <Database size={15} strokeWidth={1.8} />,
+          keywords: ['vault', 'memory', 'backup', 'ziliaoku', 'jiyi', '资料库', '知识库', '记忆', '备份', '离线'],
+          onSelect: () => navigate('/me/vault'),
+        },
+        {
           id: 'mod-textbooks',
           group: '§ 03 · 研习档案与工具',
           label: 'AI 课本选章精讲',
@@ -950,6 +962,7 @@ function Session({
             <Route path="/wrong" element={<LegacyRedirect to="/me/review?kind=wrong" />} />
             <Route path="/wrong-book" element={<LegacyRedirect to="/me/review?kind=wrong" />} />
             <Route path="/notes" element={<LegacyRedirect to="/me/notes" />} />
+            <Route path="/vault" element={<LegacyRedirect to="/me/vault" />} />
             <Route path="/classes" element={<LegacyRedirect to="/me/classes" />} />
             <Route path="/provinces" element={<ProvincesHub onProfileSaved={updateProfile} />} />
             <Route path="/snap" element={<SnapSolve />} />

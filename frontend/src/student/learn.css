@@ -9,15 +9,15 @@
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: clamp(28px, 6vh, 64px) clamp(16px, 4vw, 32px) clamp(40px, 7vh, 72px);
+  padding: clamp(22px, 4.5vh, 52px) clamp(16px, 4vw, 32px) clamp(32px, 5.5vh, 56px);
 }
 
 .learn-launcher-inner {
-  width: min(760px, 100%);
+  width: min(800px, 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 24px;
+  gap: 20px;
 }
 
 .learn-folio-header {
@@ -186,8 +186,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 7px;
-  padding: 15px 16px 16px;
+  gap: 6px;
+  padding: 13px 15px 14px;
   border-radius: var(--radius-md, 10px);
   background: var(--surface);
   border: 1px solid var(--line);
@@ -1150,25 +1150,23 @@
   }
 
   .learn-box-bar {
-    display: grid;
-    grid-template-columns: repeat(4, auto);
-    gap: 8px 4px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 6px;
   }
 
   .learn-bar-left {
-    display: contents;
-  }
-
-  .learn-bar-left [role='tablist'] {
-    grid-column: 1 / 4;
-    grid-row: 1;
-    justify-self: start;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 4px;
+    flex: 1 1 100%;
   }
 
   .learn-bar-right {
-    grid-column: 4;
-    grid-row: 1;
-    gap: 4px;
+    margin-left: auto;
+    gap: 6px;
   }
 
   .learn-tool-sep {
@@ -1176,8 +1174,8 @@
   }
 
   .learn-tool-btn {
-    padding-inline: 2px;
-    gap: 3px;
+    padding-inline: 6px;
+    gap: 4px;
     font-size: 12px;
   }
 }
@@ -1185,5 +1183,762 @@
 @media (max-width: 359px) {
   .learn-topbar__right .learn-top-btn > span {
     display: none;
+  }
+}
+
+/* ==========================================================================
+   Orrery v7 — Style C Comp A Desk Prescription, Personal Vault & Citations
+   ========================================================================== */
+
+/* ---------- 1. Today Prescription Strip (Hairline-Divided Folio) ---------- */
+
+.learn-rx {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+.learn-rx__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.learn-rx__rule {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.learn-rx__budget {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.learn-rx__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.learn-rx__grid--cols-1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.learn-rx__grid--cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.learn-rx-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 16px 12px;
+  min-width: 0;
+  transition: background-color 150ms var(--ease-out);
+}
+
+.learn-rx-col:first-child {
+  padding-left: 4px;
+}
+
+.learn-rx-col:last-child {
+  padding-right: 4px;
+}
+
+.learn-rx-col + .learn-rx-col {
+  border-left: 1px solid var(--line);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .learn-rx-col:hover {
+    background: color-mix(in srgb, var(--surface) 62%, transparent);
+  }
+}
+
+.learn-rx-col__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.learn-rx-col__kind {
+  font-size: 12px;
+}
+
+.learn-rx-col__sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.learn-rx-col__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.42;
+  color: var(--ink);
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Antique Copperplate FSRS Forgetting-Curve Sparkline */
+.learn-rx-spark {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.learn-rx-spark__svg {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.learn-rx-spark__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs, 4px);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+.learn-rx-spark__badge.is-vermilion {
+  color: var(--vermilion);
+  background: var(--vermilion-soft);
+  border-color: color-mix(in srgb, var(--vermilion) 28%, transparent);
+}
+
+.learn-rx-spark__badge.is-brass {
+  color: var(--brass);
+  background: var(--brass-soft);
+  border-color: color-mix(in srgb, var(--brass) 30%, transparent);
+}
+
+.learn-rx-spark__badge.is-indigo {
+  color: var(--indigo);
+  background: var(--indigo-wash);
+  border-color: color-mix(in srgb, var(--indigo) 26%, transparent);
+}
+
+.learn-rx-col__evidence {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.learn-rx-col__evidence-text {
+  min-width: 0;
+}
+
+.learn-rx-ev-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.learn-rx-ev-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 8px;
+  border-left: 1.5px solid var(--line-strong);
+}
+
+.learn-rx-ev-row__label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.learn-rx-ev-row__detail {
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--muted);
+}
+
+.learn-rx-col__foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.learn-rx-col__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--indigo);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.learn-rx-col__action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.learn-rx-col__action svg {
+  transition: transform 150ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .learn-rx-col__action:hover:not(:disabled) {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .learn-rx-col__action:hover:not(:disabled) svg {
+    transform: translateX(2px);
+  }
+}
+
+.learn-rx-col__more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .learn-rx-col__more:hover:not(:disabled) {
+    background: var(--surface-2);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+}
+
+.learn-rx-menu {
+  width: 148px;
+  padding: 5px;
+}
+
+.learn-rx-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .learn-rx-menu__item:hover {
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+}
+
+/* Honest 1-Line Archival Note when No Real History Exists */
+.learn-rx-empty {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 2px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.learn-rx-empty__text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.learn-rx-empty__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--indigo);
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .learn-rx-empty__link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+/* ---------- 2. Personal Vault Composer Toggle & Deep-Link Reference ---------- */
+
+.learn-vault-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    color 150ms var(--ease-out);
+}
+
+.learn-vault-pill.is-compact {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.learn-vault-pill.is-unlinked {
+  color: var(--ink-2);
+  border-color: var(--line-strong);
+  background: var(--bg);
+}
+
+.learn-vault-pill.is-linked {
+  color: var(--emerald);
+  background: var(--emerald-soft);
+  border-color: color-mix(in srgb, var(--emerald) 30%, transparent);
+}
+
+.learn-vault-pill.is-paused {
+  color: var(--muted);
+  background: transparent;
+  border-color: var(--line-strong);
+  border-style: dashed;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .learn-vault-pill.is-unlinked:hover:not(:disabled) {
+    border-color: var(--brass);
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+
+  .learn-vault-pill.is-linked:hover:not(:disabled) {
+    border-color: var(--emerald);
+  }
+
+  .learn-vault-pill.is-paused:hover:not(:disabled) {
+    color: var(--ink);
+    background: var(--surface-2);
+  }
+}
+
+.learn-vault-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 999px;
+  background: var(--emerald);
+  flex-shrink: 0;
+}
+
+.learn-vault-dot.is-paused {
+  background: transparent;
+  border: 1.5px solid var(--muted);
+}
+
+.learn-vault-pop {
+  width: min(332px, calc(100vw - 24px));
+  padding: 13px 15px;
+}
+
+.learn-vault-pop__body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.learn-vault-pop__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.learn-vault-status {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.learn-vault-status.is-paused {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.learn-vault-pop__stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  padding: 5px 8px;
+  border-radius: var(--radius-xs, 4px);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.learn-vault-pop__desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.learn-vault-pop__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.learn-vault-pop__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  background: transparent;
+  color: var(--indigo);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.learn-vault-pop__foot {
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.learn-vault-pop__disable {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .learn-vault-pop__link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .learn-vault-pop__disable:hover:not(:disabled) {
+    color: var(--crimson);
+  }
+}
+
+/* Deep-Link Attached Personal Vault Reference Chip inside Composer */
+.learn-vault-ref-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-left: 2.5px solid var(--brass);
+}
+
+.learn-vault-ref-chip__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.learn-vault-ref-chip__title {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.learn-vault-ref-chip__loc {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs, 4px);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.learn-vault-ref-chip__tools {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.learn-vault-ref-chip__open {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--indigo);
+  white-space: nowrap;
+}
+
+.learn-vault-ref-chip__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.learn-vault-ref-chip__excerpt {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.52;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---------- 3. Personal RAG & Memory Marginalia Citations ---------- */
+
+.learn-turn-citations {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+}
+
+.learn-turn-citations__lead {
+  font-family: var(--font-serif);
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.learn-turn-citations__chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.learn-citation-slip-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.learn-citation-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid color-mix(in srgb, var(--indigo) 32%, var(--line));
+  background: var(--indigo-wash);
+  color: var(--indigo);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .learn-citation-open-btn:hover {
+    background: var(--indigo-soft);
+    border-color: var(--indigo);
+  }
+}
+
+/* ---------- 4. Memory Candidate Banner (Decision 4A Confirm-Each-Memory) ---------- */
+
+.learn-mem-banner {
+  margin-top: 4px;
+  padding: 13px 16px;
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-left: 2.5px solid var(--brass);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.learn-mem-banner__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.learn-mem-banner__meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.learn-mem-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs, 4px);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.learn-mem-tag.is-vermilion {
+  background: var(--vermilion-soft);
+  border-color: color-mix(in srgb, var(--vermilion) 28%, transparent);
+  color: var(--vermilion);
+}
+
+.learn-mem-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.learn-mem-vault-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--indigo);
+}
+
+.learn-mem-banner__content {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+.learn-mem-banner__editor {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.learn-mem-banner__textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.58;
+  outline: none;
+}
+
+.learn-mem-banner__textarea:focus {
+  border-color: var(--indigo);
+  box-shadow: 0 0 0 2.5px var(--indigo-soft);
+}
+
+.learn-mem-banner__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Responsive Overrides for v7 Desk Prescription & Active Classroom Vault Pill */
+@container (max-width: 480px) {
+  .learn-vault-pill.is-compact {
+    padding: 0 7px;
+  }
+
+  .learn-vault-pill.is-compact .learn-vault-pill__label {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .learn-rx__grid,
+  .learn-rx__grid--cols-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .learn-rx-col,
+  .learn-rx-col:first-child,
+  .learn-rx-col:last-child {
+    padding: 12px 2px;
+  }
+
+  .learn-rx-col + .learn-rx-col {
+    border-left: 0;
+    border-top: 1px solid var(--line);
   }
 }

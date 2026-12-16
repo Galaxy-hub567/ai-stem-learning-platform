@@ -1,4 +1,6 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from uuid import uuid4
+from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
 from typing import Optional
 from sqlmodel import Field, SQLModel
 
@@ -323,6 +325,9 @@ class LearningSession(SQLModel, table=True):
     plan_json: str = Field(default="{}")                   # {nodes:[{id,title,status}], edges:[{from,to}]}
     current_node_id: str = Field(default="", max_length=64)
     extracted_at: Optional[datetime] = Field(default=None)
+    use_personal_vault: Optional[bool] = None
+    pinned_vault_item_id: Optional[str] = None
+    pinned_vault_chunk_id: Optional[str] = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -384,7 +389,7 @@ class SharedArtifact(SQLModel, table=True):
 
 
 class Flashcard(SQLModel, table=True):
-    """Evidence-backed SM-2 spaced repetition flashcard synchronized from Knowledge Graph & POE-T."""
+    """Cards without FSRS history are initialized on their next real review."""
     __tablename__ = "flashcards"
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -398,6 +403,12 @@ class Flashcard(SQLModel, table=True):
     ease_factor: float = Field(default=2.5)
     interval_days: int = Field(default=0)
     repetitions: int = Field(default=0)
+    fsrs_stability: Optional[float] = None
+    fsrs_difficulty: Optional[float] = None
+    fsrs_state: int = 0
+    fsrs_step: Optional[int] = None
+    fsrs_lapses: int = 0
+    scheduler_version: str = Field(default="sm2", max_length=24)
     due_at: datetime = Field(default_factory=utc_now, index=True)
     last_reviewed_at: Optional[datetime] = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now)
@@ -446,3 +457,188 @@ class AsyncTask(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now)
     started_at: Optional[datetime] = Field(default=None)
     finished_at: Optional[datetime] = Field(default=None)
+
+
+def new_id() -> str:
+    return str(uuid4())
+
+
+class LearnerProfile(SQLModel, table=True):
+    __tablename__ = "learner_profiles"
+
+    user_id: str = Field(primary_key=True, foreign_key="users.id")
+    teaching_style: str = "balanced"
+    target_province_code: Optional[str] = Field(default=None, foreign_key="province_profiles.code")
+    daily_minutes: Optional[int] = None
+    target_exam_date: Optional[date] = None
+    timezone_name: str = "Asia/Shanghai"
+    subject_preferences_json: str = "{}"
+    vault_context_enabled: bool = False
+    memory_suggestions_enabled: bool = False
+    offline_mirror_enabled: bool = False
+    revision: int = 1
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class PersonalMemory(SQLModel, table=True):
+    __tablename__ = "personal_memories"
+    __table_args__ = (UniqueConstraint("user_id", "dedupe_key"),)
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    kind: str
+    content: str = Field(max_length=600)
+    subject: Optional[str] = None
+    concept_key: Optional[str] = None
+    status: str = Field(default="candidate", index=True)
+    origin: str = "ai"
+    source_refs_json: str = "[]"
+    dedupe_key: Optional[str] = None
+    allow_ai: bool = Field(default=True)
+    offline_allowed: bool = Field(default=True)
+    revision: int = 1
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    confirmed_at: Optional[datetime] = None
+
+
+class PersonalVaultItem(SQLModel, table=True):
+    __tablename__ = "personal_vault_items"
+    __table_args__ = (
+        UniqueConstraint("user_id", "source_type", "source_key"),
+        UniqueConstraint("user_id", "id"),
+    )
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    kind: str = Field(index=True)
+    source_type: str
+    source_key: str
+    title: str
+    subject: Optional[str] = None
+    mime_type: Optional[str] = None
+    storage_key: Optional[str] = None
+    content_sha256: Optional[str] = None
+    metadata_json: str = "{}"
+    revision: int = 1
+    index_status: str = "indexed"
+    allow_ai: bool = True
+    offline_allowed: bool = True
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    deleted_at: Optional[datetime] = None
+
+
+class PersonalVaultChunk(SQLModel, table=True):
+    __tablename__ = "personal_vault_chunks"
+    __table_args__ = (
+        ForeignKeyConstraint(["user_id", "item_id"], ["personal_vault_items.user_id", "personal_vault_items.id"], ondelete="CASCADE"),
+        UniqueConstraint("item_id", "item_revision", "ordinal"),
+    )
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(index=True)
+    item_id: str = Field(index=True)
+    item_revision: int = 1
+    ordinal: int
+    text: str
+    text_sha256: str
+    page_start: Optional[int] = None
+    page_end: Optional[int] = None
+    section_title: Optional[str] = None
+    locator_json: str = "{}"
+
+
+class LearningEvent(SQLModel, table=True):
+    __tablename__ = "learning_events"
+    __table_args__ = (UniqueConstraint("user_id", "source_type", "source_key", "event_type"),)
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    event_type: str
+    source_type: str
+    source_key: str
+    subject: str
+    concept_key: Optional[str] = None
+    question_id: Optional[int] = None
+    wrong_id: Optional[int] = Field(default=None, index=True)
+    card_id: Optional[int] = Field(default=None, index=True)
+    is_correct: Optional[bool] = None
+    verification_kind: str = "self_report"
+    duration_seconds: Optional[int] = None
+    occurred_at: datetime = Field(default_factory=utc_now)
+    payload_json: str = "{}"
+
+
+class FlashcardReviewLog(SQLModel, table=True):
+    __tablename__ = "flashcard_review_logs"
+    __table_args__ = (UniqueConstraint("user_id", "card_id", "client_review_id"),)
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    card_id: int = Field(foreign_key="flashcards.id", index=True, ondelete="CASCADE")
+    client_review_id: str
+    rating: int
+    reviewed_at: datetime
+    elapsed_days: int
+    scheduler_version: str = "fsrs5"
+    parameters_version: str = "5.1.3-default"
+    before_state_json: str
+    after_state_json: str
+    retrievability_before: Optional[float] = None
+    next_due_at: datetime
+
+
+class StudyPlan(SQLModel, table=True):
+    __tablename__ = "study_plans"
+    __table_args__ = (UniqueConstraint("user_id", "study_date"),)
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    study_date: date
+    daily_minutes: int
+    timezone_name: str
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class StudyPlanItem(SQLModel, table=True):
+    __tablename__ = "study_plan_items"
+    __table_args__ = (UniqueConstraint("plan_id", "kind", "target_key"),)
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    plan_id: str = Field(foreign_key="study_plans.id", index=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    kind: str
+    target_key: str
+    subject: str
+    status: str = "pending"
+    payload_json: str
+    session_id: Optional[int] = None
+
+
+class TurnCitation(SQLModel, table=True):
+    __tablename__ = "turn_citations"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    turn_id: int = Field(foreign_key="learning_turns.id", ondelete="CASCADE", index=True)
+    item_id: Optional[str] = Field(default=None, index=True)
+    chunk_id: Optional[str] = None
+    memory_id: Optional[str] = None
+    kind: str
+    source_revision: int
+    marker: str
+    quote_start: int = 0
+    quote_end: int = 0
+
+
+class VaultChange(SQLModel, table=True):
+    __tablename__ = "vault_changes"
+
+    seq: Optional[int] = Field(default=None, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    item_id: Optional[str] = None
+    operation: str
+    revision: int = 1
+    created_at: datetime = Field(default_factory=utc_now)
