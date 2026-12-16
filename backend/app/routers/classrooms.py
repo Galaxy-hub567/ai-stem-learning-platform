@@ -281,11 +281,35 @@ def get_classroom_heatmap(
             elif (w.student_id, kp) not in stu_mastery_map:
                 stu_mastery_map[(w.student_id, kp)] = "mastered"
 
+        junk_tokens = (
+            "离线测试模式",
+            "已收到你的问题",
+            "本课核心主干已完成",
+            "先通过下面",
+            "确认你已握紧",
+            "递进节点",
+        )
+
+        def _normalize_heatmap_concept(raw: str) -> str:
+            kp = (raw or "").replace("**", "").strip()
+            for prefix in ("复刻 · ", "复刻·", "动态实验：", "动态实验:"):
+                if kp.startswith(prefix):
+                    kp = kp[len(prefix):].strip()
+            if not kp or len(kp) < 3 or kp in {"你好", "您好", "测试"}:
+                return ""
+            if kp.startswith(("先通过", "请", "帮我", "给我", "如何", "为什么")):
+                return ""
+            if any(ch in kp for ch in ("?", "？")) and len(kp) > 14:
+                return ""
+            if any(j in kp for j in junk_tokens):
+                return ""
+            return kp[:26]
+
         graph_nodes = session.exec(
             select(ExtractedConceptNode).where(ExtractedConceptNode.user_id.in_(student_ids))
         ).all()
         for gn in graph_nodes:
-            kp = (gn.title or "").strip()
+            kp = _normalize_heatmap_concept(gn.title)
             if not kp:
                 continue
             concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": gn.subject or "physics"})
@@ -299,8 +323,8 @@ def get_classroom_heatmap(
             .where(LearningEvidence.user_id.in_(student_ids))
         ).all()
         for ev, ls in ev_rows:
-            kp = (ls.title or ev.node_id or "").strip()[:32]
-            if not kp or len(kp) < 3 or kp in {"你好", "您好", "测试"} or kp.startswith("先通过"):
+            kp = _normalize_heatmap_concept(ls.title or ev.node_id or "")
+            if not kp:
                 continue
             concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": ls.subject or "physics"})
             if ev.stage == "transfer":

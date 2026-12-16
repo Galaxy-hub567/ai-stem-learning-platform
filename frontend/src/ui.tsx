@@ -64,17 +64,20 @@ export function PageTitle({
   title,
   description,
   children,
+  as = 'h1',
 }: {
   title: string
   description?: string
   children?: ReactNode
+  as?: 'h1' | 'h2'
 }) {
+  const Heading = as
   return (
     <div className="page-title row justify-between">
       <div>
-        <h1>
+        <Heading className={as === 'h2' ? 'text-xl font-semibold tracking-tight' : undefined}>
           <MathText text={title} />
-        </h1>
+        </Heading>
         {description && (
           <p className="muted mt-1.5">
             <MathText text={description} />

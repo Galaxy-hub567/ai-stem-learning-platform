@@ -53,22 +53,40 @@ const actions = [
 ] as const
 export default function NotesStudio() {
   const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') || ''
+  const rawTab = params.get('tab') || ''
+  const tab = tabs.some(([id]) => id && rawTab === id) ? rawTab : ''
   return (
-    <div className="stack">
-      <nav className="studio-tabs" aria-label="资料栏目">
-        {tabs.map(([id, title, Icon]) => (
-          <button
-            key={id}
-            aria-pressed={tab === id}
-            onClick={() => {
-              if (tab !== id) setParams(id ? { tab: id } : {})
-            }}
-          >
-            <Icon size={17} />
-            {title}
-          </button>
-        ))}
+    <div className="stack pb-12 md:pb-6">
+      <nav
+        className="studio-tabs !gap-5 !border-b !border-[var(--line,#DFD7C5)]"
+        aria-label="资料栏目"
+      >
+        {tabs.map(([id, title, Icon]) => {
+          const isActive = tab === id
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={isActive}
+              aria-current={isActive ? 'page' : undefined}
+              className={
+                'relative -mb-px inline-flex items-center gap-2 !py-2.5 text-[13.5px] transition-colors cursor-pointer bg-transparent border-0 border-b-2 focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--indigo)] focus-visible:outline-offset-2 ' +
+                (isActive
+                  ? '!border-[var(--vermilion,#B84A32)] !text-[var(--ink,#1B1A17)] !font-semibold'
+                  : '!border-transparent !text-[var(--muted,#7B7263)] font-medium hover:!text-[var(--ink,#1B1A17)] hover:!border-[var(--line-strong,#C5B9A1)]')
+              }
+              onClick={() => {
+                if (tab !== id) setParams(id ? { tab: id } : {})
+              }}
+            >
+              <Icon
+                size={16}
+                className={isActive ? 'text-[var(--vermilion,#B84A32)]' : 'opacity-75'}
+              />
+              <span>{title}</span>
+            </button>
+          )
+        })}
       </nav>
       {tabs.some(([id]) => id && tab === id) ? <Knowledge embedded /> : <Documents />}
     </div>

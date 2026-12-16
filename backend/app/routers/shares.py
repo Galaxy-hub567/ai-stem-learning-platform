@@ -31,8 +31,14 @@ class ShareCreateRequest(BaseModel):
     payload: dict[str, Any]
     verification: Optional[dict[str, Any]] = None
     source_session_id: Optional[int] = None
-    is_public_gallery: bool = True
+    is_public_gallery: bool = False
     tags: list[str] = Field(default_factory=list)
+
+
+class ShareForkRequest(BaseModel):
+    payload_override: Optional[dict[str, Any]] = None
+    verification_override: Optional[dict[str, Any]] = None
+    title_override: Optional[str] = Field(default=None, max_length=200)
 
 
 def _safe_json(raw: str, default: Any) -> Any:
@@ -171,6 +177,51 @@ def _new_slug(db: Session) -> str:
     return secrets.token_hex(6)
 
 
+def _extract_preview(kind: str, payload: Any, title: str = "") -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {"kind": kind}
+    params = {
+        p.get("name"): p.get("value")
+        for p in (payload.get("params") or [])
+        if isinstance(p, dict) and p.get("name")
+    }
+    if kind == "chemistry_scene":
+        mol = payload.get("molecule") or {}
+        return {
+            "kind": "chemistry_scene",
+            "model_kind": payload.get("model_kind", "equilibrium_shift"),
+            "subtitle": str(payload.get("subtitle") or "")[:140],
+            "molecule_id": str(mol.get("id") or mol.get("formula") or ""),
+            "params": params,
+        }
+    if kind == "physics_scene":
+        mk = str(payload.get("model_kind") or "charged_particle_em")
+        if ("类平抛" in title or ("电场" in title and "磁场" not in title)) and "斜面" not in title and "滑块" not in title:
+            mk = "electric_parabola"
+        return {
+            "kind": "physics_scene",
+            "model_kind": mk,
+            "subtitle": str(payload.get("subtitle") or "")[:140],
+            "params": params,
+        }
+    if kind == "stem_scene":
+        fns = payload.get("functions") or []
+        first_expr = (fns[0].get("expr") if fns and isinstance(fns[0], dict) else "") or payload.get("expr") or ""
+        return {
+            "kind": "stem_scene",
+            "expr": str(first_expr)[:140],
+            "expression_latex": str(payload.get("expression_latex") or "")[:140],
+            "subtitle": str(payload.get("subtitle") or "")[:140],
+            "domain": payload.get("domain", [-4, 4]),
+            "range": payload.get("range", [-4, 6]),
+            "params": params,
+        }
+    return {
+        "kind": kind,
+        "subtitle": str(payload.get("summary") or payload.get("notes") or "")[:140],
+    }
+
+
 @router.get("/gallery", summary="公开作品精选广场（按学科/校验状态/热度检索可交互 STEM 作品）")
 def list_public_gallery(
     subject: Optional[str] = None,
@@ -190,6 +241,15 @@ def list_public_gallery(
         q = q.where(SharedArtifact.teacher_verified == True)  # noqa: E712
     rows = db.exec(q).all()
 
+    # Keep only the latest version when the same author publishes multiple versions of the same title
+    deduped: dict[tuple[str, str, str], SharedArtifact] = {}
+    for r in rows:
+        key = (r.owner_id, r.title.strip(), r.artifact_kind)
+        prev = deduped.get(key)
+        if prev is None or (r.is_featured and not prev.is_featured) or (r.version, r.id or 0) > (prev.version, prev.id or 0):
+            deduped[key] = r
+    rows = list(deduped.values())
+
     term = (search or "").strip().lower()
     if term:
         rows = [
@@ -201,7 +261,7 @@ def list_public_gallery(
         ]
 
     if sort == "popular":
-        rows.sort(key=lambda r: (-(r.fork_count * 3 + r.view_count), -r.id))
+        rows.sort(key=lambda r: (-(r.fork_count * 3 + r.view_count), -(r.id or 0)))
     elif sort == "newest":
         rows.sort(key=lambda r: r.created_at, reverse=True)
     else:
@@ -210,8 +270,8 @@ def list_public_gallery(
     items = []
     for r in rows[:60]:
         ser = _serialize_share(r)
-        # Keep gallery listing lightweight (omit bulky full HTML/atom arrays in list card; full payload loads on /share/:slug)
-        ser.pop("payload", None)
+        raw_payload = ser.pop("payload", None)
+        ser["preview"] = _extract_preview(r.artifact_kind, raw_payload, r.title)
         items.append(ser)
     return {
         "items": items,
@@ -360,9 +420,10 @@ def get_public_share(
     return _serialize_share(row)
 
 
-@router.post("/{slug}/fork", status_code=status.HTTP_201_CREATED, summary="一键复刻公开实验卡片到我的 Orrery 讲堂继续推演")
+@router.post("/{slug}/fork", status_code=status.HTTP_201_CREATED, summary="一键复刻实验卡片到我的 Orrery 讲堂继续推演")
 def fork_share_to_session(
     slug: str,
+    body: Optional[ShareForkRequest] = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
@@ -371,9 +432,14 @@ def fork_share_to_session(
         raise HTTPException(status_code=404, detail="该实验分享链接不存在或已失效")
 
     payload = _safe_json(row.payload_json, {})
+    if body and isinstance(body.payload_override, dict) and body.payload_override:
+        payload = dict(body.payload_override)
+    if body and body.verification_override is not None and isinstance(payload, dict):
+        payload = {**payload, "verification": body.verification_override}
+    effective_title = (body.title_override.strip() if body and body.title_override and body.title_override.strip() else row.title)
     plan = {
         "nodes": [
-            {"id": "n1-observe", "title": f"复刻实操：{row.title[:24]}", "status": "current"},
+            {"id": "n1-observe", "title": f"复刻实操：{effective_title[:24]}", "status": "current"},
             {"id": "n2-explain", "title": "参数变式与机制解释", "status": "upcoming"},
             {"id": "n3-transfer", "title": "独立迁移检验与星图沉淀", "status": "upcoming"},
         ],
@@ -385,7 +451,7 @@ def fork_share_to_session(
 
     ls = LearningSession(
         user_id=user.id,
-        title=f"复刻 · {row.title}"[:180],
+        title=f"复刻 · {effective_title}"[:180],
         subject=row.subject,
         mode="teach",
         phase="teaching",
@@ -397,20 +463,20 @@ def fork_share_to_session(
     assert ls.id is not None
 
     if row.artifact_kind == "stem_scene":
-        widget = {"kind": "stem_scene", "title": row.title, "brief": row.title, "scene": payload}
+        widget = {"kind": "stem_scene", "title": effective_title, "brief": effective_title, "scene": payload}
         mode_tag = "native_mafs"
     elif row.artifact_kind == "physics_scene":
-        widget = {"kind": "physics_scene", "title": row.title, "brief": row.title, "scene": payload}
+        widget = {"kind": "physics_scene", "title": effective_title, "brief": effective_title, "scene": payload}
         mode_tag = "native_rk4"
     elif row.artifact_kind == "chemistry_scene":
-        widget = {"kind": "chemistry_scene", "title": row.title, "brief": row.title, "scene": payload}
+        widget = {"kind": "chemistry_scene", "title": effective_title, "brief": effective_title, "scene": payload}
         mode_tag = "native_chemistry"
     else:
         widget = {
             "kind": "sandbox_demo",
             "skill": "interactive-sim-builder",
-            "title": row.title,
-            "brief": row.title,
+            "title": effective_title,
+            "brief": effective_title,
             "artifact": payload,
         }
         mode_tag = "sandbox_fork"
@@ -421,8 +487,8 @@ def fork_share_to_session(
             role="assistant",
             phase="teaching",
             content_md=(
-                f"已从 **{row.author_name}** 分享的实验卡片（v{row.version}，`/share/{row.slug}`）复刻至你的专属讲堂。\n\n"
-                "现在可以在右侧交互实验室自由拖动参数，点击 **「记录当前实验读数并进入解释」** 开启 POE-T 深度推演，或直接向我追问本题变式。"
+                f"已从 **{row.author_name}** 分享的实验手稿（v{row.version}，`/share/{row.slug}`）复刻至你的书房。\n\n"
+                "现在可以在右侧自由拖动参数与探针，点击 **「记录当前读数并解释」** 开启分步深度推演，或直接向我追问本题变式。"
             ),
             mode="share_fork",
         )

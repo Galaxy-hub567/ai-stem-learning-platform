@@ -44,7 +44,7 @@ type Book = {
   >[]
 }
 
-export default function WrongBook() {
+export default function WrongBook({ embedded = false }: { embedded?: boolean }) {
   const { user, notify, navigate } = useWorkspace()
   const [subject, setSubject] = useState(useInitialSubject())
   const [mastered, setMastered] = useState('')
@@ -123,8 +123,22 @@ export default function WrongBook() {
   }
   const filtered = !!(subject || knowledge || mastered)
   return (
-    <div className="stack">
-      <PageTitle title="错题本与巩固" description="回顾解题思路，勾选错题生成同知识点的变式练习。" />
+    <div className="stack pb-24">
+      {embedded ? (
+        <div className="space-y-1">
+          <h2
+            className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink,#1B1A17)]"
+            style={{ fontFamily: 'var(--font-serif)' }}
+          >
+            错题本与巩固
+          </h2>
+          <p className="m-0 text-[13.5px] text-[var(--muted,#7B7263)]">
+            回顾解题思路，勾选错题生成同知识点的变式练习。
+          </p>
+        </div>
+      ) : (
+        <PageTitle title="错题本与巩固" description="回顾解题思路，勾选错题生成同知识点的变式练习。" />
+      )}
       <div className="row">
         <SubjectFilter value={subject} onChange={setSubject} />
         <select
@@ -186,7 +200,7 @@ export default function WrongBook() {
             )}
           </section>
         ) : (
-          <div className="practice-split">
+          <div className="practice-split pb-8">
             <div className="stack min-w-0">
               {data.items.map((item, i) => {
                 const id = item.wrong_id,
@@ -280,7 +294,7 @@ export default function WrongBook() {
           </div>
         ))}
       {(!!data?.total || task || error || pending) && (
-        <section className="card wrong-bar">
+        <section className="card wrong-bar !bottom-[72px] md:!bottom-3">
           {task && (
             <TaskProgress
               id={task}

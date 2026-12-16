@@ -153,12 +153,18 @@ export default function ModelSwitcher({
     }
   }
 
-  async function cycleEffort() {
+  const effortLabel: Record<string, string> = {
+    low: '精简',
+    medium: '均衡',
+    high: '深度',
+  }
+
+  async function setEffortValue(next: (typeof efforts)[number]) {
     if (!active || active.source === 'unconfigured') {
       settings('model')
       return
     }
-    const next = efforts[(efforts.indexOf(effort) + 1) % efforts.length]
+    if (next === effort) return
     setBusy(true)
     try {
       await api.post('/api/llm/switch', {
@@ -168,12 +174,17 @@ export default function ModelSwitcher({
       })
       await loadCatalog()
       onChanged?.()
-      notify(`推理深度已切换为 ${next}`)
+      notify(`思考深度已切换为「${effortLabel[next] ?? next}」`)
     } catch (err) {
       notify(errorMessage(err), 'error')
     } finally {
       setBusy(false)
     }
+  }
+
+  async function cycleEffort() {
+    const next = efforts[(efforts.indexOf(effort) + 1) % efforts.length]
+    await setEffortValue(next)
   }
 
   const q = query.trim().toLowerCase()
@@ -197,9 +208,11 @@ export default function ModelSwitcher({
   const isUnconfigured = !active || active.source === 'unconfigured'
   const currentLabel = isUnconfigured
     ? compact
-      ? '未连接模型'
+      ? '配置模型'
       : '未连接模型（点击接入）'
-    : active.model_name
+    : compact
+      ? '模型'
+      : active.model_name
 
   return (
     <div className="lh-switcher" ref={rootRef}>
@@ -208,37 +221,61 @@ export default function ModelSwitcher({
         className={'lh-pill' + (isUnconfigured ? ' !border-amber-500/60 !text-amber-500' : '')}
         disabled={busy}
         onClick={() => setOpen((v) => !v)}
-        title="搜索并一键切换真实 GPT 订阅模型或已接入的 API 模型"
+        title={isUnconfigured ? '点击配置推理模型' : `当前模型：${active.model_name}（${effortLabel[effort] ?? effort}）`}
       >
-        <Sparkles size={13} className={isUnconfigured ? 'text-amber-500' : 'text-[var(--blue)]'} />
-        <span className="truncate max-w-[155px]">{currentLabel}</span>
+        <Sparkles size={13} className={isUnconfigured ? 'text-amber-500' : 'text-[var(--indigo)]'} />
+        <span className="truncate max-w-[140px]">{currentLabel}</span>
         <ChevronDown size={13} className="opacity-70" />
       </button>
 
-      <button
-        type="button"
-        className="lh-pill lh-effort"
-        disabled={busy}
-        onClick={() => void cycleEffort()}
-        title="点击切换思考推理深度（low / medium / high）"
-      >
-        <span>{effort}</span>
-        <ChevronDown size={12} className="opacity-70" />
-      </button>
+      {!compact && (
+        <button
+          type="button"
+          className="lh-pill lh-effort"
+          disabled={busy}
+          onClick={() => void cycleEffort()}
+          title="点击切换思考深度（精简 / 均衡 / 深度）"
+        >
+          <span>{effortLabel[effort] ?? effort}</span>
+          <ChevronDown size={12} className="opacity-70" />
+        </button>
+      )}
 
       {open && (
-        <div className={'lh-popover ' + (align === 'down' ? 'is-down' : 'is-up')} role="dialog" aria-label="模型切换中转站">
+        <div className={'lh-popover ' + (align === 'down' ? 'is-down' : 'is-up')} role="dialog" aria-label="模型与思考深度">
           <div className="lh-pop-search">
             <Search size={14} className="opacity-60" />
             <input
               ref={inputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search models...（如 gpt / gemini / deepseek / o4）"
+              placeholder="搜索模型或服务商…"
             />
           </div>
 
-          <div className="lh-pop-list">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2 text-xs">
+            <span className="text-[var(--muted)]">思考深度</span>
+            <div className="inline-flex items-center gap-1">
+              {efforts.map((lv) => (
+                <button
+                  key={lv}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void setEffortValue(lv)}
+                  className={
+                    'rounded-md px-2 py-0.5 text-[11.5px] transition-colors cursor-pointer ' +
+                    (effort === lv
+                      ? 'bg-[var(--indigo)] text-[#FAF7F0] font-medium'
+                      : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--ink)]')
+                  }
+                >
+                  {effortLabel[lv]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="lh-pop-list overscroll-contain">
             {sorted.length === 0 ? (
               <div className="lh-pop-empty">未找到匹配模型</div>
             ) : (
@@ -277,11 +314,7 @@ export default function ModelSwitcher({
             <span className="truncate">
               {active?.source === 'unconfigured'
                 ? '当前：内置演示引擎'
-                : active?.provider === 'chatgpt_oauth'
-                  ? `ChatGPT 授权直连 · ${effort}`
-                  : active?.provider === 'codex_cli'
-                    ? `ChatGPT 订阅 · ${effort}`
-                    : `API 通道 · ${active?.provider}`}
+                : `${active?.model_name} · ${effortLabel[effort] ?? effort}`}
             </span>
             <button
               type="button"

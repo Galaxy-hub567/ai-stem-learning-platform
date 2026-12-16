@@ -144,7 +144,18 @@ function cellTone(state: 0 | 1 | 2 | 3) {
   }
 }
 
-export default function Classes() {
+function sanitizeClassCopy(raw: string): string {
+  return (raw ?? '')
+    .replace(/内置示范班级（邀请码\s*[A-Z0-9]+）[，,]?\s*/g, '班级学习空间：')
+    .replace(/内置示范班级/g, '教学班级')
+    .replace(/POE-T\s*迁移证据/gi, '课堂推演与迁移记录')
+    .replace(/POE-T\s*迁移检验/gi, '课堂推演与迁移检验')
+    .replace(/POE-T\s*深度讲解/gi, '分步精讲')
+    .replace(/POE-T\s*探究/gi, '书房推演')
+    .replace(/\bPOE-T\b/gi, '课堂推演')
+}
+
+export default function Classes({ embedded = false }: { embedded?: boolean }) {
   const { user, provinces, notify } = useWorkspace()
   const navigate = useNavigate()
   const teacher = user.role === 'teacher'
@@ -284,54 +295,75 @@ export default function Classes() {
     }
   }
 
-  return (
-    <div className="stack">
-      <PageTitle
-        title={teacher ? '班级管理与共性误区热力图' : '我的班级与互动实验'}
-        description={
-          teacher
-            ? '多租户隔离的班级学情看板：实时聚合错题与 POE-T 迁移证据，精准定位全班共性误区并一键派发交互实验。'
-            : '向老师索取 6 位邀请码（示范班可用 ZX2026），同步查看班级互动实验与个人掌握矩阵。'
-        }
-      >
-        <button className="btn" onClick={reload}>
-          <RefreshCw />
-          刷新
+  const pageHeading = teacher ? '班级管理与共性误区热力图' : '我的班级与互动实验'
+  const pageDescription = teacher
+    ? '班级学情看板：实时聚合错题及课堂推演与迁移记录，精准定位全班共性误区并一键派发交互实验。'
+    : '输入老师提供的 6 位班级邀请码加入班级，同步查看互动实验任务与个人知识掌握进度。'
+
+  const headerActions = (
+    <>
+      <button className="btn" onClick={reload}>
+        <RefreshCw />
+        刷新
+      </button>
+      {teacher ? (
+        <button
+          className="btn primary"
+          onClick={() => {
+            fail('')
+            open(true)
+          }}
+        >
+          创建班级
         </button>
-        {teacher ? (
-          <button
-            className="btn primary"
-            onClick={() => {
-              fail('')
-              open(true)
-            }}
-          >
-            创建班级
+      ) : (
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void save({ invite_code: code })
+          }}
+        >
+          <input
+            className="field w-36"
+            required
+            pattern="[A-Z0-9]{6}"
+            placeholder="6 位邀请码"
+            aria-label="班级邀请码"
+            maxLength={6}
+            value={code}
+            onChange={(e) => enter(e.target.value.trim().toUpperCase())}
+          />
+          <button disabled={busy} className="btn primary">
+            加入班级
           </button>
-        ) : (
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void save({ invite_code: code })
-            }}
-          >
-            <input
-              className="field w-36"
-              required
-              pattern="[A-Z0-9]{6}"
-              placeholder="6 位邀请码"
-              aria-label="班级邀请码"
-              maxLength={6}
-              value={code}
-              onChange={(e) => enter(e.target.value.trim().toUpperCase())}
-            />
-            <button disabled={busy} className="btn primary">
-              加入班级
-            </button>
-          </form>
-        )}
-      </PageTitle>
+        </form>
+      )}
+    </>
+  )
+
+  return (
+    <div className="stack pb-12 md:pb-4">
+      {embedded ? (
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <h2
+              className="m-0 text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink,#1B1A17)]"
+              style={{ fontFamily: 'var(--font-serif)' }}
+            >
+              {pageHeading}
+            </h2>
+            <p className="m-0 text-[13.5px] text-[var(--muted,#7B7263)]">
+              {pageDescription}
+            </p>
+          </div>
+          <div className="row">{headerActions}</div>
+        </div>
+      ) : (
+        <PageTitle title={pageHeading} description={pageDescription}>
+          {headerActions}
+        </PageTitle>
+      )}
 
       {creating && (
         <Modal
@@ -455,7 +487,7 @@ export default function Classes() {
       {list.data?.length === 0 && (
         <Empty
           title={teacher ? '创建你的第一个班级' : '还没有加入班级'}
-          description={teacher ? '创建班级后可一键查看学生 × 知识点误区热力矩阵。' : '输入 6 位邀请码（示范班 ZX2026）加入班级。'}
+          description={teacher ? '创建班级后可一键查看学生 × 知识点误区热力矩阵。' : '向任课老师获取 6 位邀请码后在上方输入，即可加入班级。'}
         />
       )}
 
@@ -483,7 +515,7 @@ export default function Classes() {
             ))}
           </aside>
 
-          <div className="stack">
+          <div className="stack min-w-0">
             <ErrorNotice error={detail.error} retry={detail.reload} />
             {detail.loading && !room && <Loading />}
             {room && (
@@ -515,7 +547,7 @@ export default function Classes() {
                         <button
                           className="btn primary"
                           onClick={() => {
-                            setAssignNote('请完成交互参数探究并点击「复刻进讲堂」通过 POE-T 迁移检验。')
+                            setAssignNote('请完成交互参数探究并点击「复刻进讲堂」完成课堂推演与迁移检验。')
                             setAssigning(true)
                           }}
                         >
@@ -529,7 +561,7 @@ export default function Classes() {
                     {room.teacher_name} · {room.grade} · {subjects[room.subject] || '数理化综合'} ·{' '}
                     {room.member_count} 人 · 平均得分率 {pct(room.avg_accuracy_pct)}
                   </p>
-                  {room.description && <MathText text={room.description} />}
+                  {room.description && <MathText text={sanitizeClassCopy(room.description)} />}
 
                   {mapData && (
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-[var(--line)]">
@@ -569,7 +601,7 @@ export default function Classes() {
                         班级共性误区热力矩阵（学生 × 知识点）
                       </h2>
                       <p className="muted text-xs mt-1">
-                        综合全班未攻克错题、个人星图节点与 POE-T 迁移检验实证生成；点击任意格子查看详细诊断。
+                        综合全班待巩固错题、个人星图节点及课堂推演与迁移记录生成；点击任意格子查看详细诊断。
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -635,17 +667,17 @@ export default function Classes() {
                         </div>
                       )}
 
-                      <div className="overflow-x-auto rounded-xl border border-[var(--line)]">
-                        <table className="w-full border-collapse text-xs">
+                      <div className="relative overflow-x-auto rounded-xl border border-[var(--line)] bg-[var(--surface)]">
+                        <table className="w-max min-w-full border-collapse text-xs">
                           <thead>
                             <tr className="bg-[var(--surface-2)] border-b border-[var(--line)]">
-                              <th className="text-left px-3 py-2.5 font-semibold text-[var(--ink)] sticky left-0 bg-[var(--surface-2)] min-w-[110px]">
+                              <th className="text-left px-3.5 py-2.5 font-semibold text-[var(--ink)] sticky left-0 z-10 bg-[var(--surface-2)] border-r border-[var(--line)] shadow-[2px_0_6px_-3px_rgba(27,26,23,0.12)] min-w-[118px] whitespace-nowrap">
                                 学生 \ 知识点
                               </th>
                               {mapData.concepts.map((c) => (
                                 <th
                                   key={c.key}
-                                  className="px-2.5 py-2.5 font-medium text-center min-w-[120px] align-bottom"
+                                  className="px-3 py-2.5 font-medium text-center min-w-[132px] align-bottom last:pr-5"
                                   title={`${c.label} · 误区人数 ${c.misconception_students} / 掌握 ${c.mastered_students}`}
                                 >
                                   <div className="line-clamp-2 text-[var(--ink)] leading-snug">
@@ -680,14 +712,14 @@ export default function Classes() {
                           <tbody>
                             {mapData.matrix.map((row) => (
                               <tr key={row.student_id} className="border-t border-[var(--line)]">
-                                <td className="px-3 py-2.5 font-medium text-[var(--ink)] sticky left-0 bg-[var(--surface)]">
+                                <td className="px-3.5 py-2.5 font-medium text-[var(--ink)] sticky left-0 z-10 bg-[var(--surface)] border-r border-[var(--line)] shadow-[2px_0_6px_-3px_rgba(27,26,23,0.12)] min-w-[118px] whitespace-nowrap">
                                   <div>{row.display_name}</div>
                                   {row.grade && <div className="text-[10px] muted">{row.grade}</div>}
                                 </td>
                                 {row.cells.map((cell) => {
                                   const tone = cellTone(cell.state)
                                   return (
-                                    <td key={cell.concept_key} className="p-1.5 text-center">
+                                    <td key={cell.concept_key} className="p-1.5 text-center last:pr-4">
                                       <button
                                         type="button"
                                         title={`${row.display_name} · ${plainMathLabel(cell.concept_key)}：${plainMathLabel(cell.state_label)}`}
@@ -722,7 +754,7 @@ export default function Classes() {
                             <strong>{selectedCell.student}</strong> ·{' '}
                             <span><MathText text={selectedCell.concept} /></span>：
                             <span className="font-medium text-[var(--ink)]">
-                              <MathText text={selectedCell.label} />
+                              <MathText text={sanitizeClassCopy(selectedCell.label)} />
                             </span>
                           </span>
                           <button type="button" className="link text-xs" onClick={() => setSelectedCell(null)}>
@@ -743,7 +775,7 @@ export default function Classes() {
                         班级互动实验作业
                       </h2>
                       <p className="muted text-xs mt-0.5">
-                        学生点击「复刻进讲堂」即可自动计入班级实操进度并衔接 POE-T 深度讲解。
+                        学生点击「复刻进讲堂」即可自动计入班级实操进度，并衔接书房分步精讲。
                       </p>
                     </div>
                     <button type="button" className="btn text-xs" onClick={() => navigate('/gallery')}>
@@ -797,7 +829,7 @@ export default function Classes() {
                               </strong>
                               {a.instructions && (
                                 <p className="muted text-xs leading-5">
-                                  <MathText text={a.instructions} />
+                                  <MathText text={sanitizeClassCopy(a.instructions)} />
                                 </p>
                               )}
                             </div>

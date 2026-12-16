@@ -3,14 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#FAF9F5" />
+    <meta name="theme-color" content="#F6F1E7" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Orrery" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
-      const savedTheme = localStorage.getItem('study.theme')
-      document.documentElement.dataset.theme = ['aurora', 'light', 'paper'].includes(savedTheme) ? savedTheme : 'paper'
+      ;(function () {
+        var savedTheme = null
+        try {
+          savedTheme = localStorage.getItem('study.theme')
+        } catch (e) {}
+        var theme = savedTheme === 'night-lamp' ? 'night-lamp' : 'paper'
+        document.documentElement.dataset.theme = theme
+        if (savedTheme && savedTheme !== theme) {
+          try {
+            localStorage.setItem('study.theme', theme)
+          } catch (e) {}
+        }
+        var meta = document.querySelector('meta[name="theme-color"]')
+        if (meta) meta.setAttribute('content', theme === 'night-lamp' ? '#161513' : '#F6F1E7')
+      })()
     </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Orrery</title>

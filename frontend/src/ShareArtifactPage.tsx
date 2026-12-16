@@ -1,13 +1,36 @@
-import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowRight, Check, Compass, Copy, Eye, GitFork, Sparkles } from 'lucide-react'
-import { api, errorMessage } from './api'
-import BrandMark from './BrandMark'
-import ChemistryScene, { type ChemistrySceneSpec, type ChemistryVerificationBadge } from './ChemistryScene'
-import PhysicsScene, { type PhysicsSceneSpec, type PhysicsVerificationBadge } from './PhysicsScene'
-import SandboxArtifactFrame, { type SandboxArtifact } from './SandboxArtifactFrame'
-import StemScene, { type StemSceneSpec, type StemVerificationBadge } from './StemScene'
-import { ErrorNotice, Loading, MathText, plainMathLabel, useWorkspace } from './ui'
+import { useCallback, useEffect, useState } from "react"
+import { Link, useNavigate, useParams } from "react-router-dom"
+import { motion } from "motion/react"
+import { toast } from "sonner"
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Copy,
+  Eye,
+  GitFork,
+} from "lucide-react"
+import { api, errorMessage } from "./api"
+import BrandMark from "./BrandMark"
+import ChemistryScene, {
+  type ChemistrySceneLiveState,
+  type ChemistrySceneSpec,
+  type ChemistryVerificationBadge,
+} from "./ChemistryScene"
+import PhysicsScene, {
+  type PhysicsSceneLiveState,
+  type PhysicsSceneSpec,
+  type PhysicsVerificationBadge,
+} from "./PhysicsScene"
+import SandboxArtifactFrame, { type SandboxArtifact } from "./SandboxArtifactFrame"
+import StemScene, {
+  type StemSceneLiveState,
+  type StemSceneSpec,
+  type StemVerificationBadge,
+} from "./StemScene"
+import { STAGE_VARIANTS, TactileButton } from "./design"
+import { ErrorNotice, Loading, MathText, plainMathLabel } from "./ui"
+import "./stem.css"
 
 interface SharedArtifactDetail {
   id: number
@@ -15,8 +38,8 @@ interface SharedArtifactDetail {
   share_url: string
   owner_id: string
   author_name: string
-  subject: 'math' | 'physics' | 'chemistry'
-  artifact_kind: 'stem_scene' | 'physics_scene' | 'chemistry_scene' | 'sandbox_demo'
+  subject: "math" | "physics" | "chemistry"
+  artifact_kind: "stem_scene" | "physics_scene" | "chemistry_scene" | "sandbox_demo"
   title: string
   version: number
   payload: unknown
@@ -26,22 +49,33 @@ interface SharedArtifactDetail {
   created_at: string
 }
 
-const subCn: Record<string, string> = { math: '高中数学', physics: '高中物理', chemistry: '高中化学' }
+type LiveSceneState = {
+  scene: unknown
+  verification: { verified?: boolean; label?: string; level?: string } | null
+  dirty: boolean
+}
+
+const SUBJECT_CN: Record<string, string> = {
+  math: "高中数学",
+  physics: "高中物理",
+  chemistry: "高中化学",
+}
 
 export default function ShareArtifactPage() {
-  const { slug = '' } = useParams()
+  const { slug = "" } = useParams()
   const navigate = useNavigate()
-  const { notify } = useWorkspace()
   const [item, setItem] = useState<SharedArtifactDetail | null>(null)
+  const [liveState, setLiveState] = useState<LiveSceneState | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [error, setError] = useState("")
   const [forking, setForking] = useState(false)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     let live = true
     setLoading(true)
-    setError('')
+    setError("")
+    setLiveState(null)
     api
       .get<SharedArtifactDetail>(`/api/shares/${encodeURIComponent(slug)}`)
       .then((res) => {
@@ -61,15 +95,39 @@ export default function ShareArtifactPage() {
     }
   }, [slug])
 
+  const handleChemistryChange = useCallback((state: ChemistrySceneLiveState) => {
+    setLiveState({
+      scene: state.scene,
+      verification: state.verification,
+      dirty: state.dirty,
+    })
+  }, [])
+
+  const handlePhysicsChange = useCallback((state: PhysicsSceneLiveState) => {
+    setLiveState({
+      scene: state.scene,
+      verification: state.verification,
+      dirty: state.dirty,
+    })
+  }, [])
+
+  const handleStemChange = useCallback((state: StemSceneLiveState) => {
+    setLiveState({
+      scene: state.scene,
+      verification: state.verification,
+      dirty: state.dirty,
+    })
+  }, [])
+
   async function copyLink() {
     const url = window.location.href
     try {
       await navigator.clipboard.writeText(url)
       setCopied(true)
-      notify('已复制分享链接，可直接发给全班同学体验')
+      toast.success("已复制交互实验链接")
       window.setTimeout(() => setCopied(false), 2000)
     } catch {
-      notify(url)
+      toast.info(url)
     }
   }
 
@@ -77,155 +135,209 @@ export default function ShareArtifactPage() {
     if (!item || forking) return
     setForking(true)
     try {
-      const { data } = await api.post<{ session_id: number }>(`/api/shares/${item.slug}/fork`)
-      notify('已复刻到你的 Orrery 讲堂，正在进入交互推演…')
+      const body = liveState
+        ? {
+            payload_override: liveState.scene,
+            verification_override: liveState.verification,
+          }
+        : {}
+      const { data } = await api.post<{ session_id: number }>(
+        `/api/shares/${encodeURIComponent(item.slug)}/fork`,
+        body,
+      )
+      toast.success(
+        liveState?.dirty
+          ? "已携带你调整后的参数复刻进书房"
+          : "已复刻进书房，正在展开交互推演",
+      )
       navigate(`/learn/${data.session_id}`)
     } catch (e) {
-      notify(errorMessage(e), 'error')
+      toast.error(errorMessage(e))
     } finally {
       setForking(false)
     }
   }
 
-  return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex flex-col">
-      <header className="sticky top-0 z-20 border-b border-[var(--line)] bg-[var(--bg)]/95 backdrop-blur px-5 py-3">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3 flex-wrap">
-          <Link to="/learn" className="flex items-center gap-2.5 no-underline text-[var(--ink)]">
-            <BrandMark size={26} />
-            <span style={{ fontFamily: 'var(--font-serif)', fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>
-              Orrery
-            </span>
-            <span className="text-xs muted hidden sm:inline">· 公开交互实验卡片</span>
-          </Link>
+  const effectiveVerification = liveState ? liveState.verification : item?.verification ?? null
+  const isDirty = liveState?.dirty ?? false
+  const isVerified = !isDirty && Boolean(effectiveVerification?.verified)
 
-          <div className="flex items-center gap-2">
-            <Link to="/gallery" className="btn ghost text-xs no-underline">
-              <Compass size={14} />
-              作品广场
+  return (
+    <div className="orrery-share-page orrery-paper-surface">
+      {/* Calm Open-Folio Top Header (Single Unified Fork CTA) */}
+      <header className="orrery-share-bar">
+        <div className="orrery-share-bar__inner">
+          <div className="orrery-share-brand">
+            <Link to="/learn" className="orrery-share-brand__home">
+              <BrandMark size={24} />
+              <span className="orrery-share-brand__wordmark">Orrery</span>
             </Link>
-            <button type="button" className="btn ghost text-xs" onClick={() => void copyLink()}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? '已复制链接' : '复制链接'}
-            </button>
-            <button
-              type="button"
-              className="btn primary text-xs"
-              disabled={!item || forking}
-              onClick={() => void forkToStudio()}
+            <span className="orrery-share-brand__sep" aria-hidden="true">
+              /
+            </span>
+            <Link to="/gallery" className="orrery-share-back">
+              <ArrowLeft size={13} />
+              <span>科学展馆</span>
+            </Link>
+          </div>
+
+          <div className="orrery-share-actions">
+            <TactileButton
+              variant="outline"
+              size="sm"
+              onClick={() => void copyLink()}
+              iconLeft={copied ? <Check size={14} /> : <Copy size={14} />}
             >
-              <Sparkles size={14} />
-              {forking ? '正在复刻…' : '复刻到我的讲堂继续推演'}
-              <ArrowRight size={13} />
-            </button>
+              {copied ? "已复制链接" : "复制链接"}
+            </TactileButton>
+            <TactileButton
+              variant="primary"
+              size="sm"
+              loading={forking}
+              disabled={!item}
+              onClick={() => void forkToStudio()}
+              iconLeft={<GitFork size={14} />}
+              iconRight={<ArrowRight size={13} />}
+            >
+              {forking ? "正在复刻…" : "复刻进书房继续推演"}
+            </TactileButton>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 px-4 py-7">
-        <div className="max-w-4xl mx-auto space-y-5">
-          {loading && <Loading />}
-          {!loading && error && <ErrorNotice error={error} />}
-          {!loading && item && (
-            <>
-              <div className="flex items-start justify-between gap-4 flex-wrap">
-                <div>
-                  <div className="flex items-center gap-2 text-xs muted mb-1.5 flex-wrap">
-                    <span>{subCn[item.subject] || item.subject}</span>
-                    <span>·</span>
-                    <span>作者：{item.author_name}</span>
-                    <span>·</span>
-                    <span>v{item.version}</span>
-                    {item.verification?.verified && (
-                      <>
-                        <span>·</span>
-                        <span className="text-[var(--primary)] font-medium">
-                          ✓ <MathText text={item.verification.label || '已校验'} />
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  <h1
-                    className="m-0 text-2xl font-semibold tracking-tight"
-                    style={{ fontFamily: 'var(--font-serif)' }}
-                  >
-                    <MathText text={item.title} />
-                  </h1>
-                </div>
-                <div className="flex items-center gap-3 text-xs muted pt-1">
-                  <span className="inline-flex items-center gap-1">
-                    <Eye size={13} /> {item.view_count} 次体验
+      <main className="orrery-share-main">
+        {loading && <Loading />}
+        {!loading && error && <ErrorNotice error={error} />}
+        {!loading && item && (
+          <motion.article
+            key={item.slug}
+            className="orrery-share-folio"
+            variants={STAGE_VARIANTS}
+            initial="initial"
+            animate="animate"
+          >
+            {/* Editorial Folio Header — Single H1 + Quiet Metadata + Live Verification Status */}
+            <header className="orrery-share-head">
+              <div className="orrery-share-head__left">
+                <div className="orrery-share-meta">
+                  <span className="orrery-section-num">
+                    § {SUBJECT_CN[item.subject] || item.subject}
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <GitFork size={13} /> {item.fork_count} 次复刻
+                  <span className="orrery-share-meta__dot" aria-hidden="true">
+                    ·
                   </span>
+                  <span>{item.author_name}</span>
+                  <span className="orrery-share-meta__dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="orrery-tabular">v{item.version}</span>
+                  <span className="orrery-share-meta__dot" aria-hidden="true">
+                    ·
+                  </span>
+                  {isDirty ? (
+                    <span
+                      className="orrery-share-live-badge orrery-share-live-badge--dirty"
+                      role="status"
+                    >
+                      ○ 参数已变更 · 待验算
+                    </span>
+                  ) : isVerified ? (
+                    <span
+                      className="orrery-share-live-badge orrery-share-live-badge--verified"
+                      role="status"
+                    >
+                      ✓ 已通过科学验算
+                    </span>
+                  ) : effectiveVerification ? (
+                    <span
+                      className="orrery-share-live-badge orrery-share-live-badge--failed"
+                      role="status"
+                    >
+                      × 验算未通过
+                    </span>
+                  ) : null}
                 </div>
+
+                <h1 className="orrery-share-title">
+                  <MathText text={item.title} />
+                </h1>
               </div>
 
-              {item.artifact_kind === 'stem_scene' ? (
-                <StemScene
-                  scene={item.payload as StemSceneSpec}
-                  onVerifyMath={async (expr, params) => {
-                    const sc = item.payload as StemSceneSpec
-                    const { data } = await api.post<StemVerificationBadge>('/api/shares/public/verify-math', {
+              <div className="orrery-share-stats" aria-label="体验与复刻统计">
+                <span className="orrery-share-stat">
+                  <Eye size={13} />
+                  {item.view_count} 体验
+                </span>
+                <span className="orrery-share-stat">
+                  <GitFork size={13} />
+                  {item.fork_count} 复刻
+                </span>
+              </div>
+            </header>
+
+            <div className="orrery-spine orrery-spine--horizontal" aria-hidden="true" />
+
+            {/* Embedded Flagship Scientific Instrument (Zero Duplicate H2) */}
+            {item.artifact_kind === "stem_scene" ? (
+              <StemScene
+                scene={item.payload as StemSceneSpec}
+                embedded
+                onStateChange={handleStemChange}
+                onVerifyMath={async (expr, params) => {
+                  const sc = item.payload as StemSceneSpec
+                  const { data } = await api.post<StemVerificationBadge>(
+                    "/api/shares/public/verify-math",
+                    {
                       expr,
                       params,
                       domain: sc.domain,
-                    })
-                    return data
-                  }}
-                />
-              ) : item.artifact_kind === 'physics_scene' ? (
-                <PhysicsScene
-                  scene={item.payload as PhysicsSceneSpec}
-                  onVerifyPhysics={async (modelKind, params) => {
-                    const { data } = await api.post<PhysicsVerificationBadge>('/api/shares/public/verify-physics', {
+                    },
+                  )
+                  return data
+                }}
+              />
+            ) : item.artifact_kind === "physics_scene" ? (
+              <PhysicsScene
+                scene={item.payload as PhysicsSceneSpec}
+                embedded
+                onStateChange={handlePhysicsChange}
+                onVerifyPhysics={async (modelKind, params) => {
+                  const { data } = await api.post<PhysicsVerificationBadge>(
+                    "/api/shares/public/verify-physics",
+                    {
                       model_kind: modelKind,
                       params,
-                    })
-                    return data
-                  }}
-                />
-              ) : item.artifact_kind === 'chemistry_scene' ? (
-                <ChemistryScene
-                  scene={item.payload as ChemistrySceneSpec}
-                  onVerifyChemistry={async (modelKind, payload) => {
-                    const { data } = await api.post<ChemistryVerificationBadge>('/api/shares/public/verify-chemistry', {
+                    },
+                  )
+                  return data
+                }}
+              />
+            ) : item.artifact_kind === "chemistry_scene" ? (
+              <ChemistryScene
+                scene={item.payload as ChemistrySceneSpec}
+                embedded
+                onStateChange={handleChemistryChange}
+                onVerifyChemistry={async (modelKind, payload) => {
+                  const { data } = await api.post<ChemistryVerificationBadge>(
+                    "/api/shares/public/verify-chemistry",
+                    {
                       model_kind: modelKind,
                       params: payload.params,
                       molecule_id: payload.molecule_id,
-                    })
-                    return data
-                  }}
-                />
-              ) : (
-                <SandboxArtifactFrame
-                  artifact={item.payload as SandboxArtifact}
-                  problemText={item.title}
-                  allowRefine={false}
-                />
-              )}
-
-              <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-5 py-4 flex items-center justify-between gap-4 flex-wrap">
-                <div className="text-sm">
-                  <strong className="font-medium">想在这道题的基础上做 POE-T 预测验证、追问变式并点亮个人星图？</strong>
-                  <div className="text-xs muted mt-0.5">
-                    无需重输题干，一键复刻即可保留当前参数与校验徽章直接开课。
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn primary text-xs shrink-0"
-                  disabled={forking}
-                  onClick={() => void forkToStudio()}
-                >
-                  <GitFork size={14} />
-                  {forking ? '正在复刻…' : '一键复刻并进入讲堂'}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+                    },
+                  )
+                  return data
+                }}
+              />
+            ) : (
+              <SandboxArtifactFrame
+                artifact={item.payload as SandboxArtifact}
+                problemText={item.title}
+                allowRefine={false}
+              />
+            )}
+          </motion.article>
+        )}
       </main>
     </div>
   )

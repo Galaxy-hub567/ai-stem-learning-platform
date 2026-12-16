@@ -202,7 +202,35 @@ export default function ConstellationCanvas({
       })
 
     sel.call(zoomBehavior)
-    const initTransform = zoomIdentity.translate(W * 0.5, H * 0.46).scale(1)
+    let initTransform = zoomIdentity.translate(W * 0.5, H * 0.44).scale(1)
+    if (simNodes.length > 0) {
+      let minX = Infinity,
+        maxX = -Infinity,
+        minY = Infinity,
+        maxY = -Infinity
+      for (const sn of simNodes) {
+        const nx = sn.x ?? 0
+        const ny = sn.y ?? 0
+        if (nx < minX) minX = nx
+        if (nx > maxX) maxX = nx
+        if (ny < minY) minY = ny
+        if (ny > maxY) maxY = ny
+      }
+      const padX = Math.max(96, W * 0.14)
+      const padTop = 64
+      const padBottom = Math.min(176, Math.max(128, H * 0.28))
+      const spanX = Math.max(180, maxX - minX + 120)
+      const spanY = Math.max(140, maxY - minY + 120)
+      const availW = Math.max(180, W - padX * 2)
+      const availH = Math.max(140, H - padTop - padBottom)
+      const fitScale = Math.max(0.52, Math.min(1.02, Math.min(availW / spanX, availH / spanY)))
+      const cx = (minX + maxX) * 0.5
+      const cy = (minY + maxY) * 0.5
+      const targetCenterY = padTop + availH * 0.48
+      initTransform = zoomIdentity
+        .translate(W * 0.5 - cx * fitScale, targetCenterY - cy * fitScale)
+        .scale(fitScale)
+    }
     sel.call(zoomBehavior.transform, initTransform)
     stateRef.current.transform = initTransform
 

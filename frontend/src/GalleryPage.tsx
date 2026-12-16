@@ -1,23 +1,33 @@
-import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { motion } from 'motion/react'
 import {
-  Atom,
   Award,
-  CheckCircle2,
-  Compass,
+  Check,
+  ChevronDown,
   ExternalLink,
-  FlaskConical,
+  Eye,
   GitFork,
   Search,
   Send,
-  ShieldCheck,
-  Sigma,
   Sparkles,
-  Eye,
+  X,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
+import {
+  FolioTabs,
+  SPRING_CARD,
+  SpatialModal,
+  TactileButton,
+  useHoverCapable,
+  type FolioTabItem,
+} from './design'
+import SpecimenPreview, { type SpecimenPreviewData } from './SpecimenPreview'
 import type { ClassroomOut } from './types'
-import { Empty, ErrorNotice, Loading, MathText, Modal, plainMathLabel, useLoad, useWorkspace } from './ui'
+import { Empty, ErrorNotice, Loading, MathText, plainMathLabel, useLoad, useWorkspace } from './ui'
+
+type SubjectFilter = 'all' | 'math' | 'physics' | 'chemistry'
+type SortKey = 'featured' | 'popular' | 'newest'
 
 interface GalleryCard {
   id: number
@@ -30,6 +40,7 @@ interface GalleryCard {
   title: string
   version: number
   verification: { verified?: boolean; label?: string; level?: string } | null
+  preview?: SpecimenPreviewData | null
   view_count: number
   fork_count: number
   is_public_gallery: boolean
@@ -42,36 +53,61 @@ interface GalleryCard {
 
 interface GalleryResponse {
   items: GalleryCard[]
-  stats: {
+  stats?: {
     total: number
     teacher_verified: number
     total_forks: number
   }
 }
 
-const subjectMeta: Record<string, { label: string; color: string; Icon: typeof Sigma }> = {
-  math: { label: '高中数学', color: '#2D6A5B', Icon: Sigma },
-  physics: { label: '高中物理', color: '#C96A42', Icon: Atom },
-  chemistry: { label: '高中化学', color: '#B87B20', Icon: FlaskConical },
+const SUBJECT_TABS: ReadonlyArray<FolioTabItem<SubjectFilter>> = [
+  { id: 'all', label: '全部' },
+  { id: 'math', label: '数学' },
+  { id: 'physics', label: '物理' },
+  { id: 'chemistry', label: '化学' },
+]
+
+const SUBJECT_META: Record<'math' | 'physics' | 'chemistry', { label: string; dot: string }> = {
+  math: { label: '数学', dot: 'var(--indigo, #23486A)' },
+  physics: { label: '物理', dot: 'var(--vermilion, #B84A32)' },
+  chemistry: { label: '化学', dot: 'var(--emerald, #2B6E57)' },
 }
 
-const kindLabel: Record<string, string> = {
-  stem_scene: 'Mafs 数学引擎',
-  physics_scene: 'RK4 物理引擎',
-  chemistry_scene: '3D 分子/平衡引擎',
-  sandbox_demo: '沙盒交互实验',
+function parseSubject(raw: string | null): SubjectFilter {
+  if (raw === 'math' || raw === 'physics' || raw === 'chemistry') return raw
+  return 'all'
+}
+
+function parseSort(raw: string | null): SortKey {
+  if (raw === 'popular' || raw === 'newest') return raw
+  return 'featured'
+}
+
+function tidyCardTitle(raw: string): string {
+  return (raw || '')
+    .replace(/\u3000/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\$\s+([^$\n]+?)\s*\$/g, '$$$1$$')
+    .replace(/\$([^$\n]+?)\s+\$/g, '$$$1$$')
+    .replace(/([\u4e00-\u9fff])\s+(\$[^$\n]+\$)/g, '$1\u2009$2')
+    .replace(/(\$[^$\n]+\$)\s+([\u4e00-\u9fff])/g, '$1\u2009$2')
+    .trim()
 }
 
 export default function GalleryPage() {
   const { user, notify } = useWorkspace()
   const navigate = useNavigate()
+  const canHover = useHoverCapable()
   const isTeacher = user.role === 'teacher'
 
-  const [subject, setSubject] = useState<'all' | 'math' | 'physics' | 'chemistry'>('all')
-  const [sort, setSort] = useState<'featured' | 'popular' | 'newest'>('featured')
-  const [verifiedOnly, setVerifiedOnly] = useState(false)
-  const [search, setSearch] = useState('')
-  const [busySlug, setBusySlug] = useState('')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const subject = parseSubject(searchParams.get('subject'))
+  const sort = parseSort(searchParams.get('sort'))
+  const verifiedOnly = searchParams.get('verified') === '1'
+  const urlSearch = searchParams.get('q') ?? ''
+
+  const [searchInput, setSearchInput] = useState(urlSearch)
+  const [busyMap, setBusyMap] = useState<Record<string, boolean>>({})
 
   // Teacher "Assign to Classroom" modal state
   const [assignCard, setAssignCard] = useState<GalleryCard | null>(null)
@@ -79,14 +115,46 @@ export default function GalleryPage() {
   const [assignInstructions, setAssignInstructions] = useState('')
   const [assignBusy, setAssignBusy] = useState(false)
 
+  // Keep search input synchronized on browser Back / Forward navigation
+  useEffect(() => {
+    setSearchInput(urlSearch)
+  }, [urlSearch])
+
+  const updateParam = useCallback(
+    (mutate: (next: URLSearchParams) => void) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          mutate(next)
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
+
+  // 250ms debounced sync from search input to URL search params
+  useEffect(() => {
+    const trimmed = searchInput.trim()
+    if (trimmed === urlSearch) return
+    const timer = window.setTimeout(() => {
+      updateParam((next) => {
+        if (trimmed) next.set('q', trimmed)
+        else next.delete('q')
+      })
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [searchInput, urlSearch, updateParam])
+
   const queryParams = useMemo(() => {
     const params = new URLSearchParams()
     if (subject !== 'all') params.set('subject', subject)
     if (verifiedOnly) params.set('teacher_verified_only', 'true')
     params.set('sort', sort)
-    if (search.trim()) params.set('search', search.trim())
+    if (urlSearch) params.set('search', urlSearch)
     return params.toString()
-  }, [subject, verifiedOnly, sort, search])
+  }, [subject, verifiedOnly, sort, urlSearch])
 
   const gallery = useLoad(
     async () => (await api.get<GalleryResponse>(`/api/shares/gallery?${queryParams}`)).data,
@@ -98,37 +166,48 @@ export default function GalleryPage() {
     [isTeacher],
   )
 
+  function setCardBusy(key: string, value: boolean) {
+    setBusyMap((prev) => {
+      if (value) return { ...prev, [key]: true }
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
   async function forkArtifact(card: GalleryCard) {
-    if (busySlug) return
-    setBusySlug('fork:' + card.slug)
+    const key = `fork:${card.slug}`
+    if (busyMap[key]) return
+    setCardBusy(key, true)
     try {
       const { data } = await api.post<{ session_id: number }>(`/api/shares/${card.slug}/fork`)
-      notify(`已复刻「${plainMathLabel(card.title)}」到你的沉浸讲堂`)
+      notify(`已复刻「${plainMathLabel(card.title)}」到你的书房讲堂`)
       navigate(`/learn/${data.session_id}`)
     } catch (e) {
       notify(errorMessage(e), 'error')
     } finally {
-      setBusySlug('')
+      setCardBusy(key, false)
     }
   }
 
   async function endorseArtifact(card: GalleryCard) {
-    if (!isTeacher || busySlug) return
-    setBusySlug('endorse:' + card.slug)
+    const key = `endorse:${card.slug}`
+    if (!isTeacher || busyMap[key]) return
+    setCardBusy(key, true)
     try {
       await api.post(`/api/shares/${card.slug}/endorse`)
-      notify(`已为「${plainMathLabel(card.title)}」盖章教师教研推荐`)
+      notify(`已为「${plainMathLabel(card.title)}」标记教研精选`)
       gallery.reload()
     } catch (e) {
       notify(errorMessage(e), 'error')
     } finally {
-      setBusySlug('')
+      setCardBusy(key, false)
     }
   }
 
   function openAssignModal(card: GalleryCard) {
     setAssignCard(card)
-    setAssignInstructions(`请先拖动实验参数观察临界变化，再点击「复刻进讲堂」完成 POE-T 迁移检验。`)
+    setAssignInstructions('请先拖动实验参数观察临界变化，再复刻进自己的书房完成推导记录。')
     const firstId = classrooms.data?.[0]?.id
     setTargetClassroomId(firstId ? String(firstId) : '')
   }
@@ -153,284 +232,305 @@ export default function GalleryPage() {
   }
 
   const items = gallery.data?.items ?? []
-  const stats = gallery.data?.stats
 
   return (
-    <div className="stack max-w-6xl mx-auto">
-      {/* Editorial Hero Header */}
-      <section className="card !p-6 flex flex-col gap-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2D6A5B]">
-              <Compass size={14} />
-              <span>Orrery Verified STEM Gallery · 数理化实证交互广场</span>
-            </div>
-            <h1
-              className="text-2xl font-semibold tracking-tight text-[var(--ink)]"
-              style={{ fontFamily: 'var(--font-serif)' }}
-            >
-              作品精选广场
-            </h1>
-            <p className="muted text-sm leading-6">
-              每一张交互实验卡片都经过 SymPy 符号微积分、RK4 物理守恒或 Van &apos;t Hoff
-              热力学校验。支持免登录直开拖动、一键复刻进个人讲堂推演，教师可直接布置为班级互动实验。
-            </p>
-          </div>
-          {stats && (
-            <div className="grid grid-cols-3 gap-2.5 shrink-0">
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5 text-center">
-                <div className="text-lg font-semibold tabular-nums text-[var(--ink)]">{stats.total}</div>
-                <div className="text-[11px] muted">已收录实验</div>
-              </div>
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5 text-center">
-                <div className="text-lg font-semibold tabular-nums text-[#2D6A5B]">{stats.teacher_verified}</div>
-                <div className="text-[11px] muted">教研认证</div>
-              </div>
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5 text-center">
-                <div className="text-lg font-semibold tabular-nums text-[#C96A42]">{stats.total_forks}</div>
-                <div className="text-[11px] muted">累计复刻</div>
-              </div>
-            </div>
-          )}
+    <div className="max-w-6xl mx-auto px-1 pb-12 space-y-7">
+      {/* Serene Style C Editorial Exhibition Masthead */}
+      <header className="pt-2 space-y-5">
+        <div className="space-y-2 max-w-2xl">
+          <div className="orrery-section-num">§ 探索 · 科学展馆</div>
+          <h1
+            className="m-0 text-[28px] sm:text-[32px] font-semibold tracking-[-0.02em] leading-tight text-[var(--ink,#1B1A17)]"
+            style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
+          >
+            可触碰的数理化实验手稿
+          </h1>
+          <p className="m-0 text-[15px] leading-relaxed text-[var(--ink-2,#4A443A)]">
+            每一件展品都可以直接打开拖动参数、对比基线，或复刻进自己的书房继续推演。
+          </p>
         </div>
 
         {/* Filter & Search Bar */}
-        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[var(--line)]">
-          <div className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-1 gap-1">
-            {(
-              [
-                ['all', '全部学科'],
-                ['math', '高中数学'],
-                ['physics', '高中物理'],
-                ['chemistry', '高中化学'],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setSubject(k)}
-                className={
-                  'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ' +
-                  (subject === k
-                    ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs border border-[var(--line)]'
-                    : 'text-[var(--muted)] hover:text-[var(--ink)]')
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="relative flex-1 min-w-[200px]">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
-            <input
-              className="field w-full !pl-8 !py-1.5 text-xs"
-              placeholder="搜索题型、知识点标签或作者…"
-              aria-label="搜索精选交互实验"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-x-5 gap-y-3 border-b border-[var(--line,#DFD7C5)] pb-3">
+          <div className="overflow-x-auto overflow-y-hidden orrery-no-scrollbar shrink-0">
+            <FolioTabs
+              items={SUBJECT_TABS}
+              value={subject}
+              onChange={(nextSub) =>
+                updateParam((next) => {
+                  if (nextSub === 'all') next.delete('subject')
+                  else next.set('subject', nextSub)
+                })
+              }
+              layoutId="orrery-gallery-subject-tabs"
+              variant="underline"
+              accent="vermilion"
+              size="sm"
+              ariaLabel="按学科筛选展品"
+              className="!border-b-0 min-w-max"
             />
           </div>
 
-          <button
-            type="button"
-            onClick={() => setVerifiedOnly((v) => !v)}
-            className={
-              'btn text-xs !py-1.5 ' +
-              (verifiedOnly ? '!border-[#2D6A5B] !bg-[#2D6A5B]/10 !text-[#2D6A5B]' : '')
-            }
-          >
-            <Award size={13} />
-            仅看教师教研认证
-          </button>
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 w-full md:w-auto md:flex-1 md:justify-end">
+            {/* Archival search input (type="text" prevents duplicate native WebKit cancel icon) */}
+            <div className="relative col-span-2 sm:flex-1 sm:min-w-[196px] sm:max-w-[276px]">
+              <Search
+                size={14}
+                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted,#7B7263)]"
+              />
+              <input
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="检索展品、概念或作者…"
+                aria-label="检索科学展馆展品"
+                className="w-full h-[34px] pl-8 pr-7 text-[13px] leading-none text-[var(--ink,#1B1A17)] placeholder:text-[var(--muted,#7B7263)] bg-[var(--surface-2,#EFE8D9)]/70 border border-[var(--line,#DFD7C5)] rounded-[var(--radius-sm,6px)] outline-none transition-colors focus:bg-[var(--surface,#FCF9F2)] focus:border-[var(--indigo,#23486A)]"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput('')}
+                  aria-label="清空检索词"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--muted,#7B7263)] hover:text-[var(--ink,#1B1A17)] cursor-pointer bg-transparent border-0 p-0.5"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
 
-          <select
-            className="field !py-1.5 text-xs"
-            aria-label="排序方式"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as 'featured' | 'popular' | 'newest')}
-          >
-            <option value="featured">教研精选优先</option>
-            <option value="popular">复刻热度优先</option>
-            <option value="newest">最新发布优先</option>
-          </select>
+            <TactileButton
+              variant="outline"
+              size="sm"
+              sound="toggle"
+              active={verifiedOnly}
+              className="w-full sm:w-auto !h-[34px] !min-h-[34px] !py-0 !px-3 !text-[12.5px] shrink-0"
+              iconLeft={<Check size={12.5} strokeWidth={2.3} />}
+              onClick={() =>
+                updateParam((next) => {
+                  if (verifiedOnly) next.delete('verified')
+                  else next.set('verified', '1')
+                })
+              }
+            >
+              教研精选
+            </TactileButton>
+
+            <div className="relative w-full sm:w-auto shrink-0">
+              <select
+                aria-label="展品排序方式"
+                value={sort}
+                onChange={(e) => {
+                  const nextSort = e.target.value as SortKey
+                  updateParam((next) => {
+                    if (nextSort === 'featured') next.delete('sort')
+                    else next.set('sort', nextSort)
+                  })
+                }}
+                style={{ appearance: 'none', WebkitAppearance: 'none', backgroundImage: 'none' }}
+                className="w-full sm:w-auto appearance-none h-[34px] pl-3 pr-7 py-0 text-[12.5px] leading-[32px] text-[var(--ink-2,#4A443A)] bg-[var(--surface,#FCF9F2)] border border-[var(--line-strong,#C5B9A1)] rounded-[var(--radius-sm,6px)] outline-none cursor-pointer focus:border-[var(--indigo,#23486A)]"
+              >
+                <option value="featured">精选排序</option>
+                <option value="popular">复刻热度</option>
+                <option value="newest">最新发布</option>
+              </select>
+              <ChevronDown
+                size={13}
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted,#7B7263)]"
+              />
+            </div>
+          </div>
         </div>
-      </section>
+      </header>
 
       <ErrorNotice error={gallery.error} retry={gallery.reload} />
       {gallery.loading && !gallery.data && <Loading />}
+
       {!gallery.loading && gallery.data && items.length === 0 && (
         <Empty
-          title="没有找到匹配的交互实验"
-          description="尝试清空搜索词或切换学科筛选，或在沉浸讲堂中创建新的交互仿真并分享到广场。"
+          title="展馆里暂无匹配的实验手稿"
+          description="试试放宽学科筛选或更换检索词，也可以在书房中推演新的交互实验并分享到这里。"
         />
       )}
 
-      {/* Cards Grid */}
+      {/* Visual-First Exhibition Specimen Grid */}
       {items.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {items.map((card) => {
-            const sm = subjectMeta[card.subject] ?? subjectMeta.math
-            const SubIcon = sm.Icon
-            const isForking = busySlug === 'fork:' + card.slug
-            const isEndorsing = busySlug === 'endorse:' + card.slug
+            const sm = SUBJECT_META[card.subject] ?? SUBJECT_META.math
+            const isForking = !!busyMap[`fork:${card.slug}`]
+            const isEndorsing = !!busyMap[`endorse:${card.slug}`]
+
             return (
-              <article
+              <motion.article
                 key={card.slug}
-                className="card !p-5 flex flex-col justify-between gap-4 hover:border-[var(--primary)]/40 transition-colors"
+                whileHover={canHover ? { y: -3 } : undefined}
+                transition={SPRING_CARD}
+                className="group flex flex-col rounded-[var(--radius-lg,14px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] p-3.5 shadow-[var(--shadow-sm)] transition-[border-color,box-shadow] duration-200 hover:border-[var(--line-strong,#C5B9A1)] hover:shadow-[var(--shadow-hover)]"
               >
-                <div className="space-y-3">
-                  {/* Top Badges */}
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium"
-                      style={{ background: `${sm.color}14`, color: sm.color }}
-                    >
-                      <SubIcon size={12} />
-                      {sm.label} · {kindLabel[card.artifact_kind] ?? '交互实验'}
+                {/* Live Copperplate Specimen Preview */}
+                <button
+                  type="button"
+                  onClick={() => navigate(`/share/${card.slug}`)}
+                  className="block w-full text-left p-0 m-0 bg-transparent border-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--indigo,#23486A)] rounded-[var(--radius-md,10px)]"
+                  aria-label={`打开实验：${plainMathLabel(card.title)}`}
+                >
+                  <SpecimenPreview
+                    subject={card.subject}
+                    artifactKind={card.artifact_kind}
+                    preview={card.preview}
+                    title={card.title}
+                  />
+                </button>
+
+                {/* Quiet 3-Layer Editorial Metadata & Actions */}
+                <div className="flex flex-col flex-1 pt-3 px-1">
+                  {/* Layer 1: Quiet inline subject eyebrow + optional verified mark */}
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11.5px]">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--muted,#7B7263)]">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: sm.dot }}
+                      />
+                      {sm.label}
                     </span>
                     {card.teacher_verified && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#2D6A5B]/12 text-[#2D6A5B]">
-                        <CheckCircle2 size={11} />
-                        教研认证
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--emerald,#2B6E57)]/90">
+                        <Check size={11.5} strokeWidth={2.2} />
+                        教研精选
                       </span>
                     )}
                   </div>
 
-                  {/* Title & Verification Badge */}
-                  <div>
-                    <h2 className="text-[15px] font-semibold leading-snug text-[var(--ink)]">
-                      <MathText text={card.title} />
-                    </h2>
-                    <div className="mt-1.5 flex items-center gap-2 text-xs muted flex-wrap">
-                      <span>{card.author_name}</span>
-                      <span>·</span>
-                      <span>v{card.version}</span>
-                      {card.endorsed_by && (
-                        <>
-                          <span>·</span>
-                          <span className="text-[#2D6A5B]">背书：{card.endorsed_by}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
+                  {/* Layer 2: Crisp serif title */}
+                  <h2
+                    className="m-0 mt-1.5 mb-3.5 text-[16px] font-semibold leading-[1.42] tracking-[-0.015em] text-[var(--ink,#1B1A17)]"
+                    style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/share/${card.slug}`)}
+                      className="text-left bg-transparent border-0 p-0 text-inherit font-inherit cursor-pointer hover:text-[var(--indigo,#23486A)] transition-colors"
+                    >
+                      <MathText text={tidyCardTitle(card.title)} />
+                    </button>
+                  </h2>
 
-                  {/* Scientific Verification Stamp */}
-                  {card.verification?.verified && (
-                    <div className="flex items-center gap-1.5 rounded-lg border border-[#2D6A5B]/20 bg-[#2D6A5B]/6 px-2.5 py-1.5 text-[11px] text-[#2D6A5B]">
-                      <ShieldCheck size={13} className="shrink-0" />
-                      <span className="truncate">
-                        <MathText text={card.verification.label || '已通过 L1–L3 科学计算内核校验'} />
+                  {/* Layer 3: Subtle footer metadata + two tactile actions */}
+                  <div className="mt-auto pt-2.5 border-t border-[var(--line,#DFD7C5)]/80 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--muted,#7B7263)]">
+                      <span className="truncate">{card.author_name}</span>
+                      <span className="inline-flex items-center gap-2.5 shrink-0 tabular-nums font-mono text-[11px] opacity-85">
+                        <span className="inline-flex items-center gap-1" title="浏览次数">
+                          <Eye size={11.5} />
+                          {card.view_count}
+                        </span>
+                        <span className="inline-flex items-center gap-1" title="复刻次数">
+                          <GitFork size={11.5} />
+                          {card.fork_count}
+                        </span>
                       </span>
                     </div>
-                  )}
 
-                  {/* Tags */}
-                  {card.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {card.tags.slice(0, 4).map((t) => (
-                        <span
-                          key={t}
-                          className="px-2 py-0.5 rounded-md border border-[var(--line)] bg-[var(--surface-2)] text-[11px] muted"
-                        >
-                          <MathText text={t} />
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Footer Metrics + Actions */}
-                <div className="space-y-3 pt-3 border-t border-[var(--line)]">
-                  <div className="flex items-center justify-between text-xs muted tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <Eye size={13} />
-                      {card.view_count} 次体验
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <GitFork size={13} />
-                      {card.fork_count} 次复刻
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className="btn flex-1 justify-center text-xs !py-1.5"
-                      onClick={() => navigate(`/share/${card.slug}`)}
-                    >
-                      <ExternalLink size={13} />
-                      打开体验
-                    </button>
-                    <button
-                      type="button"
-                      className="btn primary flex-1 justify-center text-xs !py-1.5"
-                      disabled={!!busySlug}
-                      onClick={() => void forkArtifact(card)}
-                    >
-                      <Sparkles size={13} />
-                      {isForking ? '复刻中…' : '复刻进讲堂'}
-                    </button>
-                  </div>
-
-                  {isTeacher && (
-                    <div className="flex gap-2 pt-1">
-                      {!card.teacher_verified && (
-                        <button
-                          type="button"
-                          className="btn ghost flex-1 justify-center text-xs !py-1 text-[#2D6A5B]"
-                          disabled={!!busySlug}
-                          onClick={() => void endorseArtifact(card)}
-                        >
-                          <Award size={13} />
-                          {isEndorsing ? '认证中…' : '教研盖章推荐'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn ghost flex-1 justify-center text-xs !py-1"
-                        onClick={() => openAssignModal(card)}
+                    <div className="flex items-center gap-2">
+                      <TactileButton
+                        variant="outline"
+                        size="xs"
+                        className="flex-1 !min-h-[30px]"
+                        iconLeft={<ExternalLink size={12} />}
+                        onClick={() => navigate(`/share/${card.slug}`)}
                       >
-                        <Send size={13} />
-                        布置给班级
-                      </button>
+                        打开实验
+                      </TactileButton>
+                      <TactileButton
+                        variant="primary"
+                        size="xs"
+                        className="flex-1 !min-h-[30px]"
+                        loading={isForking}
+                        iconLeft={<Sparkles size={12} />}
+                        onClick={() => void forkArtifact(card)}
+                      >
+                        {isForking ? '复刻中…' : '复刻进书房'}
+                      </TactileButton>
                     </div>
-                  )}
+
+                    {isTeacher && (
+                      <div className="flex items-center gap-2 pt-0.5">
+                        {!card.teacher_verified && (
+                          <TactileButton
+                            variant="ghost"
+                            size="xs"
+                            className="flex-1 !text-[var(--emerald,#2B6E57)]"
+                            loading={isEndorsing}
+                            iconLeft={<Award size={12} />}
+                            onClick={() => void endorseArtifact(card)}
+                          >
+                            {isEndorsing ? '推荐中…' : '教研推荐'}
+                          </TactileButton>
+                        )}
+                        <TactileButton
+                          variant="ghost"
+                          size="xs"
+                          className="flex-1"
+                          iconLeft={<Send size={12} />}
+                          onClick={() => openAssignModal(card)}
+                        >
+                          布置给班级
+                        </TactileButton>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </article>
+              </motion.article>
             )
           })}
         </div>
       )}
 
-      {/* Teacher Assign Artifact Modal */}
-      {assignCard && (
-        <Modal title="布置交互实验给班级" onClose={() => !assignBusy && setAssignCard(null)}>
-          <form className="stack" onSubmit={submitAssignment}>
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-3.5 text-sm">
-              <div className="text-xs muted mb-1">待布置实验卡片</div>
-              <strong>
+      {/* Teacher Assign Artifact SpatialModal */}
+      <SpatialModal
+        open={Boolean(assignCard)}
+        onOpenChange={(open) => {
+          if (!open && !assignBusy) setAssignCard(null)
+        }}
+        sectionMarker="§ 教研派发"
+        title="布置交互实验给班级"
+        description="学生将直接收到此实验手稿，可拖动参数探究并复刻进自己的书房。"
+        size="md"
+        disablePointerDismissal={assignBusy}
+      >
+        {assignCard && (
+          <form className="space-y-4" onSubmit={submitAssignment}>
+            <div className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface-2,#EFE8D9)] p-3.5">
+              <div className="text-[11.5px] text-[var(--muted,#7B7263)] mb-1">选定展品</div>
+              <div
+                className="text-[15px] font-semibold text-[var(--ink,#1B1A17)]"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
                 <MathText text={assignCard.title} />
-              </strong>
+              </div>
             </div>
 
             {classrooms.data && classrooms.data.length === 0 ? (
-              <div className="rounded-xl border border-[var(--line)] p-4 text-xs muted space-y-2">
-                <p>你还没有创建班级，请先前往「班级管理」创建班级并生成邀请码。</p>
-                <button
-                  type="button"
-                  className="btn primary text-xs"
+              <div className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] p-4 text-[13px] text-[var(--muted,#7B7263)] space-y-3">
+                <p className="m-0">你还没有创建班级，请先前往「班级管理」创建班级并生成邀请码。</p>
+                <TactileButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => {
                     setAssignCard(null)
                     navigate('/teacher/classes')
                   }}
                 >
                   前往创建班级
-                </button>
+                </TactileButton>
               </div>
             ) : (
               <>
-                <label className="grid gap-1.5 text-sm">
+                <label className="grid gap-1.5 text-[13.5px] font-medium text-[var(--ink,#1B1A17)]">
                   选择目标班级
                   <select
                     className="field w-full"
@@ -446,37 +546,43 @@ export default function GalleryPage() {
                   </select>
                 </label>
 
-                <label className="grid gap-1.5 text-sm">
-                  实验探究要求（选填）
+                <label className="grid gap-1.5 text-[13.5px] font-medium text-[var(--ink,#1B1A17)]">
+                  实验探究说明（选填）
                   <textarea
                     className="field w-full"
                     rows={3}
                     maxLength={800}
                     value={assignInstructions}
                     onChange={(e) => setAssignInstructions(e.target.value)}
-                    placeholder="如：调整磁感应强度 B 与初速度 v0，记录偏转半径规律并完成迁移题…"
+                    placeholder="如：调节磁感应强度 B 与初速度 v0，观察偏转半径变化并写下结论…"
                   />
                 </label>
 
-                <div className="row justify-end pt-2">
-                  <button
-                    type="button"
-                    className="btn ghost"
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <TactileButton
+                    variant="ghost"
+                    size="sm"
                     disabled={assignBusy}
                     onClick={() => setAssignCard(null)}
                   >
                     取消
-                  </button>
-                  <button className="btn primary" disabled={assignBusy || !targetClassroomId}>
-                    <Send size={14} />
+                  </TactileButton>
+                  <TactileButton
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={assignBusy}
+                    disabled={!targetClassroomId}
+                    iconLeft={<Send size={13} />}
+                  >
                     {assignBusy ? '布置中…' : '确认布置给全班'}
-                  </button>
+                  </TactileButton>
                 </div>
               </>
             )}
           </form>
-        </Modal>
-      )}
+        )}
+      </SpatialModal>
     </div>
   )
 }

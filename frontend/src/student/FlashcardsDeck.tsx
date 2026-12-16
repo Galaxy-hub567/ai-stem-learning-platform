@@ -1,11 +1,30 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CheckCircle2, Layers, Plus, RefreshCw, RotateCw, Sparkles, Trash2 } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import {
+  CheckCircle2,
+  Lightbulb,
+  Plus,
+  RefreshCw,
+  RotateCw,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
 import { api, errorMessage } from '../api'
+import {
+  FolioTabs,
+  NumberTicker,
+  NumberTickerGroup,
+  SPRING_MORPH,
+  SpatialModal,
+  TactileButton,
+  type FolioTabItem,
+} from '../design'
 import { MarkdownMath } from '../MarkdownMath'
 import { ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
 
 type Subject = 'math' | 'physics' | 'chemistry'
+type FilterSubject = 'all' | Subject
 
 interface FlashcardOut {
   id: number
@@ -34,16 +53,99 @@ interface DueResponse {
   }
 }
 
-const subCn: Record<Subject, string> = { math: '数学', physics: '物理', chemistry: '化学' }
+const SUB_META: Record<Subject, { label: string; numeral: string; dot: string }> = {
+  math: { label: '数学', numeral: '§ 01', dot: 'var(--indigo, #23486A)' },
+  physics: { label: '物理', numeral: '§ 02', dot: 'var(--vermilion, #B84A32)' },
+  chemistry: { label: '化学', numeral: '§ 03', dot: 'var(--emerald, #2B6E57)' },
+}
 
-export default function FlashcardsDeck() {
+const FILTER_TABS: ReadonlyArray<FolioTabItem<FilterSubject>> = [
+  { id: 'all', label: '全部' },
+  { id: 'math', label: '数学' },
+  { id: 'physics', label: '物理' },
+  { id: 'chemistry', label: '化学' },
+]
+
+const CREATE_SUB_TABS: ReadonlyArray<FolioTabItem<Subject>> = [
+  { id: 'math', label: '数学' },
+  { id: 'physics', label: '物理' },
+  { id: 'chemistry', label: '化学' },
+]
+
+const RATING_OPTIONS: ReadonlyArray<{
+  rating: 1 | 2 | 3 | 4
+  keyHint: string
+  label: string
+  hint: string
+  colorVar: string
+  softVar: string
+}> = [
+  {
+    rating: 1,
+    keyHint: '1',
+    label: '重来',
+    hint: '10 分钟后',
+    colorVar: 'var(--crimson, #B43C38)',
+    softVar: 'var(--crimson-soft, rgba(180, 60, 56, 0.11))',
+  },
+  {
+    rating: 2,
+    keyHint: '2',
+    label: '困难',
+    hint: '较短间隔',
+    colorVar: 'var(--brass, #B67822)',
+    softVar: 'var(--brass-soft, rgba(182, 120, 34, 0.13))',
+  },
+  {
+    rating: 3,
+    keyHint: '3',
+    label: '良好',
+    hint: '标准递增',
+    colorVar: 'var(--indigo, #23486A)',
+    softVar: 'var(--indigo-soft, rgba(35, 72, 106, 0.10))',
+  },
+  {
+    rating: 4,
+    keyHint: '4',
+    label: '轻松',
+    hint: '拉长间隔',
+    colorVar: 'var(--emerald, #2B6E57)',
+    softVar: 'var(--emerald-soft, rgba(43, 110, 87, 0.11))',
+  },
+]
+
+const LEGACY_PREFIX_RE = /^(?:(?:请用自己的话)?复述核心原理[：:]\s*|请解释核心概念[：:]\s*|请推导并复述[：:]\s*)/
+
+function sanitizeCardCopy(raw: string): string {
+  return (raw ?? '')
+    .replace(/通过\s*POE-T\s*探究/gi, '通过书房推演')
+    .replace(/POE-T\s*证据阶段[：:]\s*predict/gi, '书房推演阶段：猜想预判')
+    .replace(/POE-T\s*证据阶段[：:]\s*observe/gi, '书房推演阶段：实验观察')
+    .replace(/POE-T\s*证据阶段[：:]\s*explain/gi, '书房推演阶段：原理解释')
+    .replace(/POE-T\s*证据阶段[：:]\s*transfer/gi, '书房推演阶段：迁移验证')
+    .replace(/POE-T\s*证据阶段/gi, '书房推演阶段')
+    .replace(/POE-T\s*迁移检验/gi, '迁移检验')
+    .replace(/POE-T\s*迁移证据/gi, '推演迁移记录')
+    .replace(/POE-T\s*深度讲解/gi, '分步精讲')
+    .replace(/POE-T\s*探究/gi, '书房推演')
+    .replace(/\bPOE-T\b/gi, '书房推演')
+}
+
+function cleanCardFront(raw: string): string {
+  const sanitized = sanitizeCardCopy(raw).trim()
+  const cleaned = sanitized.replace(LEGACY_PREFIX_RE, '').trim()
+  return cleaned || sanitized
+}
+
+export default function FlashcardsDeck({ embedded = false }: { embedded?: boolean }) {
   const { notify } = useWorkspace()
-  const [subjectFilter, setSubjectFilter] = useState<'all' | Subject>('all')
+  const [subjectFilter, setSubjectFilter] = useState<FilterSubject>('all')
   const [flipped, setFlipped] = useState(false)
   const [showHint, setShowHint] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [reviewing, setReviewing] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [savingNew, setSavingNew] = useState(false)
   const [frontDraft, setFrontDraft] = useState('')
   const [backDraft, setBackDraft] = useState('')
   const [newSub, setNewSub] = useState<Subject>('physics')
@@ -63,7 +165,7 @@ export default function FlashcardsDeck() {
     setSyncing(true)
     try {
       const { data: res } = await api.post<{ added: number; total: number }>('/api/flashcards/sync')
-      notify(res.added > 0 ? `已从个人知识星图与 POE-T 证据同步 ${res.added} 张新复习卡` : '星图节点已全部同步，暂无新增卡片')
+      notify(res.added > 0 ? `已从个人知识星图同步 ${res.added} 张新复习卡` : '星图概念已全部同步，暂无新增卡片')
       reload()
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -72,29 +174,75 @@ export default function FlashcardsDeck() {
     }
   }
 
-  async function rateCard(rating: 1 | 2 | 3 | 4) {
-    if (!activeCard || reviewing) return
-    setReviewing(true)
-    try {
-      const { data: updated } = await api.post<FlashcardOut>(`/api/flashcards/${activeCard.id}/review`, { rating })
-      setFlipped(false)
-      setShowHint(false)
-      const msg =
-        rating === 1
-          ? '已标记重来 · 10 分钟后再次巩固'
-          : `已按 SM-2 安排：${updated.interval_days} 天后复测（难度因子 ${updated.ease_factor}）`
-      notify(msg)
-      reload()
-    } catch (e) {
-      notify(errorMessage(e), 'error')
-    } finally {
-      setReviewing(false)
+  const rateCard = useCallback(
+    async (rating: 1 | 2 | 3 | 4) => {
+      if (!activeCard || reviewing) return
+      setReviewing(true)
+      try {
+        const { data: updated } = await api.post<FlashcardOut>(`/api/flashcards/${activeCard.id}/review`, { rating })
+        setFlipped(false)
+        setShowHint(false)
+        const msg =
+          rating === 1
+            ? '已标记重来 · 10 分钟后再次巩固'
+            : `已安排 ${updated.interval_days} 天后再次复习`
+        notify(msg)
+        reload()
+      } catch (e) {
+        notify(errorMessage(e), 'error')
+      } finally {
+        setReviewing(false)
+      }
+    },
+    [activeCard, reviewing, notify, reload],
+  )
+
+  // Keyboard shortcuts: Space to flip, 1-4 to rate, H to reveal hint
+  useEffect(() => {
+    if (!activeCard || creating) return
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return
+      }
+
+      if (e.code === 'Space' && !flipped) {
+        e.preventDefault()
+        setFlipped(true)
+      } else if ((e.key === 'h' || e.key === 'H') && !flipped && activeCard?.hint_md) {
+        e.preventDefault()
+        setShowHint((v) => !v)
+      } else if (flipped && !reviewing) {
+        if (e.key === '1') {
+          e.preventDefault()
+          void rateCard(1)
+        } else if (e.key === '2') {
+          e.preventDefault()
+          void rateCard(2)
+        } else if (e.key === '3') {
+          e.preventDefault()
+          void rateCard(3)
+        } else if (e.key === '4') {
+          e.preventDefault()
+          void rateCard(4)
+        }
+      }
     }
-  }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeCard, creating, flipped, reviewing, rateCard])
 
   async function addManualCard(e: React.FormEvent) {
     e.preventDefault()
-    if (!frontDraft.trim() || !backDraft.trim()) return
+    if (!frontDraft.trim() || !backDraft.trim() || savingNew) return
+    setSavingNew(true)
     try {
       await api.post('/api/flashcards', {
         subject: newSub,
@@ -104,284 +252,496 @@ export default function FlashcardsDeck() {
       setFrontDraft('')
       setBackDraft('')
       setCreating(false)
-      notify('已创建自定义复习卡片')
+      notify('已收入复习卡盒')
       reload()
     } catch (e2) {
       notify(errorMessage(e2), 'error')
+    } finally {
+      setSavingNew(false)
     }
   }
 
   async function removeCard(id: number) {
     try {
       await api.delete(`/api/flashcards/${id}`)
-      notify('已删除卡片')
+      notify('已移除该复习卡')
       reload()
     } catch (e) {
       notify(errorMessage(e), 'error')
     }
   }
 
+  const activeMeta = activeCard ? SUB_META[activeCard.subject] : null
+
   return (
-    <div className="page max-w-4xl mx-auto space-y-6">
-      <header className="flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <span className="muted text-xs">Orrery · 证据驱动间隔重复（SM-2）</span>
-          <h1 className="m-0 mt-1 text-2xl font-semibold" style={{ fontFamily: 'var(--font-serif)' }}>
-            每日星图复习卡
-          </h1>
-          <p className="muted text-sm mt-1">
-            把个人知识星图命题与 POE-T 迁移证据自动沉淀为主动回忆卡片，每天 5 分钟对抗遗忘曲线。
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            className="btn ghost text-xs"
-            disabled={syncing}
-            onClick={() => void syncFromGraph()}
-          >
-            <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
-            {syncing ? '同步中…' : '从星图与证据同步卡片'}
-          </button>
-          <button
-            type="button"
-            className="btn primary text-xs"
-            onClick={() => setCreating((v) => !v)}
-          >
-            <Plus size={14} />
-            新建卡片
-          </button>
-        </div>
-      </header>
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {[
-          ['今日待复习', stats.due_count, 'var(--primary)'],
-          ['今日已巩固', stats.reviewed_today, 'var(--ink)'],
-          ['长期已掌握', stats.mastered_count, 'var(--orrery-jade, #2d6a5b)'],
-          ['卡片总数', stats.total_count, 'var(--muted)'],
-        ].map(([lbl, val, col]) => (
-          <div key={String(lbl)} className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3">
-            <div className="text-xs muted">{lbl}</div>
-            <div className="text-2xl font-semibold mt-1 tabular-nums" style={{ color: String(col) }}>
-              {val}
-            </div>
+    <div className="max-w-4xl mx-auto space-y-6 pb-16 md:pb-10">
+      {/* Quiet Editorial Header + Single Status Line (Zero 4-Card Admin KPI Wall) */}
+      <header className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="orrery-section-num">§ 间隔重复 · 主动回忆</div>
+            {embedded ? (
+              <h2
+                className="m-0 text-[20px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink,#1B1A17)]"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                每日复习卡
+              </h2>
+            ) : (
+              <h1
+                className="m-0 text-[24px] sm:text-[27px] font-semibold tracking-[-0.02em] text-[var(--ink,#1B1A17)]"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                每日复习卡
+              </h1>
+            )}
+            <NumberTickerGroup>
+              <p className="m-0 text-[13.5px] text-[var(--muted,#7B7263)] flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>
+                  今日待复习{' '}
+                  <strong className="font-mono font-semibold text-[var(--vermilion,#B84A32)]">
+                    <NumberTicker value={stats.due_count} />
+                  </strong>{' '}
+                  张
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  已掌握{' '}
+                  <strong className="font-mono font-semibold text-[var(--emerald,#2B6E57)]">
+                    <NumberTicker value={stats.mastered_count} />
+                  </strong>{' '}
+                  张
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {stats.reviewed_today > 0 ? (
+                    <>
+                      连续打卡（今日已巩固{' '}
+                      <strong className="font-mono font-semibold text-[var(--ink,#1B1A17)]">
+                        <NumberTicker value={stats.reviewed_today} />
+                      </strong>{' '}
+                      张）
+                    </>
+                  ) : (
+                    '连续打卡'
+                  )}
+                </span>
+              </p>
+            </NumberTickerGroup>
           </div>
-        ))}
-      </div>
 
-      <div className="flex items-center gap-2 flex-wrap">
-        {(['all', 'math', 'physics', 'chemistry'] as const).map((sub) => (
-          <button
-            key={sub}
-            type="button"
-            onClick={() => {
+          <div className="flex items-center gap-2 flex-wrap">
+            <TactileButton
+              variant="outline"
+              size="sm"
+              loading={syncing}
+              iconLeft={<RefreshCw size={13.5} className={syncing ? 'animate-spin' : ''} />}
+              onClick={() => void syncFromGraph()}
+            >
+              {syncing ? '同步中…' : '同步星图卡片'}
+            </TactileButton>
+            <TactileButton
+              variant="primary"
+              size="sm"
+              iconLeft={<Plus size={14} />}
+              onClick={() => setCreating(true)}
+            >
+              新建卡片
+            </TactileButton>
+          </div>
+        </div>
+
+        <div className="border-b border-[var(--line,#DFD7C5)]">
+          <FolioTabs
+            items={FILTER_TABS}
+            value={subjectFilter}
+            onChange={(sub) => {
               setSubjectFilter(sub)
               setFlipped(false)
               setShowHint(false)
             }}
-            className={'btn text-xs !py-1.5 ' + (subjectFilter === sub ? 'primary' : 'ghost')}
-          >
-            {sub === 'all' ? '全部学科' : subCn[sub]}
-          </button>
-        ))}
-      </div>
-
-      {creating && (
-        <form
-          onSubmit={(e) => void addManualCard(e)}
-          className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-3"
-        >
-          <div className="flex items-center justify-between">
-            <strong className="text-sm font-medium">新建主动回忆卡片</strong>
-            <div className="flex items-center gap-1.5">
-              {(['math', 'physics', 'chemistry'] as Subject[]).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  className={'btn text-xs !py-1 !px-2.5 ' + (newSub === s ? 'primary' : 'ghost')}
-                  onClick={() => setNewSub(s)}
-                >
-                  {subCn[s]}
-                </button>
-              ))}
-            </div>
-          </div>
-          <textarea
-            rows={2}
-            value={frontDraft}
-            onChange={(e) => setFrontDraft(e.target.value)}
-            placeholder="正面提问（支持 LaTeX，例如：为什么洛伦兹力永远不做功？）"
-            className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3 text-sm"
+            layoutId="orrery-flashcards-subject-tabs"
+            variant="underline"
+            accent="vermilion"
+            size="sm"
+            ariaLabel="按学科筛选复习卡"
+            className="!border-b-0"
           />
-          <textarea
-            rows={3}
-            value={backDraft}
-            onChange={(e) => setBackDraft(e.target.value)}
-            placeholder="背面解析 / 推导要点…"
-            className="w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3 text-sm"
-          />
-          <div className="flex justify-end gap-2">
-            <button type="button" className="btn ghost text-xs" onClick={() => setCreating(false)}>
-              取消
-            </button>
-            <button
-              type="submit"
-              className="btn primary text-xs"
-              disabled={!frontDraft.trim() || !backDraft.trim()}
-            >
-              保存卡片
-            </button>
-          </div>
-        </form>
-      )}
+        </div>
+      </header>
 
       {loading && !data && <Loading />}
       {error && <ErrorNotice error={error} retry={reload} />}
 
+      {/* Tactile Archival Paper Flashcard Stage */}
       {data && (
-        <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 sm:p-8 shadow-sm">
-          {activeCard ? (
-            <div className="space-y-5">
-              <div className="flex items-center justify-between gap-2 flex-wrap text-xs muted">
-                <span className="inline-flex items-center gap-1.5">
-                  <Layers size={13} />
-                  {subCn[activeCard.subject]} · 已复习 {activeCard.repetitions} 次 · 剩余 {due.length} 张待巩固
-                </span>
-                {activeCard.source_session_id && (
-                  <Link
-                    to={`/learn/${activeCard.source_session_id}`}
-                    className="text-[var(--primary)] underline underline-offset-2"
-                  >
-                    回看原课堂证据
-                  </Link>
-                )}
-              </div>
+        <section aria-label="复习卡台面">
+          <AnimatePresence mode="wait">
+            {activeCard && activeMeta ? (
+              <motion.article
+                key={activeCard.id}
+                initial={{ opacity: 0, y: 8, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.985 }}
+                transition={SPRING_MORPH}
+                className="relative overflow-hidden rounded-[var(--radius-lg,14px)] border border-[var(--line-strong,#C5B9A1)] bg-[var(--surface,#FCF9F2)] shadow-[var(--shadow-md)]"
+              >
+                {/* Archival index-card vermilion top rule */}
+                <div
+                  aria-hidden="true"
+                  className="h-[2.5px] w-full"
+                  style={{ background: 'var(--vermilion, #B84A32)' }}
+                />
 
-              <div className="py-4 border-y border-[var(--line)] min-h-[140px] flex flex-col justify-center">
-                <div className="text-xs uppercase tracking-wider muted mb-2">主动回忆提问</div>
-                <div className="text-base leading-relaxed">
-                  <MarkdownMath markdown={activeCard.front_md} />
-                </div>
-                {activeCard.hint_md && !flipped && (
-                  <div className="mt-3">
-                    {showHint ? (
-                      <div className="text-xs muted bg-[var(--surface-2)] rounded-lg px-3 py-2">
-                        提示：<MathText text={activeCard.hint_md} />
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="text-xs text-[var(--primary)] bg-transparent border-0 p-0 cursor-pointer underline"
-                        onClick={() => setShowHint(true)}
-                      >
-                        显示线索提示
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                <div className="p-6 sm:p-8 space-y-6">
+                  {/* Card Index Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--line,#DFD7C5)] text-[12.5px]">
+                    <div className="inline-flex items-center gap-2.5">
+                      <span className="orrery-section-num">
+                        {activeMeta.numeral} · {activeMeta.label}
+                      </span>
+                      <span className="text-[var(--muted,#7B7263)] tabular-nums">
+                        已巩固 {activeCard.repetitions} 次
+                      </span>
+                    </div>
 
-              {!flipped ? (
-                <div className="flex justify-center pt-1">
-                  <button
-                    type="button"
-                    className="btn primary"
-                    onClick={() => setFlipped(true)}
-                  >
-                    <RotateCw size={15} />
-                    我已在脑中回忆，翻面核对解析
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-5">
-                  <div className="rounded-xl bg-[var(--surface-2)] p-4">
-                    <div className="text-xs muted mb-2">参考解析与证据记录</div>
-                    <MarkdownMath markdown={activeCard.back_md} />
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="text-xs muted text-center">如实评估刚才的回忆清晰度（SM-2 自动调度下次复习）：</div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      {(
-                        [
-                          [1, '重来', '10 分钟后', 'border-[var(--orrery-terra,#c96a42)] text-[var(--orrery-terra,#c96a42)]'],
-                          [2, '困难', '较短间隔', 'border-[var(--orrery-brass,#d49a3a)] text-[var(--amber,#875411)]'],
-                          [3, '良好', '标准递增', 'border-[var(--primary)] text-[var(--primary)]'],
-                          [4, '轻松', '拉长间隔', 'border-[var(--primary)] bg-[var(--soft)] text-[var(--primary)] font-medium'],
-                        ] as const
-                      ).map(([rating, title, sub, cls]) => (
-                        <button
-                          key={rating}
-                          type="button"
-                          disabled={reviewing}
-                          onClick={() => void rateCard(rating)}
-                          className={'rounded-xl border px-3 py-2.5 text-center cursor-pointer bg-transparent transition ' + cls}
+                    <div className="inline-flex items-center gap-3 text-[var(--muted,#7B7263)]">
+                      <span className="tabular-nums font-mono text-[12px]">
+                        剩余{' '}
+                        <strong className="text-[var(--ink,#1B1A17)]">
+                          <NumberTicker value={due.length} />
+                        </strong>{' '}
+                        张
+                      </span>
+                      {activeCard.source_session_id && (
+                        <Link
+                          to={`/learn/${activeCard.source_session_id}`}
+                          className="text-[var(--indigo,#23486A)] underline underline-offset-4 hover:opacity-80"
                         >
-                          <div className="text-sm font-medium">{title}</div>
-                          <div className="text-[11px] opacity-75">{sub}</div>
-                        </button>
-                      ))}
+                          回看原课堂
+                        </Link>
+                      )}
                     </div>
                   </div>
+
+                  {/* Card Front (clickable to flip when unflipped) */}
+                  <div
+                    role={!flipped ? 'button' : undefined}
+                    tabIndex={!flipped ? 0 : undefined}
+                    onClick={(e) => {
+                      if (flipped) return
+                      const sel = window.getSelection()?.toString()
+                      if (sel) return
+                      if ((e.target as HTMLElement).closest('button, a')) return
+                      setFlipped(true)
+                    }}
+                    onKeyDown={(e) => {
+                      if (!flipped && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault()
+                        setFlipped(true)
+                      }
+                    }}
+                    className={
+                      'min-h-[144px] flex flex-col justify-center py-2 ' +
+                      (!flipped ? 'cursor-pointer' : '')
+                    }
+                  >
+                    <div className="text-[11.5px] tracking-wider text-[var(--muted,#7B7263)] mb-2.5">
+                      主动回忆
+                    </div>
+                    <div
+                      className="text-[18px] sm:text-[20px] leading-[1.6] text-[var(--ink,#1B1A17)]"
+                      style={{ fontFamily: 'var(--font-serif)' }}
+                    >
+                      <MarkdownMath markdown={cleanCardFront(activeCard.front_md)} />
+                    </div>
+
+                    {activeCard.hint_md && !flipped && (
+                      <div className="mt-4">
+                        {showHint ? (
+                          <div className="orrery-marginalia py-1">
+                            线索：<MathText text={sanitizeCardCopy(activeCard.hint_md)} />
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--brass,#B67822)] bg-transparent border-0 p-0 cursor-pointer hover:underline underline-offset-4"
+                            onClick={() => setShowHint(true)}
+                          >
+                            <Lightbulb size={13} />
+                            <span>查看线索</span>
+                            <kbd className="orrery-kbd">H</kbd>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Flip Action or Revealed Answer + Tactile SM-2 Rating */}
+                  <AnimatePresence mode="wait">
+                    {!flipped ? (
+                      <motion.div
+                        key="front-cta"
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.18 }}
+                        className="flex flex-col items-center gap-2 pt-2 border-t border-[var(--line,#DFD7C5)]"
+                      >
+                        <TactileButton
+                          variant="primary"
+                          size="md"
+                          sound="thunk"
+                          iconLeft={<RotateCw size={14} />}
+                          onClick={() => setFlipped(true)}
+                        >
+                          <span>翻面核对解析</span>
+                          <kbd className="orrery-kbd !bg-white/15 !border-white/25 !text-current !shadow-none ml-1">
+                            Space
+                          </kbd>
+                        </TactileButton>
+                        <span className="text-[11.5px] text-[var(--muted,#7B7263)]">
+                          点击卡片任意处或按空格键翻面
+                        </span>
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key="back-reveal"
+                        initial={{ opacity: 0, y: 12, scale: 0.985 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={SPRING_MORPH}
+                        className="space-y-5 pt-4 border-t border-[var(--line,#DFD7C5)]"
+                      >
+                        <div className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface-2,#EFE8D9)]/75 p-4 sm:p-5">
+                          <div className="text-[11.5px] font-medium text-[var(--muted,#7B7263)] mb-2">
+                            参考解析
+                          </div>
+                          <div className="text-[15px] leading-[1.68] text-[var(--ink,#1B1A17)]">
+                            <MarkdownMath markdown={sanitizeCardCopy(activeCard.back_md)} />
+                          </div>
+                        </div>
+
+                        <div className="space-y-2.5">
+                          <div className="text-[12px] text-[var(--muted,#7B7263)] text-center">
+                            评估回忆清晰度，系统自动安排下次复习间隔
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                            {RATING_OPTIONS.map((opt) => (
+                              <TactileButton
+                                key={opt.rating}
+                                variant="outline"
+                                size="md"
+                                sound="click"
+                                disabled={reviewing}
+                                onClick={() => void rateCard(opt.rating)}
+                                className="!flex-col !h-auto !py-2.5 !px-3 !gap-0.5 w-full"
+                                style={{
+                                  borderColor: `color-mix(in srgb, ${opt.colorVar} 46%, var(--line))`,
+                                  backgroundColor: opt.softVar,
+                                  color: opt.colorVar,
+                                }}
+                              >
+                                <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold">
+                                  <span>{opt.label}</span>
+                                  <kbd className="orrery-kbd">{opt.keyHint}</kbd>
+                                </span>
+                                <span className="text-[11px] opacity-80 font-normal">
+                                  {opt.hint}
+                                </span>
+                              </TactileButton>
+                            ))}
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
-              )}
-            </div>
-          ) : (
-            <div className="py-10 text-center space-y-3">
-              <CheckCircle2 size={32} className="mx-auto text-[var(--primary)]" />
-              <h3 className="m-0 text-lg font-medium" style={{ fontFamily: 'var(--font-serif)' }}>
-                {stats.total_count > 0 ? '今日待复习卡片已全部完成' : '还没有复习卡片'}
-              </h3>
-              <p className="muted text-sm max-w-md mx-auto">
-                {stats.total_count > 0
-                  ? '干得漂亮！所有星图命题均已按遗忘曲线安排下次巩固，你可以回到沉浸讲堂继续攻克新题。'
-                  : '在「沉浸讲堂」完成 POE-T 探究点亮个人星图后，点击上方「从星图与证据同步卡片」即可一键生成。'}
-              </p>
-              <div className="flex justify-center gap-2 pt-2">
-                <button type="button" className="btn ghost text-xs" onClick={() => void syncFromGraph()}>
-                  <Sparkles size={14} /> 同步星图卡片
-                </button>
-                <Link to="/learn" className="btn primary text-xs no-underline">
-                  回到沉浸讲堂
-                </Link>
-              </div>
-            </div>
-          )}
+              </motion.article>
+            ) : (
+              <motion.div
+                key="empty-stage"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={SPRING_MORPH}
+                className="rounded-[var(--radius-lg,14px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] py-12 px-6 text-center space-y-3 shadow-[var(--shadow-sm)]"
+              >
+                <CheckCircle2 size={30} className="mx-auto text-[var(--emerald,#2B6E57)]" />
+                <h3
+                  className="m-0 text-[20px] font-semibold text-[var(--ink,#1B1A17)]"
+                  style={{ fontFamily: 'var(--font-serif)' }}
+                >
+                  {stats.total_count > 0 ? '今日复习卡已全部巩固完毕' : '卡盒里还没有复习卡'}
+                </h3>
+                <p className="m-0 text-[14px] text-[var(--muted,#7B7263)] max-w-md mx-auto leading-relaxed">
+                  {stats.total_count > 0
+                    ? '所有概念都已按记忆曲线安排下次复测，可以回到书房继续探索新的专题。'
+                    : '在书房完成探究并点亮个人星图后，点击「同步星图卡片」即可自动生成复习卡。'}
+                </p>
+                <div className="flex items-center justify-center gap-2.5 pt-2">
+                  <TactileButton
+                    variant="outline"
+                    size="sm"
+                    loading={syncing}
+                    iconLeft={<Sparkles size={13.5} />}
+                    onClick={() => void syncFromGraph()}
+                  >
+                    同步星图卡片
+                  </TactileButton>
+                  <Link
+                    to="/learn"
+                    className="orrery-btn orrery-btn--primary orrery-btn--sm no-underline"
+                  >
+                    前往书房学习
+                  </Link>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </section>
       )}
 
+      {/* Clean Scannable Archival List Below */}
       {allCards.length > 0 && (
-        <section className="space-y-2.5">
-          <h2 className="text-sm font-medium muted m-0">全部卡片清单（{allCards.length}）</h2>
-          <div className="grid sm:grid-cols-2 gap-3">
-            {allCards.slice(0, 20).map((c) => (
-              <div
-                key={c.id}
-                className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 flex items-start justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="text-[11px] muted mb-1">
-                    {subCn[c.subject]} · {c.is_due ? '今日待复习' : `${c.interval_days} 天后复测`} · 重复 {c.repetitions} 次
-                  </div>
-                  <div className="text-sm line-clamp-2 text-[var(--ink)]">
-                    <MathText text={c.front_md} />
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="icon-btn !w-7 !h-7 shrink-0"
-                  onClick={() => void removeCard(c.id)}
-                  aria-label="删除卡片"
+        <section className="space-y-3 pt-2">
+          <div className="flex items-baseline justify-between gap-2 border-b border-[var(--line,#DFD7C5)] pb-2">
+            <h2
+              className="m-0 text-[15px] font-semibold text-[var(--ink,#1B1A17)]"
+              style={{ fontFamily: 'var(--font-serif)' }}
+            >
+              藏卡目录
+            </h2>
+            <span className="text-[12px] text-[var(--muted,#7B7263)] font-mono tabular-nums">
+              共 {allCards.length} 张
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {allCards.slice(0, 24).map((c) => {
+              const sm = SUB_META[c.subject] ?? SUB_META.math
+              const cleanedTitle = cleanCardFront(c.front_md)
+              return (
+                <div
+                  key={c.id}
+                  className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] px-4 py-3 flex items-start justify-between gap-3 transition-colors hover:border-[var(--line-strong,#C5B9A1)]"
                 >
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px]">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-2,#4A443A)]">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: sm.dot }}
+                        />
+                        {sm.label}
+                      </span>
+                      <span
+                        className={
+                          'font-mono tabular-nums ' +
+                          (c.is_due
+                            ? 'text-[var(--vermilion,#B84A32)] font-medium'
+                            : 'text-[var(--muted,#7B7263)]')
+                        }
+                      >
+                        {c.is_due ? '今日待复习' : `${c.interval_days} 天后复测`}
+                      </span>
+                      <span className="text-[var(--muted,#7B7263)] font-mono tabular-nums">
+                        {c.repetitions} 次
+                      </span>
+                    </div>
+                    <div className="text-[14px] leading-snug line-clamp-2 text-[var(--ink,#1B1A17)]">
+                      <MathText text={cleanedTitle} />
+                    </div>
+                  </div>
+                  <TactileButton
+                    variant="ghost"
+                    size="xs"
+                    className="!px-1.5 shrink-0 text-[var(--muted,#7B7263)] hover:!text-[var(--crimson,#B43C38)]"
+                    onClick={() => void removeCard(c.id)}
+                    aria-label="删除卡片"
+                    title="删除卡片"
+                  >
+                    <Trash2 size={13} />
+                  </TactileButton>
+                </div>
+              )
+            })}
           </div>
         </section>
       )}
+
+      {/* New Card SpatialModal */}
+      <SpatialModal
+        open={creating}
+        onOpenChange={(open) => {
+          if (!open && !savingNew) setCreating(false)
+        }}
+        sectionMarker="§ 手写藏卡"
+        title="新建主动回忆卡片"
+        description="支持行内与独立 LaTeX 公式，保存后将按记忆曲线纳入每日复习。"
+        size="md"
+        disablePointerDismissal={savingNew}
+      >
+        <form className="space-y-4" onSubmit={(e) => void addManualCard(e)}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-[var(--ink-2,#4A443A)]">所属学科</span>
+            <FolioTabs
+              items={CREATE_SUB_TABS}
+              value={newSub}
+              onChange={setNewSub}
+              layoutId="orrery-flashcards-create-sub"
+              variant="pill"
+              accent="indigo"
+              size="sm"
+            />
+          </div>
+
+          <label className="grid gap-1.5 text-[13px] font-medium text-[var(--ink,#1B1A17)]">
+            正面概念 / 提问
+            <textarea
+              rows={2}
+              required
+              value={frontDraft}
+              onChange={(e) => setFrontDraft(e.target.value)}
+              placeholder="例如：为什么洛伦兹力永远不对带电粒子做功？"
+              className="field w-full text-sm"
+            />
+          </label>
+
+          <label className="grid gap-1.5 text-[13px] font-medium text-[var(--ink,#1B1A17)]">
+            背面解析 / 推导要点
+            <textarea
+              rows={4}
+              required
+              value={backDraft}
+              onChange={(e) => setBackDraft(e.target.value)}
+              placeholder="写下核心推导、关键公式或易错边界…"
+              className="field w-full text-sm"
+            />
+          </label>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <TactileButton
+              variant="ghost"
+              size="sm"
+              disabled={savingNew}
+              onClick={() => setCreating(false)}
+            >
+              取消
+            </TactileButton>
+            <TactileButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={savingNew}
+              disabled={!frontDraft.trim() || !backDraft.trim()}
+            >
+              {savingNew ? '保存中…' : '存入卡盒'}
+            </TactileButton>
+          </div>
+        </form>
+      </SpatialModal>
     </div>
   )
 }

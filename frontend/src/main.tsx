@@ -1,8 +1,12 @@
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
+import { MotionConfig } from 'motion/react'
+import { Toaster } from 'sonner'
 import { selectUser } from './api'
 import App from './App'
+import { TactileFeedbackProvider } from './design'
 import './styles.css'
+import './design/tokens.css'
 
 // Keep bookmarks created by the previous hash router working.
 if (location.hash.startsWith('#/'))
@@ -17,7 +21,27 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-    <App initialUser={initialUser} />
-  </BrowserRouter>,
+  <MotionConfig reducedMotion="user">
+    <TactileFeedbackProvider>
+      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <App initialUser={initialUser} />
+        <Toaster
+          position="bottom-right"
+          visibleToasts={4}
+          toastOptions={{
+            className: 'orrery-sonner-toast',
+            style: {
+              background: 'var(--surface)',
+              color: 'var(--ink)',
+              border: '1px solid var(--line-strong)',
+              boxShadow: 'var(--shadow-md)',
+              fontFamily: 'var(--font-sans)',
+              fontSize: '0.84rem',
+              borderRadius: 'var(--radius-md)',
+            },
+          }}
+        />
+      </BrowserRouter>
+    </TactileFeedbackProvider>
+  </MotionConfig>,
 )

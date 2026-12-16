@@ -240,7 +240,7 @@ def apply_evidence_to_graph(
         user_id=user_id,
         slug=slug,
         title=node_title[:120],
-        statement=(statement or f"在「{session.title}」中通过 POE-T 探究建立的概念节点")[:600],
+        statement=(statement or f"在「{session.title}」分步推演中整理的核心概念")[:600],
         subject=session.subject,
         cluster_label=session.title[:100],
         source_type="session",

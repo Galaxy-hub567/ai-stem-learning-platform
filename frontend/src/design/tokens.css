@@ -1,0 +1,1513 @@
+/* ==========================================================================
+   Orrery v5 — Style C "Mathematician's Private Study" Design Tokens & Styles
+   Locked via DESIGN.md. Zero color collapse. Paper default + Night Lamp.
+   ========================================================================== */
+
+:root,
+:root[data-theme='paper'],
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* --- Surfaces (Archival Cotton Paper) --- */
+  --bg: #F6F1E7;
+  --surface: #FCF9F2;
+  --surface-2: #EFE8D9;
+  --rail: #EFE9DB;
+  --constellation-sky: #090B0E;
+
+  /* --- Ink & Marginalia --- */
+  --ink: #1B1A17;
+  --ink-2: #4A443A;
+  --muted: #7B7263;
+
+  /* --- Hairline Rules & Interactive Control Boundaries (>= 3:1) --- */
+  --line: #DFD7C5;
+  --line-strong: #C5B9A1;
+
+  /* --- Five Distinct Semantic Pigments (Zero Color Collapse) --- */
+  --indigo: #23486A;
+  --vermilion: #B84A32;
+  --brass: #B67822;
+  --emerald: #2B6E57;
+  --crimson: #B43C38;
+
+  /* --- On-Pigment Accessible Foreground Tokens (WCAG AA) --- */
+  --on-indigo: #FCF9F2;
+  --on-vermilion: #FCF9F2;
+  --on-brass: #1B1A17;
+  --on-emerald: #FCF9F2;
+  --on-crimson: #FCF9F2;
+
+  /* --- Translucent Pigment Washes --- */
+  --indigo-soft: rgba(35, 72, 106, 0.10);
+  --indigo-wash: rgba(35, 72, 106, 0.055);
+  --vermilion-soft: rgba(184, 74, 50, 0.11);
+  --brass-soft: rgba(182, 120, 34, 0.13);
+  --emerald-soft: rgba(43, 110, 87, 0.11);
+  --crimson-soft: rgba(180, 60, 56, 0.11);
+
+  /* --- Brass Machined Metallic Gradient Stops --- */
+  --brass-hi: #DFAA55;
+  --brass-mid: #B67822;
+  --brass-lo: #8C5913;
+  --brass-rim: #6E450C;
+
+  /* --- Warm Archival Shadows & Overlays --- */
+  --shadow-sm:
+    0 1px 2px rgba(27, 26, 23, 0.06),
+    0 0 0 1px rgba(27, 26, 23, 0.04);
+  --shadow-md:
+    0 10px 28px -8px rgba(27, 26, 23, 0.14),
+    0 2px 6px rgba(27, 26, 23, 0.06),
+    0 0 0 1px var(--line);
+  --shadow-lg:
+    0 24px 60px -16px rgba(27, 26, 23, 0.22),
+    0 4px 14px rgba(27, 26, 23, 0.08),
+    0 0 0 1px var(--line-strong);
+  --shadow-hover:
+    0 6px 16px -6px rgba(182, 120, 34, 0.22),
+    0 2px 6px rgba(27, 26, 23, 0.08);
+  --backdrop: rgba(27, 26, 23, 0.34);
+
+  /* --- Paper Grain Texture Opacities --- */
+  --paper-dot: rgba(74, 68, 58, 0.045);
+  --paper-sheen: rgba(255, 253, 248, 0.55);
+  --spine-shadow: rgba(27, 26, 23, 0.05);
+
+  /* --- Legacy Aliases (Clean Style C Inheritance; --primary != --teal) --- */
+  --paper: var(--bg);
+  --secondary: var(--ink-2);
+  --primary: var(--indigo);
+  --accent: var(--vermilion);
+  --blue: var(--indigo);
+  --teal: var(--emerald);
+  --amber: var(--brass);
+  --rose: var(--crimson);
+  --soft: var(--indigo-soft);
+  --glow: var(--indigo-soft);
+  --mint: var(--emerald-soft);
+  --warn: var(--brass-soft);
+  --alert: var(--crimson-soft);
+  --contrast: rgba(74, 68, 58, 0.22);
+  --orrery-jade: var(--emerald);
+  --orrery-terra: var(--vermilion);
+  --orrery-brass: var(--brass);
+
+  /* --- Typography --- */
+  --font-serif:
+    'Source Serif 4',
+    'Noto Serif SC',
+    'Songti SC',
+    'STSong',
+    Georgia,
+    'Times New Roman',
+    serif;
+  --font-sans:
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei',
+    sans-serif;
+  --font-mono:
+    'JetBrains Mono',
+    'SFMono-Regular',
+    ui-monospace,
+    'Cascadia Mono',
+    Consolas,
+    monospace;
+
+  /* --- Motion Curves --- */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-spring-css: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* --- Layout & Radii --- */
+  --rail-width: 56px;
+  --measure: 68ch;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+/* --- Secondary Reading World: Night Lamp (夜读台灯) --- */
+:root[data-theme='night-lamp'],
+:root[data-theme='aurora'] {
+  color-scheme: dark;
+
+  --bg: #161513;
+  --surface: #1E1C19;
+  --surface-2: #12110F;
+  --rail: #12110F;
+  --constellation-sky: #090B0E;
+
+  --ink: #ECE4D4;
+  --ink-2: #C8BDA9;
+  --muted: #938876;
+
+  --line: #2F2B25;
+  --line-strong: #4A4338;
+
+  --indigo: #6E9EC9;
+  --vermilion: #E0785E;
+  --brass: #D8A34F;
+  --emerald: #5AB895;
+  --crimson: #E06B67;
+
+  --on-indigo: #12110F;
+  --on-vermilion: #12110F;
+  --on-brass: #12110F;
+  --on-emerald: #12110F;
+  --on-crimson: #12110F;
+
+  --indigo-soft: rgba(110, 158, 201, 0.16);
+  --indigo-wash: rgba(110, 158, 201, 0.09);
+  --vermilion-soft: rgba(224, 120, 94, 0.16);
+  --brass-soft: rgba(216, 163, 79, 0.16);
+  --emerald-soft: rgba(90, 184, 149, 0.15);
+  --crimson-soft: rgba(224, 107, 103, 0.15);
+
+  --brass-hi: #F0C678;
+  --brass-mid: #D8A34F;
+  --brass-lo: #A47429;
+  --brass-rim: #7B541A;
+
+  --shadow-sm:
+    0 1px 2px rgba(0, 0, 0, 0.42),
+    0 0 0 1px rgba(236, 228, 212, 0.05);
+  --shadow-md:
+    0 14px 36px -8px rgba(0, 0, 0, 0.60),
+    0 2px 8px rgba(0, 0, 0, 0.36),
+    0 0 0 1px var(--line-strong);
+  --shadow-lg:
+    0 28px 70px -16px rgba(0, 0, 0, 0.72),
+    0 4px 18px rgba(0, 0, 0, 0.44),
+    0 0 0 1px var(--line-strong);
+  --shadow-hover:
+    0 8px 20px -6px rgba(216, 163, 79, 0.22),
+    0 2px 8px rgba(0, 0, 0, 0.48);
+  --backdrop: rgba(8, 7, 6, 0.68);
+
+  --paper-dot: rgba(236, 228, 212, 0.032);
+  --paper-sheen: rgba(216, 163, 79, 0.045);
+  --spine-shadow: rgba(0, 0, 0, 0.38);
+
+  --contrast: rgba(200, 189, 169, 0.22);
+}
+
+/* ==========================================================================
+   Editorial Surfaces, Dividers, Marginalia & Monograph Tables
+   ========================================================================== */
+
+/* Archival cotton drafting-paper grain (Paper) / warm lamp-lit matte (Night Lamp) */
+.orrery-paper-surface {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 18% 8%, var(--paper-sheen), transparent 52%),
+    radial-gradient(var(--paper-dot) 0.75px, transparent 0.75px),
+    radial-gradient(var(--paper-dot) 0.65px, transparent 0.65px);
+  background-size: 100% 100%, 24px 24px, 12px 12px;
+  background-position: 0 0, 0 0, 6px 6px;
+}
+
+:root[data-theme='night-lamp'] .orrery-paper-surface,
+:root[data-theme='aurora'] .orrery-paper-surface {
+  background-image:
+    radial-gradient(ellipse 72% 48% at 50% -6%, var(--paper-sheen), transparent 68%),
+    radial-gradient(var(--paper-dot) 0.65px, transparent 0.65px);
+  background-size: 100% 100%, 22px 22px;
+  background-position: 0 0, 0 0;
+}
+
+/* Vertical book-spine divider */
+.orrery-spine {
+  position: relative;
+  width: 1px;
+  flex-shrink: 0;
+  align-self: stretch;
+  background: var(--line);
+  box-shadow:
+    -1px 0 0 var(--spine-shadow),
+    1px 0 3px var(--spine-shadow);
+}
+
+.orrery-spine--horizontal {
+  width: 100%;
+  height: 1px;
+  box-shadow: 0 1px 0 var(--spine-shadow);
+}
+
+/* Vermilion scholarly section numeral (§ 01) */
+.orrery-section-num {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.28em;
+  font-family: var(--font-serif);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  color: var(--vermilion);
+  user-select: none;
+}
+
+/* Sepia marginalia notes (12.5px) */
+.orrery-marginalia {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--muted);
+  border-left: 1.5px solid var(--line-strong);
+  padding-left: 0.75rem;
+}
+
+/* Tufte / LaTeX booktabs three-line scientific monograph table */
+.orrery-monograph-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  border-top: 1.5px solid var(--ink);
+  border-bottom: 1.5px solid var(--ink);
+  background: transparent;
+}
+
+.orrery-monograph-table caption {
+  caption-side: top;
+  text-align: left;
+  padding: 0 0 0.5rem;
+  font-family: var(--font-serif);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.orrery-monograph-table thead th {
+  padding: 0.55rem 0.7rem;
+  text-align: left;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line-strong);
+  border-left: none;
+  border-right: none;
+  white-space: nowrap;
+}
+
+.orrery-monograph-table tbody td {
+  padding: 0.52rem 0.7rem;
+  color: var(--ink-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  border-left: none;
+  border-right: none;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.orrery-monograph-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.orrery-monograph-table .is-num,
+.orrery-monograph-table td[data-numeric='true'],
+.orrery-monograph-table th[data-numeric='true'] {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-monograph-table tbody tr {
+    transition: background-color 140ms var(--ease-out);
+  }
+  .orrery-monograph-table tbody tr:hover {
+    background: var(--indigo-wash);
+  }
+}
+
+/* ==========================================================================
+   Primitive: TactileButton (.orrery-btn)
+   ========================================================================== */
+
+.orrery-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  line-height: 1.2;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    box-shadow 180ms var(--ease-out);
+}
+
+.orrery-btn:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+.orrery-btn:disabled,
+.orrery-btn[aria-disabled='true'] {
+  opacity: 0.48;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Sizes */
+.orrery-btn--xs {
+  min-height: 26px;
+  padding: 0.22rem 0.52rem;
+  font-size: 0.75rem;
+  border-radius: var(--radius-xs);
+}
+
+.orrery-btn--sm {
+  min-height: 32px;
+  padding: 0.36rem 0.76rem;
+  font-size: 0.8125rem;
+}
+
+.orrery-btn--md {
+  min-height: 38px;
+  padding: 0.48rem 1rem;
+  font-size: 0.875rem;
+  border-radius: 8px;
+}
+
+/* Variants */
+.orrery-btn--primary {
+  background: var(--indigo);
+  color: var(--on-indigo);
+  border-color: color-mix(in srgb, var(--indigo) 84%, var(--ink));
+  box-shadow: var(--shadow-sm);
+}
+
+.orrery-btn--vermilion {
+  background: var(--vermilion);
+  color: var(--on-vermilion);
+  border-color: color-mix(in srgb, var(--vermilion) 84%, var(--ink));
+  box-shadow: var(--shadow-sm);
+}
+
+.orrery-btn--brass {
+  background: linear-gradient(180deg, var(--brass-hi) 0%, var(--brass-mid) 100%);
+  color: var(--on-brass);
+  border-color: var(--brass-lo);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    var(--shadow-sm);
+}
+
+.orrery-btn--outline {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line-strong);
+  box-shadow: 0 1px 1px rgba(27, 26, 23, 0.04);
+}
+
+.orrery-btn--subtle {
+  background: var(--surface-2);
+  color: var(--ink-2);
+  border-color: transparent;
+}
+
+.orrery-btn--ghost {
+  background: transparent;
+  color: var(--ink-2);
+  border-color: transparent;
+}
+
+.orrery-btn[data-active='true'].orrery-btn--outline,
+.orrery-btn[data-active='true'].orrery-btn--subtle,
+.orrery-btn[data-active='true'].orrery-btn--ghost {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+  border-color: color-mix(in srgb, var(--indigo) 38%, transparent);
+}
+
+.orrery-btn__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.orrery-btn__spinner {
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 999px;
+  border: 1.75px solid currentColor;
+  border-right-color: transparent;
+  animation: orrery-spin 0.72s linear infinite;
+}
+
+@keyframes orrery-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-btn--primary:not(:disabled):hover {
+    background: color-mix(in srgb, var(--indigo) 90%, var(--ink));
+    box-shadow: var(--shadow-hover);
+  }
+  .orrery-btn--vermilion:not(:disabled):hover {
+    background: color-mix(in srgb, var(--vermilion) 90%, var(--ink));
+    box-shadow: var(--shadow-hover);
+  }
+  .orrery-btn--brass:not(:disabled):hover {
+    filter: brightness(1.04);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.38),
+      var(--shadow-hover);
+  }
+  .orrery-btn--outline:not(:disabled):hover {
+    border-color: var(--brass);
+    color: var(--ink);
+    box-shadow: var(--shadow-hover);
+  }
+  .orrery-btn--subtle:not(:disabled):hover {
+    background: color-mix(in srgb, var(--surface-2) 65%, var(--line));
+    color: var(--ink);
+  }
+  .orrery-btn--ghost:not(:disabled):hover {
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+}
+
+/* ==========================================================================
+   Primitive: FolioTabs (.orrery-tabs)
+   ========================================================================== */
+
+.orrery-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.orrery-tabs--vertical {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.orrery-tabs--underline {
+  border-bottom: 1px solid var(--line);
+  gap: 0.35rem;
+}
+
+.orrery-tabs--pill {
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.orrery-tabs--rail {
+  width: 100%;
+  padding: 0 4px;
+  gap: 0.3rem;
+}
+
+.orrery-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  z-index: 0;
+  transition: color 150ms var(--ease-out);
+}
+
+.orrery-tab:focus {
+  outline: none;
+}
+
+.orrery-tab:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.orrery-tab:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.orrery-tab:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orrery-tab--sm {
+  padding: 0.34rem 0.68rem;
+  font-size: 0.8125rem;
+}
+
+.orrery-tab--md {
+  padding: 0.48rem 0.85rem;
+  font-size: 0.875rem;
+}
+
+.orrery-tabs--rail .orrery-tab {
+  width: 100%;
+  flex-direction: column;
+  padding: 0.48rem 0.25rem;
+  gap: 0.2rem;
+  font-size: 0.6875rem;
+  border-radius: var(--radius-sm);
+}
+
+.orrery-tab[aria-selected='true'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.orrery-tab__content {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+}
+
+.orrery-tabs--rail .orrery-tab__content {
+  flex-direction: column;
+}
+
+.orrery-tab__badge {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0.04rem 0.34rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.orrery-tab[aria-selected='true'] .orrery-tab__badge {
+  background: var(--vermilion-soft);
+  color: var(--vermilion);
+}
+
+/* Gliding indicators */
+.orrery-tab__indicator {
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.orrery-tab__indicator--underline {
+  left: 0.35rem;
+  right: 0.35rem;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--tab-accent, var(--vermilion));
+}
+
+.orrery-tab__indicator--pill {
+  inset: 0;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--line);
+}
+
+.orrery-tab__indicator--rail {
+  inset: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--line);
+}
+
+.orrery-tab__indicator--rail::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 22%;
+  bottom: 22%;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--tab-accent, var(--vermilion));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-tab:not(:disabled):not([aria-selected='true']):hover {
+    color: var(--ink);
+  }
+}
+
+/* ==========================================================================
+   Primitive: OriginPopover & ScholarCitation
+   ========================================================================== */
+
+.orrery-popover-positioner {
+  z-index: 70;
+}
+
+.orrery-popover {
+  max-width: min(360px, calc(100vw - 24px));
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 0.78rem 0.92rem;
+  overscroll-behavior: contain;
+  transform-origin: var(--transform-origin, center top);
+  will-change: transform, opacity, filter;
+}
+
+.orrery-popover:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+/* Scholarly footnote chip (§ 1 / 注 2) */
+.orrery-citation-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.16em;
+  padding: 0.06rem 0.38rem;
+  margin: 0 0.14rem;
+  vertical-align: 0.08em;
+  border-radius: var(--radius-xs);
+  border: 1px solid color-mix(in srgb, var(--citation-color, var(--vermilion)) 34%, var(--line));
+  background: color-mix(in srgb, var(--citation-color, var(--vermilion)) 8%, var(--surface));
+  color: var(--citation-color, var(--vermilion));
+  font-family: var(--font-serif);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    box-shadow 140ms var(--ease-out);
+}
+
+.orrery-citation-chip:focus-visible {
+  outline: 2px solid var(--citation-color, var(--vermilion));
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-citation-chip:hover {
+    background: color-mix(in srgb, var(--citation-color, var(--vermilion)) 15%, var(--surface));
+    border-color: var(--citation-color, var(--vermilion));
+    box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--citation-color, var(--vermilion)) 35%, transparent);
+  }
+}
+
+.orrery-citation-slip {
+  width: min(328px, calc(100vw - 24px));
+  padding: 0;
+  overflow: hidden;
+}
+
+.orrery-citation-slip__rule {
+  height: 2.5px;
+  width: 100%;
+  background: var(--citation-color, var(--vermilion));
+}
+
+.orrery-citation-slip__body {
+  padding: 0.78rem 0.92rem 0.82rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.48rem;
+}
+
+.orrery-citation-slip__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.orrery-citation-slip__marker {
+  font-family: var(--font-serif);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--citation-color, var(--vermilion));
+  flex-shrink: 0;
+}
+
+.orrery-citation-slip__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.orrery-citation-slip__quote {
+  margin: 0;
+  font-size: 0.835rem;
+  line-height: 1.62;
+  color: var(--ink-2);
+}
+
+.orrery-citation-slip__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.orrery-citation-slip__loc {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0.08rem 0.36rem;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Primitive: BrassRulerSlider (.orrery-brass-slider)
+   Engraved drafting ruler + machined brass diamond thumb + inline numeric edit
+   ========================================================================== */
+
+.orrery-brass-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: 100%;
+  user-select: none;
+  --slider-accent: var(--brass);
+}
+
+.orrery-brass-slider[data-disabled='true'] {
+  opacity: 0.52;
+  pointer-events: none;
+}
+
+.orrery-brass-slider__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.orrery-brass-slider__label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ink-2);
+  line-height: 1.3;
+}
+
+.orrery-brass-slider__symbol {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+
+.orrery-brass-slider__readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.16rem;
+  padding: 0.12rem 0.42rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    color 140ms var(--ease-out);
+}
+
+.orrery-brass-slider__readout[data-editable='false'] {
+  cursor: default;
+}
+
+.orrery-brass-slider__readout:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-brass-slider__readout[data-editable='true']:hover {
+    background: var(--surface-2);
+    border-color: var(--line-strong);
+    color: var(--indigo);
+  }
+}
+
+.orrery-brass-slider__unit {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.orrery-brass-slider__input {
+  width: 5.5rem;
+  padding: 0.12rem 0.38rem;
+  border-radius: var(--radius-xs);
+  border: 1.5px solid var(--brass);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--brass-soft);
+}
+
+.orrery-brass-slider__control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.orrery-brass-slider__track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  box-shadow: inset 0 1px 1.5px rgba(27, 26, 23, 0.12);
+}
+
+.orrery-brass-slider__indicator {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--slider-accent) 72%, var(--surface)) 0%,
+    var(--slider-accent) 100%
+  );
+}
+
+/* Engraved drafting-ruler tick marks along track */
+.orrery-brass-slider__ticks {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  margin-top: 5px;
+  height: 7px;
+  pointer-events: none;
+}
+
+.orrery-brass-slider__tick {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 4px;
+  transform: translateX(-50%);
+  background: var(--line-strong);
+  opacity: 0.72;
+}
+
+.orrery-brass-slider__tick--major {
+  height: 7px;
+  background: var(--muted);
+  opacity: 0.85;
+}
+
+/* Raised machined brass diamond thumb (rotate 45deg) */
+.orrery-brass-slider__thumb-anchor {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  outline: none;
+  cursor: grab;
+  z-index: 2;
+}
+
+.orrery-brass-slider__thumb-anchor:active,
+.orrery-brass-slider__thumb-anchor[data-dragging] {
+  cursor: grabbing;
+}
+
+.orrery-brass-slider__thumb-anchor:focus-visible .orrery-brass-slider__diamond,
+.orrery-brass-slider__thumb-anchor:has(:focus-visible) .orrery-brass-slider__diamond {
+  box-shadow:
+    0 0 0 3px var(--surface),
+    0 0 0 5px var(--indigo),
+    0 2px 6px rgba(27, 26, 23, 0.25);
+}
+
+.orrery-brass-slider__diamond {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: linear-gradient(135deg, var(--brass-hi) 0%, var(--brass-mid) 54%, var(--brass-lo) 100%);
+  border: 1px solid var(--brass-rim);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 2px 5px rgba(27, 26, 23, 0.28);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.orrery-brass-slider__diamond::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 1px;
+  background: linear-gradient(135deg, rgba(255, 252, 244, 0.55), transparent);
+}
+
+.orrery-brass-slider__bounds {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.orrery-brass-slider__hint {
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   Primitive: SpatialModal & SpatialDrawer
+   ========================================================================== */
+
+.orrery-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: var(--backdrop);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.orrery-modal-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 81;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: none;
+}
+
+.orrery-modal {
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: calc(100dvh - 2rem);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  will-change: transform, opacity, filter;
+}
+
+.orrery-modal--sm { max-width: 420px; }
+.orrery-modal--md { max-width: 560px; }
+.orrery-modal--lg { max-width: 740px; }
+.orrery-modal--xl { max-width: 960px; }
+
+.orrery-modal__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.9rem;
+  padding: 1.1rem 1.25rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.orrery-modal__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+  min-width: 0;
+}
+
+.orrery-modal__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.1875rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.orrery-modal__desc {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.orrery-modal__body {
+  padding: 1.1rem 1.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.orrery-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  padding: 0.85rem 1.25rem;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.orrery-modal__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.orrery-modal__close:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-modal__close:hover {
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+}
+
+/* Vaul SpatialDrawer */
+.orrery-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: var(--backdrop);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.orrery-drawer-content {
+  position: fixed;
+  z-index: 81;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg);
+  overscroll-behavior: contain;
+  outline: none;
+}
+
+.orrery-drawer-content--bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 88dvh;
+  border-bottom: none;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+}
+
+.orrery-drawer-content--top {
+  left: 0;
+  right: 0;
+  top: 0;
+  max-height: 85dvh;
+  border-top: none;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+}
+
+.orrery-drawer-content--right {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 92vw);
+  border-right: none;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+}
+
+.orrery-drawer-content--left {
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: min(440px, 92vw);
+  border-left: none;
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+
+.orrery-drawer__handle {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  margin: 0.65rem auto 0.25rem;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Primitive: CommandPalette (.orrery-cmdk)
+   ========================================================================== */
+
+.orrery-cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--backdrop);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.orrery-cmdk-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 91;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 110px) 1rem 1.5rem;
+  pointer-events: none;
+}
+
+.orrery-cmdk {
+  pointer-events: auto;
+  width: min(580px, 100%);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  will-change: transform, opacity, filter;
+}
+
+.orrery-cmdk__input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.82rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.orrery-cmdk__search-icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.orrery-cmdk__input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  outline: none;
+}
+
+.orrery-cmdk__input::placeholder {
+  color: var(--muted);
+}
+
+.orrery-cmdk__list {
+  max-height: min(380px, 52dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.45rem;
+}
+
+.orrery-cmdk__empty {
+  padding: 2rem 1rem;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.orrery-cmdk [cmdk-group-heading] {
+  padding: 0.45rem 0.65rem 0.28rem;
+  font-family: var(--font-serif);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  user-select: none;
+}
+
+.orrery-cmdk [cmdk-separator] {
+  height: 1px;
+  margin: 0.35rem 0.5rem;
+  background: var(--line);
+}
+
+.orrery-cmdk__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.56rem 0.7rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.875rem;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 110ms var(--ease-out), color 110ms var(--ease-out);
+}
+
+.orrery-cmdk__item[data-selected='true'] {
+  background: var(--indigo-soft);
+  color: var(--ink);
+}
+
+.orrery-cmdk__item[data-selected='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--vermilion);
+}
+
+.orrery-cmdk__item[data-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orrery-cmdk__item-main {
+  display: flex;
+  align-items: center;
+  gap: 0.62rem;
+  min-width: 0;
+}
+
+.orrery-cmdk__item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.orrery-cmdk__item[data-selected='true'] .orrery-cmdk__item-icon {
+  color: var(--indigo);
+}
+
+.orrery-cmdk__item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.orrery-cmdk__item-label {
+  font-weight: 500;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orrery-cmdk__item-desc {
+  font-size: 0.75rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orrery-cmdk__item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.orrery-cmdk__badge {
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.orrery-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  padding: 0.1rem 0.34rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  box-shadow: 0 1px 0 var(--line-strong);
+}
+
+.orrery-cmdk__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.9rem;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.orrery-cmdk__footer-hints {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.orrery-cmdk__footer-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+/* ==========================================================================
+   Utility: Screen-reader only & Tabular numerals
+   ========================================================================== */
+
+.orrery-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.orrery-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.orrery-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.orrery-no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* ==========================================================================
+   Accessibility: Reduced Motion Override
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .orrery-btn,
+  .orrery-tab,
+  .orrery-citation-chip,
+  .orrery-brass-slider__readout,
+  .orrery-modal__close,
+  .orrery-cmdk__item,
+  .orrery-monograph-table tbody tr {
+    transition-duration: 0.01ms !important;
+  }
+
+  .orrery-btn__spinner {
+    animation-duration: 2.5s;
+  }
+}

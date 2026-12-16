@@ -1,71 +1,79 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useState, useRef } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { AnimatePresence, motion } from 'motion/react'
+import { toast } from 'sonner'
 import {
-  BookOpenText,
-  FlaskConical,
-  Users,
-  LibraryBig,
-  LogIn,
   BookMarked,
+  BookOpen,
+  BookOpenText,
   Bot,
   Check,
-  CheckCircle2,
-  ChevronDown,
   ChevronRight,
-  CircleAlert,
   CloudOff,
+  Command as CommandIcon,
   Compass,
-  Eye,
-  MoonStar,
-  Orbit,
-  ScanLine,
-  Sparkles,
   FileCheck2,
   Files,
-  GraduationCap,
+  FlaskConical,
+  FolderKanban,
+  History,
+  LampDesk,
   Layers,
   LayoutDashboard,
+  LibraryBig,
   ListChecks,
+  LogIn,
+  LogOut,
   Map,
   MapPin,
   Menu,
   MessageSquare,
   NotebookPen,
-  PanelLeft,
+  Orbit,
   PenLine,
   Plus,
   RefreshCw,
+  ScanLine,
   School,
+  Sparkles,
   Sun,
+  Users,
+  Volume2,
+  VolumeX,
   X,
   type LucideIcon,
 } from 'lucide-react'
 import { api, errorMessage, selectUser } from './api'
-import { DashboardSkeleton, ErrorNotice, Empty, Loading, MathText, Modal, useLoad, WorkspaceContext } from './ui'
+import {
+  CommandPalette,
+  FolioTabs,
+  OriginPopover,
+  SPRING_TACTILE,
+  SpatialDrawer,
+  TAP_PRESS,
+  useTactileFeedback,
+  type CommandPaletteItem,
+  type FolioTabItem,
+} from './design'
+import { DashboardSkeleton, ErrorNotice, Empty, Loading, MathText, useLoad, WorkspaceContext } from './ui'
 import type { AsyncTaskOut, ProvinceOut, UserOut } from './types'
 import CopilotDrawer, { askCopilot } from './CopilotDrawer'
 import AuthModal from './AuthModal'
 import BrandMark from './BrandMark'
 import { ModelSettings, ProvinceSettings } from './Settings'
 
-const Dashboard = lazy(() => import('./student/Dashboard'))
 const SubjectHall = lazy(() => import('./subjects/SubjectHall'))
 const TextbookStudio = lazy(() => import('./TextbookStudio'))
 const LearnStudio = lazy(() => import('./student/LearnStudio'))
+const MyStudyHub = lazy(() => import('./student/MyStudyHub'))
 const ShareArtifactPage = lazy(() => import('./ShareArtifactPage'))
 const GalleryPage = lazy(() => import('./GalleryPage'))
 const Classes = lazy(() => import('./Classes'))
-
 const Exams = lazy(() => import('./student/Exams'))
 const KnowledgeGraph = lazy(() => import('./student/KnowledgeGraph'))
 const SnapSolve = lazy(() => import('./student/SnapSolve'))
 const NotesStudio = lazy(() => import('./student/NotesStudio'))
 const FlashcardsDeck = lazy(() => import('./student/FlashcardsDeck'))
-const themes = [
-  ['paper', '暖纸白', Eye, '#FAF9F5'],
-  ['aurora', '暖炭黑', MoonStar, '#262624'],
-  ['light', '纯白', Sun, '#FCFBF9'],
-] as const
 const WrongBook = lazy(() => import('./student/WrongBook'))
 const Knowledge = lazy(() => import('./student/Knowledge'))
 const Teacher = lazy(() => import('./teacher/Dashboard'))
@@ -74,29 +82,62 @@ const Studio = lazy(() => import('./teacher/Studio'))
 const Review = lazy(() => import('./teacher/Review'))
 const ProvincesHub = lazy(() => import('./ProvincesHub'))
 
+type ThemeWorld = 'paper' | 'night-lamp'
+type StudentSpace = 'learn' | 'explore' | 'me'
 type NavItem = [string, string, LucideIcon]
-const textbookItem: NavItem = ['/textbooks', 'AI 课本精讲', LibraryBig]
-const learnItem: NavItem = ['/learn', '沉浸讲堂', Sparkles]
-const student: NavItem[] = [
-  ['/graph', '个人星图', Orbit],
-  ['/learn', '沉浸讲堂', Sparkles],
-  ['/gallery', '作品广场', Compass],
-  ['/flashcards', '每日复习卡', Layers],
-  ['/subjects/physics', '仿真工坊', FlaskConical],
-  ['/snap', '练习巩固', ScanLine],
-  ['/', '我的学习', LayoutDashboard],
+
+function normalizeTheme(raw: string | null | undefined): ThemeWorld {
+  if (raw === 'night-lamp') return 'night-lamp'
+  return 'paper'
+}
+
+const studentSpaces: ReadonlyArray<FolioTabItem<StudentSpace>> = [
+  {
+    id: 'learn',
+    label: '学习',
+    title: '学习 · 研习案头',
+    ariaLabel: '学习空间',
+    icon: <BookOpenText size={18} strokeWidth={1.75} />,
+  },
+  {
+    id: 'explore',
+    label: '探索',
+    title: '探索 · 科学展馆',
+    ariaLabel: '探索空间',
+    icon: <Compass size={18} strokeWidth={1.75} />,
+  },
+  {
+    id: 'me',
+    label: '我的',
+    title: '我的 · 个人书斋',
+    ariaLabel: '我的空间',
+    icon: <FolderKanban size={18} strokeWidth={1.75} />,
+  },
 ]
-const teacher: NavItem[] = [
+
+const spacePathMap: Record<StudentSpace, string> = {
+  learn: '/learn',
+  explore: '/gallery',
+  me: '/me',
+}
+
+const teacherNav: NavItem[] = [
   ['/teacher', '教研总览', LayoutDashboard],
   ['/teacher/classes', '班级管理', Users],
-  ['/gallery', '作品广场', Compass],
+  ['/gallery', '科学展馆', Compass],
   ['/teacher/resources', 'AI 课本与资源', Files],
   ['/teacher/studio', '试卷工坊', PenLine],
   ['/teacher/review', '答卷复核', FileCheck2],
   ['/teacher/provinces', '全国考情地图', Map],
   ['/subjects/math', '三科演示实验室', FlaskConical],
 ]
-const authItem: NavItem = ['/auth', '登录 / 注册', LogIn]
+
+const subjectCn: Record<string, string> = {
+  math: '数学',
+  physics: '物理',
+  chemistry: '化学',
+}
+
 const taskNames: Record<string, string> = {
   generate_quiz: '智能出题',
   generate_guide: 'AI 专题讲义',
@@ -104,6 +145,7 @@ const taskNames: Record<string, string> = {
   grade_short: '简答题评分',
   adaptive_topup: '自适应补题',
 }
+
 const taskStates: Record<string, string> = {
   queued: '排队中',
   running: '处理中',
@@ -111,36 +153,45 @@ const taskStates: Record<string, string> = {
   failed: '失败',
 }
 
-function Tasks({ close }: { close: () => void }) {
+function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
   const { data, loading, error, reload } = useLoad(
-    async () => (await api.get<AsyncTaskOut[]>('/api/tasks')).data,
-    [],
+    async () => (open ? (await api.get<AsyncTaskOut[]>('/api/tasks')).data : []),
+    [open],
   )
   const go = useNavigate()
+
   useEffect(() => {
-    if (!data?.some((t) => ['queued', 'running'].includes(t.status))) return
-    const id = setTimeout(reload, 5000)
-    return () => clearTimeout(id)
-  }, [data, reload])
+    if (!open || !data?.some((t) => ['queued', 'running'].includes(t.status))) return
+    const id = window.setTimeout(reload, 5000)
+    return () => window.clearTimeout(id)
+  }, [open, data, reload])
+
   return (
-    <Modal title="任务中心" onClose={close} drawer>
+    <SpatialDrawer
+      open={open}
+      onOpenChange={onOpenChange}
+      direction="right"
+      sectionMarker="§ 后台队列"
+      title="任务中心"
+      description="智能出题、讲义生成与简答题批改的实时进度"
+    >
       <div className="row justify-between mb-4">
-        <span className="muted">最近的后台任务</span>
-        <button className="btn" onClick={reload} disabled={loading}>
-          <RefreshCw />
+        <span className="muted text-xs">最近的后台任务</span>
+        <button type="button" className="btn" onClick={reload} disabled={loading}>
+          <RefreshCw size={14} />
           刷新
         </button>
       </div>
-      {loading && !data && <Loading />}
+      {loading && !data?.length && <Loading />}
       <ErrorNotice error={error} retry={reload} />
-      {data?.length === 0 && (
-        <Empty title="还没有后台任务" description="生成题目和简答题评分的进度会显示在这里。" />
+      {!loading && data?.length === 0 && (
+        <Empty title="还没有后台任务" description="生成题目、讲义和简答题评分的进度会显示在这里。" />
       )}
       {data?.map((t) => {
         const { submission_id, quiz_id, resource_id } = t.result ?? {}
         let action: [string, string] | undefined
         if (t.task_type === 'adaptive_topup' && t.status === 'succeeded')
-          action = ['/adaptive', '前往自适应刷题']
+          action = ['/adaptive', '前往巩固练习']
         else if (t.task_type === 'generate_guide' && resource_id)
           action = ['/teacher/resources?preview=' + resource_id, '查看讲义']
         else if (submission_id) action = ['/exams/review/' + submission_id, '查看评分']
@@ -148,40 +199,45 @@ function Tasks({ close }: { close: () => void }) {
           action = ['/teacher/studio?quiz=' + quiz_id, '查看试卷']
         else if (quiz_id && t.task_type === 'remediate_wrong')
           action = ['/exams/take/' + quiz_id + '?mode=remediation', '进入巩固测验']
+
         return (
-          <div key={t.task_id} className="border-t border-line py-4">
+          <div key={t.task_id} className="border-t border-[var(--line)] py-3.5">
             <div className="row justify-between">
-              <strong>{taskNames[t.task_type] ?? t.task_type}</strong>
+              <strong className="text-sm">{taskNames[t.task_type] ?? t.task_type}</strong>
               <span
                 className={
-                  'badge ' + (t.status === 'succeeded' ? 'teal' : t.status === 'failed' ? 'rose' : 'blue')
+                  'badge ' +
+                  (t.status === 'succeeded' ? 'teal' : t.status === 'failed' ? 'rose' : 'blue')
                 }
               >
-                {taskStates[t.status]}
+                {taskStates[t.status] ?? t.status}
               </span>
             </div>
-            <p className="muted text-xs my-2">
+            <p className="muted text-xs my-1.5 orrery-tabular">
               {new Date(
                 /Z$|[+-]\d\d:\d\d$/.test(t.created_at) ? t.created_at : t.created_at + 'Z',
               ).toLocaleString('zh-CN')}
             </p>
-            {t.error_msg && <p className="text-wrong break-words whitespace-pre-wrap">{t.error_msg}</p>}
+            {t.error_msg && (
+              <p className="text-xs text-[var(--crimson)] break-words whitespace-pre-wrap">{t.error_msg}</p>
+            )}
             {action && (
               <button
-                className="link"
+                type="button"
+                className="link text-xs mt-1"
                 onClick={() => {
-                  close()
+                  onOpenChange(false)
                   go(action[0])
                 }}
               >
                 {action[1]}
-                <ChevronRight size={15} />
+                <ChevronRight size={14} />
               </button>
             )}
           </div>
         )
       })}
-    </Modal>
+    </SpatialDrawer>
   )
 }
 
@@ -198,24 +254,90 @@ const fallbackUsers: UserOut[] = [
   province_code,
   role: id === 'teacher_1' ? 'teacher' : 'student',
 }))
+
 export const shortName = (name: string) => name.split(/[（(]/)[0]
+
+function resolveStudentSpace(pathname: string): StudentSpace {
+  if (pathname === '/' || pathname === '/learn' || pathname.startsWith('/learn/')) return 'learn'
+  if (
+    pathname === '/gallery' ||
+    pathname === '/explore' ||
+    pathname.startsWith('/subjects/')
+  ) {
+    return 'explore'
+  }
+  return 'me'
+}
+
+function resolvePageTitle(pathname: string, isTeacher: boolean): string {
+  if (pathname.startsWith('/share/')) return '实验标本'
+  if (pathname === '/auth') return '登录 / 注册'
+  if (isTeacher) {
+    const matched = [...teacherNav]
+      .reverse()
+      .find(([p]) => pathname === p || pathname.startsWith(p + '/'))
+    return matched ? matched[1] : '教研总览'
+  }
+  if (pathname === '/' || pathname === '/learn' || pathname.startsWith('/learn/')) return '学习'
+  if (pathname === '/gallery' || pathname === '/explore') return '探索 · 科学展馆'
+  if (pathname.startsWith('/subjects/')) return '探索 · 学科实验室'
+  if (pathname === '/me') return '我的 · 个人书斋'
+  if (pathname === '/graph') return '知识星图'
+  if (pathname === '/flashcards') return '每日复习闪卡'
+  if (pathname === '/wrong' || pathname === '/wrong-book') return '智能错题本'
+  if (pathname === '/notes') return '讲义与笔记'
+  if (pathname === '/classes') return '我的班级'
+  if (pathname === '/textbooks') return 'AI 课本精讲'
+  if (pathname === '/provinces') return '全国考情地图'
+  if (pathname.startsWith('/exams')) return '真题与专题测验'
+  if (pathname === '/snap' || pathname === '/adaptive') return '识题与巩固'
+  if (pathname === '/knowledge') return '知识点清单'
+  return '学习'
+}
+
+function ThemeLampIcon({ isNightLamp }: { isNightLamp: boolean }) {
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.span
+        key={isNightLamp ? 'sun' : 'lamp'}
+        initial={{ opacity: 0, rotate: -24, scale: 0.78 }}
+        animate={{ opacity: 1, rotate: 0, scale: 1 }}
+        exit={{ opacity: 0, rotate: 24, scale: 0.78 }}
+        transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+        className="inline-flex items-center justify-center"
+      >
+        {isNightLamp ? <Sun size={17} strokeWidth={1.8} /> : <LampDesk size={17} strokeWidth={1.8} />}
+      </motion.span>
+    </AnimatePresence>
+  )
+}
 
 export default function App({ initialUser }: { initialUser: string }) {
   const [{ id, revision }, setSession] = useState({ id: initialUser, revision: 0 })
   const go = useNavigate()
+
   function switchUser(user: UserOut, token?: string) {
     if (token) localStorage.setItem('study.token', token)
     else localStorage.removeItem('study.token')
     selectUser(user.id)
     localStorage.setItem('study.user', user.id)
-    setSession({ id: user.id, revision: revision + 1 })
-    go(user.role === 'teacher' ? '/teacher' : '/', { replace: true })
+    setSession((prev) => ({ id: user.id, revision: prev.revision + 1 }))
+    go(user.role === 'teacher' ? '/teacher' : '/learn', { replace: true })
   }
+
   return <Session key={revision} id={id} switchUser={switchUser} />
 }
 
-function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, token?: string) => void }) {
-  const [user, setUser] = useState<UserOut>(() => fallbackUsers.find((u) => u.id === id) ?? fallbackUsers[0])
+function Session({
+  id,
+  switchUser,
+}: {
+  id: string
+  switchUser: (user: UserOut, token?: string) => void
+}) {
+  const [user, setUser] = useState<UserOut>(
+    () => fallbackUsers.find((u) => u.id === id) ?? fallbackUsers[0],
+  )
   const [auth, showAuth] = useState(false)
   const signedIn = !!localStorage.getItem('study.token')
   const [provinces, setProvinces] = useState<ProvinceOut[]>([])
@@ -223,48 +345,57 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
   const [failure, setFailure] = useState('')
   const [attempt, retry] = useState(0)
   const [panel, settings] = useState<'model' | 'province' | 'tasks' | null>(null)
-  const [menu, showMenu] = useState(false)
-  const [collapsed, collapse] = useState(localStorage.getItem('study.compact') === 'true')
-  const [mobile, setMobile] = useState(false)
-  const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'paper')
-  const [recentSessions, setRecentSessions] = useState<{ id: number; title: string; subject: string }[]>([])
-  const [toast, setToast] = useState<{ message: string; tone: 'ok' | 'error' }>()
-  const notify = useCallback(
-    (message: string, tone: 'ok' | 'error' = 'ok') => setToast({ message, tone }),
-    [],
+  const [cmdkOpen, setCmdkOpen] = useState(false)
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const [mobileAccountOpen, setMobileAccountOpen] = useState(false)
+  const closeAccounts = useCallback(() => {
+    setAccountOpen(false)
+    setMobileAccountOpen(false)
+  }, [])
+  const [teacherMobileNav, setTeacherMobileNav] = useState(false)
+  const [theme, setTheme] = useState<ThemeWorld>(() =>
+    normalizeTheme(document.documentElement.dataset.theme),
   )
-  const account = useRef<HTMLDivElement>(null)
+  const [recentSessions, setRecentSessions] = useState<
+    { id: number; title: string; subject: string }[]
+  >([])
+
+  const feedback = useTactileFeedback()
   const { pathname } = useLocation()
   const navigate = useNavigate()
-  const isTeacher = user.role === 'teacher'
-  const offline = health === 'offline'
-  const fallback =
-    pathname === '/' || pathname === '/teacher' ? <DashboardSkeleton teacher={isTeacher} /> : <Loading />
-  const nav = isTeacher ? teacher : student
-  const activePath =
-    pathname.startsWith('/subjects/')
-      ? '/subjects/physics'
-      : pathname === '/learn' || pathname.startsWith('/learn/') || pathname.startsWith('/textbooks')
-        ? '/learn'
-        : pathname === '/adaptive' || pathname.startsWith('/exams') || pathname === '/wrong'
-          ? '/snap'
-          : pathname === '/provinces'
-            ? '/graph'
-            : pathname === '/notes' || pathname === '/knowledge' || pathname === '/classes'
-              ? '/'
-              : pathname
-  const current =
-    [...nav, learnItem, textbookItem, authItem]
-      .reverse()
-      .find(([path]) => activePath === path || activePath.startsWith(path + '/')) ?? nav[0]
-  const prov = provinces.find((p) => p.code === user.province_code)
-  const isSharePage = pathname.startsWith('/share/')
-  const focused =
-    isSharePage ||
-    (!isTeacher &&
-      (/^\/exams\/take\/[1-9]\d*$/.test(pathname) || /^\/learn\/[1-9]\d*$/.test(pathname)) &&
-      !!provinces.length)
 
+  const notify = useCallback((message: string, tone: 'ok' | 'error' = 'ok') => {
+    if (tone === 'error') {
+      toast.error(message)
+    } else {
+      toast.success(message)
+    }
+  }, [])
+
+  const isTeacher = user.role === 'teacher'
+  const isNightLamp = theme === 'night-lamp'
+  const offline = health === 'offline'
+  const isSharePage = pathname.startsWith('/share/')
+  const isExamFocus = !isTeacher && /^\/exams\/take\/[1-9]\d*$/.test(pathname) && !!provinces.length
+  const isActiveStudySession = !isTeacher && /^\/learn\/[1-9]\d*$/.test(pathname)
+  const isFullBleedStudy =
+    !isTeacher && (pathname === '/learn' || pathname.startsWith('/learn/'))
+  const focused = isSharePage || isExamFocus
+
+  const activeSpace = resolveStudentSpace(pathname)
+  const pageTitle = resolvePageTitle(pathname, isTeacher)
+  const prov = provinces.find((p) => p.code === user.province_code)
+  const name = shortName(user.display_name)
+  const fallback =
+    pathname === '/teacher' ? <DashboardSkeleton teacher /> : <Loading />
+
+  const toggleTheme = useCallback(() => {
+    feedback.toggle(!isNightLamp)
+    setTheme((prev) => (prev === 'paper' ? 'night-lamp' : 'paper'))
+  }, [feedback, isNightLamp])
+
+  // Health & user/province boot
   useEffect(() => {
     let live = true
     let timer: number
@@ -300,571 +431,930 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
     void check(true)
     return () => {
       live = false
-      clearTimeout(timer)
+      window.clearTimeout(timer)
     }
   }, [attempt])
+
+  // Sync theme to documentElement + theme-color meta + storage
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', themes.find((t) => t[0] === theme)![3])
-    localStorage.setItem('study.theme', theme)
+      ?.setAttribute('content', theme === 'night-lamp' ? '#161513' : '#F6F1E7')
+    try {
+      localStorage.setItem('study.theme', theme)
+    } catch {
+      /* ignore */
+    }
   }, [theme])
+
+  // Sync page title & close transient menus on navigation
   useEffect(() => {
-    document.title = current[1] + ' · Orrery'
+    document.title = `${pageTitle} · Orrery`
     window.scrollTo(0, 0)
-    setMobile(false)
-    showMenu(false)
-  }, [pathname, current])
+    setTeacherMobileNav(false)
+    closeAccounts()
+  }, [pathname, pageTitle, closeAccounts])
+
+  // Load recent study sessions cleanly for CommandPalette & Account history drawer (NOT dumped into rail!)
   useEffect(() => {
     if (isTeacher || health !== 'ready') return
     let live = true
     api
       .get<{ id: number; title: string; subject: string }[]>('/api/harness/sessions')
       .then((res) => {
-        if (live && Array.isArray(res.data)) setRecentSessions(res.data.slice(0, 12))
+        if (live && Array.isArray(res.data)) {
+          setRecentSessions(res.data.slice(0, 14))
+        }
       })
       .catch(() => {})
     return () => {
       live = false
     }
   }, [isTeacher, health, pathname, id])
+
+  // Capture-phase ⌘K / Ctrl+K shortcut so CommandPalette owns ⌘K cleanly without conflicting with CopilotDrawer
   useEffect(() => {
-    if (!toast) return
-    const timer = setTimeout(() => setToast(undefined), 3200)
-    return () => clearTimeout(timer)
-  }, [toast])
-  useEffect(() => {
-    function close(e: PointerEvent) {
-      if (!account.current?.contains(e.target as Node)) showMenu(false)
-    }
-    function escape(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        showMenu(false)
-        setMobile(false)
+    function handleKey(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (!event.repeat) {
+          setCmdkOpen((prev) => {
+            const next = !prev
+            if (next) feedback.thunk()
+            return next
+          })
+        }
+      } else if (event.key === 'Escape' && cmdkOpen) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        setCmdkOpen(false)
       }
     }
-    document.addEventListener('pointerdown', close)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('pointerdown', close)
-      document.removeEventListener('keydown', escape)
-    }
+    window.addEventListener('keydown', handleKey, { capture: true })
+    return () => window.removeEventListener('keydown', handleKey, { capture: true })
+  }, [cmdkOpen, feedback])
+
+  const updateProfile = useCallback((next: UserOut) => {
+    setUser(next)
   }, [])
-  const name = shortName(user.display_name)
-  const updateProfile = useCallback(
-    (next: UserOut) => {
-      setUser(next)
-    },
-    [id],
-  )
+
   const reload = () => {
     if (!provinces.length) setHealth('loading')
     retry((a) => a + 1)
   }
-  return (
-    <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline }}>
-      <div
-        className={
-          'shell' +
-          (collapsed ? ' compact' : '') +
-          (mobile ? ' show-nav' : '') +
-          (focused ? ' focus-mode' : '') +
-          (!isTeacher ? ' no-topbar' : '')
-        }
+
+  const commandItems = useMemo<CommandPaletteItem[]>(() => {
+    const list: CommandPaletteItem[] = []
+
+    if (isTeacher) {
+      for (const [path, label, Icon] of teacherNav) {
+        list.push({
+          id: `teacher-nav-${path}`,
+          group: '§ 01 · 教研空间',
+          label,
+          icon: <Icon size={15} strokeWidth={1.8} />,
+          onSelect: () => navigate(path),
+        })
+      }
+    } else {
+      list.push(
+        {
+          id: 'new-inquiry',
+          group: '§ 01 · 快捷探究',
+          label: '开启新的学科探究',
+          description: '在棉纸案头直接提问、贴图或手绘草图',
+          icon: <Plus size={15} strokeWidth={1.9} />,
+          shortcut: ['N'],
+          keywords: ['new', 'ask', 'study', 'xinjian', '新建', '提问', '探究'],
+          onSelect: () => navigate('/learn'),
+        },
+        {
+          id: 'space-learn',
+          group: '§ 02 · 三大书房空间',
+          label: '学习 · 研习案头',
+          description: '分步推演、识图答疑与交互实验',
+          icon: <BookOpenText size={15} strokeWidth={1.8} />,
+          shortcut: ['G', 'L'],
+          keywords: ['learn', 'study', 'xuexi', '学习', '案头'],
+          onSelect: () => navigate('/learn'),
+        },
+        {
+          id: 'space-explore',
+          group: '§ 02 · 三大书房空间',
+          label: '探索 · 科学展馆',
+          description: '浏览数理化可交互仪器标本与公开作品',
+          icon: <Compass size={15} strokeWidth={1.8} />,
+          shortcut: ['G', 'E'],
+          keywords: ['explore', 'gallery', 'tansuo', 'zhanguan', '探索', '展馆', '作品'],
+          onSelect: () => navigate('/gallery'),
+        },
+        {
+          id: 'space-me',
+          group: '§ 02 · 三大书房空间',
+          label: '我的 · 个人书斋',
+          description: '知识星图、每日闪卡、错题本、笔记与班级档案',
+          icon: <FolderKanban size={15} strokeWidth={1.8} />,
+          shortcut: ['G', 'M'],
+          keywords: ['me', 'hub', 'wode', 'shuzhai', '我的', '书斋', '档案'],
+          onSelect: () => navigate('/me'),
+        },
+        {
+          id: 'mod-graph',
+          group: '§ 03 · 研习档案与工具',
+          label: '知识星图',
+          description: '漫游概念关联脉络与掌握度星图',
+          icon: <Orbit size={15} strokeWidth={1.8} />,
+          keywords: ['graph', 'constellation', 'xingtu', '星图', '图谱'],
+          onSelect: () => navigate('/graph'),
+        },
+        {
+          id: 'mod-flashcards',
+          group: '§ 03 · 研习档案与工具',
+          label: '每日复习闪卡',
+          description: '基于间隔记忆巩固关键定理与模型',
+          icon: <Layers size={15} strokeWidth={1.8} />,
+          keywords: ['flashcards', 'review', 'shanka', '闪卡', '复习'],
+          onSelect: () => navigate('/flashcards'),
+        },
+        {
+          id: 'mod-wrong',
+          group: '§ 03 · 研习档案与工具',
+          label: '智能错题本',
+          description: '错因归纳与举一反三变式巩固',
+          icon: <BookMarked size={15} strokeWidth={1.8} />,
+          keywords: ['wrong', 'mistake', 'cuoti', '错题'],
+          onSelect: () => navigate('/wrong-book'),
+        },
+        {
+          id: 'mod-notes',
+          group: '§ 03 · 研习档案与工具',
+          label: '讲义与笔记',
+          description: '整理专题讲义与数学推导笔记',
+          icon: <NotebookPen size={15} strokeWidth={1.8} />,
+          keywords: ['notes', 'biji', '笔记', '讲义'],
+          onSelect: () => navigate('/notes'),
+        },
+        {
+          id: 'mod-textbooks',
+          group: '§ 03 · 研习档案与工具',
+          label: 'AI 课本选章精讲',
+          description: '按教材章节结构化展开学习',
+          icon: <LibraryBig size={15} strokeWidth={1.8} />,
+          keywords: ['textbooks', 'keben', '课本', '教材'],
+          onSelect: () => navigate('/textbooks'),
+        },
+        {
+          id: 'mod-exams',
+          group: '§ 03 · 研习档案与工具',
+          label: '真题与专题测验',
+          description: '限时自测与简答题逐点批阅',
+          icon: <FileCheck2 size={15} strokeWidth={1.8} />,
+          keywords: ['exams', 'quiz', 'zhenti', '真题', '测验'],
+          onSelect: () => navigate('/exams'),
+        },
+        {
+          id: 'mod-snap',
+          group: '§ 03 · 研习档案与工具',
+          label: '拍照识题与巩固',
+          description: '上传题目截图或自适应变式练习',
+          icon: <ScanLine size={15} strokeWidth={1.8} />,
+          keywords: ['snap', 'adaptive', 'shiti', '识题', '刷题'],
+          onSelect: () => navigate('/snap'),
+        },
+        {
+          id: 'mod-classes',
+          group: '§ 03 · 研习档案与工具',
+          label: '我的班级',
+          description: '查看老师布置的练习与讲义',
+          icon: <Users size={15} strokeWidth={1.8} />,
+          keywords: ['classes', 'banji', '班级'],
+          onSelect: () => navigate('/classes'),
+        },
+        {
+          id: 'mod-provinces',
+          group: '§ 03 · 研习档案与工具',
+          label: '全国 31 省考情地图',
+          description: '对比新课标卷与地方考区命题结构',
+          icon: <Map size={15} strokeWidth={1.8} />,
+          keywords: ['provinces', 'kaoqing', '考情', '考区'],
+          onSelect: () => navigate('/provinces'),
+        },
+        {
+          id: 'mod-labs',
+          group: '§ 03 · 研习档案与工具',
+          label: '数理化交互实验室',
+          description: '直达物理、数学与化学独立演示工坊',
+          icon: <FlaskConical size={15} strokeWidth={1.8} />,
+          keywords: ['labs', 'physics', 'math', 'chemistry', 'shiyan', '实验', '仿真'],
+          onSelect: () => navigate('/subjects/physics'),
+        },
+      )
+
+      const meaningfulSessions = recentSessions
+        .filter((s) => s.title && s.title.trim().length > 1)
+        .slice(0, 5)
+      for (const s of meaningfulSessions) {
+        list.push({
+          id: `session-${s.id}`,
+          group: '§ 04 · 最近研习手稿',
+          label: s.title,
+          badge: subjectCn[s.subject] || s.subject,
+          icon: <MessageSquare size={14} strokeWidth={1.8} />,
+          keywords: ['session', 'history', 'lishi', s.subject, s.title],
+          onSelect: () => navigate(`/learn/${s.id}`),
+        })
+      }
+    }
+
+    list.push(
+      {
+        id: 'env-theme',
+        group: '§ 05 · 书房环境与设置',
+        label: isNightLamp ? '切换至棉纸白昼（Archival Paper）' : '点亮夜读台灯（Night Lamp）',
+        description: isNightLamp
+          ? '恢复温暖棉纸底色与深碳墨排版'
+          : '切换黑曜石桌面与古铜台灯护眼氛围',
+        icon: isNightLamp ? <Sun size={15} strokeWidth={1.8} /> : <LampDesk size={15} strokeWidth={1.8} />,
+        badge: isNightLamp ? '夜读中' : '纸本',
+        keywords: ['theme', 'paper', 'night', 'lamp', 'dark', 'light', '台灯', '纸本', '主题'],
+        onSelect: toggleTheme,
+      },
+      {
+        id: 'env-sound',
+        group: '§ 05 · 书房环境与设置',
+        label: feedback.enabled ? '关闭机械触感音效' : '开启机械触感音效',
+        description: '按键轻击与黄铜标尺刻度反馈（纯 Web Audio）',
+        icon: feedback.enabled ? <Volume2 size={15} strokeWidth={1.8} /> : <VolumeX size={15} strokeWidth={1.8} />,
+        badge: feedback.enabled ? '已开启' : '静音',
+        keywords: ['sound', 'audio', 'tactile', 'mute', '音效', '声音', '触感'],
+        onSelect: () => feedback.toggleEnabled(),
+      },
+      {
+        id: 'env-model',
+        group: '§ 05 · 书房环境与设置',
+        label: '模型与推理接口设置',
+        description: '配置大模型服务商、订阅或本地模型',
+        icon: <Bot size={15} strokeWidth={1.8} />,
+        keywords: ['model', 'llm', 'api', 'moxing', '模型', '设置'],
+        onSelect: () => settings('model'),
+      },
+      {
+        id: 'env-province',
+        group: '§ 05 · 书房环境与设置',
+        label: isTeacher ? '切换教研考区' : '设置考区与年级',
+        description: `当前：${shortName(prov?.name || '未设置')}${!isTeacher && user.grade ? ' · ' + user.grade : ''}`,
+        icon: <MapPin size={15} strokeWidth={1.8} />,
+        keywords: ['province', 'grade', 'kaoqu', '考区', '年级'],
+        onSelect: () => settings('province'),
+      },
+      {
+        id: 'env-copilot',
+        group: '§ 05 · 书房环境与设置',
+        label: '唤醒伴学助教抽屉',
+        description: '随时针对当前页面内容提问答疑',
+        icon: <Sparkles size={15} strokeWidth={1.8} />,
+        keywords: ['copilot', 'ai', 'zhujiao', '助教'],
+        onSelect: () => askCopilot(),
+      },
+    )
+
+    return list
+  }, [
+    feedback,
+    isNightLamp,
+    isTeacher,
+    navigate,
+    prov?.name,
+    recentSessions,
+    toggleTheme,
+    user.grade,
+  ])
+
+  const accountPopoverBody = (
+    <div>
+      <div className="orrery-account-pop__head">
+        <span className="avatar shrink-0">{name[0]}</span>
+        <div className="min-w-0 flex-1">
+          <div className="orrery-account-pop__name truncate">{name}</div>
+          <div className="orrery-account-pop__meta truncate">
+            {isTeacher
+              ? `教师端 · ${shortName(prov?.name || '全国')}`
+              : `${shortName(prov?.name || '未设考区')}${user.grade ? ' · ' + user.grade : ''}`}
+          </div>
+        </div>
+      </div>
+
+      {!isTeacher && (
+        <button
+          type="button"
+          className="orrery-account-pop__item"
+          onClick={() => {
+            closeAccounts()
+            setHistoryDrawerOpen(true)
+          }}
+        >
+          <History size={15} />
+          <span className="flex-1">最近研习手稿</span>
+          {recentSessions.length > 0 && (
+            <span className="text-[11px] text-[var(--muted)] orrery-tabular">
+              {recentSessions.length}
+            </span>
+          )}
+        </button>
+      )}
+
+      <button
+        type="button"
+        className="orrery-account-pop__item"
+        onClick={() => {
+          closeAccounts()
+          settings('province')
+        }}
       >
-        {!focused && (
+        <MapPin size={15} />
+        <span>{isTeacher ? '切换教研考区' : '考区与年级设置'}</span>
+      </button>
+
+      <button
+        type="button"
+        className="orrery-account-pop__item"
+        onClick={() => {
+          closeAccounts()
+          settings('model')
+        }}
+      >
+        <Bot size={15} />
+        <span>模型与推理设置</span>
+      </button>
+
+      <button
+        type="button"
+        className="orrery-account-pop__item"
+        onClick={() => {
+          closeAccounts()
+          settings('tasks')
+        }}
+      >
+        <ListChecks size={15} />
+        <span>后台任务进度</span>
+      </button>
+
+      <button
+        type="button"
+        className="orrery-account-pop__item"
+        onClick={() => {
+          closeAccounts()
+          showAuth(true)
+        }}
+      >
+        <LogIn size={15} />
+        <span>{signedIn ? '切换登录账号' : '登录 / 注册账号'}</span>
+      </button>
+
+      {signedIn && (
+        <button
+          type="button"
+          className="orrery-account-pop__item"
+          onClick={() => {
+            closeAccounts()
+            switchUser(fallbackUsers[0])
+          }}
+        >
+          <LogOut size={15} />
+          <span>退出登录</span>
+        </button>
+      )}
+
+      <div className="orrery-account-pop__sep" />
+      <div className="orrery-account-pop__section">§ 身份切换（学生 / 教师）</div>
+      {fallbackUsers.map((u) => (
+        <button
+          key={u.id}
+          type="button"
+          className="orrery-account-pop__item"
+          onClick={() => {
+            closeAccounts()
+            switchUser(u)
+          }}
+        >
+          <span className="avatar !w-6 !h-6 !text-[11px] shrink-0">{u.display_name[0]}</span>
+          <span className="flex-1 truncate text-[12.5px]">
+            {shortName(u.display_name)}
+            <span className="ml-1.5 text-[11px] text-[var(--muted)]">
+              {u.role === 'teacher' ? '教师端' : u.grade}
+            </span>
+          </span>
+          {user.id === u.id && <Check size={14} className="text-[var(--vermilion)] shrink-0" />}
+        </button>
+      ))}
+    </div>
+  )
+
+  const routesNode = (
+    <Suspense fallback={fallback}>
+      <Routes key={String(Boolean(provinces.length))}>
+        <Route
+          path="/auth"
+          element={
+            <AuthModal
+              onSuccess={switchUser}
+              onClose={() => navigate(isTeacher ? '/teacher' : '/learn', { replace: true })}
+            />
+          }
+        />
+        <Route path="/share/:slug" element={<ShareArtifactPage />} />
+        <Route path="/gallery" element={<GalleryPage />} />
+        <Route path="/explore" element={<GalleryPage />} />
+        <Route path="/subjects/:subject" element={<SubjectHall />} />
+        <Route path="/learn" element={<LearnStudio />} />
+        <Route path="/learn/:sessionId" element={<LearnStudio />} />
+        <Route path="/textbooks" element={<TextbookStudio />} />
+        <Route path={isTeacher ? '/teacher/classes' : '/classes'} element={<Classes />} />
+        {isTeacher ? (
           <>
-            {mobile && (
-              <button className="nav-scrim" aria-label="关闭导航" onClick={() => setMobile(false)} />
-            )}
-            {!isTeacher && (
-              <button
-                className="icon-btn mobile-only claude-mobile-trigger"
-                aria-label="展开导航"
-                onClick={() => setMobile(true)}
-              >
-                <Menu />
-              </button>
-            )}
-            <aside className="sidebar">
-              <div className="brand">
-                <BrandMark size={26} className="shrink-0" />
-                <b style={{ fontFamily: 'var(--font-serif)', fontSize: 18, letterSpacing: '-0.02em', fontWeight: 600 }}>
-                  Orrery
-                </b>
-                <button
-                  className="icon-btn desktop-only ml-auto !w-7 !h-7"
-                  onClick={() => {
-                    localStorage.setItem('study.compact', String(!collapsed))
-                    collapse(!collapsed)
-                  }}
-                  title={collapsed ? '展开侧栏' : '收起侧栏'}
-                >
-                  <PanelLeft size={16} />
-                </button>
-                <button
-                  className="icon-btn mobile-only ml-auto"
-                  aria-label="关闭导航"
-                  onClick={() => setMobile(false)}
-                >
-                  <X />
-                </button>
-              </div>
-
-              {!isTeacher && (
-                <button
-                  type="button"
-                  className="claude-new-btn"
-                  title="新讲堂"
-                  aria-label="新讲堂"
-                  onClick={() => {
-                    setMobile(false)
-                    navigate('/learn')
-                  }}
-                >
-                  <Plus size={15} />
-                  <span>新讲堂</span>
-                </button>
-              )}
-
-              <nav aria-label="主要导航">
-                {isTeacher && <div className="nav-label">教学与教研</div>}
-                {nav.map(([path, label, Icon]) => (
-                  <Fragment key={path}>
-                    <NavLink
-                      to={path}
-                      end={path === '/'}
-                      title={label}
-                      onClick={() => setMobile(false)}
-                      className={({ isActive }) =>
-                        'side-link' + (isActive || activePath === path ? ' selected' : '')
-                      }
-                    >
-                      <Icon />
-                      <span>{label}</span>
-                    </NavLink>
-                  </Fragment>
-                ))}
-              </nav>
-
-              {!isTeacher && recentSessions.length > 0 && (
-                <div className="side-history">
-                  <div className="nav-label">最近讲堂</div>
-                  {recentSessions.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      title={s.title}
-                      className={'side-hist-item' + (pathname === '/learn/' + s.id ? ' is-active' : '')}
-                      onClick={() => {
-                        setMobile(false)
-                        navigate('/learn/' + s.id)
-                      }}
-                    >
-                      <MessageSquare size={13} className="opacity-50 shrink-0" />
-                      <span className="truncate"><MathText text={s.title} /></span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="sidebar-foot" ref={isTeacher ? undefined : account}>
-                {isTeacher ? (
-                  <>
-                    <button
-                      className="side-link"
-                      title="任务中心"
-                      onClick={() => {
-                        setMobile(false)
-                        settings('tasks')
-                      }}
-                    >
-                      <ListChecks />
-                      <span>任务中心</span>
-                    </button>
-                    <button
-                      className="side-link"
-                      title="模型设置"
-                      onClick={() => {
-                        setMobile(false)
-                        settings('model')
-                      }}
-                    >
-                      <Bot />
-                      <span>模型设置</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="claude-account-btn"
-                      title={name}
-                      aria-expanded={menu}
-                      onClick={() => showMenu(!menu)}
-                    >
-                      <span className="avatar shrink-0">{name[0]}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[13px] font-medium truncate">{name}</span>
-                        <span className="block text-[11px] muted truncate">
-                          {shortName(prov?.name || '考区')}
-                          {user.grade ? ' · ' + user.grade : ''}
-                        </span>
-                      </span>
-                      <ChevronDown size={14} className="opacity-60 shrink-0" />
-                    </button>
-
-                    {menu && (
-                      <div className="claude-account-menu pop-menu">
-                        <p>{signedIn ? user.username : '学习者工作台'}</p>
-                        <button
-                          onClick={() => {
-                            showMenu(false)
-                            settings('model')
-                          }}
-                        >
-                          <Bot size={15} />
-                          模型与 ChatGPT 订阅
-                        </button>
-                        <button
-                          onClick={() => {
-                            showMenu(false)
-                            settings('province')
-                          }}
-                        >
-                          <MapPin size={15} />
-                          考区与年级（{shortName(prov?.name || '设置')}）
-                        </button>
-                        <button
-                          onClick={() => {
-                            showMenu(false)
-                            settings('tasks')
-                          }}
-                        >
-                          <ListChecks size={15} />
-                          后台任务
-                        </button>
-                        <button
-                          onClick={() => {
-                            showMenu(false)
-                            navigate('/exams')
-                          }}
-                        >
-                          <NotebookPen size={15} />
-                          真题测验与错题本
-                        </button>
-                        <button
-                          onClick={() => {
-                            showMenu(false)
-                            navigate('/notes')
-                          }}
-                        >
-                          <BookOpenText size={15} />
-                          讲义与笔记
-                        </button>
-                        <button
-                          onClick={() => {
-                            showMenu(false)
-                            navigate('/classes')
-                          }}
-                        >
-                          <Users size={15} />
-                          我的班级
-                        </button>
-                        <button
-                          onClick={() => {
-                            showMenu(false)
-                            navigate('/provinces')
-                          }}
-                        >
-                          <Map size={15} />
-                          全国 31 省考情
-                        </button>
-                        <button
-                          onClick={() => {
-                            showMenu(false)
-                            showAuth(true)
-                          }}
-                        >
-                          <LogIn size={15} />
-                          登录 / 注册账号
-                        </button>
-                        {signedIn && (
-                          <button onClick={() => switchUser(fallbackUsers[0])}>退出登录</button>
-                        )}
-                        <p>外观主题</p>
-                        <div className="claude-theme-grid">
-                          {themes.map(([key, label, Icon]) => (
-                            <button
-                              key={key}
-                              type="button"
-                              aria-pressed={theme === key}
-                              className={
-                                theme === key
-                                  ? '!bg-[var(--soft)] !text-[var(--primary)] font-medium'
-                                  : ''
-                              }
-                              onClick={() => {
-                                setTheme(key)
-                                showMenu(false)
-                              }}
-                            >
-                              <Icon size={12} />
-                              <span>{label}</span>
-                            </button>
-                          ))}
-                        </div>
-                        <p>演示身份</p>
-                        {fallbackUsers.map((u) => (
-                          <button
-                            key={u.id}
-                            onClick={() => {
-                              showMenu(false)
-                              switchUser(u)
-                            }}
-                          >
-                            <span className="avatar !w-6 !h-6 text-xs">{u.display_name[0]}</span>
-                            <span className="flex-1 truncate text-xs">{shortName(u.display_name)}</span>
-                            {user.id === u.id && <Check size={14} className="text-[var(--primary)]" />}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </aside>
-            <header className="topbar">
-              <button className="icon-btn mobile-only" aria-label="展开导航" onClick={() => setMobile(true)}>
-                <Menu />
-              </button>
-              <div className="crumb">
-                {isTeacher ? <School /> : <GraduationCap />}
-                <span>{isTeacher ? '教师教研工作台' : '学生学习中心'}</span>
-                <ChevronRight size={14} />
-              </div>
-              <strong>{current[1]}</strong>
-              <div className="top-actions">
-                <button
-                  className="top-btn region-btn"
-                  onClick={() => settings('province')}
-                  aria-label={isTeacher ? '切换考区考情' : '切换考区与年级'}
-                  title={isTeacher ? '考区考情' : '考区与年级'}
-                >
-                  <MapPin />
-                  <span>
-                    {shortName(prov?.name || '考区')}
-                    {!isTeacher && user.grade && ' · ' + user.grade}
-                  </span>
-                  <ChevronDown size={14} />
-                </button>
-                <button
-                  className="ai-launch"
-                  onClick={() => askCopilot()}
-                  title="Orrery 助教 (Ctrl / Cmd + K)"
-                >
-                  <Sparkles size={16} />
-                  AI 助教<kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} K</kbd>
-                </button>
-                <div className="account" ref={isTeacher ? account : undefined}>
-                  <button
-                    className="top-btn"
-                    aria-expanded={menu}
-                    aria-label="切换用户与外观设置"
-                    onClick={() => showMenu(!menu)}
-                  >
-                    <span className="avatar">{name[0]}</span>
-                    <span className="user-name">{name}</span>
-                    <ChevronDown size={15} />
-                  </button>
-                  {menu && (
-                    <div className="user-list pop-menu">
-                      <p>{signedIn ? user.username : '演示模式'}</p>
-                      <button
-                        onClick={() => {
-                          showMenu(false)
-                          showAuth(true)
-                        }}
-                      >
-                        登录 / 注册账号
-                      </button>
-                      {!isTeacher && (
-                        <>
-                          <button
-                            onClick={() => {
-                              showMenu(false)
-                              navigate('/wrong')
-                            }}
-                          >
-                            <BookMarked size={15} />
-                            智能错题本
-                          </button>
-                          <button
-                            onClick={() => {
-                              showMenu(false)
-                              navigate('/classes')
-                            }}
-                          >
-                            <Users size={15} />
-                            我的班级
-                          </button>
-                          <button
-                            onClick={() => {
-                              showMenu(false)
-                              navigate('/provinces')
-                            }}
-                          >
-                            <Map size={15} />
-                            全国 31 省考情地图
-                          </button>
-                        </>
-                      )}
-                      {signedIn && (
-                        <button onClick={() => switchUser(fallbackUsers[0])}>退出登录并返回演示</button>
-                      )}
-                      <p>界面外观</p>
-                      <div className="px-2 pb-1 flex gap-1">
-                        {themes.map(([key, label, Icon]) => (
-                          <button
-                            key={key}
-                            type="button"
-                            aria-pressed={theme === key}
-                            className={'flex-1 justify-center !py-1.5 text-xs ' + (theme === key ? '!bg-[var(--soft)] !text-[var(--blue)]' : '')}
-                            onClick={() => setTheme(key)}
-                          >
-                            <Icon size={13} />
-                            <span>{label.slice(0, 2)}</span>
-                          </button>
-                        ))}
-                      </div>
-                      <p>切换演示账号</p>
-                      {fallbackUsers.map((u) => (
-                        <button
-                          key={u.id}
-                          onClick={() => {
-                            showMenu(false)
-                            switchUser(u)
-                          }}
-                        >
-                          <span className="avatar">{u.display_name[0]}</span>
-                          <span className="flex-1">
-                            {shortName(u.display_name)}
-                            <small>
-                              {u.role === 'teacher'
-                                ? '教师'
-                                : shortName(
-                                    provinces.find((p) => p.code === u.province_code)?.name ||
-                                      u.province_code,
-                                  ) + (u.grade ? ' · ' + u.grade : '')}
-                            </small>
-                          </span>
-                          {user.id === u.id && <Check size={16} className="text-brand" />}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </header>
+            <Route path="/" element={<Navigate to="/teacher" replace />} />
+            <Route path="/teacher" element={<Teacher />} />
+            <Route path="/teacher/resources" element={<Resources />} />
+            <Route path="/teacher/studio" element={<Studio />} />
+            <Route path="/teacher/review" element={<Review />} />
+            <Route
+              path="/teacher/provinces"
+              element={<ProvincesHub onProfileSaved={updateProfile} />}
+            />
+            <Route path="*" element={<Navigate to="/teacher" replace />} />
+          </>
+        ) : (
+          <>
+            <Route path="/" element={<Navigate to="/learn" replace />} />
+            <Route path="/me" element={<MyStudyHub />} />
+            <Route path="/graph" element={<KnowledgeGraph />} />
+            <Route path="/flashcards" element={<FlashcardsDeck />} />
+            <Route path="/wrong" element={<WrongBook />} />
+            <Route path="/wrong-book" element={<WrongBook />} />
+            <Route path="/notes" element={<NotesStudio />} />
+            <Route path="/provinces" element={<ProvincesHub onProfileSaved={updateProfile} />} />
+            <Route path="/snap" element={<SnapSolve />} />
+            <Route path="/adaptive" element={<SnapSolve />} />
+            <Route path="/exams" element={<Exams />} />
+            <Route path="/exams/take/:quizId" element={<Exams />} />
+            <Route path="/exams/review/:submissionId" element={<Exams />} />
+            <Route path="/knowledge" element={<Knowledge />} />
+            <Route path="*" element={<Navigate to="/learn" replace />} />
           </>
         )}
-        <main className="content">
-          {offline && (
-            <div className="offline" role="alert">
-              <CloudOff size={18} />
-              <span>后端服务未连接，请确认 uvicorn 已在 8000 端口启动</span>
-              <button className="btn" onClick={reload}>
-                <RefreshCw />
-                重试
-              </button>
+      </Routes>
+    </Suspense>
+  )
+
+  const mainBody = (
+    <>
+      {offline && (
+        <div className="offline" role="alert">
+          <CloudOff size={17} />
+          <span>后端服务未连接，请确认服务已在 8000 端口启动</span>
+          <button type="button" className="btn" onClick={reload}>
+            <RefreshCw size={14} />
+            重试
+          </button>
+        </div>
+      )}
+      {health === 'loading' && !provinces.length && !isSharePage ? (
+        <div className="content">{fallback}</div>
+      ) : health === 'failed' && !isSharePage ? (
+        <div className="content space-y-4">
+          <ErrorNotice error={failure} retry={reload} />
+          <button type="button" className="btn" onClick={() => switchUser(fallbackUsers[0])}>
+            返回演示账号
+          </button>
+        </div>
+      ) : isFullBleedStudy ? (
+        routesNode
+      ) : (
+        <div className="content">{routesNode}</div>
+      )}
+    </>
+  )
+
+  return (
+    <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline }}>
+      {isTeacher ? (
+        /* ==================== ISOLATED TEACHER WORKSPACE ==================== */
+        <div className={'shell' + (teacherMobileNav ? ' show-nav' : '') + (focused ? ' focus-mode' : '')}>
+          {!focused && (
+            <>
+              {teacherMobileNav && (
+                <button
+                  type="button"
+                  className="nav-scrim"
+                  aria-label="关闭导航"
+                  onClick={() => setTeacherMobileNav(false)}
+                />
+              )}
+              <aside className="sidebar">
+                <div className="brand">
+                  <BrandMark size={25} className="shrink-0" />
+                  <b>Orrery</b>
+                  <span className="badge ml-auto text-[11px]">教研端</span>
+                  <button
+                    type="button"
+                    className="icon-btn mobile-only"
+                    aria-label="关闭导航"
+                    onClick={() => setTeacherMobileNav(false)}
+                  >
+                    <X size={17} />
+                  </button>
+                </div>
+
+                <nav aria-label="教师导航">
+                  <div className="nav-label">§ 教学与教研</div>
+                  {teacherNav.map(([path, label, Icon]) => (
+                    <Fragment key={path}>
+                      <NavLink
+                        to={path}
+                        end={path === '/teacher'}
+                        title={label}
+                        onClick={() => setTeacherMobileNav(false)}
+                        className={({ isActive }) => 'side-link' + (isActive ? ' selected' : '')}
+                      >
+                        <Icon />
+                        <span>{label}</span>
+                      </NavLink>
+                    </Fragment>
+                  ))}
+                </nav>
+
+                <div className="sidebar-foot space-y-1">
+                  <button
+                    type="button"
+                    className="side-link"
+                    onClick={() => {
+                      setTeacherMobileNav(false)
+                      settings('tasks')
+                    }}
+                  >
+                    <ListChecks />
+                    <span>任务中心</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="side-link"
+                    onClick={() => {
+                      setTeacherMobileNav(false)
+                      settings('model')
+                    }}
+                  >
+                    <Bot />
+                    <span>模型设置</span>
+                  </button>
+                </div>
+              </aside>
+
+              <header className="topbar">
+                <button
+                  type="button"
+                  className="icon-btn mobile-only"
+                  aria-label="展开导航"
+                  onClick={() => setTeacherMobileNav(true)}
+                >
+                  <Menu size={18} />
+                </button>
+                <div className="crumb">
+                  <School size={16} />
+                  <span>教师教研工作台</span>
+                  <ChevronRight size={14} />
+                </div>
+                <strong className="font-serif text-[15px]">{pageTitle}</strong>
+
+                <div className="top-actions">
+                  <button
+                    type="button"
+                    className="top-btn"
+                    onClick={() => setCmdkOpen(true)}
+                    title="指令面板 (⌘K)"
+                  >
+                    <CommandIcon size={15} />
+                    <span className="hidden sm:inline text-xs text-[var(--muted)]">⌘K</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={toggleTheme}
+                    aria-label={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
+                    title={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
+                  >
+                    <ThemeLampIcon isNightLamp={isNightLamp} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => feedback.toggleEnabled()}
+                    aria-label={feedback.enabled ? '关闭触感音效' : '开启触感音效'}
+                    title={feedback.enabled ? '关闭触感音效' : '开启触感音效'}
+                  >
+                    {feedback.enabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                  </button>
+                  <div className="account">
+                    <OriginPopover
+                      open={accountOpen}
+                      onOpenChange={setAccountOpen}
+                      side="bottom"
+                      align="end"
+                      sideOffset={8}
+                      contentClassName="orrery-account-pop"
+                      ariaLabel="教师账户与切换"
+                      trigger={
+                        <button type="button" className="top-btn" aria-label="账户与身份切换">
+                          <span className="avatar">{name[0]}</span>
+                          <span className="hidden sm:inline text-[13px] font-medium text-[var(--ink)]">
+                            {name}
+                          </span>
+                        </button>
+                      }
+                    >
+                      {accountPopoverBody}
+                    </OriginPopover>
+                  </div>
+                </div>
+              </header>
+            </>
+          )}
+
+          <main className="orrery-main">{mainBody}</main>
+        </div>
+      ) : (
+        /* ==================== STUDENT 3-SPACE ARCHIVAL SHELL ==================== */
+        <div
+          className={
+            'orrery-shell' +
+            (focused ? ' is-focused' : '') +
+            (!focused && !isActiveStudySession ? ' has-mobile-bar' : '')
+          }
+        >
+          {!focused && (
+            <>
+              {/* Desktop (≥768px) 56px Slim Archival Left Rail */}
+              <aside className="orrery-rail" aria-label="书房主导航">
+                <div className="orrery-rail__top">
+                  <motion.button
+                    type="button"
+                    className="orrery-rail__brand"
+                    title="Orrery · 学习案头"
+                    aria-label="Orrery 学习案头"
+                    whileTap={TAP_PRESS}
+                    transition={SPRING_TACTILE}
+                    onClick={() => {
+                      feedback.click()
+                      navigate('/learn')
+                    }}
+                  >
+                    <BrandMark size={26} />
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    className="orrery-rail__new"
+                    title="开启新探究"
+                    aria-label="开启新探究"
+                    whileTap={TAP_PRESS}
+                    transition={SPRING_TACTILE}
+                    onClick={() => {
+                      feedback.click()
+                      navigate('/learn')
+                    }}
+                  >
+                    <Plus size={16} strokeWidth={2.1} />
+                  </motion.button>
+                </div>
+
+                <nav className="orrery-rail__nav" aria-label="三大书房空间">
+                  <FolioTabs
+                    items={studentSpaces}
+                    value={activeSpace}
+                    onChange={(nextSpace) => navigate(spacePathMap[nextSpace])}
+                    variant="rail"
+                    accent="vermilion"
+                    layoutId="orrery-student-rail"
+                    ariaLabel="学习、探索、我的三大空间"
+                  />
+                </nav>
+
+                <div className="orrery-rail__util">
+                  <button
+                    type="button"
+                    className="orrery-rail__btn"
+                    title="书房指令面板 (⌘K)"
+                    aria-label="打开指令面板"
+                    onClick={() => {
+                      feedback.thunk()
+                      setCmdkOpen(true)
+                    }}
+                  >
+                    <CommandIcon size={16} strokeWidth={1.8} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="orrery-rail__btn"
+                    data-active={isNightLamp ? 'true' : undefined}
+                    title={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
+                    aria-label={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
+                    aria-pressed={isNightLamp}
+                    onClick={toggleTheme}
+                  >
+                    <ThemeLampIcon isNightLamp={isNightLamp} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="orrery-rail__btn"
+                    data-active={feedback.enabled ? 'true' : undefined}
+                    title={feedback.enabled ? '关闭机械触感音效' : '开启机械触感音效'}
+                    aria-label={feedback.enabled ? '关闭机械触感音效' : '开启机械触感音效'}
+                    aria-pressed={feedback.enabled}
+                    onClick={() => feedback.toggleEnabled()}
+                  >
+                    {feedback.enabled ? (
+                      <Volume2 size={16} strokeWidth={1.8} />
+                    ) : (
+                      <VolumeX size={16} strokeWidth={1.8} />
+                    )}
+                  </button>
+
+                  <OriginPopover
+                    open={accountOpen}
+                    onOpenChange={setAccountOpen}
+                    side="right"
+                    align="end"
+                    sideOffset={12}
+                    contentClassName="orrery-account-pop"
+                    ariaLabel="个人账户与书房设置"
+                    trigger={
+                      <button
+                        type="button"
+                        className="orrery-rail__avatar-btn"
+                        title={`${name} · 账户与设置`}
+                        aria-label="账户与设置"
+                      >
+                        {name[0]}
+                      </button>
+                    }
+                  >
+                    {accountPopoverBody}
+                  </OriginPopover>
+                </div>
+              </aside>
+
+              {/* Mobile (<768px) Compact Top Header */}
+              {!isActiveStudySession && (
+                <header className="orrery-mobile-header">
+                  <button
+                    type="button"
+                    className="orrery-mobile-brand"
+                    onClick={() => navigate('/learn')}
+                  >
+                    <BrandMark size={22} />
+                    <span>Orrery</span>
+                  </button>
+
+                  <div className="orrery-mobile-actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="打开指令面板"
+                      onClick={() => {
+                        feedback.thunk()
+                        setCmdkOpen(true)
+                      }}
+                    >
+                      <CommandIcon size={17} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
+                      onClick={toggleTheme}
+                    >
+                      <ThemeLampIcon isNightLamp={isNightLamp} />
+                    </button>
+                    <OriginPopover
+                      open={mobileAccountOpen}
+                      onOpenChange={setMobileAccountOpen}
+                      side="bottom"
+                      align="end"
+                      sideOffset={8}
+                      contentClassName="orrery-account-pop"
+                      ariaLabel="个人账户与设置"
+                      trigger={
+                        <button
+                          type="button"
+                          className="orrery-rail__avatar-btn !mt-0 !w-8 !h-8 !text-xs"
+                          aria-label="账户与设置"
+                        >
+                          {name[0]}
+                        </button>
+                      }
+                    >
+                      {accountPopoverBody}
+                    </OriginPopover>
+                  </div>
+                </header>
+              )}
+
+              {/* Mobile (<768px) Sleek Bottom 3-Tab Archival Bar */}
+              {!isActiveStudySession && (
+                <nav className="orrery-mobile-bar" aria-label="移动主导航">
+                  <FolioTabs
+                    items={studentSpaces}
+                    value={activeSpace}
+                    onChange={(nextSpace) => navigate(spacePathMap[nextSpace])}
+                    variant="underline"
+                    accent="vermilion"
+                    size="sm"
+                    layoutId="orrery-mobile-tabs"
+                    ariaLabel="学习、探索、我的"
+                  />
+                </nav>
+              )}
+            </>
+          )}
+
+          <main className={'orrery-main' + (isFullBleedStudy ? ' orrery-main--bleed' : '')}>
+            {mainBody}
+          </main>
+        </div>
+      )}
+
+      {/* Global Command Palette (⌘K) */}
+      <CommandPalette
+        open={cmdkOpen}
+        onOpenChange={setCmdkOpen}
+        enableShortcut={false}
+        includeDefaults={false}
+        items={commandItems}
+        theme={theme}
+        placeholder="搜索书房空间、学科档案、最近研习、夜读台灯或设置…"
+      />
+
+      {/* Clean On-Demand Recent Study Sessions Drawer */}
+      {!isTeacher && (
+        <SpatialDrawer
+          open={historyDrawerOpen}
+          onOpenChange={setHistoryDrawerOpen}
+          direction="left"
+          sectionMarker="§ 研习档案"
+          title="最近研习手稿"
+          description="点按任意一页即可回到原推导进度与互动仪器"
+        >
+          {recentSessions.length === 0 ? (
+            <Empty title="尚无研习记录" description="在学习案头提出第一个问题后，手稿会自动收录于此。" />
+          ) : (
+            <div className="orrery-session-list">
+              {recentSessions.map((s) => {
+                const isActive = pathname === `/learn/${s.id}`
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={'orrery-session-row' + (isActive ? ' is-active' : '')}
+                    onClick={() => {
+                      feedback.click()
+                      setHistoryDrawerOpen(false)
+                      navigate(`/learn/${s.id}`)
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <BookOpen size={14} className="text-[var(--muted)] shrink-0" />
+                      <span className="truncate text-[13.5px]">
+                        <MathText text={s.title} />
+                      </span>
+                    </div>
+                    <span className="badge shrink-0">{subjectCn[s.subject] || s.subject}</span>
+                  </button>
+                )
+              })}
             </div>
           )}
-          {health === 'loading' && !provinces.length && !isSharePage ? (
-            fallback
-          ) : health === 'failed' && !isSharePage ? (
-            <>
-              <ErrorNotice error={failure} retry={reload} />
-              <button className="btn" onClick={() => switchUser(fallbackUsers[0])}>
-                返回演示账号
-              </button>
-            </>
-          ) : (
-            <Suspense fallback={fallback}>
-              <Routes key={String(Boolean(provinces.length))}>
-                <Route
-                  path="/auth"
-                  element={
-                    <AuthModal
-                      onSuccess={switchUser}
-                      onClose={() => navigate(nav[0][0], { replace: true })}
-                    />
-                  }
-                />
-                <Route path="/share/:slug" element={<ShareArtifactPage />} />
-                <Route path="/gallery" element={<GalleryPage />} />
-                <Route path="/subjects/:subject" element={<SubjectHall />} />
-                <Route path="/learn" element={<LearnStudio />} />
-                <Route path="/learn/:sessionId" element={<LearnStudio />} />
-                <Route path="/textbooks" element={<TextbookStudio />} />
-                <Route path={isTeacher ? '/teacher/classes' : '/classes'} element={<Classes />} />
-                {isTeacher ? (
-                  <>
-                    <Route path="/teacher" element={<Teacher />} />
-                    <Route path="/teacher/resources" element={<Resources />} />
-                    <Route path="/teacher/studio" element={<Studio />} />
-                    <Route path="/teacher/review" element={<Review />} />
-                    <Route
-                      path="/teacher/provinces"
-                      element={<ProvincesHub onProfileSaved={updateProfile} />}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <Route path="/" element={<Dashboard offline={offline || !provinces.length} />} />
-                    <Route path="/exams" element={<Exams />} />
-                    <Route path="/exams/take/:quizId" element={<Exams />} />
-                    <Route path="/exams/review/:submissionId" element={<Exams />} />
-                    <Route path="/adaptive" element={<SnapSolve />} />
-                    <Route path="/snap" element={<SnapSolve />} />
-                    <Route path="/graph" element={<KnowledgeGraph />} />
-                    <Route path="/flashcards" element={<FlashcardsDeck />} />
-                    <Route path="/notes" element={<NotesStudio />} />
-                    <Route path="/wrong" element={<WrongBook />} />
-                    <Route path="/knowledge" element={<Knowledge />} />
-                    <Route path="/provinces" element={<ProvincesHub onProfileSaved={updateProfile} />} />
-                  </>
-                )}
-                <Route path="*" element={<Navigate to={nav[0][0]} replace />} />
-              </Routes>
-            </Suspense>
-          )}
-        </main>
-        {auth && pathname !== '/auth' && <AuthModal onClose={() => showAuth(false)} onSuccess={switchUser} />}
-        <CopilotDrawer page={current[1]} />
-        {panel === 'model' && <ModelSettings onClose={() => settings(null)} />}
-        {panel === 'province' && (
-          <ProvinceSettings
-            onClose={() => settings(null)}
-            onSaved={(next) => {
-              updateProfile(next)
-              settings(null)
-              notify(isTeacher ? '已更新考区' : '已更新考区与年级')
-            }}
-          />
-        )}
-        {panel === 'tasks' && <Tasks close={() => settings(null)} />}
-        {toast && (
-          <div role={toast.tone === 'error' ? 'alert' : 'status'} className="toast">
-            {toast.tone === 'error' ? (
-              <CircleAlert size={17} className="text-rose-300" />
-            ) : (
-              <CheckCircle2 size={17} className="text-emerald-300" />
-            )}
-            <span className="whitespace-pre-wrap">{toast.message}</span>
-          </div>
-        )}
-      </div>
+        </SpatialDrawer>
+      )}
+
+      {auth && pathname !== '/auth' && (
+        <AuthModal onClose={() => showAuth(false)} onSuccess={switchUser} />
+      )}
+      <CopilotDrawer page={pageTitle} />
+      {panel === 'model' && <ModelSettings onClose={() => settings(null)} />}
+      {panel === 'province' && (
+        <ProvinceSettings
+          onClose={() => settings(null)}
+          onSaved={(next) => {
+            updateProfile(next)
+            settings(null)
+            notify(isTeacher ? '已更新教研考区' : '已更新考区与年级')
+          }}
+        />
+      )}
+      <TasksDrawer open={panel === 'tasks'} onOpenChange={(next) => !next && settings(null)} />
     </WorkspaceContext.Provider>
   )
 }

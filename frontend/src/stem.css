@@ -1,0 +1,930 @@
+/* ==========================================================================
+   Orrery v5 — Style C Scientific Instruments & Open-Folio Share Styles
+   Mathematician's Private Study (Paper default + Night Lamp)
+   Strictly uses semantic tokens from ./design/tokens.css (zero hardcoded darks).
+   ========================================================================== */
+
+.orrery-instrument {
+  container-type: inline-size;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Standalone card (e.g. inside LearnStudio side pane): crisp paper sheet with hairline border */
+.orrery-instrument--standalone {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: clamp(16px, 2.6%, 26px);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Embedded inside ShareArtifactPage open folio: floats directly on archival desk */
+.orrery-instrument--embedded {
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+}
+
+/* Instrument header (when standalone) */
+.orrery-inst-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.orrery-inst-title-group {
+  min-width: 0;
+  flex: 1;
+}
+
+.orrery-inst-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.28rem;
+}
+
+.orrery-inst-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(1.22rem, 2.2vw, 1.55rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.28;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.orrery-inst-subtitle {
+  margin: 0.35rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.62;
+  color: var(--ink-2);
+  max-width: 68ch;
+}
+
+.orrery-inst-subtitle--embedded {
+  margin: 0 0 0.6rem;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: var(--ink-2);
+  max-width: 72ch;
+}
+
+/* --------------------------------------------------------------------------
+   Asymmetric Copperplate Drafting Desk (Fits cleanly above the fold at 1440x900)
+   -------------------------------------------------------------------------- */
+.orrery-desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.35rem;
+  align-items: start;
+}
+
+@container (min-width: 760px) {
+  .orrery-desk {
+    grid-template-columns: minmax(0, 1.36fr) minmax(300px, 0.94fr);
+    gap: 1.75rem;
+  }
+}
+
+.orrery-desk__stage,
+.orrery-desk__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+@container (min-width: 760px) {
+  .orrery-desk__panel {
+    padding-left: 1.45rem;
+    border-left: 1px solid var(--line);
+  }
+
+  .orrery-desk--equilibrium .orrery-plate__canvas {
+    height: clamp(275px, 33.5vh, 348px);
+  }
+
+  .orrery-desk--equilibrium .orrery-desk__panel {
+    align-self: stretch;
+  }
+
+  .orrery-desk--equilibrium .orrery-panel-section,
+  .orrery-desk--equilibrium .orrery-slider-stack {
+    flex-grow: 1;
+  }
+
+  .orrery-desk--equilibrium .orrery-slider-stack {
+    justify-content: space-evenly;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Copperplate Figure & Canvas Frame (Hairline framed directly on desk)
+   -------------------------------------------------------------------------- */
+.orrery-plate {
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.orrery-plate__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.85rem;
+  padding: 0.62rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
+}
+
+.orrery-plate__legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.95rem;
+  font-size: 0.78rem;
+  color: var(--ink-2);
+}
+
+.orrery-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  white-space: nowrap;
+}
+
+.orrery-legend-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 2.5px;
+  border-radius: 999px;
+}
+
+.orrery-legend-swatch--dashed {
+  height: 0;
+  border-top: 2px dashed var(--muted);
+  background: transparent !important;
+}
+
+.orrery-plate__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.orrery-plate__canvas-wrap {
+  position: relative;
+  width: 100%;
+  background: var(--surface);
+}
+
+.orrery-plate__canvas {
+  display: block;
+  width: 100%;
+  height: clamp(275px, 37vh, 368px);
+  outline: none;
+}
+
+.orrery-plate__canvas:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--indigo);
+}
+
+.orrery-plate__canvas--mol {
+  height: clamp(290px, 39vh, 390px);
+}
+
+/* Live probe / cursor telemetry strip integrated cleanly below canvas */
+.orrery-probe-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  padding: 0.5rem 0.9rem;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+  font-size: 0.76rem;
+  color: var(--ink-2);
+}
+
+.orrery-probe-strip__time {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--brass);
+}
+
+.orrery-probe-strip__values {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+
+.orrery-probe-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.orrery-probe-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.orrery-plate__caption {
+  padding: 0.48rem 0.9rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.orrery-plate__caption .orrery-citation-chip {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   Monograph Table Helpers (Extends .orrery-monograph-table in tokens.css)
+   -------------------------------------------------------------------------- */
+.orrery-monograph-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.orrery-mono-val {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.orrery-delta {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.orrery-delta--changed {
+  color: var(--vermilion);
+  font-weight: 600;
+}
+
+.orrery-delta--invariant {
+  color: var(--emerald);
+  font-weight: 500;
+}
+
+.orrery-delta--muted {
+  color: var(--muted);
+}
+
+/* --------------------------------------------------------------------------
+   Right Panel: Generously Spaced Vertical Stack of BrassRulerSliders
+   -------------------------------------------------------------------------- */
+.orrery-panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.orrery-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.42rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.orrery-panel-heading {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  font-family: var(--font-serif);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.orrery-slider-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 0.15rem 0;
+}
+
+/* Expandable disclosure for secondary initial mole conditions */
+.orrery-disclosure {
+  border-top: 1px dashed var(--line);
+  padding-top: 0.6rem;
+}
+
+.orrery-disclosure__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.1rem;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 140ms var(--ease-out);
+}
+
+.orrery-disclosure__trigger:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-disclosure__trigger:hover {
+    color: var(--ink);
+  }
+}
+
+.orrery-disclosure__body {
+  overflow: hidden;
+  padding-top: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+/* --------------------------------------------------------------------------
+   Verification Strip & OriginPopover Proof Slip
+   -------------------------------------------------------------------------- */
+.orrery-verify-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.75rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--line);
+}
+
+.orrery-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.26rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    border-color 140ms var(--ease-out),
+    background-color 140ms var(--ease-out),
+    color 140ms var(--ease-out);
+}
+
+.orrery-status-pill:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+.orrery-status-pill--verified {
+  border-color: color-mix(in srgb, var(--emerald) 38%, var(--line));
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.orrery-status-pill--dirty,
+.orrery-share-live-badge--dirty {
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+
+.orrery-status-pill--error {
+  border-color: color-mix(in srgb, var(--crimson) 42%, var(--line));
+  background: var(--crimson-soft);
+  color: var(--crimson);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-status-pill:hover {
+    border-color: currentColor;
+  }
+}
+
+.orrery-proof-slip {
+  width: min(370px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 0.62rem;
+}
+
+.orrery-proof-slip__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.orrery-proof-slip__scope {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.orrery-proof-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.36rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--line);
+}
+
+.orrery-proof-check {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  font-size: 0.76rem;
+  line-height: 1.48;
+  color: var(--ink-2);
+}
+
+.orrery-proof-check__mark {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.orrery-proof-check__mark--ok {
+  color: var(--emerald);
+}
+
+.orrery-proof-check__mark--fail {
+  color: var(--crimson);
+}
+
+.orrery-proof-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.orrery-alert {
+  margin: 0;
+  padding: 0.48rem 0.72rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--crimson) 38%, var(--line));
+  background: var(--crimson-soft);
+  color: var(--crimson);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+/* --------------------------------------------------------------------------
+   Share Popover (Private link default; explicit opt-in for Public Gallery)
+   -------------------------------------------------------------------------- */
+.orrery-share-popover {
+  width: min(300px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.orrery-share-popover__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.orrery-share-popover__desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.orrery-share-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0.62rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 0.8rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.orrery-share-check input {
+  margin-top: 0.16rem;
+  accent-color: var(--indigo);
+  cursor: pointer;
+}
+
+.orrery-share-check small {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-top: 0.12rem;
+}
+
+/* --------------------------------------------------------------------------
+   3D Molecule Controls & Interactive Measurement Callout
+   -------------------------------------------------------------------------- */
+.orrery-mol-tabs {
+  overflow-x: auto;
+  max-width: 100%;
+  padding-bottom: 2px;
+}
+
+.orrery-mol-measure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.85rem;
+  padding: 0.58rem 0.82rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--brass) 45%, var(--line));
+  background: var(--brass-soft);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+
+.orrery-mol-measure__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--ink-2);
+}
+
+.orrery-mol-measure__val {
+  font-family: var(--font-mono);
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--vermilion);
+}
+
+/* --------------------------------------------------------------------------
+   Physics Playback & Energy Conservation Strip
+   -------------------------------------------------------------------------- */
+.orrery-playback-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.75rem;
+  padding: 0.65rem 0.9rem;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 50%, var(--surface));
+}
+
+.orrery-playback-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.orrery-playback-scrub {
+  flex: 1 1 180px;
+  min-width: 150px;
+}
+
+.orrery-energy-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding: 0.62rem 0.9rem;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.orrery-energy-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.orrery-energy-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.85rem;
+  font-size: 0.75rem;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+}
+
+/* --------------------------------------------------------------------------
+   Mafs Math Lab Copperplate Styling (.orrery-stem-lab)
+   -------------------------------------------------------------------------- */
+.orrery-stem-lab .MafsView {
+  --mafs-bg: var(--surface);
+  --mafs-fg: var(--ink);
+  --mafs-origin-color: var(--line-strong);
+  --mafs-line-color: var(--line);
+  --grid-line-subdivision-color: color-mix(in srgb, var(--line) 46%, transparent);
+  --mafs-blue: var(--indigo);
+  --mafs-green: var(--emerald);
+  --mafs-red: var(--crimson);
+  --mafs-orange: var(--vermilion);
+  --mafs-yellow: var(--brass);
+  --mafs-pink: var(--vermilion);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  display: block;
+}
+
+.orrery-formula-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 0.72rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.orrery-formula-bar__prefix {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--indigo);
+  white-space: nowrap;
+}
+
+.orrery-formula-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-bottom: 1.5px solid var(--line-strong);
+  background: transparent;
+  padding: 0.2rem 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  color: var(--ink);
+  outline: none;
+  transition: border-color 140ms var(--ease-out);
+}
+
+.orrery-formula-input:focus {
+  border-bottom-color: var(--indigo);
+}
+
+.orrery-toggle-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+/* Footer actions inside standalone instrument (LearnStudio side pane) */
+.orrery-inst-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+/* --------------------------------------------------------------------------
+   Open-Folio Share Artifact Page (/share/:slug)
+   -------------------------------------------------------------------------- */
+.orrery-share-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+}
+
+.orrery-share-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.orrery-share-bar__inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0.5rem clamp(14px, 3vw, 28px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.orrery-share-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.orrery-share-brand__home {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-decoration: none;
+  color: var(--ink);
+}
+
+.orrery-share-brand__wordmark {
+  font-family: var(--font-serif);
+  font-size: 1.08rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.orrery-share-brand__sep {
+  color: var(--line-strong);
+  user-select: none;
+}
+
+.orrery-share-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0.24rem 0.48rem;
+  border-radius: var(--radius-xs);
+  transition: color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .orrery-share-back:hover {
+    color: var(--ink);
+    background: var(--surface-2);
+  }
+}
+
+.orrery-share-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.orrery-share-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 1.125rem clamp(14px, 3vw, 28px) 3rem;
+}
+
+.orrery-share-folio {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.orrery-share-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  flex-wrap: wrap;
+}
+
+.orrery-share-head__left {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1 1 360px;
+}
+
+.orrery-share-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.32rem 0.55rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.orrery-share-meta__dot {
+  color: var(--line-strong);
+  user-select: none;
+}
+
+.orrery-share-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  font-weight: 600;
+  font-size: 0.76rem;
+}
+
+.orrery-share-live-badge--verified {
+  color: var(--emerald);
+}
+
+.orrery-share-live-badge--dirty {
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.orrery-share-live-badge--failed {
+  color: var(--crimson);
+}
+
+.orrery-share-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(1.38rem, 2.5vw, 1.82rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.24;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.orrery-share-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.9rem;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--muted);
+  padding-bottom: 0.18rem;
+}
+
+.orrery-share-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orrery-status-pill,
+  .orrery-disclosure__trigger,
+  .orrery-formula-input,
+  .orrery-share-back {
+    transition-duration: 0.01ms !important;
+  }
+}

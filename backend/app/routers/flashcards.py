@@ -74,13 +74,25 @@ def apply_sm2_schedule(
     return ef, next_interval, next_reps, ts + timedelta(days=next_interval)
 
 
+def _clean_card_text(raw: str) -> str:
+    return (
+        (raw or "")
+        .replace("通过 POE-T 探究建立的概念节点", "通过课堂推演整理的核心概念")
+        .replace("POE-T 证据阶段：explain", "推演环节：口述复盘")
+        .replace("POE-T 证据阶段：transfer", "推演环节：迁移检验")
+        .replace("POE-T 深度推演", "分步深度推演")
+        .replace("POE-T 探究", "课堂推演")
+        .replace("POE-T", "分步推演")
+    )
+
+
 def _serialize_card(c: Flashcard, now: datetime) -> dict:
     return {
         "id": c.id,
         "subject": c.subject,
-        "front_md": c.front_md,
-        "back_md": c.back_md,
-        "hint_md": c.hint_md,
+        "front_md": _clean_card_text(c.front_md),
+        "back_md": _clean_card_text(c.back_md),
+        "hint_md": _clean_card_text(c.hint_md),
         "source_node_slug": c.source_node_slug,
         "source_session_id": c.source_session_id,
         "ease_factor": c.ease_factor,
@@ -111,8 +123,24 @@ def sync_flashcards_from_graph(
 
     added = 0
     now = utc_now()
+    junk_markers = (
+        "离线测试模式",
+        "测试模式",
+        "递进节点",
+        "核心直觉",
+        "本步抓手",
+        "已收到你的问题",
+        "本课核心主干已完成",
+        "先通过下面这道小检验",
+        "确认你已握紧这一步",
+    )
     for n in nodes:
         if n.slug in existing_slugs:
+            continue
+        clean_title = (n.title or "").replace("**", "").strip(" ·*#—")
+        if len(clean_title) < 3 or clean_title in {"你好", "你是谁", "hi", "hello"}:
+            continue
+        if any(m in clean_title for m in junk_markers) or any(m in (n.statement or "") for m in ("离线测试模式",)):
             continue
         session_id: Optional[int] = None
         if n.source_ref.startswith("session:"):
@@ -121,9 +149,14 @@ def sync_flashcards_from_graph(
             except ValueError:
                 session_id = None
 
-        front = f"请用自己的话复述核心原理：**{n.title}**，并说明其适用边界或关键临界条件。"
-        back = n.statement.strip() or f"核心命题：**{n.title}**（归属专题：{n.cluster_label or n.subject}）。"
-        hint = f"专题：{n.cluster_label or n.subject} · 当前掌握状态：{n.mastery}"
+        front = f"**{clean_title}**\n\n核心机制是什么？适用边界或关键临界条件有哪些？"
+        stmt = (n.statement or "").strip()
+        back = (
+            stmt
+            if stmt and not stmt.startswith("在「") and "离线测试模式" not in stmt
+            else f"**{clean_title}**\n\n- 所属专题：{n.cluster_label or n.subject}\n- 复盘要点：结合物理/数学定义、临界约束条件与典型反例自行口述一遍，再对比讲堂原推导。"
+        )
+        hint = f"{n.cluster_label or n.subject}"
 
         db.add(
             Flashcard(
@@ -148,21 +181,23 @@ def sync_flashcards_from_graph(
     ).all()
     for ev in ev_rows[:25]:
         ev_slug = f"poet-{ev.session_id}-{ev.node_id}-{ev.stage}"[:96]
-        if ev_slug in existing_slugs or not ev.prompt_text.strip():
+        prompt_clean = (ev.prompt_text or "").strip()
+        if ev_slug in existing_slugs or not prompt_clean or any(m in prompt_clean for m in junk_markers):
             continue
         ls = db.get(LearningSession, ev.session_id)
         subj = ls.subject if ls and ls.subject in {"math", "physics", "chemistry"} else "physics"
+        stage_cn = "口述复盘" if ev.stage == "explain" else "迁移检验"
         db.add(
             Flashcard(
                 user_id=user.id,
                 subject=subj,
-                front_md=ev.prompt_text[:800],
+                front_md=prompt_clean[:800],
                 back_md=(
                     f"你在课堂「{ls.title if ls else ev.session_id}」中的回答记录：\n\n"
                     f"> {ev.learner_response[:1200]}\n\n"
                     f"验证状态：{'✓ 已通过迁移检验' if ev.is_verified else '待再次口述巩固'}"
                 )[:2000],
-                hint_md=f"POE-T 证据阶段：{ev.stage}",
+                hint_md=f"推演环节：{stage_cn}",
                 source_node_slug=ev_slug,
                 source_session_id=ev.session_id,
                 due_at=now,
@@ -188,7 +223,17 @@ def list_due_flashcards(
     q = select(Flashcard).where(Flashcard.user_id == user.id)
     if subject in {"math", "physics", "chemistry"}:
         q = q.where(Flashcard.subject == subject)
-    all_cards = db.exec(q.order_by(Flashcard.due_at.asc(), Flashcard.id.asc())).all()
+    raw_cards = db.exec(q.order_by(Flashcard.due_at.asc(), Flashcard.id.asc())).all()
+    seen_titles: set[str] = set()
+    all_cards: list[Flashcard] = []
+    for c in raw_cards:
+        norm = (c.front_md or "").splitlines()[0].replace("**", "").strip()
+        norm = norm.replace("请用自己的话复述核心原理：", "").split("，并说明")[0].strip()
+        if norm and norm in seen_titles:
+            continue
+        if norm:
+            seen_titles.add(norm)
+        all_cards.append(c)
 
     due_cards = [c for c in all_cards if c.due_at <= now]
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)

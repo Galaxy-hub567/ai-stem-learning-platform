@@ -60,11 +60,17 @@ const kinds = { lecture: '讲义', exam_paper: '历年卷', homework: '作业', 
 const icons = { math: Sigma, physics: Atom, chemistry: FlaskConical }
 const validTabs = new Set(['curriculum', 'directory', 'resources', 'bank'])
 
-export default function Knowledge({ embedded = false }: { embedded?: boolean }) {
+export default function Knowledge({
+  embedded = false,
+  forcedTab,
+}: {
+  embedded?: boolean
+  forcedTab?: string
+}) {
   const { user, provinces } = useWorkspace()
   const [params, setParams] = useSearchParams()
   const topic = params.get('topic') || ''
-  const rawTab = params.get('tab') || ''
+  const rawTab = forcedTab ?? (embedded ? params.get('section') || '' : params.get('tab') || '')
   const activeTab = validTabs.has(rawTab) ? rawTab : topic ? 'bank' : 'curriculum'
   const subject = params.get('subject') || ''
   const province = params.get('province') || (embedded ? 'ALL' : user.province_code)
@@ -72,8 +78,9 @@ export default function Knowledge({ embedded = false }: { embedded?: boolean }) 
   const update: Update = (changes) => {
     const next = new URLSearchParams(params)
     for (const [key, value] of Object.entries(changes)) {
-      if (value) next.set(key, value)
-      else next.delete(key)
+      const targetKey = embedded && key === 'tab' ? 'section' : key
+      if (value) next.set(targetKey, value)
+      else next.delete(targetKey)
     }
     setParams(next)
   }
@@ -86,6 +93,7 @@ export default function Knowledge({ embedded = false }: { embedded?: boolean }) 
   return (
     <div className="stack">
       <PageTitle
+        as={embedded ? 'h2' : 'h1'}
         title={embedded ? tabs.find((t) => t.value === activeTab)?.label || '学习资源' : '知识库与资源中心'}
         description={embedded ? undefined : '查看教材章节、公开课、本校资料和题库。'}
       >
