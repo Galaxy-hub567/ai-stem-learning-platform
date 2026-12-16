@@ -132,6 +132,13 @@ def _find_running_instance(data_dir: Path, preferred: int = 18420) -> str | None
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
     data_dir = Path(os.environ.get("ORRERY_DATA_DIR") or DEFAULT_DATA_DIR).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
 

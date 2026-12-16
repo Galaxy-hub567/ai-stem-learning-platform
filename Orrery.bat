@@ -1,23 +1,25 @@
 @echo off
-chcp 65001 >nul
 setlocal
+chcp 65001 >nul
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 set "ROOT=%~dp0"
 set "VENV_PY=%ROOT%backend\.venv\Scripts\python.exe"
 
 if not exist "%VENV_PY%" (
-  echo [!] 未找到后端虚拟环境 %VENV_PY%
-  echo     请先在 backend 目录初始化 Python 虚拟环境并安装 requirements.txt。
+  echo [ERROR] Python virtualenv not found: %VENV_PY%
+  echo         Please create backend\.venv and install requirements.txt first.
   pause
   exit /b 1
 )
 
 if not exist "%ROOT%frontend\dist\index.html" (
-  echo [*] 首次运行检测到缺少前端构建产物，正在自动构建...
+  echo [*] Building frontend production bundle for first run...
   pushd "%ROOT%frontend"
   call npm run build
   if errorlevel 1 (
     popd
-    echo [!] 前端构建失败，请检查 Node.js 环境。
+    echo [ERROR] Frontend build failed. Please check Node.js environment.
     pause
     exit /b 1
   )
