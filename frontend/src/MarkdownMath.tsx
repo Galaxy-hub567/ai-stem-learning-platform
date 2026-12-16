@@ -28,6 +28,29 @@ export function renderMarkdownBlocks(markdown: string) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if (!line.trim()) continue
+    const fenceOpen = line.match(/^[ \t]*\x60{3}([a-zA-Z0-9_-]*)[ \t]*$/)
+    if (fenceOpen) {
+      const lang = fenceOpen[1] || ''
+      const codeLines: string[] = []
+      const startIdx = i
+      i++
+      while (i < lines.length && !/^[ \t]*\x60{3}[ \t]*$/.test(lines[i])) {
+        codeLines.push(lines[i])
+        i++
+      }
+      blocks.push(
+        <pre
+          key={startIdx}
+          className="my-3 overflow-x-auto rounded-xl border border-[var(--line)] bg-[var(--surface-2)] px-4 py-3 font-mono text-[12.5px] leading-6 text-[var(--ink)]"
+        >
+          {lang && (
+            <div className="mb-1.5 text-[10.5px] uppercase tracking-wider text-[var(--muted)]">{lang}</div>
+          )}
+          <code>{codeLines.join('\n')}</code>
+        </pre>,
+      )
+      continue
+    }
     if (line.includes('|') && lines[i + 1] && /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?$/.test(lines[i + 1])) {
       const header = tableCells(line)
       const rows = []

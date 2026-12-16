@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from typing import Any, Optional
 
 from sqlmodel import Session, select
@@ -353,6 +354,7 @@ def execute_harness_turn(
     image_data_url: Optional[str] = None,
     allow_offline_fallback: bool = False,
     bus: Optional[TurnStreamBus] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """
     SINGLE AUTHORITATIVE TURN RUNTIME used by BOTH `/respond` and `/stream`.
@@ -569,6 +571,7 @@ def execute_harness_turn(
         explicit_structured = wants_structured_plan_or_quiz(opening_text)
 
         if ls.phase == "teaching" or casual_opening:
+            inline_widget = None
             if casual_opening:
                 ls.phase = "teaching"
                 db.add(ls)
@@ -612,7 +615,7 @@ def execute_harness_turn(
                     "label": f"已连接 {model_lbl}，正在{'识图并' if opening_img else ''}准备回复…",
                     "detail": opening_text[:60],
                 })
-                lesson_md, mode = generate_direct_agent_reply(
+                lesson_md, mode, inline_widget = generate_direct_agent_reply(
                     cfg,
                     subject=ls.subject,
                     prov_name=prov_name,
@@ -622,6 +625,8 @@ def execute_harness_turn(
                     allow_offline_fallback=allow_offline_fallback,
                     on_event=emit,
                 )
+                if cancel_event and cancel_event.is_set():
+                    return serialize_session(db, ls, _fetch_turns(db, session_id)), usage.snapshot()
                 demo_brief = None
                 usage.add_completion(lesson_md)
                 ls.plan_json = json.dumps({"nodes": [], "edges": []}, ensure_ascii=False)
@@ -638,14 +643,31 @@ def execute_harness_turn(
                         mode=mode,
                     )
                 )
+                if inline_widget is not None:
+                    usage.record_tool("inline-artifact")
+                    db.add(
+                        LearningTurn(
+                            session_id=session_id,
+                            role="demo_artifact",
+                            phase="teaching",
+                            content_md=f"已实时绘制交互作品：**{inline_widget['title']}**",
+                            widget_json=json.dumps(inline_widget, ensure_ascii=False),
+                            usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                            mode="inline_artifact",
+                        )
+                    )
                 db.commit()
                 _emit_session_now()
 
-            if not casual_opening and (
-                demo_brief
-                or should_use_native_mafs(ls.subject, opening_text)
-                or should_use_native_physics(ls.subject, opening_text)
-                or should_use_native_chemistry(ls.subject, opening_text)
+            if (
+                not casual_opening
+                and (explicit_structured or inline_widget is None)
+                and (
+                    demo_brief
+                    or should_use_native_mafs(ls.subject, opening_text)
+                    or should_use_native_physics(ls.subject, opening_text)
+                    or should_use_native_chemistry(ls.subject, opening_text)
+                )
             ):
                 _attach_demo_or_native(
                     title=(demo_brief or {}).get("title") or ls.title,
@@ -868,10 +890,21 @@ def execute_harness_turn(
             )
     else:
         prior_turns = _fetch_turns(db, session_id)
-        recent_hist = [
-            {"role": t.role if t.role in {"user", "assistant"} else "assistant", "content": t.content_md}
-            for t in prior_turns[-6:]
-        ]
+        recent_hist: list[dict] = []
+        for t in prior_turns[-10:]:
+            if t.role == "demo_artifact":
+                dw = _safe_json(t.widget_json, {})
+                dtitle = (dw or {}).get("title") or t.content_md[:60]
+                recent_hist.append(
+                    {
+                        "role": "assistant",
+                        "content": f"[已在右侧交互画板展示作品「{dtitle}」；若用户提出修改建议，请直接输出更新后的完整 html 代码块]",
+                    }
+                )
+            else:
+                recent_hist.append(
+                    {"role": t.role if t.role in {"user", "assistant"} else "assistant", "content": t.content_md}
+                )
         has_structured = answer is not None or bool(obs_clean)
         emit("status", {
             "stage": "thinking",
@@ -894,6 +927,15 @@ def execute_harness_turn(
             image_data_url=image_data_url,
             on_event=emit,
         )
+        if cancel_event and cancel_event.is_set():
+            return serialize_session(db, ls, _fetch_turns(db, session_id)), usage.snapshot()
+        inline_widget = (
+            demo_brief.get("_inline_widget")
+            if isinstance(demo_brief, dict) and "_inline_widget" in demo_brief
+            else None
+        )
+        if inline_widget is not None:
+            demo_brief = None
         usage.add_completion(reply_md)
 
         # POE-T Guardrail: after student observes/explains, gate mastery promotion behind a `transfer` check
@@ -952,10 +994,23 @@ def execute_harness_turn(
                 mode=mode,
             )
         )
+        if inline_widget is not None:
+            usage.record_tool("inline-artifact")
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="demo_artifact",
+                    phase=ls.phase,
+                    content_md=f"已实时绘制交互作品：**{inline_widget['title']}**",
+                    widget_json=json.dumps(inline_widget, ensure_ascii=False),
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                    mode="inline_artifact",
+                )
+            )
         db.commit()
         _emit_session_now()
 
-        if demo_brief or request_demo or request_native_lab:
+        if inline_widget is None and (demo_brief or request_demo or request_native_lab):
             _attach_demo_or_native(
                 title=(demo_brief or {}).get("title") or current_node["title"],
                 brief=(demo_brief or {}).get("brief") or f"{ls.title} {learner_summary}",

@@ -101,13 +101,17 @@ export default function SandboxArtifactFrame({
     iframeRef.current.contentWindow.postMessage({ type: 'zhixu:record_video', duration }, '*')
   }
 
-  function downloadManimScript() {
-    if (!artifact.manim_code) return
-    const blob = new Blob([artifact.manim_code], { type: 'text/x-python;charset=utf-8' })
+  function downloadSourceFile() {
+    const isManim = Boolean(artifact.manim_code)
+    const content = isManim ? artifact.manim_code! : artifact.html
+    const filename = isManim
+      ? 'problem_explainer_scene.py'
+      : `${(artifact.title || 'orrery-artifact').replace(/[^\w\u4e00-\u9fff-]+/g, '_')}.html`
+    const blob = new Blob([content], { type: isManim ? 'text/x-python;charset=utf-8' : 'text/html;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'problem_explainer_scene.py'
+    a.download = filename
     document.body.appendChild(a)
     a.click()
     a.remove()
@@ -144,17 +148,21 @@ export default function SandboxArtifactFrame({
 
   const isVideo = artifact.skill === 'explainer-video-director'
   const engineLabel =
-    artifact.engine_mode === 'llm_synthesized'
-      ? `大模型实时编写 (${artifact.model || 'LLM'})`
-      : artifact.engine_mode === 'llm_director'
-        ? '大模型导演分镜'
-        : artifact.engine_mode === 'math_expr_compiler'
-          ? '数学表达式即时编译引擎'
-          : artifact.engine_mode === 'parametric_engine'
-            ? '参数化数理化仿真引擎'
-            : '规则分镜渲染引擎'
+    artifact.engine_mode === 'inline_artifact'
+      ? `模型原生交互绘制 (${artifact.model || 'LLM'})`
+      : artifact.engine_mode === 'llm_synthesized'
+        ? `大模型实时编写 (${artifact.model || 'LLM'})`
+        : artifact.engine_mode === 'llm_director'
+          ? '大模型导演分镜'
+          : artifact.engine_mode === 'math_expr_compiler'
+            ? '数学表达式即时编译引擎'
+            : artifact.engine_mode === 'parametric_engine'
+              ? '参数化数理化仿真引擎'
+              : '规则分镜渲染引擎'
 
-  const scriptVisible = showCode && !!artifact.manim_code
+  const hasCode = Boolean(artifact.manim_code || artifact.html)
+  const scriptVisible = showCode && hasCode
+  const stageHeight = bare ? Math.max(height, 560) : height
   const action = 'inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 hover:bg-[var(--surface-2)] hover:text-[var(--ink)]'
 
   return (
@@ -165,7 +173,7 @@ export default function SandboxArtifactFrame({
         <h3 className="min-w-0 flex-[1_1_9rem] truncate pl-1 text-sm font-medium text-[var(--ink)]" title={artifact.title}>
           {artifact.title}
         </h3>
-        {artifact.manim_code && (
+        {hasCode && (
           <div role="group" aria-label="作品视图" className="flex rounded-lg bg-[var(--surface-2)] p-0.5">
             {[false, true].map(code => (
               <button
@@ -175,7 +183,7 @@ export default function SandboxArtifactFrame({
                 onClick={() => setShowCode(code)}
                 className="rounded-md px-3 py-1 aria-pressed:bg-[var(--surface)] aria-pressed:text-[var(--ink)] aria-pressed:shadow-sm"
               >
-                {code ? '脚本' : '预览'}
+                {code ? (artifact.manim_code ? '脚本' : '源码') : '预览'}
               </button>
             ))}
           </div>
@@ -203,7 +211,7 @@ export default function SandboxArtifactFrame({
         </div>
       </header>
 
-      <div className={expanded ? 'min-h-48 flex-1' : ''} style={{ height: expanded ? undefined : height }}>
+      <div className={expanded ? 'min-h-48 flex-1' : ''} style={{ height: expanded ? undefined : stageHeight }}>
         <iframe
           ref={iframeRef}
           title={artifact.title}
@@ -214,14 +222,14 @@ export default function SandboxArtifactFrame({
         />
         {scriptVisible && (
           <div className="flex h-full flex-col">
-            <div className="flex items-center justify-between gap-2 px-4 py-2">
-              <span className="truncate">problem_explainer_scene.py</span>
-              <button type="button" className={action + ' shrink-0'} onClick={downloadManimScript}>
-                <Download size={14} /> 下载脚本
+            <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-[var(--line)]">
+              <span className="truncate font-mono text-[11px]">{artifact.manim_code ? 'problem_explainer_scene.py' : `${artifact.title}.html`}</span>
+              <button type="button" className={action + ' shrink-0'} onClick={downloadSourceFile}>
+                <Download size={14} /> {artifact.manim_code ? '下载脚本' : '下载 HTML'}
               </button>
             </div>
-            <pre className="flex-1 overflow-auto px-4 pb-4 font-mono leading-5 text-[var(--ink)]">
-              <code>{artifact.manim_code}</code>
+            <pre className="flex-1 overflow-auto px-4 py-3 font-mono text-[11.5px] leading-5 text-[var(--ink)]">
+              <code>{artifact.manim_code || artifact.html}</code>
             </pre>
           </div>
         )}

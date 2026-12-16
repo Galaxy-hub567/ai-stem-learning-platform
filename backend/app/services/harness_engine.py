@@ -33,6 +33,10 @@ from app.models import (
 from app.skills.registry import skill_registry
 from app.skills.sim_builder import run_interactive_sim_skill
 from app.skills.video_director import run_explainer_video_skill
+from app.services.artifact_extractor import (
+    StreamingArtifactSplitFilter,
+    extract_inline_artifact,
+)
 
 SUB_CN = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}
 
@@ -346,12 +350,15 @@ def generate_direct_agent_reply(
     image_data_url: Optional[str] = None,
     allow_offline_fallback: bool = False,
     on_event: Optional[Callable[[str, dict], None]] = None,
-) -> tuple[str, str]:
+) -> tuple[str, str, Optional[dict]]:
     """
-    Pure conversational, zero-prejudging streaming agent reply.
-    Answers strictly what the user asked — NEVER fabricates an unsolicited syllabus,
-    NEVER lectures unasked topics on greetings, and NEVER appends unrequested quiz cards.
-    Streams token-by-token straight to `on_event("delta", ...)` with zero JSON wrapper delay.
+    Pure conversational, zero-prejudging streaming agent reply with Universal Inline Artifacts.
+    Works identically across EVERY LLM (GPT, DeepSeek, Gemini, Qwen, GLM, Claude, Ollama):
+      - Answers strictly what the user asked — NEVER fabricates an unsolicited syllabus or quiz.
+      - Whenever the user asks to draw / map / diagram / visualize / simulate ANY topic, the LLM
+        emits a self-contained ```html or ```svg block which is intercepted live and rendered in
+        Orrery's right-hand Interactive Artifacts Canvas.
+    Returns `(clean_prose_md, mode, inline_artifact_widget_or_none)`.
     """
     sub_cn = SUB_CN.get(subject, "高中数理化")
     clean_msg = (user_message or "").strip()
@@ -359,36 +366,42 @@ def generate_direct_agent_reply(
     if cfg.source == "unconfigured":
         if is_greeting_or_casual(clean_msg) and not image_data_url:
             reply = (
-                "你好！我是 **Orrery** 高中数理化 AI 学习助手。"
-                "你直接问我具体题目、概念推导，或 `Ctrl+V` 粘贴题目截图就行——问什么我答什么，不会擅自给你安排无关内容。"
+                "你好！我是 **Orrery** 学习与交互可视化助手。"
+                "你直接问我问题、粘贴题目截图，或者让我画一张交互示意图/地图/动态仿真都可以——问什么我答什么。"
             )
             _stream_demo_text(reply, on_event)
-            return reply, "demo_engine"
+            return reply, "demo_engine", None
         if allow_offline_fallback:
             reply = (
                 f"已收到你的问题：**「{clean_msg[:120]}」**（{prov_name} · {sub_cn}）。\n\n"
-                "当前处于离线测试模式；若需实时深度推导与追问，请在左下角连接你的 ChatGPT 订阅或 API 模型。"
+                "当前处于离线测试模式；若需实时深度推导与交互画板绘图，请在左下角连接你的 ChatGPT 订阅或 API 模型。"
             )
             _stream_demo_text(reply, on_event)
-            return reply, "offline_fallback"
+            return reply, "offline_fallback", None
         honest = (
             "### 尚未连接大模型\n\n"
             "当前左下角未配置可用模型，我不会用预设话术假装回答你的问题。"
             "请先点击左下角模型选择器接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再发送。"
         )
         _stream_demo_text(honest, on_event)
-        return honest, "unconfigured"
+        return honest, "unconfigured", None
 
     model_identity = f"{cfg.provider} / {cfg.model_name}"
     sys_p = (
-        f"你是 **Orrery** 高中数理化 AI 学习助手（参考考区：{prov_name}，默认偏好学科：{sub_cn}），"
+        f"你是 **Orrery** AI 学习与交互可视化助手（参考考区：{prov_name}，当前偏好学科：{sub_cn}），"
         f"当前实际运行的底层模型是 `{model_identity}`。\n\n"
         "【最高行为铁律 —— 严格遵守，绝不违背】\n"
-        "1. **用户问什么，你就直接回答什么**：严禁预判用户的下一句话，严禁在用户未要求时擅自抛出不相关的知识点、强行开课、编造例题或安排「第1/5步」课表。\n"
-        "2. **打招呼/闲聊/问身份时保持自然简短**：如果用户只是说「你好」「在吗」「你是谁」「你是什么模型」等，请用 1~3 句自然友好的中文简短回应（如实告知你是 Orrery，底层模型为 "
-        f"{model_identity}），问清楚对方想解决什么问题即可，**绝对禁止借机开始讲某章物理/数学/化学知识！**\n"
-        "3. **具体问题直接讲透**：当用户提出具体概念、公式推导、解题思路或粘贴题目截图时，围绕问题本身精准、清晰地作答（规范 Markdown + `$...$` / `$$...$$` LaTeX 公式），克制精炼，**不要主动附带用户未要求的选择题或测试题**。\n"
-        "4. **只输出自然中文 Markdown 正文**：不要输出 JSON、代码块包裹的 JSON 或自称「知序学堂」。"
+        "1. **用户问什么，你就直接回答什么**：严禁预判用户的下一句话，严禁在用户未要求时擅自抛出不相关的知识点、强行开课或附加选择题。\n"
+        "2. **打招呼/闲聊/问身份时简短自然**：若用户只说「你好」「在吗」「你是谁」「你是什么模型」，用 1~3 句自然中文简短回应即可，绝不借机讲课。\n"
+        "3. **真实交互可视化画板能力（Artifacts Canvas —— 极其重要！）**：\n"
+        "   - 你**没有**外部像素图片生成工具——**严禁说「我会用图像生成工具画」或空头承诺发图，也严禁用 ```text 字符画/ASCII 敷衍！**\n"
+        "   - 你右侧配有一块**实时 HTML5 / SVG / Canvas2D 交互可视化画板**。只要用户要求画图、历史地图、地理图、物理动态仿真、数学函数图像、化学结构/实验装置、流程图、时间轴或任何可视化作品（不限学科！）：\n"
+        "     * 先用 2~4 句简洁中文说明要点；\n"
+        "     * 然后**立即在本轮输出一个完整、精美、自包含、零外部 CDN 的 ```html 代码块**（内含高清晰度 `<svg viewBox=...>` 或 `<canvas>` 绘图 + 内联 `<style>` + 内联 `<script>` 交互，如点击地点/元素弹出详情卡片、鼠标悬停高亮、时间轴/参数滑块、图例开关、缩放控制等）；\n"
+        "     * 审美标准：暖纸底 `#FAF9F5` 或深墨底 `#1C1C1A`，搭配青玉 `#2D6A5B`、陶红 `#C96A42`、黄铜 `#D49A3A` 等克制高级配色；标注文字清晰、错开不重叠；禁止使用 `localStorage`、`alert()` 或任何外链 `<script src=\"http...\">`。\n"
+        "     * 系统会自动截获你的 ```html / ```svg 代码块并在右侧交互画板中直接渲染给用户操作，不会把冗长源码堆在左侧聊天里。\n"
+        "   - 若用户要求修改刚才画的图（如增删标注、加时间轴、改参数），直接输出更新后的完整 ```html 代码块。\n"
+        "   - 若用户只是普通文字问答、并未要求画图/演示，则只输出简洁清晰的中文 Markdown（公式用 `$...$` / `$$...$$`），不要多余输出 HTML 代码块，也不要自称「知序学堂」。"
     )
 
     parts: list[str] = []
@@ -396,8 +409,8 @@ def generate_direct_agent_reply(
         parts.append(f"【用户当前打开的课本参考片段（仅在问题相关时引用）】\n{source_excerpt[:2400]}")
     if recent_history:
         hist_lines = [
-            f"{'学生' if m.get('role') == 'user' else 'Orrery'}：{str(m.get('content', ''))[:400]}"
-            for m in recent_history[-8:]
+            f"{'用户' if m.get('role') == 'user' else 'Orrery'}：{str(m.get('content', ''))[:450]}"
+            for m in recent_history[-10:]
             if str(m.get("content", "")).strip()
         ]
         if hist_lines:
@@ -409,6 +422,7 @@ def generate_direct_agent_reply(
     try:
         if on_event is not None:
             chunks: list[str] = []
+            splitter = StreamingArtifactSplitFilter()
             saw_thinking = False
             saw_prose = False
             for kind, piece in stream_events_with_llm(cfg, sys_p, usr_p, image_data_url=image_data_url):
@@ -418,11 +432,18 @@ def generate_direct_agent_reply(
                         on_event("status", {"stage": "reasoning", "label": f"{cfg.model_name} 正在思考…"})
                     on_event("thinking", {"delta": piece})
                 else:
-                    if not saw_prose:
-                        saw_prose = True
-                        on_event("status", {"stage": "writing", "label": "正在流式回复…"})
                     chunks.append(piece)
-                    on_event("delta", {"delta": piece})
+                    prose_delta, art_status = splitter.feed(piece)
+                    if prose_delta:
+                        if not saw_prose:
+                            saw_prose = True
+                            on_event("status", {"stage": "writing", "label": "正在流式回复…"})
+                        on_event("delta", {"delta": prose_delta})
+                    if art_status:
+                        on_event("status", {"stage": "artifact", "label": art_status})
+            tail = splitter.flush()
+            if tail:
+                on_event("delta", {"delta": tail})
             raw = "".join(chunks).strip()
         else:
             raw = generate_markdown_with_llm(cfg, sys_p, usr_p, image_data_url=image_data_url).strip()
@@ -432,11 +453,20 @@ def generate_direct_agent_reply(
             f"错误信息：`{str(exc)[:360]}`\n\n"
             "请检查左下角模型连接状态或切换其他可用模型后重试。"
         )
-        return err_md, "llm_error"
+        return err_md, "llm_error", None
 
     if not raw:
-        return f"模型 `{model_identity}` 返回了空响应，请重试或切换其他模型。", "llm_error"
-    return raw, mode
+        return f"模型 `{model_identity}` 返回了空响应，请重试或切换其他模型。", "llm_error", None
+
+    clean_prose, artifact_widget = extract_inline_artifact(
+        raw,
+        subject=subject,
+        fallback_title=clean_msg[:48],
+        brief=clean_msg,
+        model_name=cfg.model_name or model_identity,
+        engine_mode="inline_artifact",
+    )
+    return clean_prose, mode, artifact_widget
 
 
 def _default_probe_for(topic: str, subject: str, prov_name: str) -> tuple[str, dict]:
@@ -698,7 +728,7 @@ def generate_teacher_next_step(
         a quiz / study roadmap (`wants_structured_plan_or_quiz`).
     """
     if not has_structured_answer and not wants_structured_plan_or_quiz(learner_input):
-        reply_md, mode = generate_direct_agent_reply(
+        reply_md, mode, inline_widget = generate_direct_agent_reply(
             cfg,
             subject=subject,
             prov_name=prov_name,
@@ -708,6 +738,8 @@ def generate_teacher_next_step(
             allow_offline_fallback=allow_offline_fallback,
             on_event=on_event,
         )
+        if inline_widget is not None:
+            return reply_md, None, {"_inline_widget": inline_widget}, False, mode
         demo_brief = (
             {"title": f"{(learner_input or topic)[:28]} · 动态交互演示", "brief": f"{topic}：{learner_input}".strip("：")}
             if request_demo

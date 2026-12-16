@@ -277,9 +277,12 @@ async def stream_session_response(
     async def generator():
         loop = asyncio.get_running_loop()
         aq: asyncio.Queue[tuple[str, dict]] = asyncio.Queue()
+        cancel_ev = threading.Event()
         t0 = time.monotonic()
 
         def push(ev: str, payload: dict) -> None:
+            if cancel_ev.is_set():
+                return
             try:
                 loop.call_soon_threadsafe(aq.put_nowait, (ev, payload))
             except RuntimeError:
@@ -313,6 +316,7 @@ async def stream_session_response(
                         image_data_url=body.image_data_url,
                         allow_offline_fallback=body.allow_offline_fallback,
                         bus=bus,
+                        cancel_event=cancel_ev,
                     )
             except Exception as exc:
                 bus.emit("error", {"message": str(exc)})
@@ -320,14 +324,17 @@ async def stream_session_response(
                 push("done", {"seq": bus.latest_seq + 1, "elapsed_s": round(time.monotonic() - t0, 1)})
 
         threading.Thread(target=worker, daemon=True).start()
-        while True:
-            try:
-                ev, payload = await asyncio.wait_for(aq.get(), timeout=0.5)
-                yield _sse(ev, payload)
-                if ev == "done":
-                    break
-            except asyncio.TimeoutError:
-                yield _sse("ping", {"elapsed_s": round(time.monotonic() - t0, 1)})
+        try:
+            while True:
+                try:
+                    ev, payload = await asyncio.wait_for(aq.get(), timeout=0.5)
+                    yield _sse(ev, payload)
+                    if ev == "done":
+                        break
+                except asyncio.TimeoutError:
+                    yield _sse("ping", {"elapsed_s": round(time.monotonic() - t0, 1)})
+        finally:
+            cancel_ev.set()
 
     return StreamingResponse(
         generator(),

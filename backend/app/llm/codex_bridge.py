@@ -62,8 +62,9 @@ def list_codex_subscription_models() -> list[dict]:
 
 def _build_prompt(system_prompt: str, messages: list[dict]) -> str:
     parts: list[str] = [
-        "【重要指令】你现在作为 Orrery 高中数理化 AI 学习助手直接回答用户问题。"
-        "不要执行任何文件操作或命令行工具；严格做到用户问什么答什么，不要预判对话，也不要在用户未要求时擅自开课、编造例题或强塞选择题。",
+        "【重要指令】你现在作为 Orrery AI 学习与交互可视化助手直接回答用户问题。"
+        "不要执行任何文件操作或命令行工具；严格做到用户问什么答什么，不要预判对话或强塞未要求的选择题。"
+        "当用户要求画图、地图、示意图、流程图或动态仿真时，直接输出一个完整自包含的 ```html（内含 SVG/Canvas 与交互脚本）代码块供右侧画板实时渲染，不要说“使用图像生成工具”或输出字符画。",
     ]
     if system_prompt.strip():
         parts.append(f"【系统角色与教材上下文】\n{system_prompt.strip()}")
