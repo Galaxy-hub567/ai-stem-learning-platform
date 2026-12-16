@@ -86,3 +86,46 @@ test('the initial plot contains a curve, derivative, tangent and closed integral
   for (const path of lines) assert.match(path, /^M[-.0-9 ,MLZ]+$/)
   assert.ok(lines.some(d => d.endsWith('Z')))
 })
+
+test('MathText eliminates raw LaTeX leaks across bare formulas, Chinese subscripts, and double escapes', async () => {
+  const { MathText, plainMathLabel } = await vite.ssrLoadModule('/src/MathText.tsx')
+  const renderMath = (text) => renderToStaticMarkup(createElement(MathText, { text }))
+  const visibleProse = (html) => html.replace(/<span class="katex[\s\S]*?<\/span><\/span><\/span>/g, '').replace(/<annotation[\s\S]*?<\/annotation>/g, '')
+
+  const cases = [
+    '含参导数 f(x)=a·e^x−x² 零点与极值',
+    '对数函数 ln(x)−ax+1 切线放缩实验',
+    '含参函数 f(x)=a*e^x - x^2 的单调性与极值点讨论',
+    '直线运动的位移为 $\\Delta x=x_{末}-x_{初}$，平均速度 $\\bar v=\\frac{\\Delta x}{\\Delta t}$。',
+    '无美元符号裸公式：R = \\frac{mv}{qB} 且 \\Delta H < 0，倾角 \\theta = 30\\degree',
+    '裸花括号下标与幂：位移 x_{末} 与 10^{-5} 还有 e^{0.5x}',
+    '双反斜杠转义：\\\\(x^2 + 1\\\\) 与 $\\\\frac{1}{2}$ 以及裸 \\\\Delta x',
+    '化学宏支持：$\\ce{N2} + 3\\ce{H2} \\rightleftharpoons 2\\ce{NH3}$',
+  ]
+  for (const text of cases) {
+    const html = renderMath(text)
+    const stripped = visibleProse(html)
+    assert.match(html, /class="katex"/, `Expected KaTeX output for: ${text}`)
+    assert.doesNotMatch(html, /katex-error|公式格式有误/, `KaTeX error leaked for: ${text}`)
+    assert.doesNotMatch(
+      stripped,
+      /\\frac|\\Delta|\\theta|\\degree|\\ce\{|\\\\\(|e\^x|e\^\{|x\^2|10\^\{|x_\{/,
+      `Raw LaTeX leaked into visible prose for: ${text}\nStripped: ${stripped}`,
+    )
+  }
+
+  // Multi-line double-escaped display block in MarkdownMath
+  const blockHtml = render('\\\\[\n\\frac{a+b}{2} \\ge \\sqrt{ab}\n\\\\]')
+  assert.match(blockHtml, /katex-display/)
+  assert.doesNotMatch(blockHtml, /katex-error/)
+
+  // plainMathLabel for native <option>, document.title, and Canvas labels
+  assert.equal(plainMathLabel('含参导数 $f(x)=a\\cdot e^x - x^2$ 零点与极值'), '含参导数 f(x)=a·eˣ - x² 零点与极值')
+  assert.equal(plainMathLabel('平均速度 $\\bar v=\\frac{\\Delta x}{\\Delta t}$'), '平均速度 v̄=Δx/Δt')
+  assert.doesNotMatch(plainMathLabel('$\\Delta x=x_{末}-x_{初}$'), /[\$\\{}]/)
+
+  // Ensure URLs and backtick identifiers are NOT mangled
+  const safeHtml = renderMath('访问 https://example.com/test_url?x=a^2 或 `user_id` 与 `f(x)=e^x`')
+  assert.doesNotMatch(safeHtml, /class="katex"/)
+  assert.match(safeHtml, /https:\/\/example\.com\/test_url\?x=a\^2/)
+})

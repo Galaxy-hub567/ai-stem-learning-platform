@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, Download, Film, Loader2, Maximize2, Minimize2, Share2, X } from 'lucide-react'
 import { api, errorMessage } from './api'
+import { MathText } from './MathText'
 import { useWorkspace } from './ui'
 
 export interface AgentTraceStep {
@@ -171,7 +172,7 @@ export default function SandboxArtifactFrame({
     }`}>
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--line)] px-3 py-2">
         <h3 className="min-w-0 flex-[1_1_9rem] truncate pl-1 text-sm font-medium text-[var(--ink)]" title={artifact.title}>
-          {artifact.title}
+          <MathText text={artifact.title} />
         </h3>
         {hasCode && (
           <div role="group" aria-label="作品视图" className="flex rounded-lg bg-[var(--surface-2)] p-0.5">
@@ -248,11 +249,11 @@ export default function SandboxArtifactFrame({
         {showTrace && (
           <div className="max-h-40 space-y-1 overflow-y-auto px-2 pb-2 leading-5 [overflow-wrap:anywhere]">
             <p>{engineLabel}{artifact.verified != null && (artifact.verified ? ' · 校验通过' : ' · 校验未通过')}</p>
-            {artifact.notes && <p>{artifact.notes}</p>}
+            {artifact.notes && <p><MathText text={artifact.notes} /></p>}
             <ol>
               {artifact.trace?.map((step, index) => (
                 <li key={index}>
-                  {{ ok: '通过', warn: '提醒', error: '错误' }[step.status]} · {step.step}　{step.detail}
+                  {{ ok: '通过', warn: '提醒', error: '错误' }[step.status]} · {step.step}　<MathText text={step.detail} />
                   {typeof step.duration_ms === 'number' && <span className="ml-2 tabular-nums">{step.duration_ms} ms</span>}
                 </li>
               ))}

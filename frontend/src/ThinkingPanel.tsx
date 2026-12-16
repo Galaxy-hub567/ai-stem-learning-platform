@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, Loader2 } from 'lucide-react'
+import { MathText } from './MathText'
 
 export interface ThinkingStep {
   stage: string
@@ -87,7 +88,9 @@ export default function ThinkingPanel({
                     ) : (
                       <Check size={12} className="shrink-0 text-[#2D6A5B] opacity-75" />
                     )}
-                    <span className={isActive ? 'text-[var(--ink)] font-medium' : ''}>{step.label}</span>
+                    <span className={isActive ? 'text-[var(--ink)] font-medium' : ''}>
+                      <MathText text={step.label} />
+                    </span>
                     {isActive ? (
                       <span className="shrink-0 text-xs tabular-nums text-[#2D6A5B]">
                         {liveDur.toFixed(1)}s
@@ -107,7 +110,7 @@ export default function ThinkingPanel({
               ref={thoughtRef}
               className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-[var(--surface-2)]/65 px-3 py-2 text-xs leading-5 text-[var(--muted)]"
             >
-              {summary}
+              <MathText text={summary} />
             </div>
           )}
         </div>

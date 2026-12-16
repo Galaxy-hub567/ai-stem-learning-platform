@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Coordinates, Line, Mafs, Plot, Point, Text, useMovablePoint } from "mafs"
 import "mafs/core.css"
+import { MathText } from "./MathText"
 
 type Pair = [number, number]
 type Values = Record<string, number>
@@ -198,7 +199,7 @@ function Lab({ scene, onClose, onObserved, onShare, onVerifyMath }: Props) {
   return <section className="orrery-stem-lab">
     <style>{styles}</style>
     <div className="lab-row">
-      <h3>{scene.title}</h3>
+      <h3><MathText text={scene.title} /></h3>
       <span role="status" className="lab-badge" data-valid={!!verified}>{status}</span>
       {onShare && (
         <button
@@ -218,8 +219,8 @@ function Lab({ scene, onClose, onObserved, onShare, onVerifyMath }: Props) {
       )}
       {onClose && <button type="button" aria-label="关闭实验" onClick={onClose}>×</button>}
     </div>
-    <small>{badge?.scope_notice || scene.verification.scope_notice}</small>
-    <p>{scene.subtitle}</p>
+    <small><MathText text={badge?.scope_notice || scene.verification.scope_notice} /></small>
+    <p><MathText text={scene.subtitle} /></p>
     <div className="lab-row">
       <label className="lab-formula">f(x) =
         <input value={expr} maxLength={240} spellCheck={false}
@@ -259,7 +260,7 @@ function Lab({ scene, onClose, onObserved, onShare, onVerifyMath }: Props) {
       <label><input type="checkbox" checked={tangent}
         onChange={e => showTangent(e.target.checked)} /> 显示切线</label>
     </div>
-    <p>{scene.poe_prompt.replace(/\$x_0\$/g, 'x₀').replace(/\$P\$/g, 'P').replace(/\$/g, '')}</p>
+    <p><MathText text={scene.poe_prompt} /></p>
     {onObserved && <button type="button" className="lab-record" disabled={!current || !Number.isFinite(slope)}
       onClick={() => onObserved("f(x) = " + expr + "，x₀ = " + x + "，f(x₀) = " + y +
         "，f′(x₀) = " + slope + "，params = " + JSON.stringify(params))}>

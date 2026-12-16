@@ -1,4 +1,5 @@
 ﻿import { useLayoutEffect, useRef, useState } from "react"
+import { MathText } from "./MathText"
 
 type Values = Record<string, number>
 export type ChemistryParamSpec = {
@@ -333,10 +334,10 @@ function Experiment({scene,onClose,onObserved,onShare,onVerifyChemistry}: Props)
   }
   return <section className="chem-lab">
     <style>{styles}</style>
-    <div className="chem-row"><h2>{scene.title}</h2>
+    <div className="chem-row"><h2><MathText text={scene.title} /></h2>
       {onClose && <button type="button" aria-label="关闭实验" onClick={onClose}>×</button>}
     </div>
-    <p>{scene.subtitle}</p>
+    <p><MathText text={scene.subtitle} /></p>
     {mol && <div className="chem-row">{structures.map(m=>
       <button type="button" key={m.id} aria-pressed={m.id===mol.id} title={m.name}
         onClick={()=>{
@@ -387,15 +388,15 @@ function Experiment({scene,onClose,onObserved,onShare,onVerifyChemistry}: Props)
       </label>)}</div>}
     <div className="chem-row">
       <span role="status" style={{color:badge?.verified?"var(--orrery-jade)":"var(--secondary)"}}>
-        {badge?.verified?"L3 · ":""}{badge?.label ?? pending}</span>
+        {badge?.verified?"L3 · ":""}<MathText text={badge?.label ?? pending} /></span>
       {onVerifyChemistry && <button type="button" disabled={busy} onClick={verify}>{busy?"验算中…":"重新化学验算"}</button>}
     </div>
     {(error || badge?.error) && <p role="alert">{error || badge?.error}</p>}
     {badge && <details><summary>校验范围与结果</summary>
-      <small>{badge.scope_notice}</small>
-      {badge.checks.map(c=><div key={c.name}>{c.passed?"✓":"×"} {c.name}　{c.detail}</div>)}
+      <small><MathText text={badge.scope_notice} /></small>
+      {badge.checks.map(c=><div key={c.name}>{c.passed?"✓":"×"} {c.name}　<MathText text={c.detail} /></div>)}
     </details>}
-    <p>{scene.poe_prompt}</p>
+    <p><MathText text={scene.poe_prompt} /></p>
     {(onObserved || onShare) && <footer className="chem-row">
       {onObserved && <button type="button" className="chem-primary" onClick={()=>onObserved(summary)}>记录当前实验读数并进入解释</button>}
       {onShare && <button type="button" onClick={share}>分享实验卡</button>}

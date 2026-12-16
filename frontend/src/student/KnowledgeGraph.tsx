@@ -20,7 +20,7 @@ import ConstellationCanvas, {
   type ConstellationEdge,
   type ConstellationNode,
 } from './ConstellationGraph'
-import { ErrorNotice, Loading, Modal, useLoad, useWorkspace } from '../ui'
+import { ErrorNotice, Loading, MathText, Modal, useLoad, useWorkspace } from '../ui'
 import '../atlas.css'
 
 interface HarnessGraphResponse {
@@ -500,8 +500,8 @@ export default function KnowledgeGraph() {
                   <X size={15} />
                 </button>
               </div>
-              <h3>{selected.label}</h3>
-              <p>{selected.statement}</p>
+              <h3><MathText text={selected.label} /></h3>
+              <p><MathText text={selected.statement} /></p>
               {selected.source_ref?.startsWith('session:') && (
                 <button
                   type="button"

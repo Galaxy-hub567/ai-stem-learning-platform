@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { CheckCircle2, Layers, Plus, RefreshCw, RotateCw, Sparkles, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { MarkdownMath } from '../MarkdownMath'
-import { ErrorNotice, Loading, useLoad, useWorkspace } from '../ui'
+import { ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
 
 type Subject = 'math' | 'physics' | 'chemistry'
 
@@ -268,7 +268,7 @@ export default function FlashcardsDeck() {
                   <div className="mt-3">
                     {showHint ? (
                       <div className="text-xs muted bg-[var(--surface-2)] rounded-lg px-3 py-2">
-                        提示：{activeCard.hint_md}
+                        提示：<MathText text={activeCard.hint_md} />
                       </div>
                     ) : (
                       <button
@@ -365,7 +365,9 @@ export default function FlashcardsDeck() {
                   <div className="text-[11px] muted mb-1">
                     {subCn[c.subject]} · {c.is_due ? '今日待复习' : `${c.interval_days} 天后复测`} · 重复 {c.repetitions} 次
                   </div>
-                  <div className="text-sm line-clamp-2 text-[var(--ink)]">{c.front_md.replace(/\*\*/g, '')}</div>
+                  <div className="text-sm line-clamp-2 text-[var(--ink)]">
+                    <MathText text={c.front_md} />
+                  </div>
                 </div>
                 <button
                   type="button"

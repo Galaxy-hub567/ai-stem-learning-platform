@@ -18,6 +18,10 @@ function tableCells(line: string) {
 
 export function renderMarkdownBlocks(markdown: string) {
   const lines = markdown
+    .replace(/\\\\\[/g, '\\[')
+    .replace(/\\\\\]/g, '\\]')
+    .replace(/\\\\\(/g, '\\(')
+    .replace(/\\\\\)/g, '\\)')
     .replace(/^[ \t]*(?:- +)?(?=\|)/gm, '')
     .replace(/^\x60{3}(?:math|latex)\s*\n([\s\S]*?)\n\x60{3}/gm, (_, tex: string) => '$$\n' + tex + '\n$$')
     .replace(/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]/g, (block) => block.replace(/\r?\n/g, ' '))

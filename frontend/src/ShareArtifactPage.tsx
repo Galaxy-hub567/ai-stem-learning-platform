@@ -7,7 +7,7 @@ import ChemistryScene, { type ChemistrySceneSpec, type ChemistryVerificationBadg
 import PhysicsScene, { type PhysicsSceneSpec, type PhysicsVerificationBadge } from './PhysicsScene'
 import SandboxArtifactFrame, { type SandboxArtifact } from './SandboxArtifactFrame'
 import StemScene, { type StemSceneSpec, type StemVerificationBadge } from './StemScene'
-import { ErrorNotice, Loading, useWorkspace } from './ui'
+import { ErrorNotice, Loading, MathText, plainMathLabel, useWorkspace } from './ui'
 
 interface SharedArtifactDetail {
   id: number
@@ -47,7 +47,7 @@ export default function ShareArtifactPage() {
       .then((res) => {
         if (live) {
           setItem(res.data)
-          document.title = `${res.data.title} · Orrery`
+          document.title = `${plainMathLabel(res.data.title)} · Orrery`
         }
       })
       .catch((e) => {
@@ -140,7 +140,7 @@ export default function ShareArtifactPage() {
                       <>
                         <span>·</span>
                         <span className="text-[var(--primary)] font-medium">
-                          ✓ {item.verification.label || '已校验'}
+                          ✓ <MathText text={item.verification.label || '已校验'} />
                         </span>
                       </>
                     )}
@@ -149,7 +149,7 @@ export default function ShareArtifactPage() {
                     className="m-0 text-2xl font-semibold tracking-tight"
                     style={{ fontFamily: 'var(--font-serif)' }}
                   >
-                    {item.title}
+                    <MathText text={item.title} />
                   </h1>
                 </div>
                 <div className="flex items-center gap-3 text-xs muted pt-1">

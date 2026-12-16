@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { api, errorMessage } from './api'
 import type { ClassroomOut } from './types'
-import { Empty, ErrorNotice, Loading, MathText, Modal, useLoad, useWorkspace } from './ui'
+import { Empty, ErrorNotice, Loading, MathText, Modal, plainMathLabel, useLoad, useWorkspace } from './ui'
 
 interface GalleryCard {
   id: number
@@ -103,7 +103,7 @@ export default function GalleryPage() {
     setBusySlug('fork:' + card.slug)
     try {
       const { data } = await api.post<{ session_id: number }>(`/api/shares/${card.slug}/fork`)
-      notify(`已复刻「${card.title}」到你的沉浸讲堂`)
+      notify(`已复刻「${plainMathLabel(card.title)}」到你的沉浸讲堂`)
       navigate(`/learn/${data.session_id}`)
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -117,7 +117,7 @@ export default function GalleryPage() {
     setBusySlug('endorse:' + card.slug)
     try {
       await api.post(`/api/shares/${card.slug}/endorse`)
-      notify(`已为「${card.title}」盖章教师教研推荐`)
+      notify(`已为「${plainMathLabel(card.title)}」盖章教师教研推荐`)
       gallery.reload()
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -143,7 +143,7 @@ export default function GalleryPage() {
         title: assignCard.title,
         instructions: assignInstructions.trim(),
       })
-      notify(`已将「${assignCard.title}」布置到目标班级`)
+      notify(`已将「${plainMathLabel(assignCard.title)}」布置到目标班级`)
       setAssignCard(null)
     } catch (err) {
       notify(errorMessage(err), 'error')
@@ -320,7 +320,7 @@ export default function GalleryPage() {
                     <div className="flex items-center gap-1.5 rounded-lg border border-[#2D6A5B]/20 bg-[#2D6A5B]/6 px-2.5 py-1.5 text-[11px] text-[#2D6A5B]">
                       <ShieldCheck size={13} className="shrink-0" />
                       <span className="truncate">
-                        {card.verification.label || '已通过 L1–L3 科学计算内核校验'}
+                        <MathText text={card.verification.label || '已通过 L1–L3 科学计算内核校验'} />
                       </span>
                     </div>
                   )}
@@ -333,7 +333,7 @@ export default function GalleryPage() {
                           key={t}
                           className="px-2 py-0.5 rounded-md border border-[var(--line)] bg-[var(--surface-2)] text-[11px] muted"
                         >
-                          {t}
+                          <MathText text={t} />
                         </span>
                       ))}
                     </div>

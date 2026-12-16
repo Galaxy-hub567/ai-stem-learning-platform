@@ -359,8 +359,12 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
                         item.province_code}
                   </span>
                 </div>
-                <h3 className="text-base font-semibold leading-snug text-ink">{item.title}</h3>
-                <p className="muted text-xs leading-6">{item.description}</p>
+                <h3 className="text-base font-semibold leading-snug text-ink">
+                  <MathText text={item.title} />
+                </h3>
+                <p className="muted text-xs leading-6">
+                  <MathText text={item.description} />
+                </p>
                 <div className="flex flex-wrap gap-1.5">
                   {item.knowledge_tags.map((t) => (
                     <span key={t} className="badge">
@@ -370,7 +374,7 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
                 </div>
                 <p className="rounded-lg bg-paper px-3 py-2 text-xs leading-5 text-ink">
                   <strong>使用建议：</strong>
-                  {item.usage_tip}
+                  <MathText text={item.usage_tip} />
                 </p>
               </div>
               <div className="row justify-end border-t border-line pt-3">

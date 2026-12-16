@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { MathText } from "./MathText"
 
 type Values = Record<string, number>
 export type PhysicsParamSpec = {
@@ -271,11 +272,13 @@ function Lab({scene, onClose, onObserved, onShare, onVerifyPhysics}: Props) {
   return <section className="physics-lab">
     <style>{styles}</style>
     <div className="row">
-      <h3>{scene.title}</h3>
-      <span role="status" data-valid={!!badge?.verified}>{badge ? badge.level+" · "+badge.label : "参数已修改 · 待重新校验"}</span>
+      <h3><MathText text={scene.title} /></h3>
+      <span role="status" data-valid={!!badge?.verified}>
+        {badge ? <>{badge.level} · <MathText text={badge.label} /></> : "参数已修改 · 待重新校验"}
+      </span>
       {onClose && <button type="button" aria-label="关闭实验" onClick={onClose}>×</button>}
     </div>
-    <p>{scene.subtitle}</p>
+    <p><MathText text={scene.subtitle} /></p>
     <canvas ref={canvas} role="img" aria-label={em ? "电场与磁场中的粒子轨迹、速度和受力" : "滑块沿斜面运动与受力"} />
     {!em && <>
       <div className="energy">{energies.map(e => <div key={e.label} style={{width:100*e.value/total+"%",background:e.color}} />)}</div>
@@ -305,8 +308,8 @@ function Lab({scene, onClose, onObserved, onShare, onVerifyPhysics}: Props) {
     {!badge?.verified && <button type="button" disabled={pending || !onVerifyPhysics} onClick={verify}>
       {pending ? "验算中…" : "重新物理验算"}</button>}
     {(error || badge?.error) && <p role="alert">{error || badge?.error}</p>}
-    <small>{scene.verification.scope_notice}</small>
-    <p>{scene.poe_prompt.replace(/\$/g,"")}</p>
+    <small><MathText text={scene.verification.scope_notice} /></small>
+    <p><MathText text={scene.poe_prompt} /></p>
     <div className="row">
       {onObserved && <button className="record" type="button" onClick={() => onObserved(summary)}>记录当前实验读数并进入解释</button>}
       {onShare && <button type="button" disabled={!badge} onClick={async () => {

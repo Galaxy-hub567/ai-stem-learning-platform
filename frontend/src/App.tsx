@@ -41,7 +41,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { api, errorMessage, selectUser } from './api'
-import { DashboardSkeleton, ErrorNotice, Empty, Loading, Modal, useLoad, WorkspaceContext } from './ui'
+import { DashboardSkeleton, ErrorNotice, Empty, Loading, MathText, Modal, useLoad, WorkspaceContext } from './ui'
 import type { AsyncTaskOut, ProvinceOut, UserOut } from './types'
 import CopilotDrawer, { askCopilot } from './CopilotDrawer'
 import AuthModal from './AuthModal'
@@ -463,7 +463,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                       }}
                     >
                       <MessageSquare size={13} className="opacity-50 shrink-0" />
-                      <span className="truncate">{s.title}</span>
+                      <span className="truncate"><MathText text={s.title} /></span>
                     </button>
                   ))}
                 </div>

@@ -530,9 +530,11 @@ function FocusedLauncher() {
                   className="w-full text-left rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 py-2 hover:border-[var(--primary)] transition cursor-pointer"
                 >
                   <div className="text-xs font-medium text-[var(--primary)]">
-                    第 {q.index} 题 · {subCn[q.subject]} · {q.title}
+                    第 {q.index} 题 · {subCn[q.subject]} · <MathText text={q.title} />
                   </div>
-                  <div className="text-xs muted line-clamp-2 mt-0.5">{q.question_md}</div>
+                  <div className="text-xs muted line-clamp-2 mt-0.5">
+                    <MathText text={q.question_md} />
+                  </div>
                 </button>
               ))}
             </div>
@@ -951,13 +953,19 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
           >
             <span className="learn-phase-dot" />
             <span className="truncate">
-              {session.phase === 'probing'
-                ? '第 1 阶 · 摸底探针'
-                : session.phase === 'completed'
-                  ? `已完成全部 ${nodes.length} 步 · ${session.title}`
-                  : curNode
-                    ? `第 ${curIdx + 1}/${nodes.length} 步 · ${curNode.title}`
-                    : session.title}
+              {session.phase === 'probing' ? (
+                '第 1 阶 · 摸底探针'
+              ) : session.phase === 'completed' ? (
+                <>
+                  已完成全部 {nodes.length} 步 · <MathText text={session.title} />
+                </>
+              ) : curNode ? (
+                <>
+                  第 {curIdx + 1}/{nodes.length} 步 · <MathText text={curNode.title} />
+                </>
+              ) : (
+                <MathText text={session.title} />
+              )}
             </span>
             {nodes.length > 0 && <ChevronDown size={14} />}
           </button>
@@ -979,7 +987,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                       <Circle size={15} className="opacity-40" />
                     )}
                     <span>
-                      {i + 1}. {n.title}
+                      {i + 1}. <MathText text={n.title} />
                     </span>
                   </li>
                 ))}
@@ -1085,7 +1093,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                     </div>
                   )}
                 </div>
-                <h2>{session.title}</h2>
+                <h2><MathText text={session.title} /></h2>
                 {lastUsage?.est_total_tokens ? (
                   <div className="muted text-[11px] mt-1">
                     最近一轮：{lastUsage.model_name || lastUsage.provider} · 约 {lastUsage.est_total_tokens} tokens ·{' '}
@@ -1164,7 +1172,9 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                                 <Sparkles size={16} />
                               </span>
                               <div className="min-w-0 text-left">
-                                <div className="text-sm font-medium truncate text-[var(--ink)]">{w.title}</div>
+                                <div className="text-sm font-medium truncate text-[var(--ink)]">
+                                  <MathText text={w.title} />
+                                </div>
                                 <div className="text-xs muted">
                                   原生 Mafs 交互数学实验室 · {ok ? '✓ SymPy 符号演算已校验' : '待校验'}
                                 </div>
@@ -1203,7 +1213,9 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                                 <Sparkles size={16} />
                               </span>
                               <div className="min-w-0 text-left">
-                                <div className="text-sm font-medium truncate text-[var(--ink)]">{w.title}</div>
+                                <div className="text-sm font-medium truncate text-[var(--ink)]">
+                                  <MathText text={w.title} />
+                                </div>
                                 <div className="text-xs muted">
                                   原生 RK4 物理交互实验室 · {ok ? '✓ L3 物理守恒已校验' : '待校验'}
                                 </div>
@@ -1242,7 +1254,9 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                                 <Sparkles size={16} />
                               </span>
                               <div className="min-w-0 text-left">
-                                <div className="text-sm font-medium truncate text-[var(--ink)]">{w.title}</div>
+                                <div className="text-sm font-medium truncate text-[var(--ink)]">
+                                  <MathText text={w.title} />
+                                </div>
                                 <div className="text-xs muted">
                                   原生化学 3D/平衡实验室 · {ok ? '✓ L3 化学计量与平衡已校验' : '待校验'}
                                 </div>
@@ -1282,7 +1296,9 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                                 <Film size={16} />
                               </span>
                               <div className="min-w-0">
-                                <div className="text-sm font-medium truncate text-[var(--ink)]">{w.title}</div>
+                                <div className="text-sm font-medium truncate text-[var(--ink)]">
+                                  <MathText text={w.title} />
+                                </div>
                                 <div className="text-xs muted">
                                   {w.kind === 'sandbox_video' ? '分镜讲解视频与 Manim 脚本' : '可交互动态仿真画板'}
                                 </div>
@@ -1722,7 +1738,7 @@ function InlineExplainCard({
       ) : (
         <div className="space-y-2.5">
           <div className="rounded-lg bg-[var(--surface-2)] p-3 text-xs">
-            <strong className="muted">你的复述：</strong> {answered.text}
+            <strong className="muted">你的复述：</strong> <MathText text={answered.text} />
           </div>
           <div className="learn-card-explain">
             <strong>核心标准（提交前已锁定）：</strong>
@@ -1739,12 +1755,12 @@ function EmbeddedDemo({ visual }: { visual: DynamicVisualResult }) {
   return (
     <div className={'sim-card' + (expanded ? ' is-expanded' : '')}>
       <div className="sim-card-head">
-        <strong className="text-sm truncate">{visual.title}</strong>
+        <strong className="text-sm truncate"><MathText text={visual.title} /></strong>
         <button type="button" className="btn text-xs" onClick={() => setExpanded((v) => !v)}>
           {expanded ? '收起全屏' : '全屏演示'}
         </button>
       </div>
-      {visual.summary && <p className="sim-card-summary">{visual.summary}</p>}
+      {visual.summary && <p className="sim-card-summary"><MathText text={visual.summary} /></p>}
       <iframe
         title={visual.title}
         className="sim-iframe"

@@ -12,8 +12,8 @@ import { createPortal } from 'react-dom'
 import { CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, Settings2, X } from 'lucide-react'
 import { api, errorMessage } from './api'
 import type { AsyncTaskOut, UserOut, ProvinceOut } from './types'
-import { MathText } from './MathText'
-export { MathText }
+import { MathText, plainMathLabel } from './MathText'
+export { MathText, plainMathLabel }
 
 export interface Workspace {
   user: UserOut
@@ -72,8 +72,14 @@ export function PageTitle({
   return (
     <div className="page-title row justify-between">
       <div>
-        <h1>{title}</h1>
-        {description && <p className="muted mt-1.5">{description}</p>}
+        <h1>
+          <MathText text={title} />
+        </h1>
+        {description && (
+          <p className="muted mt-1.5">
+            <MathText text={description} />
+          </p>
+        )}
       </div>
       {children && <div className="row">{children}</div>}
     </div>
@@ -121,7 +127,7 @@ export function Modal({
       <div className="modal-inner">
         <header className="row justify-between">
           <h2 id={label} className="section-title">
-            {title}
+            <MathText text={title} />
           </h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
             <X size={19} />

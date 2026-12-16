@@ -94,14 +94,14 @@ def ensure_featured_gallery_seed(db: Session) -> int:
             "math",
             "stem_scene",
             ["导数压轴", "含参零点", "SymPy 校验"],
-            build_verified_mafs_scene("含参函数 f(x)=a*e^x - x^2 的单调性与极值讨论", title="含参导数 f(x)=a·e^x−x² 零点与极值"),
+            build_verified_mafs_scene("含参函数 f(x)=a*e^x - x^2 的单调性与极值讨论", title="含参导数 $f(x)=a\\cdot e^x - x^2$ 零点与极值"),
         ),
         (
             "math-log-02",
             "math",
             "stem_scene",
             ["对数放缩", "切线不等式", "SymPy 校验"],
-            build_verified_mafs_scene("对数函数 ln(x) - a*x + 1 切线放缩与单调区间", title="对数函数 ln(x)−ax+1 切线放缩实验"),
+            build_verified_mafs_scene("对数函数 ln(x) - a*x + 1 切线放缩与单调区间", title="对数函数 $\\ln(x)-ax+1$ 切线放缩实验"),
         ),
         (
             "phys-em-03",

@@ -25,6 +25,7 @@ import {
   Empty,
   Loading,
   MathText,
+  plainMathLabel,
 } from './ui'
 import type { ClassroomCreateRequest, ClassroomOut } from './types'
 import { subjects } from './student/Practice'
@@ -274,7 +275,7 @@ export default function Classes() {
     setForkingSlug(a.share_slug)
     try {
       const { data } = await api.post<{ session_id: number }>(`/api/shares/${a.share_slug}/fork`)
-      notify(`已复刻「${a.title}」，进入讲堂实操…`)
+      notify(`已复刻「${plainMathLabel(a.title)}」，进入讲堂实操…`)
       navigate(`/learn/${data.session_id}`)
     } catch (err) {
       notify(errorMessage(err), 'error')
@@ -418,7 +419,7 @@ export default function Classes() {
               >
                 {(galleryCards.data ?? []).map((g) => (
                   <option key={g.slug} value={g.slug}>
-                    [{subjectName[g.subject] || g.subject}] {g.title}
+                    [{subjectName[g.subject] || g.subject}] {plainMathLabel(g.title)}
                     {g.teacher_verified ? ' · 教研认证' : ''}
                   </option>
                 ))}
@@ -647,7 +648,9 @@ export default function Classes() {
                                   className="px-2.5 py-2.5 font-medium text-center min-w-[120px] align-bottom"
                                   title={`${c.label} · 误区人数 ${c.misconception_students} / 掌握 ${c.mastered_students}`}
                                 >
-                                  <div className="line-clamp-2 text-[var(--ink)] leading-snug">{c.label}</div>
+                                  <div className="line-clamp-2 text-[var(--ink)] leading-snug">
+                                    <MathText text={c.label} />
+                                  </div>
                                   <div className="mt-1.5 flex items-center justify-center gap-1.5 text-[10px] whitespace-nowrap">
                                     <span className="muted shrink-0">{subjectName[c.subject] || c.subject}</span>
                                     <span
@@ -687,7 +690,7 @@ export default function Classes() {
                                     <td key={cell.concept_key} className="p-1.5 text-center">
                                       <button
                                         type="button"
-                                        title={`${row.display_name} · ${cell.concept_key}：${cell.state_label}`}
+                                        title={`${row.display_name} · ${plainMathLabel(cell.concept_key)}：${plainMathLabel(cell.state_label)}`}
                                         onClick={() =>
                                           setSelectedCell({
                                             student: row.display_name,
@@ -716,8 +719,11 @@ export default function Classes() {
                       {selectedCell && (
                         <div className="rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2 text-xs flex items-center justify-between gap-2">
                           <span>
-                            <strong>{selectedCell.student}</strong> · <span>{selectedCell.concept}</span>：
-                            <span className="font-medium text-[var(--ink)]">{selectedCell.label}</span>
+                            <strong>{selectedCell.student}</strong> ·{' '}
+                            <span><MathText text={selectedCell.concept} /></span>：
+                            <span className="font-medium text-[var(--ink)]">
+                              <MathText text={selectedCell.label} />
+                            </span>
                           </span>
                           <button type="button" className="link text-xs" onClick={() => setSelectedCell(null)}>
                             收起
@@ -790,7 +796,9 @@ export default function Classes() {
                                 <MathText text={a.title} />
                               </strong>
                               {a.instructions && (
-                                <p className="muted text-xs leading-5">{a.instructions}</p>
+                                <p className="muted text-xs leading-5">
+                                  <MathText text={a.instructions} />
+                                </p>
                               )}
                             </div>
 

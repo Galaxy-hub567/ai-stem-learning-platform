@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Film, Maximize2, Minimize2, Play, RefreshCw, Sparkles, X } from 'lucide-react'
 import { api, errorMessage } from './api'
-import { ErrorNotice } from './ui'
+import { ErrorNotice, MathText } from './ui'
 
 export interface DynamicVisualResult {
   title: string
@@ -91,7 +91,7 @@ export default function DynamicSimPlayer({
       <div className="sim-card-head">
         <div className="row min-w-0">
           <Play size={14} className="text-[var(--blue)] shrink-0" />
-          <strong className="truncate text-sm">{data.title}</strong>
+          <strong className="truncate text-sm"><MathText text={data.title} /></strong>
           <span className="badge teal shrink-0">{modeTag}</span>
         </div>
         <div className="row shrink-0">
@@ -121,7 +121,7 @@ export default function DynamicSimPlayer({
         </div>
       </div>
 
-      {data.summary && <p className="sim-card-summary">{data.summary}</p>}
+      {data.summary && <p className="sim-card-summary"><MathText text={data.summary} /></p>}
 
       <iframe
         title={data.title}

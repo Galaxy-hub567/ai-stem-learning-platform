@@ -12,6 +12,7 @@ import {
 } from 'd3-force'
 import { select } from 'd3-selection'
 import { zoom, zoomIdentity, type ZoomTransform } from 'd3-zoom'
+import { plainMathLabel } from '../MathText'
 
 export interface ConstellationNode {
   id: string
@@ -401,7 +402,7 @@ export default function ConstellationCanvas({
               ctx.font = `${isSel || isHover ? 600 : 400} ${11.5 / Math.sqrt(t.k)}px Inter, "PingFang SC", sans-serif`
               ctx.textAlign = 'center'
               ctx.fillStyle = `rgba(241, 245, 249, ${lblAlpha})`
-              ctx.fillText(sn.data.label.slice(0, 16), sn.x, sn.y - baseR - 6 / Math.sqrt(t.k))
+              ctx.fillText(plainMathLabel(sn.data.label).slice(0, 16), sn.x, sn.y - baseR - 6 / Math.sqrt(t.k))
             }
           }
 
@@ -410,7 +411,7 @@ export default function ConstellationCanvas({
             ctx.font = `600 ${13.5 / Math.sqrt(Math.max(0.7, t.k))}px Inter, "PingFang SC", sans-serif`
             ctx.textAlign = 'center'
             ctx.fillStyle = `rgba(${cl.rgb[0]}, ${cl.rgb[1]}, ${cl.rgb[2]}, ${clusterLabelAlpha})`
-            ctx.fillText(cl.label.slice(0, 20), cl.x, cl.y + cl.r * 0.56)
+            ctx.fillText(plainMathLabel(cl.label).slice(0, 20), cl.x, cl.y + cl.r * 0.56)
           }
 
           ctx.restore()
