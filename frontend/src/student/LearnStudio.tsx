@@ -200,10 +200,21 @@ function FocusedLauncher() {
   const [skipProbe, setSkipProbe] = useState(true)
   const [busy, setBusy] = useState(false)
   const [sketchOpen, setSketchOpen] = useState(false)
+  const [toolsOpen, setToolsOpen] = useState(false)
   const [ocrBusy, setOcrBusy] = useState(false)
   const [ocrQuestions, setOcrQuestions] = useState<OcrExamQuestion[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
   const ocrFileRef = useRef<HTMLInputElement>(null)
+  const toolsMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!toolsOpen) return
+    const onDown = (e: PointerEvent) => {
+      if (!toolsMenuRef.current?.contains(e.target as Node)) setToolsOpen(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [toolsOpen])
 
   async function attachFile(file: File | null) {
     if (!file) return
@@ -270,9 +281,6 @@ function FocusedLauncher() {
           </span>
           <h1>今天想弄懂什么？</h1>
         </div>
-        <p className="learn-sub">
-          输入任何数理化问题，或直接 <strong>Ctrl+V</strong> 粘贴截图——问什么答什么，需要时再开启交互仿真与变式检验。
-        </p>
 
         <form
           className="learn-box"
@@ -324,7 +332,7 @@ function FocusedLauncher() {
                 void launch()
               }
             }}
-            placeholder="输入高中物理、数学或化学问题，或直接 Ctrl+V 粘贴一道题的截图…"
+            placeholder="向 Orrery 提问，或 Ctrl+V 粘贴题目截图…"
           />
           <input
             ref={fileRef}
@@ -347,64 +355,108 @@ function FocusedLauncher() {
             }}
           />
           <div className="learn-box-bar">
-            <div className="row gap-1.5 flex-wrap">
-              <button
-                type="button"
-                className="learn-sub-chip inline-flex items-center gap-1"
-                disabled={busy}
-                onClick={() => fileRef.current?.click()}
-                title="上传或 Ctrl+V 粘贴题目截图"
-              >
-                <ImagePlus size={14} />
-                识图
-              </button>
-              <button
-                type="button"
-                className="learn-sub-chip inline-flex items-center gap-1"
-                disabled={busy}
-                onClick={() => setSketchOpen(true)}
-                title="打开手绘受力图 / 辅助线草稿板"
-              >
-                <PenTool size={13} />
-                手绘草图
-              </button>
-              <button
-                type="button"
-                className="learn-sub-chip inline-flex items-center gap-1"
-                disabled={busy || ocrBusy}
-                onClick={() => ocrFileRef.current?.click()}
-                title="上传整页试卷 PDF 或照片自动拆题"
-              >
-                <FileUp size={13} />
-                {ocrBusy ? '拆题中…' : '拆卷 OCR'}
-              </button>
-              {(['physics', 'math', 'chemistry'] as Subject[]).map((s) => (
+            <div className="learn-bar-left">
+              <div className="relative" ref={toolsMenuRef}>
                 <button
-                  key={s}
                   type="button"
-                  className={'learn-sub-chip' + (subject === s ? ' is-on' : '')}
-                  onClick={() => setSubject(s)}
+                  className={'learn-plus-btn' + (toolsOpen ? ' is-open' : '')}
+                  disabled={busy}
+                  aria-expanded={toolsOpen}
+                  aria-label="添加附件或工具"
+                  title="识图、手绘草图、试卷 OCR 与模式设置"
+                  onClick={() => setToolsOpen((v) => !v)}
                 >
-                  {subCn[s]}
+                  <Plus size={16} />
                 </button>
-              ))}
-              <label className="learn-skip-toggle" title="勾选后先发 1 道摸底探针并规划分步路线；默认关闭，直接按你所问自由对话">
-                <input
-                  type="checkbox"
-                  checked={!skipProbe}
-                  onChange={(e) => setSkipProbe(!e.target.checked)}
-                />
-                摸底引导模式
-              </label>
+                {toolsOpen && (
+                  <div className="learn-tools-popover" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsOpen(false)
+                        fileRef.current?.click()
+                      }}
+                    >
+                      <ImagePlus size={15} />
+                      <span>上传图片识图</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsOpen(false)
+                        setSketchOpen(true)
+                      }}
+                    >
+                      <PenTool size={15} />
+                      <span>手绘受力图 / 几何草图</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={ocrBusy}
+                      onClick={() => {
+                        setToolsOpen(false)
+                        ocrFileRef.current?.click()
+                      }}
+                    >
+                      <FileUp size={15} />
+                      <span>{ocrBusy ? '正在识别拆卷…' : '整页试卷拆题 OCR'}</span>
+                    </button>
+                    <div className="learn-tools-sep" />
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={!skipProbe}
+                      onClick={() => {
+                        setSkipProbe((v) => !v)
+                        setToolsOpen(false)
+                      }}
+                    >
+                      <Sparkles size={15} />
+                      <span className="flex-1 text-left">摸底引导模式</span>
+                      {!skipProbe && <Check size={14} className="text-[var(--primary)]" />}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="learn-sub-seg" role="group" aria-label="学科偏好">
+                {(['physics', 'math', 'chemistry'] as Subject[]).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className={'learn-sub-chip' + (subject === s ? ' is-on' : '')}
+                    onClick={() => setSubject(s)}
+                  >
+                    {subCn[s]}
+                  </button>
+                ))}
+              </div>
+
+              {!skipProbe && (
+                <button
+                  type="button"
+                  className="learn-mode-pill"
+                  onClick={() => setSkipProbe(true)}
+                  title="点击关闭摸底引导，切回直接问答"
+                >
+                  <span>引导模式</span>
+                  <X size={11} />
+                </button>
+              )}
+              {ocrBusy && <span className="text-xs muted">正在拆卷…</span>}
             </div>
-            <div className="row gap-2">
+
+            <div className="learn-bar-right">
               <ModelSwitcher align="up" compact />
               <button
                 type="submit"
                 className="learn-go-btn"
                 disabled={busy || (topic.trim().length < 2 && !pastedImg)}
-                aria-label="开始学习"
-                title="开始学习"
+                aria-label="发送"
+                title="发送"
               >
                 <ArrowUp size={16} />
               </button>
