@@ -132,7 +132,7 @@ def test_any_llm_inline_map_artifact_persists_as_auto_open_demo_turn(monkeypatch
         ),
     )
 
-    def fake_stream(_cfg, _sys, _usr, image_data_url=None):
+    def fake_stream(_cfg, _sys, _usr, image_data_url=None, cancel_event=None):
         yield ("thinking", "用户需要战国七雄形势图，我将绘制带交互点击的 SVG 地图。")
         for i in range(0, len(SAMPLE_WARRING_STATES_REPLY), 18):
             yield ("text", SAMPLE_WARRING_STATES_REPLY[i : i + 18])

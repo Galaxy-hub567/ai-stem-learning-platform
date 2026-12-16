@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import json
 import re
+import threading
 import time
 from typing import Optional
 
@@ -350,6 +351,7 @@ def generate_direct_agent_reply(
     image_data_url: Optional[str] = None,
     allow_offline_fallback: bool = False,
     on_event: Optional[Callable[[str, dict], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> tuple[str, str, Optional[dict]]:
     """
     Pure conversational, zero-prejudging streaming agent reply with Universal Inline Artifacts.
@@ -397,8 +399,8 @@ def generate_direct_agent_reply(
         "   - 你**没有**外部像素图片生成工具——**严禁说「我会用图像生成工具画」或空头承诺发图，也严禁用 ```text 字符画/ASCII 敷衍！**\n"
         "   - 你右侧配有一块**实时 HTML5 / SVG / Canvas2D 交互可视化画板**。只要用户要求画图、历史地图、地理图、物理动态仿真、数学函数图像、化学结构/实验装置、流程图、时间轴或任何可视化作品（不限学科！）：\n"
         "     * 先用 2~4 句简洁中文说明要点；\n"
-        "     * 然后**立即在本轮输出一个完整、精美、自包含、零外部 CDN 的 ```html 代码块**（内含高清晰度 `<svg viewBox=...>` 或 `<canvas>` 绘图 + 内联 `<style>` + 内联 `<script>` 交互，如点击地点/元素弹出详情卡片、鼠标悬停高亮、时间轴/参数滑块、图例开关、缩放控制等）；\n"
-        "     * 审美标准：暖纸底 `#FAF9F5` 或深墨底 `#1C1C1A`，搭配青玉 `#2D6A5B`、陶红 `#C96A42`、黄铜 `#D49A3A` 等克制高级配色；标注文字清晰、错开不重叠；禁止使用 `localStorage`、`alert()` 或任何外链 `<script src=\"http...\">`。\n"
+        "     * 然后**立即在本轮输出一个简洁、精美的单文件 ```html 代码块**（总代码控制在 **70~180 行以内** 以便秒级生成！内含高清晰度 `<svg viewBox=\"0 0 800 540\">` 或 `<canvas>` 绘图 + 精炼内联 `<style>` + 轻量交互 `<script>`，如点击元素显示详情卡、悬停高亮或滑块切换）；\n"
+        "     * 审美标准：暖纸底 `#FAF9F5` 或深墨底 `#1C1C1A`，搭配青玉 `#2D6A5B`、陶红 `#C96A42`、黄铜 `#D49A3A` 等克制高级配色；标注文字清晰不重叠；禁止使用 `localStorage`、`alert()` 或外链 `<script src=\"http...\">`。\n"
         "     * 系统会自动截获你的 ```html / ```svg 代码块并在右侧交互画板中直接渲染给用户操作，不会把冗长源码堆在左侧聊天里。\n"
         "   - 若用户要求修改刚才画的图（如增删标注、加时间轴、改参数），直接输出更新后的完整 ```html 代码块。\n"
         "   - 若用户只是普通文字问答、并未要求画图/演示，则只输出简洁清晰的中文 Markdown（公式用 `$...$` / `$$...$$`），不要多余输出 HTML 代码块，也不要自称「知序学堂」。"
@@ -425,7 +427,16 @@ def generate_direct_agent_reply(
             splitter = StreamingArtifactSplitFilter()
             saw_thinking = False
             saw_prose = False
-            for kind, piece in stream_events_with_llm(cfg, sys_p, usr_p, image_data_url=image_data_url):
+            stream_iter = (
+                stream_events_with_llm(
+                    cfg, sys_p, usr_p, image_data_url=image_data_url, cancel_event=cancel_event
+                )
+                if cancel_event is not None
+                else stream_events_with_llm(cfg, sys_p, usr_p, image_data_url=image_data_url)
+            )
+            for kind, piece in stream_iter:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
                 if kind == "thinking":
                     if not saw_thinking:
                         saw_thinking = True
@@ -714,6 +725,7 @@ def generate_teacher_next_step(
     allow_offline_fallback: bool = False,
     image_data_url: Optional[str] = None,
     on_event: Optional[Callable[[str, dict], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> tuple[str, Optional[dict], Optional[dict], bool, str]:
     """
     Teacher / Agent turn for an ongoing conversation:
@@ -737,6 +749,7 @@ def generate_teacher_next_step(
             image_data_url=image_data_url,
             allow_offline_fallback=allow_offline_fallback,
             on_event=on_event,
+            cancel_event=cancel_event,
         )
         if inline_widget is not None:
             return reply_md, None, {"_inline_widget": inline_widget}, False, mode

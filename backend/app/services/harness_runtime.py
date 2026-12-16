@@ -624,6 +624,7 @@ def execute_harness_turn(
                     image_data_url=opening_img,
                     allow_offline_fallback=allow_offline_fallback,
                     on_event=emit,
+                    cancel_event=cancel_event,
                 )
                 if cancel_event and cancel_event.is_set():
                     return serialize_session(db, ls, _fetch_turns(db, session_id)), usage.snapshot()
@@ -926,6 +927,7 @@ def execute_harness_turn(
             allow_offline_fallback=allow_offline_fallback,
             image_data_url=image_data_url,
             on_event=emit,
+            cancel_event=cancel_event,
         )
         if cancel_event and cancel_event.is_set():
             return serialize_session(db, ls, _fetch_turns(db, session_id)), usage.snapshot()

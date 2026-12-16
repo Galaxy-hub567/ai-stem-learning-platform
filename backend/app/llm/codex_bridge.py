@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from typing import Optional
 
@@ -100,6 +101,8 @@ def _base_cmd(
         "-s",
         "read-only",
         "--skip-git-repo-check",
+        "-c",
+        'approval_policy="never"',
         "-c",
         "mcp_servers={}",
         "-c",
@@ -191,13 +194,18 @@ def stream_codex_cli_events(
     system_prompt: str,
     messages: list[dict],
     *,
-    timeout: int = 240,
+    timeout: int = 180,
     image_path: Optional[str] = None,
     reasoning_effort: str = "medium",
+    cancel_event: Optional[threading.Event] = None,
 ) -> Iterator[tuple[str, str]]:
     """
     Stream structured ("thinking" | "text", delta) events from `codex exec --json`.
-    Surfaces live reasoning summaries / step thoughts as they happen (ChatGPT-like thinking UX).
+    Hardened for Windows:
+      - Runs inside an empty temp cwd so Codex never scans workspace repos.
+      - Drains stderr continuously in a daemon thread to prevent Windows pipe deadlocks.
+      - Uses an active watchdog thread for real wall-clock timeout & instant cancel kill.
+      - Exits immediately upon `turn.completed` instead of waiting 10s for background refreshers.
     """
     binary = find_codex_binary()
     if not binary:
@@ -211,108 +219,157 @@ def stream_codex_cli_events(
         image_path=image_path,
         reasoning_effort=reasoning_effort,
     )
-    # Request concise reasoning summaries so the UI can show real live thinking progress
-    cmd[1:1] = []  # keep list copy clean
     insert_idx = cmd.index("-m")
     cmd[insert_idx:insert_idx] = ["-c", 'model_reasoning_summary="concise"']
 
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
-        env=_clean_env(),
-    )
-    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    with tempfile.TemporaryDirectory(prefix="orrery_codex_cwd_") as empty_cwd:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=empty_cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            env=_clean_env(),
+        )
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
 
-    emitted_text = False
-    error_messages: list[str] = []
-    seen_reasoning_len: dict[str, int] = {}
-    seen_msg_len: dict[str, int] = {}
-    start_ts = time.monotonic()
+        stderr_lines: list[str] = []
+        done_flag = threading.Event()
+        timed_out_flag = threading.Event()
 
-    try:
-        proc.stdin.write(prompt_text)
-        proc.stdin.close()
-
-        for raw_line in proc.stdout:
-            if time.monotonic() - start_ts > timeout:
-                proc.kill()
-                raise TimeoutError(f"Codex CLI 流式响应超时（{timeout}s）。")
-            line = raw_line.strip()
-            if not line or not line.startswith("{"):
-                continue
+        def _drain_stderr() -> None:
             try:
-                evt = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+                for err_ln in proc.stderr:  # type: ignore[union-attr]
+                    stderr_lines.append(err_ln)
+                    if len(stderr_lines) > 200:
+                        del stderr_lines[:100]
+            except Exception:
+                pass
 
-            evt_type = str(evt.get("type") or "")
-            if evt_type in {"error", "turn.failed"}:
-                msg = evt.get("message") or (evt.get("error") or {}).get("message") or str(evt)
-                error_messages.append(str(msg))
-                continue
+        def _watchdog() -> None:
+            eff_timeout = max(timeout, 300) if reasoning_effort == "high" else max(timeout, 210)
+            deadline = time.monotonic() + eff_timeout
+            while not done_flag.is_set():
+                if cancel_event is not None and cancel_event.is_set():
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                    return
+                if time.monotonic() >= deadline:
+                    timed_out_flag.set()
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                    return
+                done_flag.wait(0.25)
 
-            if evt_type in {"reasoning.delta", "item.reasoning.delta", "response.reasoning_summary_text.delta"}:
-                delta = evt.get("delta") or evt.get("text") or ""
-                if isinstance(delta, str) and delta:
-                    yield ("thinking", delta)
-                continue
+        threading.Thread(target=_drain_stderr, daemon=True).start()
+        threading.Thread(target=_watchdog, daemon=True).start()
 
-            if evt_type in {"item.delta", "agent_message.delta", "response.output_text.delta", "output_text.delta"}:
-                delta = evt.get("delta") or evt.get("text") or ""
-                if isinstance(delta, str) and delta:
-                    emitted_text = True
-                    yield ("text", delta)
-                continue
+        emitted_text = False
+        error_messages: list[str] = []
+        seen_reasoning_len: dict[str, int] = {}
+        seen_msg_len: dict[str, int] = {}
 
-            if evt_type in {"item.updated", "item.completed"}:
-                item = evt.get("item") or {}
-                itype = str(item.get("type") or "")
-                item_id = str(item.get("id") or itype)
-                if itype == "reasoning":
-                    rtext = str(item.get("text") or "")
-                    prev_len = seen_reasoning_len.get(item_id, 0)
-                    if len(rtext) > prev_len:
-                        delta = rtext[prev_len:]
-                        seen_reasoning_len[item_id] = len(rtext)
-                        suffix = "\n" if evt_type == "item.completed" and not delta.endswith("\n") else ""
-                        yield ("thinking", delta + suffix)
-                elif itype == "agent_message":
-                    text = str(item.get("text") or "")
-                    prev_len = seen_msg_len.get(item_id, 0)
-                    if evt_type == "item.updated" and len(text) > prev_len:
-                        delta = text[prev_len:]
-                        seen_msg_len[item_id] = len(text)
+        try:
+            proc.stdin.write(prompt_text)
+            proc.stdin.close()
+
+            for raw_line in proc.stdout:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                line = raw_line.strip()
+                if not line or not line.startswith("{"):
+                    continue
+                try:
+                    evt = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+
+                evt_type = str(evt.get("type") or "")
+                if evt_type in {"error", "turn.failed"}:
+                    msg = evt.get("message") or (evt.get("error") or {}).get("message") or str(evt)
+                    error_messages.append(str(msg))
+                    continue
+
+                if evt_type in {"reasoning.delta", "item.reasoning.delta", "response.reasoning_summary_text.delta"}:
+                    delta = evt.get("delta") or evt.get("text") or ""
+                    if isinstance(delta, str) and delta:
+                        yield ("thinking", delta)
+                    continue
+
+                if evt_type in {"item.delta", "agent_message.delta", "response.output_text.delta", "output_text.delta"}:
+                    delta = evt.get("delta") or evt.get("text") or ""
+                    if isinstance(delta, str) and delta:
                         emitted_text = True
                         yield ("text", delta)
-                    elif evt_type == "item.completed" and text and not emitted_text:
-                        # Codex CLI `--json` often delivers agent_message only at item.completed;
-                        # stream smooth readable chunks so the SSE consumer renders progressively.
-                        emitted_text = True
-                        seen_msg_len[item_id] = len(text)
-                        step = 8
-                        for i in range(0, len(text), step):
-                            yield ("text", text[i : i + step])
-                            time.sleep(0.016)
+                    continue
 
-        stderr_text = proc.stderr.read()
-        rc = proc.wait(timeout=15)
-        if not emitted_text:
-            if error_messages:
-                raise RuntimeError(_friendly_cli_error(rc, "\n".join(error_messages), stderr_text))
-            raise RuntimeError(_friendly_cli_error(rc, stderr_text))
-    finally:
-        if proc.poll() is None:
-            try:
-                proc.terminate()
-                proc.wait(timeout=3)
-            except Exception:
-                proc.kill()
+                if evt_type in {"item.updated", "item.completed"}:
+                    item = evt.get("item") or {}
+                    itype = str(item.get("type") or "")
+                    item_id = str(item.get("id") or itype)
+                    if itype == "reasoning":
+                        rtext = str(item.get("text") or "")
+                        prev_len = seen_reasoning_len.get(item_id, 0)
+                        if len(rtext) > prev_len:
+                            delta = rtext[prev_len:]
+                            seen_reasoning_len[item_id] = len(rtext)
+                            suffix = "\n" if evt_type == "item.completed" and not delta.endswith("\n") else ""
+                            yield ("thinking", delta + suffix)
+                    elif itype == "agent_message":
+                        text = str(item.get("text") or "")
+                        prev_len = seen_msg_len.get(item_id, 0)
+                        if evt_type == "item.updated" and len(text) > prev_len:
+                            delta = text[prev_len:]
+                            seen_msg_len[item_id] = len(text)
+                            emitted_text = True
+                            yield ("text", delta)
+                        elif evt_type == "item.completed" and text and not emitted_text:
+                            emitted_text = True
+                            seen_msg_len[item_id] = len(text)
+                            step = 16
+                            for i in range(0, len(text), step):
+                                if cancel_event is not None and cancel_event.is_set():
+                                    break
+                                yield ("text", text[i : i + step])
+                                time.sleep(0.01)
+
+                if evt_type == "turn.completed":
+                    # Stop immediately once the turn finishes (avoids ~10s Codex CLI background shutdown lag)
+                    break
+
+            if timed_out_flag.is_set():
+                raise TimeoutError(f"Codex CLI 流式响应超时（{timeout}s）。建议把左下角思考深度调为 low 或 medium，或切至直连 API。")
+            if cancel_event is not None and cancel_event.is_set():
+                return
+
+            stderr_text = "".join(stderr_lines)
+            if not emitted_text:
+                try:
+                    rc = proc.wait(timeout=4)
+                except Exception:
+                    rc = -1
+                if error_messages:
+                    raise RuntimeError(_friendly_cli_error(rc, "\n".join(error_messages), stderr_text))
+                raise RuntimeError(_friendly_cli_error(rc, stderr_text))
+        finally:
+            done_flag.set()
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=1.5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
 
 
 def stream_codex_cli_chat(

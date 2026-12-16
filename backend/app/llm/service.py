@@ -2,6 +2,7 @@ from collections.abc import Iterator
 import base64
 from pathlib import Path
 import tempfile
+import threading
 from typing import Optional
 
 from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses, stream_chatgpt_oauth_events
@@ -120,6 +121,7 @@ def stream_events_with_llm(
     system_prompt: str,
     user_prompt: str,
     image_data_url: Optional[str] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Iterator[tuple[str, str]]:
     """
     Unified streaming event generator yielding ("thinking" | "text", delta) across all channels:
@@ -155,6 +157,7 @@ def stream_events_with_llm(
                     [{"role": "user", "content": user_prompt}],
                     image_path=img_path,
                     reasoning_effort=cfg.reasoning_effort,
+                    cancel_event=cancel_event,
                 )
             return
         yield from stream_codex_cli_events(
@@ -162,6 +165,7 @@ def stream_events_with_llm(
             system_prompt,
             [{"role": "user", "content": user_prompt}],
             reasoning_effort=cfg.reasoning_effort,
+            cancel_event=cancel_event,
         )
         return
 
