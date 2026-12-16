@@ -22,6 +22,9 @@ backend/.env
 *.sqlite3
 data/vaults/
 backend/data/vaults/
+OrreryData/
+backups/
+.orrery_secret_key
 uploads/*
 !uploads/.gitkeep
 exports/*

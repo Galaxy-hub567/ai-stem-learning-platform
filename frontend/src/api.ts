@@ -1,29 +1,225 @@
 import axios from 'axios'
 
+const SERVER_URL_STORAGE_KEY = 'orrery.server_url'
+const LEGACY_TOKEN_KEY = 'study.token'
+
+export interface ServerHealthInfo {
+  status: string
+  app: string
+  version: string
+  mode?: 'local' | 'production' | string
+  allow_demo_auth?: boolean
+  database?: 'postgresql' | 'sqlite' | string
+  database_ok?: boolean
+  max_upload_mb?: number
+  portable_data_dir?: string | null
+}
+
+export function normalizeServerUrl(raw: string): string {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('服务器地址必须以 http:// 或 https:// 开头')
+    }
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '')
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('http://')) throw err
+    throw new Error('服务器地址格式无效，请输入类似 https://study.example.com 的完整地址')
+  }
+}
+
+export function getStoredServerUrl(): string {
+  try {
+    const saved = localStorage.getItem(SERVER_URL_STORAGE_KEY)
+    return saved ? normalizeServerUrl(saved) : ''
+  } catch {
+    return ''
+  }
+}
+
+export function getServerUrl(): string {
+  const stored = getStoredServerUrl()
+  if (stored) return stored
+  const envBase = (import.meta.env.VITE_API_BASE_URL || '').trim()
+  return envBase.replace(/\/+$/, '')
+}
+
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '',
+  baseURL: getServerUrl(),
   timeout: 90000,
   maxContentLength: Infinity,
   maxBodyLength: Infinity,
 })
 
+/**
+ * The server base URL pinned to THIS browser tab's Axios instance.
+ * Reading this instead of localStorage directly keeps multi-tab sessions
+ * isolated if another tab switches servers.
+ */
+export function getActiveBaseUrl(): string {
+  return String(api.defaults.baseURL || '').trim().replace(/\/+$/, '')
+}
+
+export function isCustomRemoteServer(): boolean {
+  const active = getActiveBaseUrl()
+  const envBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
+  return Boolean(active && active !== envBase)
+}
+
+function canonicalServerKey(baseUrl: string): string {
+  const normalized = (baseUrl || '').trim().replace(/\/+$/, '')
+  if (!normalized) return 'same-origin'
+  try {
+    if (typeof window !== 'undefined' && normalized === window.location.origin) {
+      return 'same-origin'
+    }
+  } catch {
+    /* ignore */
+  }
+  return normalized
+}
+
+export function tokenStorageKey(baseUrl: string = getActiveBaseUrl()): string {
+  return `${LEGACY_TOKEN_KEY}::${canonicalServerKey(baseUrl)}`
+}
+
+export function getAuthToken(baseUrl: string = getActiveBaseUrl()): string | null {
+  try {
+    // Drop any legacy unscoped token without migrating it: its original target server is unknown.
+    if (localStorage.getItem(LEGACY_TOKEN_KEY) !== null) {
+      localStorage.removeItem(LEGACY_TOKEN_KEY)
+    }
+    const serverKey = canonicalServerKey(baseUrl)
+    const scopedKey = `${LEGACY_TOKEN_KEY}::${serverKey}`
+    return localStorage.getItem(scopedKey)
+  } catch {
+    return null
+  }
+}
+
+export function setAuthToken(
+  token: string | null,
+  baseUrl: string = getActiveBaseUrl(),
+): void {
+  try {
+    const serverKey = canonicalServerKey(baseUrl)
+    const scopedKey = `${LEGACY_TOKEN_KEY}::${serverKey}`
+    if (token) localStorage.setItem(scopedKey, token)
+    else localStorage.removeItem(scopedKey)
+    localStorage.removeItem(LEGACY_TOKEN_KEY)
+  } catch {
+    /* ignore storage failures */
+  }
+}
+
+export function clearAuthToken(baseUrl: string = getActiveBaseUrl()): void {
+  setAuthToken(null, baseUrl)
+}
+
+export function setServerUrl(raw: string): string {
+  const normalized = normalizeServerUrl(raw)
+  const prevBase = getActiveBaseUrl()
+  try {
+    if (normalized) {
+      localStorage.setItem(SERVER_URL_STORAGE_KEY, normalized)
+    } else {
+      localStorage.removeItem(SERVER_URL_STORAGE_KEY)
+    }
+  } catch {
+    /* ignore storage failures */
+  }
+  const nextBase = getServerUrl()
+  api.defaults.baseURL = nextBase
+  if (prevBase !== nextBase) {
+    // Drop cached default headers from the previous server so credentials never cross servers.
+    const headers = api.defaults.headers.common
+    delete headers.Authorization
+    delete headers['X-User-Id']
+  }
+  return normalized
+}
+
+export async function probeServerHealth(rawUrl: string): Promise<{
+  url: string
+  latencyMs: number
+  health: ServerHealthInfo
+}> {
+  const url = normalizeServerUrl(rawUrl)
+  const target = `${url}/api/health`
+  const ctrl = new AbortController()
+  const timer = window.setTimeout(() => ctrl.abort(), 6000)
+  const started = performance.now()
+  try {
+    const res = await fetch(target, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: ctrl.signal,
+    })
+    const latencyMs = Math.max(1, Math.round(performance.now() - started))
+    if (!res.ok) {
+      throw new Error(`服务器返回 HTTP ${res.status}，请确认该地址运行的是 Orrery 后端服务`)
+    }
+    const health = (await res.json()) as ServerHealthInfo
+    if (!health || health.status !== 'ok') {
+      throw new Error('健康检查未返回正常状态，请确认目标服务已就绪')
+    }
+    return { url, latencyMs, health }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('连接超时（6 秒），请检查域名、端口、HTTPS 证书或 CORS 配置')
+    }
+    if (err instanceof TypeError) {
+      throw new Error('无法访问该服务器，请检查网络连接或服务端 CORS_ORIGINS 跨域配置')
+    }
+    throw err
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
+let activeUserId =
+  (typeof localStorage !== 'undefined' ? localStorage.getItem('study.user') : null) || 'student_a'
+
 export function identityHeaders(
-  id = localStorage.getItem('study.user') || 'student_a',
+  id: string = activeUserId,
+  baseUrl: string = getActiveBaseUrl(),
 ): Record<string, string> {
-  const token = localStorage.getItem('study.token')
+  const token = getAuthToken(baseUrl)
   return token ? { Authorization: 'Bearer ' + token } : { 'X-User-Id': id }
 }
 
 let controller = new AbortController()
 export function selectUser(id: string) {
+  activeUserId = id || 'student_a'
   controller.abort()
   controller = new AbortController()
   const headers = api.defaults.headers.common
   delete headers.Authorization
   delete headers['X-User-Id']
-  Object.assign(headers, identityHeaders(id))
+  Object.assign(headers, identityHeaders(activeUserId, getActiveBaseUrl()))
   api.defaults.signal = controller.signal
 }
+
+api.interceptors.request.use((config) => {
+  const targetBase = String(config.baseURL ?? api.defaults.baseURL ?? '').trim().replace(/\/+$/, '')
+  const fresh = identityHeaders(activeUserId, targetBase)
+  if (config.headers && typeof config.headers.set === 'function') {
+    config.headers.delete('Authorization')
+    config.headers.delete('X-User-Id')
+    for (const [k, v] of Object.entries(fresh)) {
+      config.headers.set(k, v)
+    }
+  } else {
+    const plain = (config.headers ?? {}) as Record<string, string>
+    delete plain.Authorization
+    delete plain['X-User-Id']
+    Object.assign(plain, fresh)
+    config.headers = plain as typeof config.headers
+  }
+  return config
+})
 
 function detail(value: unknown): string {
   if (typeof value === 'string') return value.startsWith('<') ? '' : value

@@ -129,3 +129,88 @@ test('MathText eliminates raw LaTeX leaks across bare formulas, Chinese subscrip
   assert.doesNotMatch(safeHtml, /class="katex"/)
   assert.match(safeHtml, /https:\/\/example\.com\/test_url\?x=a\^2/)
 })
+
+test('multi-tab per-server token isolation, legacy purge, and real Axios/SSE/lecture dispatch', async () => {
+  const backing = new Map()
+  const prevStorage = globalThis.localStorage
+  const prevFetch = globalThis.fetch
+  globalThis.localStorage = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => backing.set(k, String(v)),
+    removeItem: (k) => backing.delete(k),
+    clear: () => backing.clear(),
+  }
+  try {
+    const apiMod = await vite.ssrLoadModule('/src/api.ts')
+    const sseMod = await vite.ssrLoadModule('/src/sseClient.ts')
+    const lectureMod = await vite.ssrLoadModule('/src/lecture.ts')
+
+    // 1) Legacy unscoped `study.token` of unknown provenance is purged and NEVER migrated or sent
+    apiMod.setServerUrl('')
+    globalThis.localStorage.setItem('study.token', 'legacy-unknown-server-jwt')
+    assert.equal(apiMod.getAuthToken(), null)
+    assert.equal(globalThis.localStorage.getItem('study.token'), null)
+    assert.deepEqual(apiMod.identityHeaders('student_a'), { 'X-User-Id': 'student_a' })
+
+    // 2) Tab A signs into same-origin local server
+    apiMod.setAuthToken('local-secret-jwt')
+    assert.equal(apiMod.getActiveBaseUrl(), '')
+    assert.deepEqual(apiMod.identityHeaders(), { Authorization: 'Bearer local-secret-jwt' })
+
+    // 3) Simulate Tab B switching localStorage server URL and logging into a remote cloud server
+    globalThis.localStorage.setItem('orrery.server_url', 'https://cloud.example.com')
+    apiMod.setAuthToken('cloud-secret-jwt', 'https://cloud.example.com')
+
+    // Tab A is still pinned to '' (same-origin) and MUST NOT read or send Tab B's cloud JWT
+    assert.equal(apiMod.getActiveBaseUrl(), '')
+    assert.equal(apiMod.getAuthToken(), 'local-secret-jwt')
+    assert.deepEqual(apiMod.identityHeaders(), { Authorization: 'Bearer local-secret-jwt' })
+
+    // 4) Real Axios request interceptor sends ONLY Tab A's scoped token to Tab A's pinned server
+    let capturedAxios = null
+    await apiMod.api.get('/api/auth/me', {
+      adapter: async (config) => {
+        capturedAxios = {
+          baseURL: config.baseURL,
+          auth: config.headers?.get ? config.headers.get('Authorization') : config.headers?.Authorization,
+        }
+        return { data: { ok: true }, status: 200, statusText: 'OK', headers: {}, config }
+      },
+    })
+    assert.equal(capturedAxios.baseURL, '')
+    assert.equal(capturedAxios.auth, 'Bearer local-secret-jwt')
+
+    // 5) Real postSSE & streamLecture stay pinned to Tab A's server and ONLY send Tab A's token
+    const capturedFetches = []
+    globalThis.fetch = async (url, init) => {
+      capturedFetches.push({ url: String(url), auth: init?.headers?.Authorization })
+      const payload = String(url).includes('explain-stream')
+        ? 'data: {"delta":"ok","mode":"live_llm"}\n\ndata: {"done":true}\n\n'
+        : 'event: done\ndata: {"ok":true}\n\n'
+      return new Response(payload, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    await sseMod.postSSE('/api/harness/sessions/1/turn/stream', { content: 'hi' }, { onEvent: () => {} })
+    await lectureMod.streamLecture(1, { chapter_index: 0 }, new AbortController().signal, () => {})
+    assert.deepEqual(capturedFetches, [
+      { url: '/api/harness/sessions/1/turn/stream', auth: 'Bearer local-secret-jwt' },
+      { url: '/api/textbooks/1/explain-stream', auth: 'Bearer local-secret-jwt' },
+    ])
+
+    // 6) When Tab A explicitly switches to the cloud server, it reads ONLY the cloud token
+    apiMod.setServerUrl('https://cloud.example.com')
+    assert.equal(apiMod.getActiveBaseUrl(), 'https://cloud.example.com')
+    assert.deepEqual(apiMod.identityHeaders(), { Authorization: 'Bearer cloud-secret-jwt' })
+
+    // Switching to a third server with no token never reuses cloud or local tokens
+    apiMod.setServerUrl('https://school2.example.com')
+    assert.equal(apiMod.getAuthToken(), null)
+    assert.deepEqual(apiMod.identityHeaders('student_a'), { 'X-User-Id': 'student_a' })
+
+    // Reset back cleanly
+    apiMod.setServerUrl('')
+  } finally {
+    globalThis.fetch = prevFetch
+    if (prevStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = prevStorage
+  }
+})

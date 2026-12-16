@@ -1,4 +1,6 @@
 from collections.abc import Generator
+from pathlib import Path
+from sqlalchemy.engine import make_url
 from sqlalchemy import event, inspect, text
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -17,6 +19,9 @@ def _normalize_db_url(db_url: str) -> str:
 def _build_engine(db_url: str):
     normalized = _normalize_db_url(db_url)
     if normalized.startswith("sqlite"):
+        database = make_url(normalized).database
+        if database and database != ":memory:" and not database.startswith("file:"):
+            Path(database).parent.mkdir(parents=True, exist_ok=True)
         eng = create_engine(
             normalized,
             echo=False,

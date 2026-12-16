@@ -20,7 +20,7 @@ export interface Workspace {
   navigate: (path: string) => void
   notify: (message: string, tone?: 'ok' | 'error') => void
   offline: boolean
-  settings: (kind: 'province' | 'model' | 'tasks') => void
+  settings: (kind: 'province' | 'model' | 'tasks' | 'server') => void
 }
 export const WorkspaceContext = createContext<Workspace | null>(null)
 export function useWorkspace() {

@@ -8,6 +8,8 @@ Populates:
 - 12 Full Published STEM Quizzes (60 verified high-school questions with LaTeX & rubrics)
 """
 import json
+import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -33,7 +35,7 @@ from app.models import (
     User,
 )
 from app.routers.textbooks import _build_local_book_analysis, parse_textbook_chapters
-from app.security import hash_password
+from app.security import hash_password, verify_password
 from app.seed_content import RICH_LECTURES, RICH_QUIZZES
 from app.seed_curriculum import CURRICULUM_CHAPTERS
 from app.seed_handbooks_30 import EXTRA_CHAPTER_HANDBOOKS
@@ -139,15 +141,36 @@ def seed_all(target_engine=None) -> None:
                 chapter_map[(ch["subject"], ch["chapter_no"])] = existing_ch.id  # type: ignore[assignment]
         session.commit()
 
-        # 3. Users (with default demo password 123456 for real login flow)
-        default_pw_hash = hash_password("123456")
-        for u in SEED_USERS:
-            existing_u = session.get(User, u["id"])
-            if not existing_u:
-                session.add(User(**u, password_hash=default_pw_hash))
-            elif not existing_u.password_hash:
-                existing_u.password_hash = default_pw_hash
-                session.add(existing_u)
+        # 3. Users: in local/portable mode seed demo accounts; in public cloud production lock system owner & rotate any legacy 123456 demo credentials
+        allow_demo = bool(settings.allow_demo_auth)
+        admin_pw = (os.getenv("ORRERY_ADMIN_PASSWORD") or "").strip()
+        if allow_demo:
+            default_pw_hash = hash_password("123456")
+            for u in SEED_USERS:
+                existing_u = session.get(User, u["id"])
+                if not existing_u:
+                    session.add(User(**u, password_hash=default_pw_hash))
+                elif not existing_u.password_hash:
+                    existing_u.password_hash = default_pw_hash
+                    session.add(existing_u)
+        else:
+            owner_spec = next(u for u in SEED_USERS if u["id"] == "teacher_1")
+            owner = session.get(User, "teacher_1")
+            locked_hash = hash_password(admin_pw or secrets.token_hex(32))
+            if not owner:
+                session.add(User(**owner_spec, password_hash=locked_hash))
+            elif not owner.password_hash or verify_password("123456", owner.password_hash):
+                owner.password_hash = locked_hash
+                session.add(owner)
+            elif admin_pw and not verify_password(admin_pw, owner.password_hash):
+                owner.password_hash = hash_password(admin_pw)
+                session.add(owner)
+            # Rotate any pre-existing demo student accounts still using the weak 123456 password
+            for demo_sid in ("student_a", "student_b", "student_c"):
+                demo_u = session.get(User, demo_sid)
+                if demo_u and (not demo_u.password_hash or verify_password("123456", demo_u.password_hash)):
+                    demo_u.password_hash = hash_password(secrets.token_hex(32))
+                    session.add(demo_u)
         session.commit()
 
         # 4. Seed Sample Markdown Files + Rich Study Guides + Authoritative External Links (idempotent by title)
@@ -337,23 +360,24 @@ def seed_all(target_engine=None) -> None:
                 ),
             },
         ]
-        for sn in starter_notes:
-            exists_note = session.exec(
-                select(StudyNote).where(StudyNote.user_id == "student_a", StudyNote.title == sn["title"])
-            ).first()
-            if not exists_note:
-                session.add(
-                    StudyNote(
-                        user_id="student_a",
-                        title=sn["title"],
-                        subject=sn["subject"],
-                        chapter_id=chapter_map.get((sn["subject"], sn["chapter_no"])),
-                        tags=sn["tags"],
-                        pinned=sn["pinned"],
-                        content_md=sn["content_md"],
+        if allow_demo:
+            for sn in starter_notes:
+                exists_note = session.exec(
+                    select(StudyNote).where(StudyNote.user_id == "student_a", StudyNote.title == sn["title"])
+                ).first()
+                if not exists_note:
+                    session.add(
+                        StudyNote(
+                            user_id="student_a",
+                            title=sn["title"],
+                            subject=sn["subject"],
+                            chapter_id=chapter_map.get((sn["subject"], sn["chapter_no"])),
+                            tags=sn["tags"],
+                            pinned=sn["pinned"],
+                            content_md=sn["content_md"],
+                        )
                     )
-                )
-        session.commit()
+            session.commit()
 
         # 7. Seed default Demo Classroom (invite code ZX2026) under teacher_1
         cls = session.exec(select(Classroom).where(Classroom.invite_code == "ZX2026")).first()
@@ -370,16 +394,17 @@ def seed_all(target_engine=None) -> None:
             session.add(cls)
             session.commit()
             session.refresh(cls)
-        for sid in ("student_a", "student_b", "student_c"):
-            has_mem = session.exec(
-                select(ClassroomMember).where(
-                    ClassroomMember.classroom_id == cls.id,
-                    ClassroomMember.student_id == sid,
-                )
-            ).first()
-            if not has_mem:
-                session.add(ClassroomMember(classroom_id=cls.id, student_id=sid))  # type: ignore[arg-type]
-        session.commit()
+        if allow_demo:
+            for sid in ("student_a", "student_b", "student_c"):
+                has_mem = session.exec(
+                    select(ClassroomMember).where(
+                        ClassroomMember.classroom_id == cls.id,
+                        ClassroomMember.student_id == sid,
+                    )
+                ).first()
+                if not has_mem:
+                    session.add(ClassroomMember(classroom_id=cls.id, student_id=sid))  # type: ignore[arg-type]
+            session.commit()
 
         # 8. Seed 3 Built-in Full High-School STEM Textbooks (Math / Physics / Chemistry)
         for tb_spec in BUILTIN_TEXTBOOKS:
@@ -405,4 +430,4 @@ def seed_all(target_engine=None) -> None:
 
 if __name__ == "__main__":
     seed_all()
-    print(f"Database initialized successfully: {settings.database_url}")
+    print(f"Database initialized successfully: {engine.url.render_as_string(hide_password=True)}")

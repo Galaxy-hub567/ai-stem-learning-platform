@@ -1,4 +1,4 @@
-import { identityHeaders } from './api'
+import { getActiveBaseUrl, identityHeaders } from './api'
 
 export interface SSECallbacks {
   onEvent: (event: string, data: Record<string, unknown>) => void
@@ -13,13 +13,13 @@ export async function postSSE(
   body: Record<string, unknown>,
   { onEvent, signal }: SSECallbacks,
 ): Promise<void> {
-  const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+  const base = getActiveBaseUrl()
   const res = await fetch(base + path, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
-      ...identityHeaders(),
+      ...identityHeaders(undefined, base),
     },
     body: JSON.stringify(body),
     signal,

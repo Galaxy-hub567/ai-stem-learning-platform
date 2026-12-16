@@ -1,4 +1,5 @@
 from pathlib import Path
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,7 +9,13 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 class Settings(BaseSettings):
     app_name: str = "高中数理化分省个性化学习 AI 平台"
-    app_version: str = "0.1.0"
+    app_version: str = "7.0.0"
+    app_mode: str = "local"
+    allow_demo_auth: bool = True
+    auth_secret_key: str = Field(default="", repr=False)
+    orrery_data_dir: str = ""
+    serve_frontend: bool = False
+    frontend_dist_dir: str = str(PROJECT_ROOT / "frontend" / "dist")
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -33,6 +40,24 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @property
+    def data_root_path(self) -> Path | None:
+        return Path(self.orrery_data_dir).expanduser().resolve() if self.orrery_data_dir else None
+
+    @model_validator(mode="after")
+    def configure_storage(self):
+        self.app_mode = self.app_mode.strip().lower()
+        if self.app_mode not in {"local", "production"}:
+            raise ValueError("APP_MODE must be local or production")
+        root = self.data_root_path
+        if root:
+            if "database_url" not in self.model_fields_set:
+                self.database_url = f"sqlite:///{(root / 'orrery.db').as_posix()}"
+            for field, folder in (("upload_dir", "uploads"), ("export_dir", "exports"), ("vault_dir", "vaults")):
+                if field not in self.model_fields_set:
+                    setattr(self, field, str(root / folder))
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

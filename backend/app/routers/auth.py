@@ -3,6 +3,9 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, select
 
+from pydantic import BaseModel, Field
+
+from app.config import settings
 from app.database import get_session
 from app.deps import get_current_user
 from app.models import ProvinceProfile, User
@@ -54,7 +57,7 @@ def register_user(
     return AuthTokenResponse(access_token=token, user=_user_out(user))
 
 
-@router.post("/login", response_model=AuthTokenResponse, summary="用户名密码登录（支持新注册账号与演示账号，演示账号默认密码 123456）")
+@router.post("/login", response_model=AuthTokenResponse, summary="用户名密码登录")
 def login_user(
     body: AuthLoginRequest,
     session: Session = Depends(get_session),
@@ -65,7 +68,10 @@ def login_user(
         # Also allow login via demo user id (e.g. student_a / teacher_1)
         user = session.get(User, body.username.strip())
     if not user or not verify_password(body.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="用户名或密码错误（演示账号默认密码为 123456）")
+        detail = "用户名或密码错误"
+        if settings.allow_demo_auth:
+            detail += "（演示账号默认密码为 123456）"
+        raise HTTPException(status_code=401, detail=detail)
     token = create_access_token(user.id, user.role)
     return AuthTokenResponse(access_token=token, user=_user_out(user))
 
@@ -73,3 +79,26 @@ def login_user(
 @router.get("/me", response_model=UserOut, summary="获取当前已认证用户信息")
 def auth_me(user: User = Depends(get_current_user)):
     return _user_out(user)
+
+
+@router.post("/logout")
+def logout():
+    return {"ok": True}
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+@router.post("/change-password")
+def change_password(
+    body: ChangePasswordRequest,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="当前密码错误")
+    user.password_hash = hash_password(body.new_password)
+    session.commit()
+    return {"ok": True}

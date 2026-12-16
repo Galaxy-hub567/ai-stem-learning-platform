@@ -1,4 +1,4 @@
-import { api, errorMessage, identityHeaders } from './api'
+import { errorMessage, getActiveBaseUrl, identityHeaders } from './api'
 import type { TextbookExplainRequest } from './types'
 
 export async function streamLecture(
@@ -7,10 +7,15 @@ export async function streamLecture(
   signal: AbortSignal,
   onText: (text: string, mode: string) => void,
 ) {
-  const result = await fetch(api.getUri({ url: '/api/textbooks/' + id + '/explain-stream' }), {
+  const base = getActiveBaseUrl()
+  const result = await fetch(base + '/api/textbooks/' + id + '/explain-stream', {
     method: 'POST',
     signal,
-    headers: { ...identityHeaders(), 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: {
+      ...identityHeaders(undefined, base),
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
     body: JSON.stringify(body),
   })
   if (!result.ok) throw new Error(errorMessage(await result.json().catch(() => null)))

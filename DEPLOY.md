@@ -1,65 +1,71 @@
-# 知序学堂（ZhiXu AI 3.0）长期部署与桌面软件化指南
+# Orrery 正式软件部署与双模式使用指南
 
-本指南用于在 7×24 小时云服务器上长期运行「知序学堂」（PostgreSQL + FastAPI + Worker + Caddy 自动 HTTPS），并安装为桌面/手机独立应用。
+**Orrery** 同时支持两种正式运行形态，且可在软件内部 **「服务器与数据模式」** 随时无缝切换：
+
+1. **云端正式多人在线版（推荐全班 / 多设备共享）**：`Docker Compose + PostgreSQL 17 + FastAPI 多工作进程 + 异步 Worker + Caddy 2 自动 HTTPS`，强制账号密码认证、完整隔离个人知识库与上传原件、支持全平台 PWA 安装成桌面/手机应用。
+2. **本机便携单文件模式（默认 `OrreryData/` 目录）**：双击根目录 `Orrery.bat` 即可独立窗口启动，全部数据保存在同级 `OrreryData/` 文件夹（可整包拷走或备份，不占 C 盘），且随时可在设置中一键切入云端正式服务器。
 
 ---
 
-## 一、推荐服务器配置
+## 一、云端正式多人在线版（3 分钟上线）
 
-- **个人/班级长期稳定运行（推荐）**：阿里云 / 腾讯云 / 华为云 **2核 4G 内存、40G SSD** 轻量应用服务器（Ubuntu 22.04/24.04）。
-  - 国内节点：延迟低，绑定域名需完成免费 ICP 备案。
-  - 中国香港 / 新加坡节点：免备案，买完域名即可直接开启 HTTPS。
-- **安装 Docker**：
+### 1. 服务器建议配置
+- **2 核 4G 内存、40G+ SSD**（Ubuntu 22.04 / 24.04 或 Debian 12；国内节点绑定域名需 ICP 备案，香港/新加坡节点免备案直接签发 HTTPS）。
+- 放行服务器安全组 / 防火墙端口：**`80`** 与 **`443`**。
+- 安装 Docker：
   ```bash
   curl -fsSL https://get.docker.com | sh
   ```
 
----
-
-## 二、3 分钟一键上云（Docker Compose）
-
-1. 拉取代码并准备环境变量：
-   ```bash
-   git clone https://github.com/Galaxy-hub567/ai-stem-learning-platform.git
-   cd ai-stem-learning-platform
-   cp .env.production.example .env
-   nano .env   # 修改 POSTGRES_PASSWORD、AUTH_SECRET_KEY、SITE_ADDRESS（域名或 :80）
-   ```
-2. 启动全栈服务（PostgreSQL + 后端 API + 异步 Worker + 前端 + Caddy 反向代理）：
-   ```bash
-   docker compose up -d --build
-   ```
-3. 查看运行状态：
-   ```bash
-   docker compose ps
-   docker compose logs -f backend
-   ```
-4. 放行云服务器防火墙（安全组）端口：`80`、`443`。
-   - 填写了域名（如 `SITE_ADDRESS=study.yourdomain.com`）并做好 DNS A 记录解析后，Caddy 会**自动签发并续期免费 HTTPS 证书**。
-
----
-
-## 三、每日自动数据库备份（建议开启）
-
-在服务器上执行 `crontab -e`，加入每天凌晨 3 点备份 PostgreSQL 的定时任务：
-```cron
-0 3 * * * cd /root/ai-stem-learning-platform && docker compose exec -T postgres pg_dump -U zhixu zhixu | gzip > /root/zhixu_backup_$(date +\%F).sql.gz
+### 2. 一键初始化密钥并启动全栈
+```bash
+git clone https://github.com/Galaxy-hub567/ai-stem-learning-platform.git
+cd ai-stem-learning-platform
+chmod +x deploy/deploy.sh deploy/backup.sh
+./deploy/deploy.sh
 ```
+首次运行会自动生成 `.env` 并写入 64 位强随机 `POSTGRES_PASSWORD` 与 `AUTH_SECRET_KEY`，随后构建并启动：
+- `postgres`（PostgreSQL 17，挂载 `pg_data` 持久化卷）
+- `backend`（FastAPI 多进程生产模式，`ALLOW_DEMO_AUTH=false`，`MAX_UPLOAD_MB=0` 不限大文件上传，挂载 `uploads_data` / `exports_data` / `vaults_data` 持久化卷）
+- `worker`（后台异步任务服务，共享全部数据卷）
+- `web`（Caddy 2 + 生产静态前端 + 安全响应头 + SSE 零缓冲反代 + 自动 HTTPS）
+
+### 3. 绑定域名与自动 HTTPS
+编辑 `.env`：
+```env
+SITE_ADDRESS=study.yourdomain.com
+CORS_ORIGINS=https://study.yourdomain.com,http://127.0.0.1:18420
+```
+完成域名 DNS A 记录解析指向服务器公网 IP 后，重新执行 `./deploy/deploy.sh`，Caddy 会自动申请并续期 Let's Encrypt 免费 HTTPS 证书。
+
+> **安全说明**：云端生产模式默认 `ALLOW_DEMO_AUTH=false`，彻底禁用免密 `X-User-Id` 演示头，所有师生必须通过「注册 / 登录」获得签名 JWT 令牌后方可进入书房，并支持在「服务器与数据模式」中随时修改密码。
+
+### 4. 每日自动全量备份（数据库 + 个人库原件）
+执行 `crontab -e`，加入每日凌晨 3 点全量备份任务（默认保留最近 14 天）：
+```cron
+0 3 * * * /root/ai-stem-learning-platform/deploy/backup.sh >> /var/log/orrery-backup.log 2>&1
+```
+备份产物包含：
+- `postgres_orrery.sql.gz`（PostgreSQL 逻辑快照）
+- `files_vaults_uploads.tar.gz`（全体用户的 `data/vaults` 个人知识库原件与 `uploads` 教材附件）
 
 ---
 
-## 四、把网页安装成电脑 / 手机独立软件（PWA）
+## 二、把云端版安装成电脑 / 手机独立软件（PWA）
 
-本项目已内置 `manifest.webmanifest` 与 `sw.js`（仅在生产构建启用）：
-- **Windows / macOS（Edge / Chrome）**：打开已部署的 HTTPS 网站，点击地址栏右侧的 **「安装知序学堂」** 图标，即可生成桌面快捷方式，以无地址栏独立软件窗口运行。
+Orrery 生产构建内置完整的 `manifest.webmanifest`（含 `192×192` / `512×512` 图标与棉纸主题色）与 Service Worker（`sw.js`，绝不缓存 `/api/*` 接口）：
+- **Windows / macOS（Edge / Chrome）**：访问已部署的 HTTPS 网站，点击软件内「服务器与数据模式 → **安装 Orrery 到桌面**」或地址栏右侧安装图标，即生成桌面独立应用窗口。
 - **iPhone / iPad（Safari）**：点击底部「分享」→「添加到主屏幕」。
 - **Android（Chrome / Edge）**：点击右上角菜单 →「安装应用」。
 
-> 若后续希望打包为 `.exe` / `.dmg` 本地客户端，可直接使用 Tauri（约 8MB 安装包）加载前端 `dist/` 并指向云服务器 API 地址。
-
 ---
 
-## 五、关于 GPT 订阅与云端模型的区别
+## 三、本机便携模式（`Orrery.bat` + `OrreryData/`）与远程切换
 
-- **本机 / 桌面版**：可在「模型设置」直接选择 **`ChatGPT Plus/Pro 订阅（本机官方 Codex CLI 直连）`**，无需单独 API Key，走本机已登录的官方 Codex CLI。
-- **公网云服务器**：每位用户在「模型设置」中配置自己的 API Key（DeepSeek / 通义千问 / OpenAI / Gemini / 兼容聚合站），或在「AI 课本精讲馆」使用右上角的 **「ChatGPT 网页精讲」+「回流存档」** 联动。
+1. 直接双击项目根目录的 **[Orrery.bat](./Orrery.bat)**：
+   - 自动在同级创建 `OrreryData/`（包含 `orrery.db`、`vaults/`、`uploads/`、`exports/`、随机签名密钥），所有数据集中便携存储，不占用 `C:` 盘。
+   - 单进程同时托管后端 API、静态生产前端与后台异步 worker，并以独立无地址栏应用窗口打开。
+2. **随时切换远程正式服务器**：
+   - 点按左下角头像（或按 `⌘K` / `Ctrl+K`）打开 **「服务器与数据模式」**。
+   - 输入云端正式服务器地址（如 `https://study.yourdomain.com`），点击 **「测试连通性」** 查看延迟与 PostgreSQL 状态，点 **「保存并切换」** 即可连入班级云端版；点 **「切回本机默认」** 可随时切回本机 `OrreryData`。
+   - 切换服务器会自动清除旧服务器的登录令牌，确保跨环境账号隔离；两套环境之间还可通过「个人资料库 → 备份与迁移」导出 `.orrery.db` 单文件无损迁移全部个人学习资产。

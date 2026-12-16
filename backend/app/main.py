@@ -1,5 +1,11 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.security import validate_production_security
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -38,6 +44,8 @@ from app.routers import (
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    validate_production_security()
+    Path(settings.vault_dir).mkdir(parents=True, exist_ok=True)
     settings.upload_path.mkdir(parents=True, exist_ok=True)
     settings.export_path.mkdir(parents=True, exist_ok=True)
     create_db_and_tables()
@@ -49,7 +57,7 @@ app = FastAPI(
     version=settings.app_version,
     description=(
         "面向高中数学、物理、化学的分省个性化学习与测验系统后端 API。"
-        "所有业务请求请通过请求头 `X-User-Id` 指定测试用户（如 `teacher_1`、`student_a`、`student_b`、`student_c`）。"
+        "请使用 Authorization: Bearer 登录凭证访问受保护的接口。"
     ),
     lifespan=lifespan,
 )
@@ -90,3 +98,30 @@ app.include_router(study_plan.router)
 app.include_router(vault.router)
 app.include_router(copilot.router)
 app.include_router(stats_reports.router)
+
+
+def mount_frontend_spa(app: FastAPI, dist_dir: str | Path) -> None:
+    root = Path(dist_dir).resolve()
+    assets = root / "assets"
+    if assets.is_dir() and assets.resolve().is_relative_to(root):
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def frontend(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404)
+        if "\\" in full_path or ":" in full_path or ".." in full_path.split("/") or "\x00" in full_path:
+            raise HTTPException(status_code=404)
+        target = (root / full_path).resolve()
+        if not target.is_relative_to(root):
+            raise HTTPException(status_code=404)
+        if not target.is_file():
+            target = (root / "index.html").resolve()
+            if not target.is_relative_to(root) or not target.is_file():
+                raise HTTPException(status_code=404)
+        headers = {"Cache-Control": "no-cache"} if target.name == "index.html" else {}
+        return FileResponse(target, headers=headers)
+
+
+if settings.serve_frontend:
+    mount_frontend_spa(app, settings.frontend_dist_dir)

@@ -1,6 +1,7 @@
 from fastapi import Depends, Header, HTTPException, status
 from sqlmodel import Session
 
+from app.config import settings
 from app.database import get_session
 from app.models import User
 from app.security import decode_access_token
@@ -17,22 +18,25 @@ def get_current_user(
     2) `X-User-Id` header (demo quick-switch & automated concurrency tests)
     Never relies on global mutable state.
     """
+    login_required = "正式环境请先登录账号"
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
         payload = decode_access_token(token)
         if not payload:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="登录凭证无效或已过期，请重新登录",
+                detail="登录凭证无效或已过期，请重新登录" if settings.allow_demo_auth else login_required,
             )
         user = session.get(User, str(payload["sub"]))
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="账号不存在或已被删除，请重新登录",
+                detail="账号不存在或已被删除，请重新登录" if settings.allow_demo_auth else login_required,
             )
         return user
 
+    if not settings.allow_demo_auth:
+        raise HTTPException(status_code=401, detail=login_required)
     if not x_user_id or not x_user_id.strip():
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

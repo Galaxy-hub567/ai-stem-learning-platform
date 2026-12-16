@@ -87,9 +87,15 @@ function buildProvinceOptions(provinces: ProvinceOut[]): SearchComboboxOption[] 
 export default function AuthModal({
   onSuccess,
   onClose,
+  allowDemoAuth = true,
+  required = false,
+  onOpenServerSettings,
 }: {
   onSuccess: (u: UserOut, token: string) => void
   onClose: () => void
+  allowDemoAuth?: boolean
+  required?: boolean
+  onOpenServerSettings?: () => void
 }) {
   const { provinces } = useWorkspace()
   const [mode, setMode] = useState<AuthMode>('login')
@@ -200,7 +206,7 @@ export default function AuthModal({
     <SpatialModal
       open
       onOpenChange={(next) => {
-        if (!next && !busy) onClose()
+        if (!next && !busy && !required) onClose()
       }}
       size="sm"
       sectionMarker="§ 个人书房"
@@ -210,7 +216,7 @@ export default function AuthModal({
           ? '配置身份与考区，同步专属知识星图与讲义档案'
           : '进入你的私密数理化书房，继续上次研习进度'
       }
-      disablePointerDismissal={busy}
+      disablePointerDismissal={busy || required}
     >
       <form onSubmit={handleFormSubmit} noValidate className="space-y-4">
         <SegmentedControl
@@ -428,7 +434,8 @@ export default function AuthModal({
           </TactileButton>
         </fieldset>
 
-        {/* Subtle Collapsible Demo Account Disclosure */}
+        {/* Subtle Collapsible Demo Account Disclosure (local/portable mode only) */}
+        {allowDemoAuth && (
         <div className="border-t border-[var(--line)] pt-3">
           <button
             type="button"
@@ -489,6 +496,20 @@ export default function AuthModal({
             )}
           </AnimatePresence>
         </div>
+        )}
+
+        {onOpenServerSettings && (
+          <div className="border-t border-[var(--line)] pt-2.5 text-center">
+            <button
+              type="button"
+              disabled={busy}
+              className="text-xs text-[var(--muted)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+              onClick={onOpenServerSettings}
+            >
+              切换服务器地址 / 本机便携模式
+            </button>
+          </div>
+        )}
       </form>
     </SpatialModal>
   )

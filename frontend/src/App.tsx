@@ -37,6 +37,7 @@ import {
   ScanLine,
   School,
   Search,
+  Server,
   Sparkles,
   Sun,
   Users,
@@ -45,7 +46,16 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { api, errorMessage, selectUser } from './api'
+import {
+  api,
+  clearAuthToken,
+  errorMessage,
+  getActiveBaseUrl,
+  getAuthToken,
+  selectUser,
+  setAuthToken,
+  type ServerHealthInfo,
+} from './api'
 import {
   CommandPalette,
   FolioTabs,
@@ -62,6 +72,7 @@ import type { AsyncTaskOut, ProvinceOut, UserOut } from './types'
 import CopilotDrawer, { askCopilot } from './CopilotDrawer'
 import AuthModal from './AuthModal'
 import BrandMark from './BrandMark'
+import ServerConnectionDrawer from './ServerConnectionDrawer'
 import { ModelSettings, ProvinceSettings } from './Settings'
 
 const SubjectHall = lazy(() => import('./subjects/SubjectHall'))
@@ -352,34 +363,50 @@ export default function App({ initialUser }: { initialUser: string }) {
   const go = useNavigate()
 
   function switchUser(user: UserOut, token?: string) {
-    if (token) localStorage.setItem('study.token', token)
-    else localStorage.removeItem('study.token')
+    if (token) setAuthToken(token)
+    else clearAuthToken()
     selectUser(user.id)
     localStorage.setItem('study.user', user.id)
     setSession((prev) => ({ id: user.id, revision: prev.revision + 1 }))
     go(user.role === 'teacher' ? '/teacher' : '/learn', { replace: true })
   }
 
-  return <Session key={revision} id={id} switchUser={switchUser} />
+  function resetForServerChange() {
+    selectUser(id)
+    setSession((prev) => ({ id: prev.id, revision: prev.revision + 1 }))
+  }
+
+  return (
+    <Session
+      key={revision}
+      id={id}
+      switchUser={switchUser}
+      onServerChanged={resetForServerChange}
+    />
+  )
 }
 
 function Session({
   id,
   switchUser,
+  onServerChanged,
 }: {
   id: string
   switchUser: (user: UserOut, token?: string) => void
+  onServerChanged: () => void
 }) {
   const [user, setUser] = useState<UserOut>(
     () => fallbackUsers.find((u) => u.id === id) ?? fallbackUsers[0],
   )
   const [auth, showAuth] = useState(false)
-  const signedIn = !!localStorage.getItem('study.token')
+  const [needsLogin, setNeedsLogin] = useState(false)
+  const [serverHealth, setServerHealth] = useState<ServerHealthInfo | null>(null)
+  const signedIn = !!getAuthToken()
   const [provinces, setProvinces] = useState<ProvinceOut[]>([])
   const [health, setHealth] = useState<'loading' | 'offline' | 'ready' | 'failed'>('loading')
   const [failure, setFailure] = useState('')
   const [attempt, retry] = useState(0)
-  const [panel, settings] = useState<'model' | 'province' | 'tasks' | null>(null)
+  const [panel, settings] = useState<'model' | 'province' | 'tasks' | 'server' | null>(null)
   const lessonCommands = useRef<CommandPaletteItem[] | null>(null)
   const paletteOrigin = useRef<HTMLElement | null>(null)
   const [contextCommands, setContextCommands] = useState<CommandPaletteItem[] | null>(null)
@@ -414,6 +441,8 @@ function Session({
   const isTeacher = user.role === 'teacher'
   const isNightLamp = theme === 'night-lamp'
   const offline = health === 'offline'
+  const allowDemoAuth = serverHealth ? serverHealth.allow_demo_auth !== false : true
+  const customServerUrl = getActiveBaseUrl()
   const isSharePage = pathname.startsWith('/share/')
   const isExamFocus = !isTeacher && /^\/exams\/take\/[1-9]\d*$/.test(pathname) && !!provinces.length
   const isActiveStudySession = !isTeacher && /^\/learn\/[1-9]\d*$/.test(pathname)
@@ -439,17 +468,35 @@ function Session({
     let timer: number
     async function check(boot: boolean) {
       try {
-        await api.get('/api/health', { timeout: 5000 })
+        const healthRes = await api.get<ServerHealthInfo>('/api/health', { timeout: 5000 })
         if (!live) return
+        setServerHealth(healthRes.data)
+        const serverAllowsDemo = healthRes.data?.allow_demo_auth !== false
         if (boot) {
           try {
-            const [me, regions] = await Promise.all([
-              api.get<UserOut>('/api/auth/me'),
+            const [regionsRes, meRes] = await Promise.allSettled([
               api.get<ProvinceOut[]>('/api/provinces'),
+              api.get<UserOut>('/api/auth/me'),
             ])
             if (!live) return
-            setUser(me.data)
-            setProvinces(regions.data)
+            if (regionsRes.status === 'fulfilled') {
+              setProvinces(regionsRes.value.data)
+            }
+            if (meRes.status === 'fulfilled') {
+              setUser(meRes.value.data)
+              setNeedsLogin(false)
+            } else {
+              const err = meRes.reason as { response?: { status?: number } }
+              if (err?.response?.status === 401 && !serverAllowsDemo) {
+                clearAuthToken()
+                setNeedsLogin(true)
+                setHealth('ready')
+                return
+              }
+              setFailure(errorMessage(meRes.reason))
+              setHealth('failed')
+              return
+            }
           } catch (e) {
             if (live) {
               setFailure(errorMessage(e))
@@ -497,7 +544,7 @@ function Session({
 
   // Load recent study sessions cleanly for CommandPalette & Account history drawer (NOT dumped into rail!)
   useEffect(() => {
-    if (isTeacher || health !== 'ready') return
+    if (isTeacher || health !== 'ready' || needsLogin) return
     let live = true
     api
       .get<{ id: number; title: string; subject: string }[]>('/api/harness/sessions')
@@ -777,6 +824,20 @@ function Session({
         onSelect: () => settings('province'),
       },
       {
+        id: 'env-server',
+        group: '§ 05 · 书房环境与设置',
+        label: '服务器与数据模式（便携 / 云端切换）',
+        description: customServerUrl
+          ? `远程服务器：${customServerUrl}`
+          : serverHealth?.mode === 'production'
+            ? '当前：云端正式多人在线版'
+            : '当前：本机便携模式（OrreryData）',
+        icon: <Server size={15} strokeWidth={1.8} />,
+        badge: serverHealth?.mode === 'production' || customServerUrl ? '云端' : '便携',
+        keywords: ['server', 'cloud', 'portable', 'fuwuqi', '服务器', '云端', '便携', '安装', '密码'],
+        onSelect: () => settings('server'),
+      },
+      {
         id: 'env-copilot',
         group: '§ 05 · 书房环境与设置',
         label: '唤醒伴学助教抽屉',
@@ -789,12 +850,14 @@ function Session({
 
     return list
   }, [
+    customServerUrl,
     feedback,
     isNightLamp,
     isTeacher,
     navigate,
     prov?.name,
     recentSessions,
+    serverHealth?.mode,
     toggleTheme,
     user.grade,
   ])
@@ -861,6 +924,21 @@ function Session({
         className="orrery-account-pop__item"
         onClick={() => {
           closeAccounts()
+          settings('server')
+        }}
+      >
+        <Server size={15} />
+        <span className="flex-1">服务器与数据模式</span>
+        <span className="text-[11px] text-[var(--muted)]">
+          {serverHealth?.mode === 'production' || customServerUrl ? '云端' : '便携'}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className="orrery-account-pop__item"
+        onClick={() => {
+          closeAccounts()
           settings('tasks')
         }}
       >
@@ -886,7 +964,15 @@ function Session({
           className="orrery-account-pop__item"
           onClick={() => {
             closeAccounts()
-            switchUser(fallbackUsers[0])
+            void api.post('/api/auth/logout').catch(() => {})
+            if (!allowDemoAuth) {
+              clearAuthToken()
+              selectUser(user.id)
+              setNeedsLogin(true)
+              notify('已安全退出登录')
+            } else {
+              switchUser(fallbackUsers[0])
+            }
           }}
         >
           <LogOut size={15} />
@@ -894,28 +980,32 @@ function Session({
         </button>
       )}
 
-      <div className="orrery-account-pop__sep" />
-      <div className="orrery-account-pop__section">§ 身份切换（学生 / 教师）</div>
-      {fallbackUsers.map((u) => (
-        <button
-          key={u.id}
-          type="button"
-          className="orrery-account-pop__item"
-          onClick={() => {
-            closeAccounts()
-            switchUser(u)
-          }}
-        >
-          <span style={accountInk} className="avatar !w-6 !h-6 !text-[11px] shrink-0">{u.display_name[0]}</span>
-          <span className="flex-1 truncate text-[12.5px]">
-            {shortName(u.display_name)}
-            <span className="ml-1.5 text-[11px] text-[var(--muted)]">
-              {u.role === 'teacher' ? '教师端' : u.grade}
-            </span>
-          </span>
-          {user.id === u.id && <Check size={14} className="text-[var(--vermilion)] shrink-0" />}
-        </button>
-      ))}
+      {allowDemoAuth && (
+        <>
+          <div className="orrery-account-pop__sep" />
+          <div className="orrery-account-pop__section">§ 身份切换（学生 / 教师）</div>
+          {fallbackUsers.map((u) => (
+            <button
+              key={u.id}
+              type="button"
+              className="orrery-account-pop__item"
+              onClick={() => {
+                closeAccounts()
+                switchUser(u)
+              }}
+            >
+              <span style={accountInk} className="avatar !w-6 !h-6 !text-[11px] shrink-0">{u.display_name[0]}</span>
+              <span className="flex-1 truncate text-[12.5px]">
+                {shortName(u.display_name)}
+                <span className="ml-1.5 text-[11px] text-[var(--muted)]">
+                  {u.role === 'teacher' ? '教师端' : u.grade}
+                </span>
+              </span>
+              {user.id === u.id && <Check size={14} className="text-[var(--vermilion)] shrink-0" />}
+            </button>
+          ))}
+        </>
+      )}
     </div>
   )
 
@@ -926,6 +1016,8 @@ function Session({
           path="/auth"
           element={
             <AuthModal
+              allowDemoAuth={allowDemoAuth}
+              onOpenServerSettings={() => settings('server')}
               onSuccess={switchUser}
               onClose={() => navigate(isTeacher ? '/teacher' : '/learn', { replace: true })}
             />
@@ -983,7 +1075,15 @@ function Session({
       {offline && (
         <div className="offline" role="alert">
           <CloudOff size={17} />
-          <span>后端服务未连接，请确认服务已在 8000 端口启动</span>
+          <span>
+            {customServerUrl
+              ? `无法连接远程服务器 ${customServerUrl}`
+              : '后端服务未连接，请确认服务已启动或切换服务器地址'}
+          </span>
+          <button type="button" className="btn" onClick={() => settings('server')}>
+            <Server size={14} />
+            切换服务器
+          </button>
           <button type="button" className="btn" onClick={reload}>
             <RefreshCw size={14} />
             重试
@@ -995,10 +1095,25 @@ function Session({
       ) : health === 'failed' && !isSharePage ? (
         <div className="content space-y-4">
           <ErrorNotice error={failure} retry={reload} />
-          <button type="button" className="btn" onClick={() => switchUser(fallbackUsers[0])}>
-            返回演示账号
-          </button>
+          <div className="row gap-2">
+            <button type="button" className="btn" onClick={() => settings('server')}>
+              <Server size={14} />
+              切换服务器地址
+            </button>
+            {allowDemoAuth ? (
+              <button type="button" className="btn" onClick={() => switchUser(fallbackUsers[0])}>
+                返回演示账号
+              </button>
+            ) : (
+              <button type="button" className="btn" onClick={() => setNeedsLogin(true)}>
+                <LogIn size={14} />
+                重新登录
+              </button>
+            )}
+          </div>
         </div>
+      ) : needsLogin && !isSharePage ? (
+        <div className="content" />
       ) : isFullBleedStudy ? (
         routesNode
       ) : (
@@ -1066,6 +1181,17 @@ function Session({
                   >
                     <ListChecks />
                     <span>任务中心</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="side-link"
+                    onClick={() => {
+                      setTeacherMobileNav(false)
+                      settings('server')
+                    }}
+                  >
+                    <Server />
+                    <span>服务器与数据</span>
                   </button>
                   <button
                     type="button"
@@ -1409,8 +1535,21 @@ function Session({
         </SpatialDrawer>
       )}
 
-      {auth && pathname !== '/auth' && (
-        <AuthModal onClose={() => showAuth(false)} onSuccess={switchUser} />
+      {(auth || (needsLogin && !isSharePage)) && pathname !== '/auth' && (
+        <AuthModal
+          allowDemoAuth={allowDemoAuth}
+          required={needsLogin && !allowDemoAuth}
+          onOpenServerSettings={() => {
+            showAuth(false)
+            settings('server')
+          }}
+          onClose={() => showAuth(false)}
+          onSuccess={(nextUser, token) => {
+            setNeedsLogin(false)
+            showAuth(false)
+            switchUser(nextUser, token)
+          }}
+        />
       )}
       <CopilotDrawer page={pageTitle} />
       {panel === 'model' && <ModelSettings onClose={() => settings(null)} />}
@@ -1425,6 +1564,13 @@ function Session({
         />
       )}
       <TasksDrawer open={panel === 'tasks'} onOpenChange={(next) => !next && settings(null)} />
+      <ServerConnectionDrawer
+        open={panel === 'server'}
+        onOpenChange={(next) => !next && settings(null)}
+        health={serverHealth}
+        signedIn={signedIn}
+        onServerChanged={onServerChanged}
+      />
     </WorkspaceContext.Provider>
   )
 }

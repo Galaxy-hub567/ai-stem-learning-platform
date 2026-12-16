@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import Request, APIRouter, Depends, HTTPException
 from sqlmodel import Session, select
 
+from app.config import settings
 from app.database import get_session
 from app.deps import get_current_user
 from app.models import ProvinceProfile, User
@@ -21,7 +22,11 @@ def _to_user_out(u: User) -> UserOut:
 
 
 @router.get("", response_model=list[UserOut], summary="获取预置测试用户列表（用于多用户隔离演示）")
-def list_users(session: Session = Depends(get_session)):
+def list_users(request: Request, session: Session = Depends(get_session)):
+    if not settings.allow_demo_auth:
+        user = get_current_user(request.headers.get("Authorization"), None, session)
+        if user.role != "teacher":
+            return [_to_user_out(user)]
     users = session.exec(select(User).order_by(User.role.desc(), User.id)).all()
     return [_to_user_out(u) for u in users]
 

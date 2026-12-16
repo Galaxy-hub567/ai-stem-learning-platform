@@ -1,0 +1,48 @@
+# Keep Docker build context lean, fast, and free of local secrets/runtime data
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+!.env.production.example
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.zhixu_oauth_host_id
+
+# Local Python venv & caches
+backend/.venv
+backend/venv
+**/__pycache__
+**/*.py[cod]
+backend/.pytest_cache
+
+# Local runtime DBs, uploads, vaults, exports
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+backend/*.db
+backend/*.sqlite
+data/
+OrreryData/
+uploads/*
+!uploads/.gitkeep
+exports/*
+!exports/.gitkeep
+logs/
+*.log
+
+# Frontend dev artifacts (rebuilt cleanly inside container)
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Desktop, docs, tests, evals, course handouts
+desktop/
+docs/
+tests/
+eval/
+*.docx
+*.pdf

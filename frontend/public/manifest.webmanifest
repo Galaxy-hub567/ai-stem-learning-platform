@@ -1,19 +1,31 @@
 {
-  "name": "Orrery — 高中数理化交互式智能体讲堂",
+  "name": "Orrery — 高中数理化交互式研习书房",
   "short_name": "Orrery",
-  "description": "面向全国 31 省的高中数理化交互式智能体学习空间：动态仿真推演、沉浸讲堂与个人知识星图",
+  "description": "面向全国 31 省的高中数理化个性化学习平台：交互式推演讲堂、FSRS-5 间隔复习与便携个人知识数据库",
   "start_url": "/learn",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#FAF9F5",
-  "background_color": "#FAF9F5",
+  "theme_color": "#F6F1E7",
+  "background_color": "#F6F1E7",
   "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
     {
       "src": "/favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }
