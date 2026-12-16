@@ -62,8 +62,8 @@ def list_codex_subscription_models() -> list[dict]:
 
 def _build_prompt(system_prompt: str, messages: list[dict]) -> str:
     parts: list[str] = [
-        "【重要指令】你现在作为「知序学堂」高中数理化 AI 讲师直接回答用户问题。"
-        "不要执行任何文件操作或命令行工具，直接输出面向学生的清晰回复。",
+        "【重要指令】你现在作为 Orrery 高中数理化 AI 学习助手直接回答用户问题。"
+        "不要执行任何文件操作或命令行工具；严格做到用户问什么答什么，不要预判对话，也不要在用户未要求时擅自开课、编造例题或强塞选择题。",
     ]
     if system_prompt.strip():
         parts.append(f"【系统角色与教材上下文】\n{system_prompt.strip()}")

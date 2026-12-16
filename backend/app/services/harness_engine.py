@@ -305,6 +305,140 @@ def _llm_json(
     return parsed
 
 
+_GREETING_EXACT = {
+    "你好", "您好", "嗨", "哈喽", "在吗", "在不在", "早", "早上好", "晚上好", "下午好",
+    "hi", "hello", "hey", "yo", "test", "测试", "你是谁", "你是什么模型", "你能做什么",
+    "你是干嘛的", "谢谢", "感谢", "好的", "嗯", "ok", "okay",
+}
+
+_STRUCTURED_PLAN_KEYWORDS = (
+    "学习路线", "规划路线", "系统学", "从头学", "摸底", "出题", "考考我", "测测我",
+    "来道题", "变式题", "刷题", "检验一下", "小测", "做道题",
+)
+
+
+def is_greeting_or_casual(text: str) -> bool:
+    clean = re.sub(r"[！!。.,，？?~～\s]+", "", (text or "").strip().lower())
+    if not clean:
+        return True
+    if clean in _GREETING_EXACT:
+        return True
+    if len(clean) <= 12 and any(
+        k in clean for k in ("你好", "您好", "你是谁", "什么模型", "在吗", "hello", "hi")
+    ):
+        return True
+    return False
+
+
+def wants_structured_plan_or_quiz(text: str) -> bool:
+    low = (text or "").strip().lower()
+    return any(k in low for k in _STRUCTURED_PLAN_KEYWORDS)
+
+
+def generate_direct_agent_reply(
+    cfg: ResolvedLLMConfig,
+    *,
+    subject: str,
+    prov_name: str,
+    user_message: str,
+    recent_history: Optional[list[dict]] = None,
+    source_excerpt: str = "",
+    image_data_url: Optional[str] = None,
+    allow_offline_fallback: bool = False,
+    on_event: Optional[Callable[[str, dict], None]] = None,
+) -> tuple[str, str]:
+    """
+    Pure conversational, zero-prejudging streaming agent reply.
+    Answers strictly what the user asked — NEVER fabricates an unsolicited syllabus,
+    NEVER lectures unasked topics on greetings, and NEVER appends unrequested quiz cards.
+    Streams token-by-token straight to `on_event("delta", ...)` with zero JSON wrapper delay.
+    """
+    sub_cn = SUB_CN.get(subject, "高中数理化")
+    clean_msg = (user_message or "").strip()
+
+    if cfg.source == "unconfigured":
+        if is_greeting_or_casual(clean_msg) and not image_data_url:
+            reply = (
+                "你好！我是 **Orrery** 高中数理化 AI 学习助手。"
+                "你直接问我具体题目、概念推导，或 `Ctrl+V` 粘贴题目截图就行——问什么我答什么，不会擅自给你安排无关内容。"
+            )
+            _stream_demo_text(reply, on_event)
+            return reply, "demo_engine"
+        if allow_offline_fallback:
+            reply = (
+                f"已收到你的问题：**「{clean_msg[:120]}」**（{prov_name} · {sub_cn}）。\n\n"
+                "当前处于离线测试模式；若需实时深度推导与追问，请在左下角连接你的 ChatGPT 订阅或 API 模型。"
+            )
+            _stream_demo_text(reply, on_event)
+            return reply, "offline_fallback"
+        honest = (
+            "### 尚未连接大模型\n\n"
+            "当前左下角未配置可用模型，我不会用预设话术假装回答你的问题。"
+            "请先点击左下角模型选择器接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再发送。"
+        )
+        _stream_demo_text(honest, on_event)
+        return honest, "unconfigured"
+
+    model_identity = f"{cfg.provider} / {cfg.model_name}"
+    sys_p = (
+        f"你是 **Orrery** 高中数理化 AI 学习助手（参考考区：{prov_name}，默认偏好学科：{sub_cn}），"
+        f"当前实际运行的底层模型是 `{model_identity}`。\n\n"
+        "【最高行为铁律 —— 严格遵守，绝不违背】\n"
+        "1. **用户问什么，你就直接回答什么**：严禁预判用户的下一句话，严禁在用户未要求时擅自抛出不相关的知识点、强行开课、编造例题或安排「第1/5步」课表。\n"
+        "2. **打招呼/闲聊/问身份时保持自然简短**：如果用户只是说「你好」「在吗」「你是谁」「你是什么模型」等，请用 1~3 句自然友好的中文简短回应（如实告知你是 Orrery，底层模型为 "
+        f"{model_identity}），问清楚对方想解决什么问题即可，**绝对禁止借机开始讲某章物理/数学/化学知识！**\n"
+        "3. **具体问题直接讲透**：当用户提出具体概念、公式推导、解题思路或粘贴题目截图时，围绕问题本身精准、清晰地作答（规范 Markdown + `$...$` / `$$...$$` LaTeX 公式），克制精炼，**不要主动附带用户未要求的选择题或测试题**。\n"
+        "4. **只输出自然中文 Markdown 正文**：不要输出 JSON、代码块包裹的 JSON 或自称「知序学堂」。"
+    )
+
+    parts: list[str] = []
+    if source_excerpt.strip():
+        parts.append(f"【用户当前打开的课本参考片段（仅在问题相关时引用）】\n{source_excerpt[:2400]}")
+    if recent_history:
+        hist_lines = [
+            f"{'学生' if m.get('role') == 'user' else 'Orrery'}：{str(m.get('content', ''))[:400]}"
+            for m in recent_history[-8:]
+            if str(m.get("content", "")).strip()
+        ]
+        if hist_lines:
+            parts.append("【近期对话上下文】\n" + "\n".join(hist_lines))
+    parts.append(f"【用户本轮原话】\n{clean_msg or '（用户发送了一张图片，请准确识别图片内容并直接针对图片回答）'}")
+    usr_p = "\n\n".join(parts)
+
+    mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else f"{cfg.provider}:{cfg.model_name}"
+    try:
+        if on_event is not None:
+            chunks: list[str] = []
+            saw_thinking = False
+            saw_prose = False
+            for kind, piece in stream_events_with_llm(cfg, sys_p, usr_p, image_data_url=image_data_url):
+                if kind == "thinking":
+                    if not saw_thinking:
+                        saw_thinking = True
+                        on_event("status", {"stage": "reasoning", "label": f"{cfg.model_name} 正在思考…"})
+                    on_event("thinking", {"delta": piece})
+                else:
+                    if not saw_prose:
+                        saw_prose = True
+                        on_event("status", {"stage": "writing", "label": "正在流式回复…"})
+                    chunks.append(piece)
+                    on_event("delta", {"delta": piece})
+            raw = "".join(chunks).strip()
+        else:
+            raw = generate_markdown_with_llm(cfg, sys_p, usr_p, image_data_url=image_data_url).strip()
+    except Exception as exc:
+        err_md = (
+            f"### 模型调用失败（{model_identity}）\n\n"
+            f"错误信息：`{str(exc)[:360]}`\n\n"
+            "请检查左下角模型连接状态或切换其他可用模型后重试。"
+        )
+        return err_md, "llm_error"
+
+    if not raw:
+        return f"模型 `{model_identity}` 返回了空响应，请重试或切换其他模型。", "llm_error"
+    return raw, mode
+
+
 def _default_probe_for(topic: str, subject: str, prov_name: str) -> tuple[str, dict]:
     if subject == "physics":
         intro = f"在正式讲透 **「{topic}」**（{prov_name}考情）之前，我先用一道 15 秒的小探针摸清你现在的直觉落点——选不出可以直接点 **「我还不太确定」**。"
@@ -546,19 +680,41 @@ def generate_teacher_next_step(
     learner_input: str,
     recent_history: list[dict],
     request_demo: bool = False,
+    has_structured_answer: bool = False,
     allow_offline_fallback: bool = False,
     image_data_url: Optional[str] = None,
     on_event: Optional[Callable[[str, dict], None]] = None,
 ) -> tuple[str, Optional[dict], Optional[dict], bool, str]:
     """
-    Teacher turn for an ongoing node:
+    Teacher / Agent turn for an ongoing conversation:
     Returns (reply_md, next_widget, demo_brief, advance_node, mode).
-    HONESTY INVARIANT:
-      - If no real model is configured (and allow_offline_fallback is False), NEVER fake praise
-        or pretend to understand the user's message! Report `unconfigured` plainly.
-      - If a real model IS configured, NEVER swallow errors or discard real conversational answers
-        when the student asks a free-form question (e.g., "你是什么模型" or conceptual doubt).
+
+    ANTI-PREJUDGING RULE:
+      - Normal user questions, greetings, clarifications, and follow-ups go straight to
+        `generate_direct_agent_reply` (pure streaming Markdown, ZERO unsolicited quiz cards,
+        ZERO fabricated syllabus push).
+      - Structured JSON (quiz/roadmap advancement) is used ONLY when the learner is explicitly
+        answering an interactive card (`has_structured_answer=True`) or explicitly asking for
+        a quiz / study roadmap (`wants_structured_plan_or_quiz`).
     """
+    if not has_structured_answer and not wants_structured_plan_or_quiz(learner_input):
+        reply_md, mode = generate_direct_agent_reply(
+            cfg,
+            subject=subject,
+            prov_name=prov_name,
+            user_message=learner_input,
+            recent_history=recent_history,
+            image_data_url=image_data_url,
+            allow_offline_fallback=allow_offline_fallback,
+            on_event=on_event,
+        )
+        demo_brief = (
+            {"title": f"{(learner_input or topic)[:28]} · 动态交互演示", "brief": f"{topic}：{learner_input}".strip("：")}
+            if request_demo
+            else None
+        )
+        return reply_md, None, demo_brief, False, mode
+
     if cfg.source == "unconfigured" and not allow_offline_fallback:
         honest_md = (
             f"### 尚未连接真实大模型\n\n"

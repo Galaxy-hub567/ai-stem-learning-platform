@@ -29,12 +29,15 @@ from app.models import (
 )
 from app.services.file_parser import retrieve_relevant_excerpts
 from app.services.harness_engine import (
+    generate_direct_agent_reply,
     generate_plan_and_first_lesson,
     generate_prober_opening,
     generate_teacher_next_step,
+    is_greeting_or_casual,
     materialize_demo_widget,
     materialize_video_widget,
     run_extraction_pipeline,
+    wants_structured_plan_or_quiz,
 )
 from app.services.learning_evidence import (
     TurnStreamBus,
@@ -562,42 +565,88 @@ def execute_harness_turn(
                 opening_img = ow.get("image_data_url")
         usage.add_prompt(opening_text + excerpt)
 
-        if ls.phase == "teaching":
-            emit("status", {
-                "stage": "plan",
-                "label": f"已连接 {model_lbl}，正在{'识图并' if opening_img else ''}规划学习路线与第 1 步精讲…",
-                "detail": opening_text[:60],
-            })
-            new_plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
-                cfg,
-                topic=opening_text,
-                subject=ls.subject,
-                prov_name=prov_name,
-                probe_summary="学生选择直接进入主线精讲",
-                source_excerpt=excerpt,
-                image_data_url=opening_img,
-                on_event=emit,
-            )
-            usage.add_completion(lesson_md)
-            ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
-            ls.current_node_id = new_plan["nodes"][0]["id"] if new_plan.get("nodes") else "n1"
-            ls.updated_at = utc_now()
-            db.add(ls)
-            db.add(
-                LearningTurn(
-                    session_id=session_id,
-                    role="assistant",
-                    phase="teaching",
-                    content_md=lesson_md,
-                    widget_json=json.dumps(widget, ensure_ascii=False),
-                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
-                    mode=mode,
-                )
-            )
-            db.commit()
-            _emit_session_now()
+        casual_opening = is_greeting_or_casual(opening_text) and not opening_img and not ls.textbook_id
+        explicit_structured = wants_structured_plan_or_quiz(opening_text)
 
-            if demo_brief or should_use_native_mafs(ls.subject, opening_text) or should_use_native_physics(ls.subject, opening_text) or should_use_native_chemistry(ls.subject, opening_text):
+        if ls.phase == "teaching" or casual_opening:
+            if casual_opening:
+                ls.phase = "teaching"
+                db.add(ls)
+            if explicit_structured and not casual_opening:
+                emit("status", {
+                    "stage": "plan",
+                    "label": f"已连接 {model_lbl}，正在{'识图并' if opening_img else ''}规划学习路线与第 1 步精讲…",
+                    "detail": opening_text[:60],
+                })
+                new_plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
+                    cfg,
+                    topic=opening_text,
+                    subject=ls.subject,
+                    prov_name=prov_name,
+                    probe_summary="学生请求系统规划与分步精讲",
+                    source_excerpt=excerpt,
+                    image_data_url=opening_img,
+                    on_event=emit,
+                )
+                usage.add_completion(lesson_md)
+                ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
+                ls.current_node_id = new_plan["nodes"][0]["id"] if new_plan.get("nodes") else "n1"
+                ls.updated_at = utc_now()
+                db.add(ls)
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="assistant",
+                        phase="teaching",
+                        content_md=lesson_md,
+                        widget_json=json.dumps(widget, ensure_ascii=False),
+                        usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                        mode=mode,
+                    )
+                )
+                db.commit()
+                _emit_session_now()
+            else:
+                emit("status", {
+                    "stage": "thinking",
+                    "label": f"已连接 {model_lbl}，正在{'识图并' if opening_img else ''}准备回复…",
+                    "detail": opening_text[:60],
+                })
+                lesson_md, mode = generate_direct_agent_reply(
+                    cfg,
+                    subject=ls.subject,
+                    prov_name=prov_name,
+                    user_message=opening_text,
+                    source_excerpt=excerpt,
+                    image_data_url=opening_img,
+                    allow_offline_fallback=allow_offline_fallback,
+                    on_event=emit,
+                )
+                demo_brief = None
+                usage.add_completion(lesson_md)
+                ls.plan_json = json.dumps({"nodes": [], "edges": []}, ensure_ascii=False)
+                ls.updated_at = utc_now()
+                db.add(ls)
+                db.add(
+                    LearningTurn(
+                        session_id=session_id,
+                        role="assistant",
+                        phase="teaching",
+                        content_md=lesson_md,
+                        widget_json="",
+                        usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                        mode=mode,
+                    )
+                )
+                db.commit()
+                _emit_session_now()
+
+            if not casual_opening and (
+                demo_brief
+                or should_use_native_mafs(ls.subject, opening_text)
+                or should_use_native_physics(ls.subject, opening_text)
+                or should_use_native_chemistry(ls.subject, opening_text)
+            ):
                 _attach_demo_or_native(
                     title=(demo_brief or {}).get("title") or ls.title,
                     brief=(demo_brief or {}).get("brief") or opening_text,
@@ -823,9 +872,10 @@ def execute_harness_turn(
             {"role": t.role if t.role in {"user", "assistant"} else "assistant", "content": t.content_md}
             for t in prior_turns[-6:]
         ]
+        has_structured = answer is not None or bool(obs_clean)
         emit("status", {
             "stage": "thinking",
-            "label": f"正在由 {model_lbl} 深度思考并推进 POE-T 探究…",
+            "label": f"正在由 {model_lbl} 思考回复…",
             "detail": current_node["title"],
         })
         reply_md, next_widget, demo_brief, advance, mode = generate_teacher_next_step(
@@ -839,6 +889,7 @@ def execute_harness_turn(
             learner_input=learner_summary or ("请识别我粘贴的图片并精准讲解" if image_data_url else "请为我动态演示这一步的变化过程"),
             recent_history=recent_hist,
             request_demo=request_demo or request_native_lab,
+            has_structured_answer=has_structured,
             allow_offline_fallback=allow_offline_fallback,
             image_data_url=image_data_url,
             on_event=emit,

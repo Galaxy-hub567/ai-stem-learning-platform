@@ -332,7 +332,7 @@ def _complete_flow_with_code(state: str, code: str, returned_client_id: str = ""
         sid = _FLOW_BY_STATE.get(state)
         flow = _PENDING_FLOWS.get(sid) if sid else None
     if not flow:
-        raise ValueError("授权会话不存在或已过期，请回到知序学堂重新点击「Continue with ChatGPT」。")
+        raise ValueError("授权会话不存在或已过期，请回到 Orrery 重新点击「Continue with ChatGPT」。")
 
     client_id = (returned_client_id or flow.get("selected_client_id") or "").strip()
     if not client_id or client_id == "dynamic_agent_client":
@@ -402,7 +402,7 @@ def _make_callback_handler(expected_state: str):
                 self._send_html(
                     200,
                     "ChatGPT 授权成功",
-                    f"已连接账号 <b>{acct['email']}</b>（{acct['plan_type'].upper()}），可以直接关闭此标签页返回知序学堂。",
+                    f"已连接账号 <b>{acct['email']}</b>（{acct['plan_type'].upper()}），可以直接关闭此标签页返回 Orrery。",
                     ok=True,
                 )
             except Exception as exc:
@@ -411,7 +411,7 @@ def _make_callback_handler(expected_state: str):
         def _send_html(self, status_code: int, title: str, message: str, ok: bool):
             accent = "#10b981" if ok else "#fb7185"
             body = f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>{title} · 知序学堂</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>{title} · Orrery</title>
 <style>
 body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#070b14;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif}}
 .card{{max-width:460px;padding:30px 28px;border-radius:16px;background:#0e1629;border:1px solid rgba(148,163,184,0.2);text-align:center;box-shadow:0 24px 60px rgba(0,0,0,0.45)}}
@@ -684,7 +684,7 @@ def stream_chatgpt_oauth_events(
     effort = reasoning_effort if reasoning_effort in {"low", "medium", "high"} else "low"
     payload = {
         "model": model_name or "gpt-6.3-astra",
-        "instructions": system_prompt.strip() or "你是知序学堂高中数理化名师，请用清晰、严谨且带规范 LaTeX 公式的中文作答。",
+        "instructions": system_prompt.strip() or "你是 Orrery 高中数理化 AI 学习助手，严格遵循用户问什么答什么的原则，使用清晰中文和规范 LaTeX 作答。",
         "input": _to_responses_input(messages, image_data_url=image_data_url),
         "store": False,
         "stream": True,

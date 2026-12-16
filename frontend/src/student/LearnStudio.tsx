@@ -197,7 +197,7 @@ function FocusedLauncher() {
   const [subject, setSubject] = useState<Subject>('physics')
   const [topic, setTopic] = useState('')
   const [pastedImg, setPastedImg] = useState<string | null>(null)
-  const [skipProbe, setSkipProbe] = useState(false)
+  const [skipProbe, setSkipProbe] = useState(true)
   const [busy, setBusy] = useState(false)
   const [sketchOpen, setSketchOpen] = useState(false)
   const [ocrBusy, setOcrBusy] = useState(false)
@@ -271,7 +271,7 @@ function FocusedLauncher() {
           <h1>今天想弄懂什么？</h1>
         </div>
         <p className="learn-sub">
-          输入一道数理化题目，或直接 <strong>Ctrl+V</strong> 粘贴截图——先诊断起点，再逐阶精讲与实时仿真。
+          输入任何数理化问题，或直接 <strong>Ctrl+V</strong> 粘贴截图——问什么答什么，需要时再开启交互仿真与变式检验。
         </p>
 
         <form
@@ -388,13 +388,13 @@ function FocusedLauncher() {
                   {subCn[s]}
                 </button>
               ))}
-              <label className="learn-skip-toggle">
+              <label className="learn-skip-toggle" title="勾选后先发 1 道摸底探针并规划分步路线；默认关闭，直接按你所问自由对话">
                 <input
                   type="checkbox"
-                  checked={skipProbe}
-                  onChange={(e) => setSkipProbe(e.target.checked)}
+                  checked={!skipProbe}
+                  onChange={(e) => setSkipProbe(!e.target.checked)}
                 />
-                直接精讲
+                摸底引导模式
               </label>
             </div>
             <div className="row gap-2">
