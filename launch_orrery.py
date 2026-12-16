@@ -12,6 +12,7 @@ Orrery 便携桌面启动器（单进程正式运行模式）
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import socket
@@ -111,9 +112,36 @@ def _run_background_worker(stop_event: threading.Event) -> None:
             stop_event.wait(1.2)
 
 
+def _find_running_instance(data_dir: Path, preferred: int = 18420) -> str | None:
+    """If Orrery is already running for this same data_dir, reuse it instead of spawning a duplicate."""
+    target_norm = os.path.normcase(str(data_dir.resolve()))
+    for port in [preferred, *range(18421, 18430)]:
+        url = f"http://127.0.0.1:{port}"
+        try:
+            with urllib.request.urlopen(f"{url}/api/health", timeout=0.6) as resp:
+                if resp.status != 200:
+                    continue
+                payload = json.loads(resp.read().decode("utf-8"))
+                running_dir = payload.get("portable_data_dir") or ""
+                if payload.get("app") == "Orrery" and running_dir:
+                    if os.path.normcase(str(Path(running_dir).resolve())) == target_norm:
+                        return url
+        except Exception:
+            continue
+    return None
+
+
 def main() -> None:
     data_dir = Path(os.environ.get("ORRERY_DATA_DIR") or DEFAULT_DATA_DIR).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
+
+    # Single-instance desktop UX: if Orrery is already running for this data_dir, open its window immediately.
+    if not os.environ.get("ORRERY_PORT") and os.environ.get("ORRERY_NO_BROWSER") != "1":
+        existing_url = _find_running_instance(data_dir)
+        if existing_url:
+            print(f"[✓] 检测到 Orrery 已在运行（{existing_url}），正在重新打开窗口…")
+            _open_app_window(existing_url)
+            return
 
     os.environ.setdefault("ORRERY_DATA_DIR", str(data_dir))
     os.environ.setdefault("APP_MODE", "local")
