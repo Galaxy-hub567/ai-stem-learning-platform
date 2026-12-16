@@ -671,17 +671,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     setBusy(true)
     setStreamDelta('')
     setLiveLog({
-      steps: [
-        {
-          stage: 'connect',
-          label: payload.initial_run
-            ? '已进入课堂 · 正在建立大模型连接与上下文…'
-            : payload.request_demo
-              ? '正在调度技能 interactive-sim-builder…'
-              : '正在连接大模型分析你的输入…',
-          startedAt: 0,
-        },
-      ],
+      steps: [],
       thoughtText: '',
       elapsedSec: 0,
       running: true,
