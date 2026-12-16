@@ -11,13 +11,22 @@ import {
   FlaskConical,
   KeyRound,
   MapPin,
+  Monitor,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Sigma,
   Sparkles,
   Trash2,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
+import {
+  deleteKeychainSecret,
+  getDesktopRuntimeInfo,
+  isTauriDesktop,
+  saveKeychainSecret,
+  type DesktopRuntimeInfo,
+} from './desktopBridge'
 import type {
   LLMConfigOut,
   LLMTestRequest,
@@ -486,6 +495,11 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
   const [busy, setBusy] = useState('')
   const [testRes, setTestRes] = useState<LLMTestResponse | null>(null)
   const [err, setErr] = useState('')
+  const [runtimeInfo, setRuntimeInfo] = useState<DesktopRuntimeInfo | null>(null)
+
+  useEffect(() => {
+    void getDesktopRuntimeInfo().then(setRuntimeInfo)
+  }, [])
 
   const active = catalog.active
   const sub = catalog.subscriptions[0]
@@ -559,6 +573,9 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
         activate,
         model_name: customModel.trim() || provider.models[0] || undefined,
       })
+      if (isTauriDesktop() && apiKey.trim()) {
+        await saveKeychainSecret(provider.id, apiKey.trim())
+      }
       notify(activate ? `已接入并启用 ${provider.name.split('（')[0]}` : `已保存 ${provider.name.split('（')[0]} 密钥`)
       setApiKey('')
       setEditingId(null)
@@ -609,6 +626,9 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
     setBusy('del:' + providerId)
     try {
       await api.delete('/api/llm/credentials/' + providerId)
+      if (isTauriDesktop()) {
+        await deleteKeychainSecret(providerId)
+      }
       notify('已移除该提供商密钥')
       reload()
     } catch (e) {
@@ -658,6 +678,21 @@ function RelayHub({ catalog, reload }: { catalog: LLMCatalog; reload: () => void
         <p className="muted mt-1 text-xs">
           支持直接浏览器登录 ChatGPT 授权账号，同时保留多个 API 密钥；在讲堂与星图底部随时一键切换。
         </p>
+        {runtimeInfo && (
+          <div className="mt-3 pt-2.5 border-t border-[var(--line)] flex items-center justify-between gap-2 flex-wrap text-[11px]">
+            <span className="inline-flex items-center gap-1.5 text-[var(--ink)] font-medium">
+              {runtimeInfo.mode === 'tauri_desktop' ? (
+                <ShieldCheck size={13} className="text-[#2D6A5B]" />
+              ) : (
+                <Monitor size={13} className="text-[var(--muted)]" />
+              )}
+              {runtimeInfo.mode === 'tauri_desktop'
+                ? `Orrery Desktop v${runtimeInfo.app_version} · ${runtimeInfo.keychain_backend}`
+                : 'Web / PWA 运行模式 · 支持 desktop/ 一键构建 Tauri 轻量桌面端'}
+            </span>
+            <span className="muted font-mono">{runtimeInfo.platform}</span>
+          </div>
+        )}
       </div>
 
       {/* SECTION 1: SUBSCRIPTIONS (LearnHarness-Style Direct Browser OAuth) */}

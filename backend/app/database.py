@@ -62,6 +62,11 @@ def _ensure_additive_columns(target_engine) -> None:
         ("chatgpt_accounts", "id_token", "TEXT DEFAULT ''"),
         ("chatgpt_accounts", "scopes", "TEXT DEFAULT ''"),
         ("learning_turns", "usage_json", "TEXT DEFAULT ''"),
+        ("shared_artifacts", "is_public_gallery", "BOOLEAN DEFAULT 1"),
+        ("shared_artifacts", "is_featured", "BOOLEAN DEFAULT 0"),
+        ("shared_artifacts", "teacher_verified", "BOOLEAN DEFAULT 0"),
+        ("shared_artifacts", "endorsed_by", "VARCHAR(80) DEFAULT ''"),
+        ("shared_artifacts", "tags_json", "TEXT DEFAULT '[]'"),
     ]
     with target_engine.begin() as conn:
         for table_name, col_name, col_def in migrations:

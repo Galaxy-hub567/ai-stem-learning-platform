@@ -14,6 +14,7 @@ import {
   ChevronRight,
   CircleAlert,
   CloudOff,
+  Compass,
   Eye,
   MoonStar,
   Orbit,
@@ -52,6 +53,7 @@ const SubjectHall = lazy(() => import('./subjects/SubjectHall'))
 const TextbookStudio = lazy(() => import('./TextbookStudio'))
 const LearnStudio = lazy(() => import('./student/LearnStudio'))
 const ShareArtifactPage = lazy(() => import('./ShareArtifactPage'))
+const GalleryPage = lazy(() => import('./GalleryPage'))
 const Classes = lazy(() => import('./Classes'))
 
 const Exams = lazy(() => import('./student/Exams'))
@@ -78,6 +80,7 @@ const learnItem: NavItem = ['/learn', '沉浸讲堂', Sparkles]
 const student: NavItem[] = [
   ['/graph', '个人星图', Orbit],
   ['/learn', '沉浸讲堂', Sparkles],
+  ['/gallery', '作品广场', Compass],
   ['/flashcards', '每日复习卡', Layers],
   ['/subjects/physics', '仿真工坊', FlaskConical],
   ['/snap', '练习巩固', ScanLine],
@@ -86,6 +89,7 @@ const student: NavItem[] = [
 const teacher: NavItem[] = [
   ['/teacher', '教研总览', LayoutDashboard],
   ['/teacher/classes', '班级管理', Users],
+  ['/gallery', '作品广场', Compass],
   ['/teacher/resources', 'AI 课本与资源', Files],
   ['/teacher/studio', '试卷工坊', PenLine],
   ['/teacher/review', '答卷复核', FileCheck2],
@@ -795,6 +799,7 @@ function Session({ id, switchUser }: { id: string; switchUser: (user: UserOut, t
                   }
                 />
                 <Route path="/share/:slug" element={<ShareArtifactPage />} />
+                <Route path="/gallery" element={<GalleryPage />} />
                 <Route path="/subjects/:subject" element={<SubjectHall />} />
                 <Route path="/learn" element={<LearnStudio />} />
                 <Route path="/learn/:sessionId" element={<LearnStudio />} />

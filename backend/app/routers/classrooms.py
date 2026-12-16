@@ -1,8 +1,10 @@
+from typing import Optional
 import secrets
 import string
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from app.database import get_session
@@ -10,9 +12,15 @@ from app.deps import get_current_user, require_student, require_teacher
 from app.models import (
     Answer,
     Classroom,
+    ClassroomAssignment,
     ClassroomMember,
+    ExtractedConceptNode,
+    LearningEvidence,
+    LearningSession,
     ProvinceProfile,
     Question,
+    Quiz,
+    SharedArtifact,
     Submission,
     User,
     WrongQuestion,
@@ -20,6 +28,12 @@ from app.models import (
 from app.schemas import ClassroomCreateRequest, ClassroomJoinRequest, ClassroomOut
 
 router = APIRouter(prefix="/api/classrooms", tags=["Classrooms & Cohort Management"])
+
+
+class AssignmentCreateRequest(BaseModel):
+    share_slug: str = Field(min_length=4, max_length=24)
+    title: Optional[str] = Field(default=None, max_length=200)
+    instructions: str = Field(default="", max_length=800)
 
 _INVITE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -216,6 +230,282 @@ def remove_classroom_member(
     return {"removed": True, "classroom_id": classroom_id, "student_id": student_id}
 
 
+@router.get("/{classroom_id}/heatmap", summary="班级多租户共性误区热力图与互动实验作业进度（学生 × 知识点矩阵）")
+def get_classroom_heatmap(
+    classroom_id: int,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    cls = session.get(Classroom, classroom_id)
+    if not cls:
+        raise HTTPException(status_code=404, detail="班级不存在")
+    members = session.exec(
+        select(ClassroomMember)
+        .where(ClassroomMember.classroom_id == classroom_id)
+        .order_by(ClassroomMember.joined_at.asc())
+    ).all()
+    student_ids = [m.student_id for m in members]
+    if user.role == "teacher" and cls.teacher_id != user.id:
+        raise HTTPException(status_code=403, detail="无权查看其他教师的班级热力图")
+    if user.role == "student" and user.id not in student_ids:
+        raise HTTPException(status_code=403, detail="您尚未加入该班级")
+
+    # Collect cohort students
+    students = []
+    for m in members:
+        stu = session.get(User, m.student_id)
+        if stu:
+            students.append(stu)
+
+    # Aggregate misconception & mastery signals per (student, concept)
+    concept_meta: dict[str, dict] = {}
+    stu_wrong_map: dict[tuple[str, str], int] = defaultdict(int)
+    stu_mastery_map: dict[tuple[str, str], str] = {}
+    stu_transfer_fail: dict[tuple[str, str], int] = defaultdict(int)
+    stu_transfer_pass: dict[tuple[str, str], int] = defaultdict(int)
+
+    if student_ids:
+        wrong_rows = session.exec(
+            select(WrongQuestion, Question, Quiz)
+            .join(Question, WrongQuestion.question_id == Question.id)
+            .join(Quiz, Question.quiz_id == Quiz.id)
+            .where(WrongQuestion.student_id.in_(student_ids))
+        ).all()
+        for w, q, qz in wrong_rows:
+            kp = (q.knowledge_point or "").strip()
+            if not kp:
+                continue
+            concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": qz.subject or cls.subject or "physics"})
+            if not w.mastered:
+                stu_wrong_map[(w.student_id, kp)] += 1
+            elif (w.student_id, kp) not in stu_mastery_map:
+                stu_mastery_map[(w.student_id, kp)] = "mastered"
+
+        graph_nodes = session.exec(
+            select(ExtractedConceptNode).where(ExtractedConceptNode.user_id.in_(student_ids))
+        ).all()
+        for gn in graph_nodes:
+            kp = (gn.title or "").strip()
+            if not kp:
+                continue
+            concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": gn.subject or "physics"})
+            prev = stu_mastery_map.get((gn.user_id, kp))
+            if gn.mastery == "mastered" or prev != "mastered":
+                stu_mastery_map[(gn.user_id, kp)] = gn.mastery
+
+        ev_rows = session.exec(
+            select(LearningEvidence, LearningSession)
+            .join(LearningSession, LearningEvidence.session_id == LearningSession.id)
+            .where(LearningEvidence.user_id.in_(student_ids))
+        ).all()
+        for ev, ls in ev_rows:
+            kp = (ls.title or ev.node_id or "").strip()[:32]
+            if not kp or len(kp) < 3 or kp in {"你好", "您好", "测试"} or kp.startswith("先通过"):
+                continue
+            concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": ls.subject or "physics"})
+            if ev.stage == "transfer":
+                if ev.is_verified:
+                    stu_transfer_pass[(ev.user_id, kp)] += 1
+                    stu_mastery_map[(ev.user_id, kp)] = "mastered"
+                else:
+                    stu_transfer_fail[(ev.user_id, kp)] += 1
+            elif (ev.user_id, kp) not in stu_mastery_map:
+                stu_mastery_map[(ev.user_id, kp)] = "learning"
+
+    # Rank top 10 concepts by misconception impact & coverage
+    ranked_concepts = []
+    for kp, meta in concept_meta.items():
+        misconception_students = 0
+        learning_students = 0
+        mastered_students = 0
+        total_wrongs = 0
+        for stu in students:
+            w_cnt = stu_wrong_map.get((stu.id, kp), 0)
+            tf_fail = stu_transfer_fail.get((stu.id, kp), 0)
+            tf_pass = stu_transfer_pass.get((stu.id, kp), 0)
+            m_state = stu_mastery_map.get((stu.id, kp))
+            total_wrongs += w_cnt
+            if w_cnt > 0 or (tf_fail > 0 and tf_pass == 0):
+                misconception_students += 1
+            elif m_state == "mastered" or tf_pass > 0:
+                mastered_students += 1
+            elif m_state == "learning":
+                learning_students += 1
+
+        denom = max(1, len(students))
+        risk_score = int(round(((misconception_students * 1.0 + learning_students * 0.35) / denom) * 100))
+        severity = "high" if risk_score >= 50 or misconception_students >= 2 else ("medium" if risk_score >= 20 else "low")
+        ranked_concepts.append(
+            {
+                "key": kp,
+                "label": meta["label"],
+                "subject": meta["subject"],
+                "misconception_students": misconception_students,
+                "learning_students": learning_students,
+                "mastered_students": mastered_students,
+                "total_wrongs": total_wrongs,
+                "risk_score": min(100, risk_score),
+                "severity": severity,
+            }
+        )
+
+    ranked_concepts.sort(key=lambda c: (-c["risk_score"], -c["total_wrongs"], c["label"]))
+    top_concepts = ranked_concepts[:10]
+
+    # Build Student x Concept Matrix
+    matrix = []
+    total_active_cells = 0
+    total_mastered_cells = 0
+    for stu in students:
+        cells = []
+        for c in top_concepts:
+            kp = c["key"]
+            w_cnt = stu_wrong_map.get((stu.id, kp), 0)
+            tf_fail = stu_transfer_fail.get((stu.id, kp), 0)
+            tf_pass = stu_transfer_pass.get((stu.id, kp), 0)
+            m_state = stu_mastery_map.get((stu.id, kp))
+            if w_cnt > 0 or (tf_fail > 0 and tf_pass == 0):
+                state = 1
+                state_label = f"存在误区（错题 {w_cnt} / 迁移未过 {tf_fail}）"
+                total_active_cells += 1
+            elif m_state == "mastered" or tf_pass > 0:
+                state = 3
+                state_label = "迁移验证已掌握"
+                total_active_cells += 1
+                total_mastered_cells += 1
+            elif m_state == "learning":
+                state = 2
+                state_label = "探究中 · 待过迁移题"
+                total_active_cells += 1
+            else:
+                state = 0
+                state_label = "尚未涉足"
+            cells.append(
+                {
+                    "concept_key": kp,
+                    "state": state,
+                    "state_label": state_label,
+                    "wrongs": w_cnt,
+                    "transfer_verified": state == 3,
+                }
+            )
+        matrix.append(
+            {
+                "student_id": stu.id,
+                "display_name": stu.display_name,
+                "grade": stu.grade,
+                "cells": cells,
+            }
+        )
+
+    # Interactive Artifact Assignments + Cohort Fork Coverage
+    raw_assignments = session.exec(
+        select(ClassroomAssignment)
+        .where(ClassroomAssignment.classroom_id == classroom_id)
+        .order_by(ClassroomAssignment.created_at.desc())
+    ).all()
+    assignments_out = []
+    for a in raw_assignments:
+        sh = session.exec(select(SharedArtifact).where(SharedArtifact.slug == a.share_slug)).first()
+        forked_count = 0
+        if student_ids:
+            forked_sessions = session.exec(
+                select(LearningSession).where(
+                    LearningSession.user_id.in_(student_ids),
+                    LearningSession.title.contains(a.title[:24]),
+                )
+            ).all()
+            forked_count = len({fs.user_id for fs in forked_sessions})
+        assignments_out.append(
+            {
+                "id": a.id,
+                "classroom_id": a.classroom_id,
+                "share_slug": a.share_slug,
+                "share_url": f"/share/{a.share_slug}",
+                "title": a.title,
+                "subject": a.subject,
+                "artifact_kind": sh.artifact_kind if sh else "stem_scene",
+                "teacher_verified": bool(sh.teacher_verified) if sh else False,
+                "instructions": a.instructions,
+                "forked_students": forked_count,
+                "total_students": len(students),
+                "created_at": a.created_at.isoformat(),
+            }
+        )
+
+    return {
+        "classroom_id": classroom_id,
+        "classroom_name": cls.name,
+        "concepts": top_concepts,
+        "matrix": matrix,
+        "assignments": assignments_out,
+        "summary": {
+            "student_count": len(students),
+            "concept_count": len(top_concepts),
+            "high_risk_concepts": sum(1 for c in top_concepts if c["severity"] == "high"),
+            "avg_mastery_pct": round((total_mastered_cells / max(1, total_active_cells)) * 100, 1)
+            if total_active_cells
+            else 0.0,
+        },
+    }
+
+
+@router.post("/{classroom_id}/assignments", status_code=status.HTTP_201_CREATED, summary="教师一键布置交互实验卡片给全班")
+def create_classroom_assignment(
+    classroom_id: int,
+    body: AssignmentCreateRequest,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    cls = session.get(Classroom, classroom_id)
+    if not cls or cls.teacher_id != teacher.id:
+        raise HTTPException(status_code=403, detail="班级不存在或无权向该班级布置实验")
+    slug = body.share_slug.strip().lower()
+    sh = session.exec(select(SharedArtifact).where(SharedArtifact.slug == slug)).first()
+    if not sh:
+        raise HTTPException(status_code=404, detail=f"未找到分享实验卡片：{slug}")
+
+    row = ClassroomAssignment(
+        classroom_id=classroom_id,
+        teacher_id=teacher.id,
+        share_slug=sh.slug,
+        title=(body.title or sh.title).strip()[:200],
+        subject=sh.subject,
+        instructions=body.instructions.strip()[:800],
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return {
+        "id": row.id,
+        "classroom_id": row.classroom_id,
+        "share_slug": row.share_slug,
+        "share_url": f"/share/{row.share_slug}",
+        "title": row.title,
+        "subject": row.subject,
+        "instructions": row.instructions,
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+@router.delete("/{classroom_id}/assignments/{assignment_id}", summary="教师撤回班级交互实验任务")
+def delete_classroom_assignment(
+    classroom_id: int,
+    assignment_id: int,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    cls = session.get(Classroom, classroom_id)
+    if not cls or cls.teacher_id != teacher.id:
+        raise HTTPException(status_code=403, detail="无权管理该班级实验任务")
+    row = session.get(ClassroomAssignment, assignment_id)
+    if not row or row.classroom_id != classroom_id:
+        raise HTTPException(status_code=404, detail="实验任务不存在")
+    session.delete(row)
+    session.commit()
+    return {"deleted": True, "id": assignment_id}
+
+
 @router.delete("/{classroom_id}", summary="教师解散自己创建的班级")
 def delete_classroom(
     classroom_id: int,
@@ -225,6 +515,8 @@ def delete_classroom(
     cls = session.get(Classroom, classroom_id)
     if not cls or cls.teacher_id != teacher.id:
         raise HTTPException(status_code=404, detail="班级不存在或无权删除")
+    for a in session.exec(select(ClassroomAssignment).where(ClassroomAssignment.classroom_id == classroom_id)).all():
+        session.delete(a)
     for m in session.exec(select(ClassroomMember).where(ClassroomMember.classroom_id == classroom_id)).all():
         session.delete(m)
     session.flush()

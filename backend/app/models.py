@@ -260,6 +260,20 @@ class ClassroomMember(SQLModel, table=True):
     joined_at: datetime = Field(default_factory=utc_now)
 
 
+class ClassroomAssignment(SQLModel, table=True):
+    """Teacher-distributed interactive STEM artifact assignment tied to a Classroom."""
+    __tablename__ = "classroom_assignments"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    classroom_id: int = Field(index=True, foreign_key="classrooms.id")
+    teacher_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    share_slug: str = Field(index=True, max_length=24)
+    title: str = Field(max_length=200)
+    subject: str = Field(default="physics", max_length=32)
+    instructions: str = Field(default="", max_length=800)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class Textbook(SQLModel, table=True):
     """Imported or built-in full high-school STEM textbook for whole-book analysis & live AI lecturing."""
     __tablename__ = "textbooks"
@@ -361,6 +375,11 @@ class SharedArtifact(SQLModel, table=True):
     verification_json: str = Field(default="{}")
     view_count: int = Field(default=0)
     fork_count: int = Field(default=0)
+    is_public_gallery: bool = Field(default=True, index=True)
+    is_featured: bool = Field(default=False, index=True)
+    teacher_verified: bool = Field(default=False, index=True)
+    endorsed_by: str = Field(default="", max_length=80)
+    tags_json: str = Field(default="[]")
     created_at: datetime = Field(default_factory=utc_now)
 
 

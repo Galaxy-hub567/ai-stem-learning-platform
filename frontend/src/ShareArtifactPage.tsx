@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowRight, Check, Copy, Eye, GitFork, Sparkles } from 'lucide-react'
+import { ArrowRight, Check, Compass, Copy, Eye, GitFork, Sparkles } from 'lucide-react'
 import { api, errorMessage } from './api'
 import BrandMark from './BrandMark'
 import ChemistryScene, { type ChemistrySceneSpec, type ChemistryVerificationBadge } from './ChemistryScene'
@@ -100,6 +100,10 @@ export default function ShareArtifactPage() {
           </Link>
 
           <div className="flex items-center gap-2">
+            <Link to="/gallery" className="btn ghost text-xs no-underline">
+              <Compass size={14} />
+              作品广场
+            </Link>
             <button type="button" className="btn ghost text-xs" onClick={() => void copyLink()}>
               {copied ? <Check size={14} /> : <Copy size={14} />}
               {copied ? '已复制链接' : '复制链接'}

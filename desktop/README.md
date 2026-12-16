@@ -1,0 +1,33 @@
+# Orrery Desktop (Tauri v2 轻量桌面端)
+
+采用 **Tauri v2 (Rust + 系统原生 WebView2 / WKWebView)** 封装 Orrery 前端与本地科学计算后端，相比 Electron (~150 MB+) 安装包体积仅约 **12–20 MB**，启动快、内存占用低，且完全遵循 **MIT / Apache-2.0** 商业友好开源协议。
+
+## 核心桌面端能力
+
+1. **系统级密钥保险箱（OS Keychain）**：
+   - 通过 Rust `keyring` crate 直接接入 **Windows Credential Manager / macOS Keychain / Linux Secret Service**。
+   - 前端 [`frontend/src/desktopBridge.ts`](../frontend/src/desktopBridge.ts) 自动检测 `window.__TAURI_INTERNALS__`，在桌面端环境下自动将多源模型 API Key 同步加密托管至系统凭据库，Web/PWA 模式下平滑降级零报错。
+2. **本地 FastAPI 后端自动拉起与退出清理**：
+   - 启动桌面软件时若检测到 `127.0.0.1:8000` 尚未运行，自动拉起同级目录 `backend/.venv` 中的 FastAPI 科学计算服务（SymPy / NumPy RK4 / 化学热力学校验），关闭窗口时自动回收子进程，无僵尸进程残留。
+3. **严格 CSP 与静态产物直载**：
+   - 生产包直接嵌入 `frontend/dist` 静态产物，无需联网下载前端资源，仅在调用外部大模型 API 时出网。
+
+## Windows 一键打包指南
+
+### 前置依赖（仅首次安装）
+1. **Node.js 20+**（当前环境已就绪）
+2. **Rust 工具链 (`rustup` + `cargo`)** 与 **Microsoft C++ Build Tools**：
+   ```powershell
+   winget install Rustlang.Rustup
+   ```
+   *(Windows 10/11 默认已预装 Microsoft Edge WebView2 Runtime)*
+
+### 运行开发预览或打正式安装包
+```powershell
+# 开发热重载桌面端窗口
+.\desktop\build-desktop.ps1 -Dev
+
+# 生成 Windows .msi / .exe (NSIS) 轻量安装包
+.\desktop\build-desktop.ps1
+```
+打包产物将输出在 `desktop/src-tauri/target/release/bundle/`。
