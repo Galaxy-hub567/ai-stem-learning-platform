@@ -230,6 +230,8 @@ def stream_codex_cli_events(
 
     emitted_text = False
     error_messages: list[str] = []
+    seen_reasoning_len: dict[str, int] = {}
+    seen_msg_len: dict[str, int] = {}
     start_ts = time.monotonic()
 
     try:
@@ -260,7 +262,7 @@ def stream_codex_cli_events(
                     yield ("thinking", delta)
                 continue
 
-            if evt_type in {"item.delta", "agent_message.delta"}:
+            if evt_type in {"item.delta", "agent_message.delta", "response.output_text.delta", "output_text.delta"}:
                 delta = evt.get("delta") or evt.get("text") or ""
                 if isinstance(delta, str) and delta:
                     emitted_text = True
@@ -270,17 +272,32 @@ def stream_codex_cli_events(
             if evt_type in {"item.updated", "item.completed"}:
                 item = evt.get("item") or {}
                 itype = str(item.get("type") or "")
+                item_id = str(item.get("id") or itype)
                 if itype == "reasoning":
                     rtext = str(item.get("text") or "")
-                    if rtext:
-                        yield ("thinking", rtext + "\n")
-                elif itype == "agent_message" and evt_type == "item.completed":
+                    prev_len = seen_reasoning_len.get(item_id, 0)
+                    if len(rtext) > prev_len:
+                        delta = rtext[prev_len:]
+                        seen_reasoning_len[item_id] = len(rtext)
+                        suffix = "\n" if evt_type == "item.completed" and not delta.endswith("\n") else ""
+                        yield ("thinking", delta + suffix)
+                elif itype == "agent_message":
                     text = str(item.get("text") or "")
-                    if text and not emitted_text:
+                    prev_len = seen_msg_len.get(item_id, 0)
+                    if evt_type == "item.updated" and len(text) > prev_len:
+                        delta = text[prev_len:]
+                        seen_msg_len[item_id] = len(text)
                         emitted_text = True
-                        step = 36
+                        yield ("text", delta)
+                    elif evt_type == "item.completed" and text and not emitted_text:
+                        # Codex CLI `--json` often delivers agent_message only at item.completed;
+                        # stream smooth readable chunks so the SSE consumer renders progressively.
+                        emitted_text = True
+                        seen_msg_len[item_id] = len(text)
+                        step = 8
                         for i in range(0, len(text), step):
                             yield ("text", text[i : i + step])
+                            time.sleep(0.016)
 
         stderr_text = proc.stderr.read()
         rc = proc.wait(timeout=15)

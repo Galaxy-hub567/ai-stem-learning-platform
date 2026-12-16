@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Loader2 } from 'lucide-react'
+import { Check, ChevronRight, Loader2 } from 'lucide-react'
 
 export interface ThinkingStep {
   stage: string
   label: string
   detail?: string
   elapsed_s?: number
+  startedAt?: number
+  duration_s?: number
 }
 
 export interface ThinkingLog {
@@ -47,12 +49,12 @@ export default function ThinkingPanel({
           type="button"
           aria-expanded={open}
           className="flex items-center gap-2 py-1 tabular-nums hover:text-[var(--ink)]"
-          onClick={() => setOpen(v => !v)}
+          onClick={() => setOpen((v) => !v)}
         >
           {log.running ? (
-            <Loader2 size={14} strokeWidth={1.6} className="motion-safe:animate-spin" />
+            <Loader2 size={14} strokeWidth={1.6} className="motion-safe:animate-spin text-[#2D6A5B]" />
           ) : (
-            <span className="mx-1 h-1.5 w-1.5 rounded-full bg-current opacity-60" />
+            <span className="mx-1 h-1.5 w-1.5 rounded-full bg-[#2D6A5B] opacity-75" />
           )}
           {log.running ? `正在思考 · ${seconds}s` : `已思考 ${seconds} 秒`}
           <ChevronRight size={13} className={`motion-safe:transition-transform ${open ? 'rotate-90' : ''}`} />
@@ -66,21 +68,45 @@ export default function ThinkingPanel({
       {open && (log.steps.length > 0 || summary) && (
         <div className="my-1 ml-[6px] space-y-2 border-l-[1.5px] border-[var(--line)] pl-4 [overflow-wrap:anywhere]">
           {log.steps.length > 0 && (
-            <ol className="space-y-1">
-              {log.steps.map((step, index) => (
-                <li key={index} className="flex items-baseline gap-2">
-                  <span className={log.running && index === log.steps.length - 1 ? 'text-[var(--ink)]' : ''}>
-                    {step.label}
-                  </span>
-                  {typeof step.elapsed_s === 'number' && (
-                    <span className="shrink-0 text-xs tabular-nums text-[var(--muted)]">{step.elapsed_s.toFixed(1)}s</span>
-                  )}
-                </li>
-              ))}
+            <ol className="space-y-1.5">
+              {log.steps.map((step, index) => {
+                const isActive = log.running && index === log.steps.length - 1
+                const stepStart = step.startedAt ?? step.elapsed_s ?? 0
+                const liveDur = Math.max(0, log.elapsedSec - stepStart)
+                const finalDur =
+                  typeof step.duration_s === 'number'
+                    ? step.duration_s
+                    : typeof step.elapsed_s === 'number' && step.elapsed_s >= 0.1
+                      ? step.elapsed_s
+                      : null
+
+                return (
+                  <li key={`${step.stage}-${index}`} className="flex items-center gap-2">
+                    {isActive ? (
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2D6A5B] animate-pulse" />
+                    ) : (
+                      <Check size={12} className="shrink-0 text-[#2D6A5B] opacity-75" />
+                    )}
+                    <span className={isActive ? 'text-[var(--ink)] font-medium' : ''}>{step.label}</span>
+                    {isActive ? (
+                      <span className="shrink-0 text-xs tabular-nums text-[#2D6A5B]">
+                        {liveDur.toFixed(1)}s
+                      </span>
+                    ) : finalDur !== null && finalDur >= 0.1 ? (
+                      <span className="shrink-0 text-xs tabular-nums text-[var(--muted)]">
+                        {finalDur.toFixed(1)}s
+                      </span>
+                    ) : null}
+                  </li>
+                )
+              })}
             </ol>
           )}
           {summary && (
-            <div ref={thoughtRef} className="max-h-48 overflow-y-auto whitespace-pre-wrap">
+            <div
+              ref={thoughtRef}
+              className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-[var(--surface-2)]/65 px-3 py-2 text-xs leading-5 text-[var(--muted)]"
+            >
               {summary}
             </div>
           )}

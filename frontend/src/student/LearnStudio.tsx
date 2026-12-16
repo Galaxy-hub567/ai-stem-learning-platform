@@ -26,7 +26,7 @@ import { api, errorMessage } from '../api'
 import BrandMark from '../BrandMark'
 import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
 import { postSSE } from '../sseClient'
-import ThinkingPanel, { type ThinkingLog, type ThinkingStep } from '../ThinkingPanel'
+import ThinkingPanel, { type ThinkingLog } from '../ThinkingPanel'
 import { MarkdownMath } from '../MarkdownMath'
 import ModelSwitcher from '../ModelSwitcher'
 import DynamicSimPlayer, { type DynamicVisualResult } from '../DynamicSimPlayer'
@@ -609,17 +609,18 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
     }
   }, [session?.turns, session?.title])
 
-  // Live 0.2s stopwatch while streaming so user always sees real-time progress
+  // Live 0.1s stopwatch while streaming so both the header and active step tick smoothly in real time
   useEffect(() => {
     if (!busy) return
     const startedAt = Date.now()
     const timer = window.setInterval(() => {
+      const nextSec = Number(((Date.now() - startedAt) / 1000).toFixed(1))
       setLiveLog((prev) =>
         prev && prev.running
-          ? { ...prev, elapsedSec: Number(((Date.now() - startedAt) / 1000).toFixed(1)) }
+          ? { ...prev, elapsedSec: Math.max(prev.elapsedSec, nextSec) }
           : prev,
       )
-    }, 200)
+    }, 100)
     return () => window.clearInterval(timer)
   }, [busy])
 
@@ -678,7 +679,7 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
             : payload.request_demo
               ? '正在调度技能 interactive-sim-builder…'
               : '正在连接大模型分析你的输入…',
-          elapsed_s: 0,
+          startedAt: 0,
         },
       ],
       thoughtText: '',
@@ -693,23 +694,51 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
       await postSSE(`/api/harness/sessions/${sessionId}/stream`, payload as Record<string, unknown>, {
         signal: ctrl.signal,
         onEvent: (ev, evData) => {
-          if (ev === 'status') {
-            const step: ThinkingStep = {
-              stage: String(evData.stage || 'step'),
-              label: String(evData.label || '处理中…'),
-              detail: evData.detail ? String(evData.detail) : undefined,
-              elapsed_s: typeof evData.elapsed_s === 'number' ? evData.elapsed_s : undefined,
+          if (ev === 'ping') {
+            const srvSec = typeof evData.elapsed_s === 'number' ? evData.elapsed_s : null
+            if (srvSec !== null) {
+              setLiveLog((prev) =>
+                prev && prev.running ? { ...prev, elapsedSec: Math.max(prev.elapsedSec, srvSec) } : prev,
+              )
             }
+          } else if (ev === 'status') {
             setLiveLog((prev) => {
               if (!prev) return prev
+              const nowSec =
+                typeof evData.elapsed_s === 'number'
+                  ? Math.max(evData.elapsed_s, prev.elapsedSec)
+                  : prev.elapsedSec
               const nextSteps = [...prev.steps]
-              // Update last step in place if same stage (e.g., KB counter)
-              if (nextSteps.length && nextSteps[nextSteps.length - 1].stage === step.stage) {
-                nextSteps[nextSteps.length - 1] = step
+              const stage = String(evData.stage || 'step')
+              const label = String(evData.label || '处理中…')
+              const detail = evData.detail ? String(evData.detail) : undefined
+
+              if (nextSteps.length && nextSteps[nextSteps.length - 1].stage === stage) {
+                const cur = nextSteps[nextSteps.length - 1]
+                nextSteps[nextSteps.length - 1] = {
+                  ...cur,
+                  label,
+                  detail,
+                  elapsed_s: nowSec,
+                }
               } else {
-                nextSteps.push(step)
+                if (nextSteps.length) {
+                  const last = nextSteps[nextSteps.length - 1]
+                  const lastStart = last.startedAt ?? last.elapsed_s ?? 0
+                  nextSteps[nextSteps.length - 1] = {
+                    ...last,
+                    duration_s: Number(Math.max(0, nowSec - lastStart).toFixed(1)),
+                  }
+                }
+                nextSteps.push({
+                  stage,
+                  label,
+                  detail,
+                  startedAt: nowSec,
+                  elapsed_s: nowSec,
+                })
               }
-              return { ...prev, steps: nextSteps }
+              return { ...prev, elapsedSec: nowSec, steps: nextSteps }
             })
           } else if (ev === 'thinking') {
             const delta = String(evData.delta || '')
@@ -737,7 +766,19 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
       abortRef.current = null
       setBusy(false)
       setStreamDelta('')
-      setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
+      setLiveLog((prev) => {
+        if (!prev) return null
+        const steps = [...prev.steps]
+        if (steps.length) {
+          const last = steps[steps.length - 1]
+          const lastStart = last.startedAt ?? last.elapsed_s ?? 0
+          steps[steps.length - 1] = {
+            ...last,
+            duration_s: Number(Math.max(0.1, prev.elapsedSec - lastStart).toFixed(1)),
+          }
+        }
+        return { ...prev, steps, running: false }
+      })
     }
   }
 
@@ -1211,7 +1252,11 @@ function ActiveClassroom({ sessionId }: { sessionId: number }) {
                   />
                   {streamDelta && (
                     <article className="learn-ai-turn">
-                      <MarkdownMath markdown={streamDelta} />
+                      <MarkdownMath markdown={streamDelta} streaming />
+                      <span
+                        aria-hidden="true"
+                        className="inline-block ml-1 h-4 w-1.5 align-middle rounded-xs bg-[#2D6A5B] animate-pulse"
+                      />
                     </article>
                   )}
                 </div>

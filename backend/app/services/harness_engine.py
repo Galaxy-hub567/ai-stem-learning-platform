@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import json
 import re
+import time
 from typing import Optional
 
 from sqlmodel import Session, select
@@ -54,12 +55,186 @@ def _should_auto_demo(topic: str, subject: str) -> bool:
     return any(k in joined for k in dynamic_keywords)
 
 
+class StreamingJsonFieldExtractor:
+    """
+    Incremental parser that extracts and decodes a target JSON string field
+    (`reply_md` / `lesson_md` / `intro_md`) token-by-token while the LLM is
+    still streaming the surrounding JSON object.
+
+    Falls back to direct passthrough when the model emits plain Markdown.
+    """
+
+    _SIMPLE_ESCAPES = {
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        '"': '"',
+        "\\": "\\",
+        "/": "/",
+        "b": "\b",
+        "f": "\f",
+    }
+
+    def __init__(self, target_keys: tuple[str, ...] = ("reply_md", "lesson_md", "intro_md")) -> None:
+        self.target_keys = set(target_keys)
+        self.mode = "detect"  # detect | scan_json | wait_colon | wait_quote | stream_value | done | passthrough
+        self._detect_buf = ""
+        self._depth = 0
+        self._in_str = False
+        self._esc = False
+        self._cur_str: list[str] = []
+        self._unicode_buf: Optional[str] = None
+        self.matched_key: Optional[str] = None
+        self.field_finished = False
+
+    def feed(self, piece: str) -> str:
+        if not piece or self.mode == "done":
+            return ""
+        if self.mode == "passthrough":
+            return piece
+
+        out: list[str] = []
+        if self.mode == "detect":
+            self._detect_buf += piece
+            stripped = self._detect_buf.lstrip()
+            if not stripped:
+                return ""
+            if stripped.startswith("{"):
+                buf = self._detect_buf
+                self._detect_buf = ""
+                self.mode = "scan_json"
+                return self.feed(buf)
+            if stripped.startswith("`"):
+                # Wait briefly for potential ```json\n{ fence before committing
+                if "{" in stripped:
+                    idx = stripped.index("{")
+                    rest = stripped[idx:]
+                    self._detect_buf = ""
+                    self.mode = "scan_json"
+                    return self.feed(rest)
+                if len(stripped) >= 16 and not stripped.startswith("```json"):
+                    buf = self._detect_buf
+                    self._detect_buf = ""
+                    self.mode = "passthrough"
+                    return buf
+                return ""
+            # Plain Markdown prose (not JSON)
+            buf = self._detect_buf
+            self._detect_buf = ""
+            self.mode = "passthrough"
+            return buf
+
+        for ch in piece:
+            if self.mode == "done":
+                break
+
+            if self.mode == "stream_value":
+                if self._unicode_buf is not None:
+                    self._unicode_buf += ch
+                    if len(self._unicode_buf) == 4:
+                        try:
+                            out.append(chr(int(self._unicode_buf, 16)))
+                        except ValueError:
+                            out.append("\\u" + self._unicode_buf)
+                        self._unicode_buf = None
+                    continue
+                if self._esc:
+                    self._esc = False
+                    if ch == "u":
+                        self._unicode_buf = ""
+                    else:
+                        out.append(self._SIMPLE_ESCAPES.get(ch, ch))
+                    continue
+                if ch == "\\":
+                    self._esc = True
+                    continue
+                if ch == '"':
+                    self.mode = "done"
+                    self.field_finished = True
+                    continue
+                out.append(ch)
+                continue
+
+            if self.mode == "wait_colon":
+                if ch.isspace():
+                    continue
+                if ch == ":":
+                    self.mode = "wait_quote"
+                else:
+                    self.mode = "scan_json"
+                    if ch == "}":
+                        self._depth = max(0, self._depth - 1)
+                continue
+
+            if self.mode == "wait_quote":
+                if ch.isspace():
+                    continue
+                if ch == '"':
+                    self.mode = "stream_value"
+                    self._esc = False
+                    self._unicode_buf = None
+                else:
+                    # Target field was null / non-string; keep scanning
+                    self.mode = "scan_json"
+                    if ch == "{":
+                        self._depth += 1
+                    elif ch == "}":
+                        self._depth = max(0, self._depth - 1)
+                continue
+
+            # mode == "scan_json"
+            if self._in_str:
+                if self._esc:
+                    self._esc = False
+                    if self._depth == 1:
+                        self._cur_str.append(self._SIMPLE_ESCAPES.get(ch, ch))
+                    continue
+                if ch == "\\":
+                    self._esc = True
+                    continue
+                if ch == '"':
+                    self._in_str = False
+                    if self._depth == 1:
+                        key = "".join(self._cur_str)
+                        self._cur_str.clear()
+                        if key in self.target_keys:
+                            self.matched_key = key
+                            self.mode = "wait_colon"
+                    else:
+                        self._cur_str.clear()
+                    continue
+                if self._depth == 1:
+                    self._cur_str.append(ch)
+            else:
+                if ch == '"':
+                    self._in_str = True
+                    self._esc = False
+                    self._cur_str.clear()
+                elif ch == "{":
+                    self._depth += 1
+                elif ch == "}":
+                    self._depth = max(0, self._depth - 1)
+
+        return "".join(out)
+
+    def flush(self) -> str:
+        if self.mode == "detect" and self._detect_buf:
+            stripped = self._detect_buf.lstrip()
+            if not stripped.startswith("{") and not stripped.startswith("```json"):
+                buf = self._detect_buf
+                self._detect_buf = ""
+                self.mode = "passthrough"
+                return buf
+        return ""
+
+
 def _llm_json_with_raw(
     cfg: ResolvedLLMConfig,
     sys_prompt: str,
     user_prompt: str,
     image_data_url: Optional[str] = None,
     on_event: Optional[Callable[[str, dict], None]] = None,
+    stream_keys: tuple[str, ...] = ("reply_md", "lesson_md", "intro_md"),
 ) -> tuple[Optional[dict], str, Optional[str]]:
     """
     Call the real configured LLM (with optional multimodal image_data_url and live on_event streaming)
@@ -71,15 +246,30 @@ def _llm_json_with_raw(
     try:
         if on_event is not None:
             chunks: list[str] = []
+            extractor = StreamingJsonFieldExtractor(target_keys=stream_keys)
+            saw_thinking = False
+            saw_prose = False
+            announced_card = False
             for kind, piece in stream_events_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url):
                 if kind == "thinking":
+                    if not saw_thinking:
+                        saw_thinking = True
+                        on_event("status", {"stage": "reasoning", "label": f"{cfg.model_name} 正在深度思考推理…"})
                     on_event("thinking", {"delta": piece})
                 else:
                     chunks.append(piece)
-                    # Only stream raw text visually if it doesn't look like raw JSON syntax
-                    joined_prefix = "".join(chunks[:3]).lstrip()
-                    if joined_prefix and not joined_prefix.startswith("{") and not joined_prefix.startswith("```json"):
-                        on_event("delta", {"delta": piece})
+                    prose_delta = extractor.feed(piece)
+                    if prose_delta:
+                        if not saw_prose:
+                            saw_prose = True
+                            on_event("status", {"stage": "writing", "label": "正在逐字流式输出讲解正文…"})
+                        on_event("delta", {"delta": prose_delta})
+                    if extractor.field_finished and not announced_card:
+                        announced_card = True
+                        on_event("status", {"stage": "card", "label": "正文输出完毕 · 正在装配交互卡片与路线图…"})
+            tail = extractor.flush()
+            if tail:
+                on_event("delta", {"delta": tail})
             raw = "".join(chunks)
         else:
             raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
@@ -92,6 +282,16 @@ def _llm_json_with_raw(
     except Exception:
         pass
     return None, (raw or "").strip(), None
+
+
+def _stream_demo_text(text: str, on_event: Optional[Callable[[str, dict], None]]) -> None:
+    if not on_event or not text:
+        return
+    on_event("status", {"stage": "writing", "label": "正在生成引导讲解内容…"})
+    step = 10
+    for i in range(0, len(text), step):
+        on_event("delta", {"delta": text[i : i + step]})
+        time.sleep(0.012)
 
 
 def _llm_json(
@@ -175,8 +375,8 @@ def generate_prober_opening(
         f"你是 LearnHarness 风格的{sub_cn}「摸底探针（Prober）」导师（考区：{prov_name}）。\n"
         "你的唯一职责是在正式讲课前，用极简的 2 句话 + 1 道精准诊断题测出学生当前的认知边界。绝不要大段讲课！\n"
         + ("如果学生粘贴了题目图片，请先准确识别图片中的题干、公式与图形，在 intro_md 中简明复述识别到的核心题目，再针对该题设计 1 道精准摸底题。\n" if image_data_url else "")
-        + "严格输出 JSON：\n"
-        '{"recognized_title":"15-30字精炼题目标题（可选）","intro_md":"2句话开场白",'
+        + "严格输出 JSON（请务必将 intro_md 放在第一个字段以便实时流式输出）：\n"
+        '{"intro_md":"2句话开场白","recognized_title":"15-30字精炼题目标题（可选）",'
         '"probe":{"question":"诊断题题干(可用$...$)","options":[{"id":"a","label":"选项A"},{"id":"b","label":"选项B"},{"id":"c","label":"选项C"}],'
         '"correct_id":"a","explanation":"一句话揭示核心直觉"}}'
     )
@@ -203,6 +403,7 @@ def generate_prober_opening(
             )
 
     intro, widget = _default_probe_for(topic, subject, prov_name)
+    _stream_demo_text(intro, on_event)
     return intro, widget, "demo_engine"
 
 
@@ -248,13 +449,13 @@ def generate_plan_and_first_lesson(
     sys_p = (
         f"你是 LearnHarness 架构的{sub_cn}主讲老师（考区：{prov_name}）。摸底刚刚结束。\n"
         + ("如果附带了题目图片，请准确识图提取题干、条件与图像，围绕图片中的具体题目规划路线并开始第 1 步精讲。\n" if image_data_url else "")
-        + "请完成三件事并严格输出单个 JSON：\n"
-        "1. `plan`: 生成 4~5 个按前置依赖递进的学习节点（`nodes`: [{id, title}], `edges`: [{from, to}]）；\n"
-        "2. `lesson_md`: 仅针对第 1 个节点做凝练、直觉导向的精讲（200~380字，规范 $...$ LaTeX，不一次讲完所有节点！）；\n"
+        + "请完成以下事项并严格输出单个 JSON（务必把 lesson_md 放在第一个字段以便实时逐字展示）：\n"
+        "1. `lesson_md`: 仅针对第 1 个节点做凝练、直觉导向的精讲（200~380字，规范 $...$ LaTeX，不一次讲完所有节点！）；\n"
+        "2. `plan`: 生成 4~5 个按前置依赖递进的学习节点（`nodes`: [{id, title}], `edges`: [{from, to}]）；\n"
         "3. `check_card`: 紧跟第 1 节点的一道 `predict` 或 `check` 交互选择题，帮助学生立刻验证理解；\n"
         "4. `dispatch_demo`: 如果本节点涉及物理运动/函数动态/化学变化或学生明确要求交互演示，输出 `{\"title\":\"...\",\"brief\":\"...\"}` 触发动态交互画板，否则为 null。\n"
-        'JSON 模板：{"plan":{"nodes":[{"id":"n1","title":"..."}],"edges":[{"from":"n1","to":"n2"}]},'
-        '"lesson_md":"...","check_card":{"role":"check","question":"...","options":[{"id":"a","label":"..."},{"id":"b","label":"..."},{"id":"c","label":"..."}],"correct_id":"a","explanation":"..."},'
+        'JSON 模板：{"lesson_md":"...","plan":{"nodes":[{"id":"n1","title":"..."}],"edges":[{"from":"n1","to":"n2"}]},'
+        '"check_card":{"role":"check","question":"...","options":[{"id":"a","label":"..."},{"id":"b","label":"..."},{"id":"c","label":"..."}],"correct_id":"a","explanation":"..."},'
         '"dispatch_demo":null}'
     )
     usr_p = f"主题：{topic}\n摸底结果：{probe_summary}\n参考教材：{source_excerpt[:1800]}"
@@ -329,6 +530,7 @@ def generate_plan_and_first_lesson(
         "committed_answer": "最容易忽略定义域/初始状态/受力突变边界（如进入磁场边界、摩擦力突变、平衡体系恒温恒容前提），必须先界定阶段再列方程。",
     }
     demo_brief = {"title": f"{topic} · 交互过程仿真", "brief": topic} if _should_auto_demo(topic, subject) else None
+    _stream_demo_text(lesson_md, on_event)
     return plan, lesson_md, widget, demo_brief, mode
 
 

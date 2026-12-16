@@ -1,5 +1,5 @@
+import asyncio
 import json
-import queue
 import threading
 import time
 from typing import Literal, Optional
@@ -257,8 +257,8 @@ def respond_to_session(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/sessions/{session_id}/stream", summary="统一教学状态机（带序号 SSE 实时流）")
-def stream_session_response(
+@router.post("/sessions/{session_id}/stream", summary="统一教学状态机（带序号零缓冲 SSE 实时流）")
+async def stream_session_response(
     session_id: int,
     body: SessionRespondRequest,
     user: User = Depends(get_current_user),
@@ -274,15 +274,22 @@ def stream_session_response(
     def _sse(event: str, data: dict) -> str:
         return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
-    def generator():
-        q: queue.Queue[tuple[str, dict]] = queue.Queue()
+    async def generator():
+        loop = asyncio.get_running_loop()
+        aq: asyncio.Queue[tuple[str, dict]] = asyncio.Queue()
         t0 = time.monotonic()
+
+        def push(ev: str, payload: dict) -> None:
+            try:
+                loop.call_soon_threadsafe(aq.put_nowait, (ev, payload))
+            except RuntimeError:
+                pass
 
         def on_envelope(env: dict) -> None:
             payload = dict(env["data"]) if isinstance(env.get("data"), dict) else {"value": env.get("data")}
             payload["seq"] = env["seq"]
             payload["elapsed_s"] = round(time.monotonic() - t0, 1)
-            q.put((env["type"], payload))
+            push(env["type"], payload)
 
         bus = TurnStreamBus(sink=on_envelope)
 
@@ -310,22 +317,26 @@ def stream_session_response(
             except Exception as exc:
                 bus.emit("error", {"message": str(exc)})
             finally:
-                q.put(("done", {"seq": bus.latest_seq + 1, "elapsed_s": round(time.monotonic() - t0, 1)}))
+                push("done", {"seq": bus.latest_seq + 1, "elapsed_s": round(time.monotonic() - t0, 1)})
 
         threading.Thread(target=worker, daemon=True).start()
         while True:
             try:
-                ev, payload = q.get(timeout=1.5)
+                ev, payload = await asyncio.wait_for(aq.get(), timeout=0.5)
                 yield _sse(ev, payload)
                 if ev == "done":
                     break
-            except queue.Empty:
+            except asyncio.TimeoutError:
                 yield _sse("ping", {"elapsed_s": round(time.monotonic() - t0, 1)})
 
     return StreamingResponse(
         generator(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
