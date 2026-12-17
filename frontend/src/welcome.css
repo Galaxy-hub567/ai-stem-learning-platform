@@ -489,7 +489,12 @@
   gap: 8px;
 }
 
-/* Role cards inside 2-step onboarding drawer */
+/* Centered editorial onboarding modal */
+.orrery-welcome__modal {
+  max-width: 490px;
+}
+
+/* Role cards inside 2-step onboarding modal */
 .orrery-role-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

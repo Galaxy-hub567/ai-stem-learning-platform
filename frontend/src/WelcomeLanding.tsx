@@ -23,8 +23,7 @@ import {
 import BrandMark from './BrandMark'
 import {
   SearchCombobox,
-  SpatialDrawer,
-  TactileButton,
+  SpatialModal,
   useTactileFeedback,
   type SearchComboboxOption,
 } from './design'
@@ -471,13 +470,14 @@ export default function WelcomeLanding({
         </span>
       </footer>
 
-      {/* Integrated 2-Step Guided Onboarding & Login Drawer */}
-      <SpatialDrawer
+      {/* Centered Editorial 2-Step Guided Onboarding & Login Modal */}
+      <SpatialModal
         open={sheetMode !== null}
         onOpenChange={(open) => {
           if (!open) setSheetMode(null)
         }}
-        direction="right"
+        size="sm"
+        className="orrery-welcome__modal"
         sectionMarker={
           sheetMode === 'login'
             ? '§ 回到书房'
@@ -595,18 +595,18 @@ export default function WelcomeLanding({
             )}
 
             <div className="pt-2 space-y-3">
-              <TactileButton
+              <button
                 type="button"
-                variant="primary"
-                className="w-full"
-                iconRight={<ArrowRight size={15} />}
+                className="orrery-welcome__primary-cta w-full"
                 onClick={() => {
+                  feedback.click()
                   setError('')
                   setRegisterStep(2)
                 }}
               >
-                下一步 · 创建登录账号
-              </TactileButton>
+                <span>下一步 · 创建登录账号</span>
+                <ArrowRight size={15} />
+              </button>
 
               <div className="flex items-center justify-between text-xs text-[var(--muted)] pt-1">
                 <button
@@ -728,15 +728,20 @@ export default function WelcomeLanding({
             )}
 
             <div className="pt-2 space-y-3">
-              <TactileButton
+              <button
                 type="submit"
-                variant="primary"
-                loading={busy}
-                className="w-full"
-                iconRight={<ArrowRight size={15} />}
+                disabled={busy}
+                className="orrery-welcome__primary-cta w-full disabled:opacity-60"
               >
-                {sheetMode === 'register' ? '完成创建并进入书房' : '登录并进入书房'}
-              </TactileButton>
+                <span>
+                  {busy
+                    ? '正在处理…'
+                    : sheetMode === 'register'
+                      ? '完成创建并进入书房'
+                      : '登录并进入书房'}
+                </span>
+                {!busy && <ArrowRight size={15} />}
+              </button>
 
               <div className="flex items-center justify-between text-xs text-[var(--muted)] pt-1">
                 {sheetMode === 'register' ? (
@@ -778,7 +783,7 @@ export default function WelcomeLanding({
             </div>
           </form>
         )}
-      </SpatialDrawer>
+      </SpatialModal>
     </div>
   )
 }
