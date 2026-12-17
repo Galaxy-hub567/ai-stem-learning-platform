@@ -1,4 +1,5 @@
 from datetime import datetime
+import re
 from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
@@ -461,13 +462,45 @@ class SolveImageResponse(BaseModel):
 
 
 # ---------- Auth (Register / Login) ----------
+_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")
+
+
 class AuthRegisterRequest(BaseModel):
-    username: str = Field(min_length=3, max_length=32, pattern=r"^[a-zA-Z0-9_]+$")
-    password: str = Field(min_length=6, max_length=64)
-    display_name: str = Field(min_length=1, max_length=40)
+    username: str
+    password: str
+    display_name: str
     role: Literal["student", "teacher"] = "student"
     province_code: str = Field(default="GD", max_length=16)
     grade: Literal["高一", "高二", "高三"] = "高三"
+
+    @field_validator("username")
+    @classmethod
+    def _validate_username(cls, v: str) -> str:
+        clean = (v or "").strip()
+        if len(clean) < 3 or len(clean) > 32:
+            raise ValueError("登录账号长度需在 3 至 32 个字符之间")
+        if not _USERNAME_RE.fullmatch(clean):
+            raise ValueError("登录账号仅支持英文字母、数字和下划线（不能包含中文或空格）")
+        return clean
+
+    @field_validator("password")
+    @classmethod
+    def _validate_password(cls, v: str) -> str:
+        if len(v or "") < 6:
+            raise ValueError("登录密码至少需要 6 位字符")
+        if len(v) > 64:
+            raise ValueError("登录密码不能超过 64 位字符")
+        return v
+
+    @field_validator("display_name")
+    @classmethod
+    def _validate_display_name(cls, v: str) -> str:
+        clean = (v or "").strip()
+        if not clean:
+            raise ValueError("请填写你的名字或昵称")
+        if len(clean) > 40:
+            raise ValueError("名字或昵称不能超过 40 个字符")
+        return clean
 
 
 class AuthLoginRequest(BaseModel):

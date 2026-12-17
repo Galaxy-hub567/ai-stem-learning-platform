@@ -210,8 +210,12 @@ export default function WelcomeLanding({
 
     const cleanUser = username.trim()
     if (sheetMode === 'register') {
-      if (cleanUser.length < 2) {
-        setError('登录账号至少需要 2 个字符（建议使用英文或拼音，便于多设备登录）')
+      if (cleanUser.length < 3 || cleanUser.length > 32) {
+        setError('登录账号需要 3 至 32 位字符（例如 zhangsan 或 study_01）')
+        return
+      }
+      if (!/^[a-zA-Z0-9_]+$/.test(cleanUser)) {
+        setError('登录账号仅支持英文字母、数字和下划线，不能包含中文或空格（中文称呼请填在下方「你的名字或昵称」）')
         return
       }
       if (!displayName.trim()) {
@@ -623,7 +627,7 @@ export default function WelcomeLanding({
             </div>
           </div>
         ) : (
-          <form className="space-y-4" onSubmit={handleSubmit}>
+          <form className="space-y-4" onSubmit={handleSubmit} noValidate>
             {sheetMode === 'register' && (
               <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-[13px] text-[var(--ink-2)]">
                 <span>
@@ -645,13 +649,17 @@ export default function WelcomeLanding({
 
             <div className="space-y-1.5">
               <label className="block text-[13.5px] font-medium text-[var(--ink-2)]" htmlFor="welcome-username">
-                登录账号（用户名）
+                登录账号（仅支持字母、数字、下划线）
               </label>
               <input
                 id="welcome-username"
                 className="field w-full"
                 autoComplete="username"
-                placeholder="例如：zhangsan 或 my_study_01"
+                placeholder={
+                  sheetMode === 'register'
+                    ? '3~32 位英文/数字/下划线，如 zhangsan'
+                    : '输入注册时的登录账号'
+                }
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required

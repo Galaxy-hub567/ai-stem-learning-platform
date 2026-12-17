@@ -138,9 +138,9 @@ export default function AuthModal({
     const next: FieldErrors = {}
     const uname = form.username.trim()
     if (!uname) {
-      next.username = '请输入用户名'
+      next.username = '请输入登录账号'
     } else if (isRegister && !/^[a-zA-Z0-9_]{3,32}$/.test(uname)) {
-      next.username = '请使用 3 至 32 位字母、数字或下划线'
+      next.username = '登录账号仅支持 3 至 32 位英文字母、数字和下划线（不能包含中文或空格）'
     }
 
     if (!form.password) {
@@ -186,7 +186,7 @@ export default function AuthModal({
       onSuccess(data.user, data.access_token)
     } catch (e) {
       const msg = errorMessage(e)
-      if (creating && /用户名/.test(msg)) {
+      if (creating && /账号|用户名/.test(msg)) {
         setFieldErrors((prev) => ({ ...prev, username: msg }))
       } else {
         setError(msg)

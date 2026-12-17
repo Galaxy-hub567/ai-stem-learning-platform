@@ -248,13 +248,63 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+const FIELD_LABELS: Record<string, string> = {
+  username: '登录账号',
+  password: '登录密码',
+  display_name: '名字或昵称',
+  province_code: '考区省份',
+  grade: '年级',
+  role: '身份',
+  title: '标题',
+  url: '链接地址',
+  query: '搜索关键词',
+  message: '输入内容',
+  content_text: '正文内容',
+  model_name: '模型名称',
+  api_key: 'API Key',
+  base_url: '接口地址',
+}
+
+function humanizeFieldMsg(field: string, raw: string): string {
+  const cleaned = raw.replace(/^Value error,\s*/i, '').trim()
+  if (!cleaned) return ''
+  // Already contains Chinese — return clean message without redundant field prefix when self-contained
+  if (/[\u4e00-\u9fff]/.test(cleaned)) {
+    const label = FIELD_LABELS[field]
+    return label && !cleaned.includes(label) ? `${label}：${cleaned}` : cleaned
+  }
+  const label = FIELD_LABELS[field] || field
+  if (/String should match pattern/i.test(cleaned)) {
+    if (field === 'username') {
+      return '登录账号仅支持英文字母、数字和下划线（不能包含中文或空格）'
+    }
+    return `${label}格式不符合要求，请重新输入`
+  }
+  const minMatch = cleaned.match(/String should have at least (\d+) characters?/i)
+  if (minMatch) {
+    return `${label}至少需要 ${minMatch[1]} 个字符`
+  }
+  const maxMatch = cleaned.match(/String should have at most (\d+) characters?/i)
+  if (maxMatch) {
+    return `${label}不能超过 ${maxMatch[1]} 个字符`
+  }
+  if (/Field required/i.test(cleaned)) {
+    return `请填写${label}`
+  }
+  return label ? `${label}：${cleaned}` : cleaned
+}
+
 function detail(value: unknown): string {
-  if (typeof value === 'string') return value.startsWith('<') ? '' : value
-  if (Array.isArray(value)) return value.map(detail).filter(Boolean).join('，')
+  if (typeof value === 'string') return value.startsWith('<') ? '' : value.replace(/^Value error,\s*/i, '')
+  if (Array.isArray(value)) return value.map(detail).filter(Boolean).join('；')
   if (value && typeof value === 'object') {
     const obj = value as Record<string, unknown>
-    const loc = Array.isArray(obj.loc) ? obj.loc.slice(1).join('.') : ''
-    return (loc ? loc + ' · ' : '') + detail(obj.detail ?? obj.msg ?? obj.message ?? obj.error)
+    if (obj.detail !== undefined) return detail(obj.detail)
+    const locParts = Array.isArray(obj.loc) ? obj.loc.slice(1).map(String) : []
+    const field = locParts[locParts.length - 1] || ''
+    const rawMsg = detail(obj.msg ?? obj.message ?? obj.error)
+    if (field && rawMsg) return humanizeFieldMsg(field, rawMsg)
+    return rawMsg
   }
   return ''
 }
