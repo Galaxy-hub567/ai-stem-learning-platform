@@ -1500,3 +1500,80 @@ def test_r2_web_research_normalizes_cached_unpadded_bilibili_durations():
         if row:
             db.delete(row)
             db.commit()
+
+
+def test_stem_json_repair_handles_quotes_newlines_latex_and_truncation():
+    from app.llm.validator import validate_generated_questions
+
+    # 1) Unescaped Chinese/ASCII double quotes + raw newline + single-backslash LaTeX commands
+    messy = """```json
+{
+  "questions": [
+    {
+      "q_type": "mcq",
+      "stem": "关于物理中"惯性"与\\frac{1}{2}mv^2的说法，
+正确的是（已知\\Delta x = \\theta \\cdot r）",
+      "options": ["质量越大惯性越大", "速度越大惯性越大", "受力越大惯性越大", "惯性与质量无关"],
+      "answer": "A",
+      "rubric": [],
+      "explanation": "惯性只与质量有关，且动能 $E_k=\\frac{1}{2}mv^2$。",
+      "knowledge_point": "牛顿第一定律",
+      "difficulty": 2,
+      "max_score": 5,
+    },
+  ]
+}
+```"""
+    qs = validate_generated_questions(messy)
+    assert len(qs) == 1
+    assert qs[0].answer == "A"
+    assert "\\frac{1}{2}" in qs[0].stem
+    assert "\\Delta" in qs[0].stem
+
+    # 2) Truncated mid-string on question #2 (exact `Unterminated string` failure mode) -> salvages question #1 cleanly!
+    truncated = """{
+  "questions": [
+    {
+      "q_type": "mcq",
+      "stem": "若 $f(x)=x^2$，则 $f'(2)$ 等于",
+      "options": ["2", "4", "6", "8"],
+      "answer": "B",
+      "rubric": [],
+      "explanation": "导数 $f'(x)=2x$，代入 $x=2$ 得 $4$。",
+      "knowledge_point": "导数",
+      "difficulty": 1,
+      "max_score": 5
+    },
+    {
+      "q_type": "mcq",
+      "stem": "一个带电粒子在匀强磁场中做匀速圆周运动，半径 $R=\\frac{mv}{qB}"""
+    salvaged = validate_generated_questions(truncated)
+    assert len(salvaged) == 1
+    assert salvaged[0].answer == "B"
+
+
+def test_seed_public_catalog_without_demo_users(tmp_path, monkeypatch):
+    eng = _build_engine(f"sqlite:///{(tmp_path / 'public_catalog.db').as_posix()}")
+    try:
+        monkeypatch.setattr(database_mod, "engine", eng)
+        monkeypatch.setattr(init_db, "engine", eng)
+        monkeypatch.setattr(settings, "seed_demo_data", False)
+        monkeypatch.setattr(settings, "allow_demo_auth", False)
+        monkeypatch.setattr(settings, "seed_public_catalog", True)
+
+        init_db.seed_all(eng)
+        with Session(eng) as db:
+            users = db.exec(select(User)).all()
+            assert [u.id for u in users] == ["system_ai"]
+            assert db.get(User, "teacher_1") is None
+            assert db.get(User, "student_a") is None
+            assert len(db.exec(select(Classroom)).all()) == 0
+            quizzes = db.exec(select(Quiz)).all()
+            questions = db.exec(select(Question)).all()
+            textbooks = db.exec(select(Textbook)).all()
+            assert len(quizzes) >= 30
+            assert len(questions) >= 120
+            assert len(textbooks) >= 3
+            assert all(qz.teacher_id == "system_ai" and qz.status == "published" for qz in quizzes)
+    finally:
+        eng.dispose()

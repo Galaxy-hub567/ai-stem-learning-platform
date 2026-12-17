@@ -159,8 +159,24 @@ namespace OrreryDesktop
 
             Text = "Orrery · 高中数理化学习助手";
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(1360, 860);
-            MinimumSize = new Size(960, 640);
+            float dpiScale = 1.0f;
+            try
+            {
+                using (var g = CreateGraphics())
+                {
+                    if (g.DpiX > 0) dpiScale = Math.Max(1.0f, g.DpiX / 96.0f);
+                }
+            }
+            catch { }
+            Rectangle wa = Screen.PrimaryScreen != null
+                ? Screen.PrimaryScreen.WorkingArea
+                : new Rectangle(0, 0, 1440, 900);
+            int targetW = Math.Min((int)(wa.Width * 0.90), (int)(1340 * dpiScale));
+            int targetH = Math.Min((int)(wa.Height * 0.90), (int)(860 * dpiScale));
+            int minW = Math.Min((int)(900 * dpiScale), Math.Max(720, wa.Width - 40));
+            int minH = Math.Min((int)(600 * dpiScale), Math.Max(520, wa.Height - 40));
+            Size = new Size(Math.Max(minW, targetW), Math.Max(minH, targetH));
+            MinimumSize = new Size(minW, minH);
             BackColor = PaperBg;
             KeyPreview = true;
 

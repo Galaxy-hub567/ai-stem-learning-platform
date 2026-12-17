@@ -285,6 +285,7 @@ def main() -> None:
     os.environ.setdefault("APP_MODE", "local")
     os.environ.setdefault("ALLOW_DEMO_AUTH", "false")
     os.environ.setdefault("SEED_DEMO_DATA", "false")
+    os.environ.setdefault("SEED_PUBLIC_CATALOG", "true")
     os.environ.setdefault("MAX_UPLOAD_MB", "0")
     os.environ.setdefault("SERVE_FRONTEND", "true")
     os.environ.setdefault("FRONTEND_DIST_DIR", str(FRONTEND_DIST))

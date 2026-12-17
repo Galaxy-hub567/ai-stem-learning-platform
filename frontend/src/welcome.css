@@ -536,14 +536,113 @@
   transform: scale(0.985);
 }
 
-/* Responsive Tablet & Mobile */
-@media (max-width: 1024px) {
+/* Compact Desktop & Short Laptop Viewports (e.g. 150% DPI 1080p laptops: 850px–1180px wide or <=700px tall) */
+@media (max-width: 1180px) and (min-width: 761px), (max-height: 700px) and (min-width: 761px) {
+  .orrery-welcome__header {
+    padding: 14px clamp(18px, 3vw, 36px) 0;
+  }
+
+  .orrery-welcome__art-frame {
+    right: -4%;
+    width: min(64vw, 820px);
+  }
+
+  .orrery-welcome__veil {
+    background: linear-gradient(
+      98deg,
+      var(--welcome-bg) 0%,
+      var(--welcome-bg) 38%,
+      color-mix(in srgb, var(--welcome-bg) 82%, transparent) 52%,
+      transparent 70%
+    );
+  }
+
+  .orrery-welcome__main {
+    padding: 12px clamp(18px, 3vw, 36px) 14px;
+    grid-template-columns: minmax(300px, 440px) 1fr;
+    gap: clamp(16px, 3vw, 36px);
+  }
+
+  .orrery-welcome__spine {
+    gap: 14px;
+  }
+
+  .orrery-welcome__headline {
+    font-size: clamp(1.68rem, 2.75vw, 2.45rem);
+    line-height: 1.22;
+  }
+
+  .orrery-welcome__lead {
+    font-size: 14.5px;
+    line-height: 1.62;
+  }
+
+  .orrery-welcome__primary-cta,
+  .orrery-welcome__secondary-cta {
+    height: 41px;
+    font-size: 14px;
+  }
+
+  .orrery-welcome__folio {
+    margin-top: 2px;
+    padding: 13px 16px;
+  }
+
+  .orrery-welcome__folio-top {
+    margin-bottom: 8px;
+  }
+
+  .orrery-welcome__folio-title {
+    font-size: 15px;
+    margin-bottom: 4px;
+  }
+
+  .orrery-welcome__folio-desc {
+    font-size: 13.5px;
+    line-height: 1.58;
+  }
+
+  .orrery-welcome__footer {
+    padding: 0 clamp(18px, 3vw, 36px) 12px;
+  }
+
+  .orrery-welcome__pin-label {
+    display: none;
+  }
+}
+
+/* Responsive Narrow Portrait & Mobile */
+@media (max-width: 760px) {
+  .orrery-welcome__header {
+    padding: 14px 16px 0;
+  }
+
+  .orrery-welcome__main {
+    order: 1;
+    grid-template-columns: 1fr;
+    padding: 18px 16px 12px;
+    gap: 16px;
+  }
+
+  .orrery-welcome__spine {
+    gap: 16px;
+  }
+
+  .orrery-welcome__headline {
+    font-size: clamp(1.75rem, 6vw, 2.25rem);
+  }
+
+  .orrery-welcome__lead {
+    font-size: 14.5px;
+    line-height: 1.65;
+  }
+
   .orrery-welcome__art-stage {
     position: relative;
     height: auto;
     pointer-events: auto;
-    order: 1;
-    padding: 8px 16px 0;
+    order: 2;
+    padding: 0 16px 12px;
   }
 
   .orrery-welcome__art-frame {
@@ -551,7 +650,8 @@
     top: auto;
     right: auto;
     width: 100%;
-    max-width: 680px;
+    max-width: 520px;
+    max-height: 240px;
     margin: 0 auto;
     transform: none;
   }
@@ -566,15 +666,9 @@
     display: none;
   }
 
-  .orrery-welcome__main {
-    order: 2;
-    grid-template-columns: 1fr;
-    padding-top: 12px;
-    gap: 20px;
-  }
-
   .orrery-welcome__footer {
     order: 3;
+    padding: 4px 16px 16px;
   }
 
   .orrery-welcome__pin-label {

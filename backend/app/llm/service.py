@@ -38,12 +38,17 @@ def _call_chat_json(cfg: ResolvedLLMConfig, messages: list[dict]) -> str:
         "model": cfg.model_name,
         "messages": messages,
         "temperature": cfg.temperature,
+        "max_tokens": 4096,
     }
     try:
         resp = client.chat.completions.create(**kwargs, response_format={"type": "json_object"})
     except Exception as exc:
-        # Some OpenAI-compatible endpoints / Ollama models reject response_format
-        if "response_format" in str(exc).lower() or "json_object" in str(exc).lower():
+        msg = str(exc).lower()
+        if "max_tokens" in msg and "max_completion_tokens" in msg:
+            kwargs.pop("max_tokens", None)
+            kwargs["max_completion_tokens"] = 4096
+            resp = client.chat.completions.create(**kwargs, response_format={"type": "json_object"})
+        elif "response_format" in msg or "json_object" in msg:
             resp = client.chat.completions.create(**kwargs)
         else:
             raise
@@ -72,17 +77,21 @@ def generate_questions_with_llm(
             last_error = exc
             if attempt >= max_retries:
                 break
-            messages.append({"role": "assistant", "content": raw})
-            messages.append(
+            # Reset to clean system + user prompt with concise repair rule so a truncated/malformed
+            # prior JSON draft does not poison the retry context.
+            messages = [
+                {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
                     "content": (
-                        f"你刚才返回的 JSON 未通过结构校验，错误为：{exc}。\n"
-                        "请修复格式问题并只重新输出合法的完整 JSON（选择题必须含 4 个不重复选项且 answer 为 A/B/C/D，"
-                        "LaTeX 反斜杠双写）。"
+                        f"{user_prompt}\n\n"
+                        f"【格式修复要求】上一次输出未通过 JSON 校验（{exc}）。请重新生成并只输出完整合法的 JSON 对象：\n"
+                        "- 字符串值内部禁止出现未转义英文双引号 \"（中文引号请一律用「」或“”）和裸换行；\n"
+                        "- 所有 LaTeX 反斜杠必须双写（如 \\\\frac、\\\\Delta）；\n"
+                        "- 每道选择题包含恰好 4 个不重复选项且 answer 为 A/B/C/D，解析精炼完整，确保 JSON 正常闭合。"
                     ),
-                }
-            )
+                },
+            ]
     raise ValueError(f"模型输出多次未通过格式校验：{last_error}")
 
 

@@ -36,6 +36,7 @@ from app.models import (
 )
 from app.routers.textbooks import _build_local_book_analysis, parse_textbook_chapters
 from app.security import hash_password, verify_password
+from app.worker_handlers import ensure_system_owner
 from app.seed_content import RICH_LECTURES, RICH_QUIZZES
 from app.seed_curriculum import CURRICULUM_CHAPTERS
 from app.seed_handbooks_30 import EXTRA_CHAPTER_HANDBOOKS
@@ -81,6 +82,190 @@ SEED_USERS = [
         "grade": "高二",
     },
 ]
+
+
+def _seed_public_curriculum_content(
+    session: Session,
+    chapter_map: dict[tuple[str, int], int],
+    *,
+    owner_id: str,
+) -> None:
+    """
+    Idempotently seed official high-school STEM curriculum materials (lectures, handbooks,
+    authoritative open links, 30 chapter quizzes / 150 verified questions across math/physics/chemistry,
+    and 3 built-in STEM textbooks) owned by `owner_id` (non-login `system_ai` in clean production,
+    or `teacher_1` in demo mode). Never creates fake student accounts, notes, or classrooms.
+    """
+    sample_files = [
+        (
+            "高中数学：导数在单调性与极值中的应用讲义",
+            "lecture",
+            "math",
+            "GD",
+            9,
+            "国家课标同步讲义（选必二）",
+            "导数,函数单调性,极值与最值,含参讨论",
+            "新高考 I 卷核心高频专题讲义，含易错点与恒成立求解策略。",
+            PROJECT_ROOT / "sample_data" / "math_derivatives.md",
+        ),
+        (
+            "高中物理：牛顿运动定律与动能定理综合讲义",
+            "lecture",
+            "physics",
+            "ZJ",
+            3,
+            "国家课标同步讲义（必修一/二）",
+            "牛顿第二定律,板块模型,动能定理,机械能守恒",
+            "覆盖动力学多过程与功能关系核心模型，附高考大题规范步骤。",
+            PROJECT_ROOT / "sample_data" / "physics_mechanics.md",
+        ),
+        (
+            "高中化学：化学反应速率与化学平衡专题笔记",
+            "lecture",
+            "chemistry",
+            "SD",
+            5,
+            "国家课标同步讲义（选必一）",
+            "化学反应速率,化学平衡,勒夏特列原理,平衡常数Kp",
+            "聚焦速率影响因素、平衡判据与压强平衡常数 Kp 计算。",
+            PROJECT_ROOT / "sample_data" / "chemistry_equilibrium.md",
+        ),
+    ]
+    for title, rtype, sub, prov, ch_no, origin, tags, desc, path in sample_files:
+        exists = session.exec(select(Resource).where(Resource.title == title)).first()
+        if not exists:
+            text = path.read_text(encoding="utf-8") if path.exists() else desc
+            session.add(
+                Resource(
+                    teacher_id=owner_id,
+                    title=title,
+                    resource_type=rtype,
+                    subject=sub,
+                    province_code=prov,
+                    chapter_id=chapter_map.get((sub, ch_no)),
+                    source_origin=origin,
+                    knowledge_tags=tags,
+                    description=desc,
+                    original_filename=path.name,
+                    extracted_text=text,
+                )
+            )
+        elif not exists.chapter_id:
+            exists.chapter_id = chapter_map.get((sub, ch_no))
+            exists.source_origin = origin
+            session.add(exists)
+
+    for lec in [*RICH_LECTURES, *EXTRA_CHAPTER_HANDBOOKS]:
+        exists = session.exec(select(Resource).where(Resource.title == lec["title"])).first()
+        if not exists:
+            tags_val = lec["knowledge_tags"]
+            tags_str = ",".join(tags_val) if isinstance(tags_val, list) else str(tags_val)
+            session.add(
+                Resource(
+                    teacher_id=owner_id,
+                    title=lec["title"],
+                    resource_type=lec["resource_type"],
+                    subject=lec["subject"],
+                    province_code=lec["province_code"],
+                    chapter_id=chapter_map.get((lec["subject"], lec["chapter_no"])),
+                    source_origin=lec["source_origin"],
+                    knowledge_tags=tags_str,
+                    description=lec["description"],
+                    extracted_text=lec["text"],
+                )
+            )
+
+    for item in OPEN_RESOURCE_DIRECTORY:
+        exists = session.exec(select(Resource).where(Resource.title == item["title"])).first()
+        if not exists:
+            session.add(
+                Resource(
+                    teacher_id=owner_id,
+                    title=item["title"],
+                    resource_type=item["resource_type"],
+                    subject=item["subject"],
+                    province_code=item["province_code"],
+                    source_origin=item["platform"],
+                    knowledge_tags=",".join(item["knowledge_tags"]),
+                    description=item["description"],
+                    source_url=item["source_url"],
+                )
+            )
+    session.commit()
+
+    # All 30 Chapter-Covered Published STEM Quizzes (150 curated questions across math/physics/chemistry)
+    all_quizzes = [*RICH_QUIZZES, *MATH_EXTRA_QUIZZES, *PHYSICS_EXTRA_QUIZZES, *CHEM_EXTRA_QUIZZES]
+    for spec in all_quizzes:
+        exists = session.exec(
+            select(Quiz).where(Quiz.subject == spec["subject"], Quiz.title == spec["title"])
+        ).first()
+        ch_id = chapter_map.get((spec["subject"], spec["chapter_no"]))
+        if exists:
+            if not exists.chapter_id:
+                exists.chapter_id = ch_id
+                exists.grade_hint = spec["grade_hint"]
+                exists.source_origin = spec["source_origin"]
+                session.add(exists)
+            continue
+
+        res_row = session.exec(
+            select(Resource).where(
+                Resource.subject == spec["subject"],
+                Resource.extracted_text.is_not(None),  # type: ignore[union-attr]
+            )
+        ).first()
+        qz = Quiz(
+            teacher_id=owner_id,
+            resource_id=res_row.id if res_row else None,
+            chapter_id=ch_id,
+            title=spec["title"],
+            subject=spec["subject"],
+            province_code=spec["province_code"],
+            grade_hint=spec["grade_hint"],
+            source_origin=spec["source_origin"],
+            status="published",
+        )
+        session.add(qz)
+        session.commit()
+        session.refresh(qz)
+
+        for dq in spec["questions"]:
+            session.add(
+                Question(
+                    quiz_id=qz.id,  # type: ignore[arg-type]
+                    q_type=dq["q_type"],
+                    stem=dq["stem"],
+                    options_json=json.dumps(dq["options"], ensure_ascii=False),
+                    answer=dq["answer"],
+                    rubric_json=json.dumps(dq["rubric"], ensure_ascii=False),
+                    explanation=dq["explanation"],
+                    knowledge_point=dq["knowledge_point"],
+                    difficulty=dq["difficulty"],
+                    max_score=dq["max_score"],
+                )
+            )
+        session.commit()
+
+    # 3 Built-in Full High-School STEM Textbooks (Math / Physics / Chemistry)
+    for tb_spec in BUILTIN_TEXTBOOKS:
+        exists_tb = session.exec(select(Textbook).where(Textbook.title == tb_spec["title"])).first()
+        if not exists_tb:
+            chapters = parse_textbook_chapters(tb_spec["raw_text"])
+            tb = Textbook(
+                owner_id=owner_id,
+                is_public=True,
+                title=tb_spec["title"],
+                subject=tb_spec["subject"],
+                province_code=tb_spec["province_code"],
+                grade_hint=tb_spec["grade_hint"],
+                source_origin=tb_spec["source_origin"],
+                raw_text=tb_spec["raw_text"],
+                chapters_json=json.dumps(chapters, ensure_ascii=False),
+            )
+            analysis = _build_local_book_analysis(tb, chapters, "全国通用（新课标）")
+            tb.analysis_json = json.dumps(analysis, ensure_ascii=False)
+            session.add(tb)
+    session.commit()
 
 
 def seed_all(target_engine=None) -> None:
@@ -161,6 +346,10 @@ def seed_all(target_engine=None) -> None:
                         existing_u.password_hash = hash_password(secrets.token_hex(32))
                         session.add(existing_u)
                 session.commit()
+            if settings.seed_public_catalog:
+                sys_owner = ensure_system_owner(session)
+                session.commit()
+                _seed_public_curriculum_content(session, chapter_map, owner_id=sys_owner)
             return
 
         if allow_demo:
@@ -192,156 +381,8 @@ def seed_all(target_engine=None) -> None:
                     session.add(demo_u)
         session.commit()
 
-        # 4. Seed Sample Markdown Files + Rich Study Guides + Authoritative External Links (idempotent by title)
-        sample_files = [
-            (
-                "高中数学：导数在单调性与极值中的应用讲义",
-                "lecture",
-                "math",
-                "GD",
-                9,
-                "国家课标同步讲义（选必二）",
-                "导数,函数单调性,极值与最值,含参讨论",
-                "新高考 I 卷核心高频专题讲义，含易错点与恒成立求解策略。",
-                PROJECT_ROOT / "sample_data" / "math_derivatives.md",
-            ),
-            (
-                "高中物理：牛顿运动定律与动能定理综合讲义",
-                "lecture",
-                "physics",
-                "ZJ",
-                3,
-                "国家课标同步讲义（必修一/二）",
-                "牛顿第二定律,板块模型,动能定理,机械能守恒",
-                "覆盖动力学多过程与功能关系核心模型，附高考大题规范步骤。",
-                PROJECT_ROOT / "sample_data" / "physics_mechanics.md",
-            ),
-            (
-                "高中化学：化学反应速率与化学平衡专题笔记",
-                "lecture",
-                "chemistry",
-                "SD",
-                5,
-                "国家课标同步讲义（选必一）",
-                "化学反应速率,化学平衡,勒夏特列原理,平衡常数Kp",
-                "聚焦速率影响因素、平衡判据与压强平衡常数 Kp 计算。",
-                PROJECT_ROOT / "sample_data" / "chemistry_equilibrium.md",
-            ),
-        ]
-        for title, rtype, sub, prov, ch_no, origin, tags, desc, path in sample_files:
-            exists = session.exec(select(Resource).where(Resource.title == title)).first()
-            if not exists:
-                text = path.read_text(encoding="utf-8") if path.exists() else desc
-                session.add(
-                    Resource(
-                        teacher_id="teacher_1",
-                        title=title,
-                        resource_type=rtype,
-                        subject=sub,
-                        province_code=prov,
-                        chapter_id=chapter_map.get((sub, ch_no)),
-                        source_origin=origin,
-                        knowledge_tags=tags,
-                        description=desc,
-                        original_filename=path.name,
-                        extracted_text=text,
-                    )
-                )
-            elif not exists.chapter_id:
-                exists.chapter_id = chapter_map.get((sub, ch_no))
-                exists.source_origin = origin
-                session.add(exists)
-
-        for lec in [*RICH_LECTURES, *EXTRA_CHAPTER_HANDBOOKS]:
-            exists = session.exec(select(Resource).where(Resource.title == lec["title"])).first()
-            if not exists:
-                tags_val = lec["knowledge_tags"]
-                tags_str = ",".join(tags_val) if isinstance(tags_val, list) else str(tags_val)
-                session.add(
-                    Resource(
-                        teacher_id="teacher_1",
-                        title=lec["title"],
-                        resource_type=lec["resource_type"],
-                        subject=lec["subject"],
-                        province_code=lec["province_code"],
-                        chapter_id=chapter_map.get((lec["subject"], lec["chapter_no"])),
-                        source_origin=lec["source_origin"],
-                        knowledge_tags=tags_str,
-                        description=lec["description"],
-                        extracted_text=lec["text"],
-                    )
-                )
-
-        for item in OPEN_RESOURCE_DIRECTORY:
-            exists = session.exec(select(Resource).where(Resource.title == item["title"])).first()
-            if not exists:
-                session.add(
-                    Resource(
-                        teacher_id="teacher_1",
-                        title=item["title"],
-                        resource_type=item["resource_type"],
-                        subject=item["subject"],
-                        province_code=item["province_code"],
-                        source_origin=item["platform"],
-                        knowledge_tags=",".join(item["knowledge_tags"]),
-                        description=item["description"],
-                        source_url=item["source_url"],
-                    )
-                )
-        session.commit()
-
-        # 5. Seed All 30 Chapter-Covered Published STEM Quizzes (150 curated questions)
-        all_quizzes = [*RICH_QUIZZES, *MATH_EXTRA_QUIZZES, *PHYSICS_EXTRA_QUIZZES, *CHEM_EXTRA_QUIZZES]
-        for spec in all_quizzes:
-            exists = session.exec(
-                select(Quiz).where(Quiz.subject == spec["subject"], Quiz.title == spec["title"])
-            ).first()
-            ch_id = chapter_map.get((spec["subject"], spec["chapter_no"]))
-            if exists:
-                if not exists.chapter_id:
-                    exists.chapter_id = ch_id
-                    exists.grade_hint = spec["grade_hint"]
-                    exists.source_origin = spec["source_origin"]
-                    session.add(exists)
-                continue
-
-            res_row = session.exec(
-                select(Resource).where(
-                    Resource.subject == spec["subject"],
-                    Resource.extracted_text.is_not(None),  # type: ignore[union-attr]
-                )
-            ).first()
-            qz = Quiz(
-                teacher_id="teacher_1",
-                resource_id=res_row.id if res_row else None,
-                chapter_id=ch_id,
-                title=spec["title"],
-                subject=spec["subject"],
-                province_code=spec["province_code"],
-                grade_hint=spec["grade_hint"],
-                source_origin=spec["source_origin"],
-                status="published",
-            )
-            session.add(qz)
-            session.commit()
-            session.refresh(qz)
-
-            for dq in spec["questions"]:
-                session.add(
-                    Question(
-                        quiz_id=qz.id,  # type: ignore[arg-type]
-                        q_type=dq["q_type"],
-                        stem=dq["stem"],
-                        options_json=json.dumps(dq["options"], ensure_ascii=False),
-                        answer=dq["answer"],
-                        rubric_json=json.dumps(dq["rubric"], ensure_ascii=False),
-                        explanation=dq["explanation"],
-                        knowledge_point=dq["knowledge_point"],
-                        difficulty=dq["difficulty"],
-                        max_score=dq["max_score"],
-                    )
-                )
-            session.commit()
+        # 4 & 5 & 8. Seed Public Curriculum Resources, 30 Quizzes (150 questions), and 3 Built-in Textbooks
+        _seed_public_curriculum_content(session, chapter_map, owner_id="teacher_1")
 
         # 6. Seed 2 starter Notion-style personal study notes for student_a (idempotent)
         starter_notes = [
@@ -424,27 +465,6 @@ def seed_all(target_engine=None) -> None:
                 if not has_mem:
                     session.add(ClassroomMember(classroom_id=cls.id, student_id=sid))  # type: ignore[arg-type]
             session.commit()
-
-        # 8. Seed 3 Built-in Full High-School STEM Textbooks (Math / Physics / Chemistry)
-        for tb_spec in BUILTIN_TEXTBOOKS:
-            exists_tb = session.exec(select(Textbook).where(Textbook.title == tb_spec["title"])).first()
-            if not exists_tb:
-                chapters = parse_textbook_chapters(tb_spec["raw_text"])
-                tb = Textbook(
-                    owner_id="teacher_1",
-                    is_public=True,
-                    title=tb_spec["title"],
-                    subject=tb_spec["subject"],
-                    province_code=tb_spec["province_code"],
-                    grade_hint=tb_spec["grade_hint"],
-                    source_origin=tb_spec["source_origin"],
-                    raw_text=tb_spec["raw_text"],
-                    chapters_json=json.dumps(chapters, ensure_ascii=False),
-                )
-                analysis = _build_local_book_analysis(tb, chapters, "全国通用（新课标）")
-                tb.analysis_json = json.dumps(analysis, ensure_ascii=False)
-                session.add(tb)
-        session.commit()
 
 
 if __name__ == "__main__":

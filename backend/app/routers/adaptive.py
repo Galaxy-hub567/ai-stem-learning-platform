@@ -45,7 +45,11 @@ def start_adaptive(
         exclude_question_ids=[],
     )
     if not q:
-        raise HTTPException(status_code=404, detail=f"当前学科（{body.subject}）暂无已发布的选择题可供自适应练习")
+        sub_cn = {"math": "数学", "physics": "物理", "chemistry": "化学"}.get(body.subject, body.subject)
+        raise HTTPException(
+            status_code=404,
+            detail=f"当前学科（{sub_cn}）暂无已发布的选择题，可先点击「AI 补充同难度新题」即时生成",
+        )
     return {
         "subject": body.subject,
         "province_code": prov,

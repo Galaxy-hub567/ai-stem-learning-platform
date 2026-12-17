@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     app_mode: str = "local"
     allow_demo_auth: bool = False
     seed_demo_data: bool = False
+    seed_public_catalog: bool = False
     auth_secret_key: str = Field(default="", repr=False)
     orrery_data_dir: str = ""
     serve_frontend: bool = False
