@@ -1588,7 +1588,7 @@ function Experiment({
 
   const boundaryCitation = (
     <ScholarCitation
-      marker="§ 边界"
+      marker="边界"
       title={mol ? "VSEPR 理想化三维坐标模型" : "合成氨恒压平衡教学模型"}
       variant="vermilion"
       side="bottom"
@@ -1784,7 +1784,7 @@ function Experiment({
           <div className="orrery-inst-title-group">
             <div className="orrery-inst-eyebrow">
               <span className="orrery-section-num">
-                § {mol ? "三维分子构型仪" : "化学平衡推演仪"}
+                {mol ? "三维分子构型仪" : "化学平衡推演仪"}
               </span>
             </div>
             <h2 className="orrery-inst-title">
@@ -2202,7 +2202,7 @@ function Experiment({
                   {angleMeasure ? (
                     <>
                       <span className="orrery-mol-measure__label">
-                        <span className="orrery-section-num">§ 实测</span>
+                        <span className="orrery-section-num">实测</span>
                         {angleMeasure.label}
                       </span>
                       <span className="orrery-mol-measure__val">
@@ -2216,7 +2216,7 @@ function Experiment({
                   ) : bondMeasure ? (
                     <>
                       <span className="orrery-mol-measure__label">
-                        <span className="orrery-section-num">§ 实测</span>
+                        <span className="orrery-section-num">实测</span>
                         {bondMeasure.label}
                       </span>
                       <span className="orrery-mol-measure__val">
@@ -2234,7 +2234,7 @@ function Experiment({
                           ? `已选 ${mol.atoms[selectedAtoms[0]]?.el} — 再点 1 原子测键长，点满 3 原子测键角`
                           : "拖动旋转 · 点 2 原子测键长 (Å) · 点 3 原子测键角 (°)"}
                       </span>
-                      <span className="orrery-mono-val" style={{ fontSize: "0.78rem" }}>
+                      <span className="orrery-mono-val" style={{ fontSize: "var(--text-caption)" }}>
                         ∠ {mol.id === "C2H5OH" ? "109.5°/104.5°" : `${mol.bond_angle_deg.toFixed(1)}°`}
                       </span>
                     </>
@@ -2267,7 +2267,6 @@ function Experiment({
               <div className="orrery-panel-section">
                 <div className="orrery-panel-head orrery-wide-only-flex">
                   <h3 className="orrery-panel-heading">
-                    <span className="orrery-section-num">§ 01</span>
                     反应条件调控
                   </h3>
                   {paramsDifferFromInitial && (
@@ -2389,7 +2388,6 @@ function Experiment({
                 <div className="orrery-panel-section">
                   <div className="orrery-panel-head orrery-wide-only-flex">
                     <h3 className="orrery-panel-heading">
-                      <span className="orrery-section-num">§ 01</span>
                       分子结构参数表
                     </h3>
                   </div>
@@ -2465,7 +2463,7 @@ function Experiment({
                       <span>
                         <MathText text={effectiveBadge.label} />
                       </span>
-                      <span className="orrery-section-num">§ 守恒核验</span>
+                      <span className="orrery-section-num">守恒核验</span>
                     </h4>
                     <p className="orrery-proof-slip__scope">
                       <MathText text={effectiveBadge.scope_notice} />

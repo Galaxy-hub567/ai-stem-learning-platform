@@ -191,9 +191,8 @@ export function TutorPanel({
         if (!next) onClose()
       }}
       direction="right"
-      sectionMarker="§ 单题追问"
       title="AI 导师单题追问"
-      description="结合本题题干、标准解析与目标考区考情逐步剖析"
+      description="结合本题题干与解析逐步剖析"
       className="orrery-drawer-content--legacy"
       bodyClassName="!flex !flex-col !overflow-hidden"
     >
@@ -201,7 +200,7 @@ export function TutorPanel({
         {/* Question Context Card */}
         <div className="shrink-0 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3.5 text-sm">
           <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
-            <span className="text-xs font-semibold text-[var(--ink-2)]">
+            <span className="text-caption font-semibold text-[var(--ink-2)]">
               当前题目
             </span>
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -270,7 +269,7 @@ export function TutorPanel({
               >
                 随时追问本题思路、公式推导或易错点
               </strong>
-              <p className="max-w-xs text-xs leading-5 text-[var(--muted)]">
+              <p className="max-w-xs text-caption leading-5 text-[var(--muted)]">
                 AI 导师已读取本题题干、标准答案、解析与目标考区考情，点击上方快捷问题或直接输入提问。
               </p>
             </div>
@@ -298,7 +297,7 @@ export function TutorPanel({
                     }
                   >
                     {!isUser && (
-                      <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-[var(--indigo)]">
+                      <div className="mb-1 flex items-center gap-1.5 text-caption font-medium text-[var(--indigo)]">
                         <Sparkles size={13} />
                         AI 数理化导师
                       </div>
@@ -311,7 +310,7 @@ export function TutorPanel({
           )}
           {sending && (
             <div className="flex justify-start">
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-caption text-[var(--muted)]">
                 AI 导师正在组织推导步骤…
               </div>
             </div>
@@ -374,7 +373,7 @@ export function TutorPanel({
                 清空记录
               </TactileButton>
             ) : (
-              <span className="text-xs text-[var(--muted)]">
+              <span className="text-caption text-[var(--muted)]">
                 Ctrl + Enter 快速发送
               </span>
             )}

@@ -358,7 +358,7 @@ export function SearchCombobox({
         >
           <span className="orrery-select-trigger__value">
             {selectedOption ? (
-              <span className="orrery-select-trigger__text">
+              <span className="orrery-select-trigger__text" title={selectedOption.label}>
                 {selectedOption.label}
               </span>
             ) : (
@@ -445,7 +445,7 @@ export function SearchCombobox({
                     data-scroll-area="true"
                   >
                     {sections.length === 0 ? (
-                      <div className="orrery-select-empty">{emptyText}</div>
+                      <div className="orrery-select-empty" role="status">{emptyText}</div>
                     ) : (
                       sections.map((section, sectionIdx) => (
                         <React.Fragment key={section.group ?? '__ungrouped__'}>
@@ -477,6 +477,7 @@ export function SearchCombobox({
                                   id={`${listboxId}-opt-${flatIndex}`}
                                   type="button"
                                   role="option"
+                                  tabIndex={-1}
                                   aria-selected={isSelected}
                                   disabled={option.disabled}
                                   data-selected={isSelected ? '' : undefined}
@@ -484,8 +485,8 @@ export function SearchCombobox({
                                     isHighlighted ? '' : undefined
                                   }
                                   className="orrery-select-item"
-                                  onMouseEnter={() => {
-                                    if (!option.disabled) {
+                                  onMouseMove={() => {
+                                    if (!isHighlighted && !option.disabled) {
                                       setActiveIndex(flatIndex)
                                     }
                                   }}

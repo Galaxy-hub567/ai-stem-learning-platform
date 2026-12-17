@@ -321,6 +321,11 @@ _STRUCTURED_PLAN_KEYWORDS = (
     "来道题", "变式题", "刷题", "检验一下", "小测", "做道题",
 )
 
+_SKIP_NODE_KEYWORDS = (
+    "跳过", "先跳过", "略过", "下一节", "下一个节点", "下一个知识点",
+    "进入下一步", "看下一步", "换下一节", "skip", "next node",
+)
+
 
 def is_greeting_or_casual(text: str) -> bool:
     clean = re.sub(r"[！!。.,，？?~～\s]+", "", (text or "").strip().lower())
@@ -338,6 +343,23 @@ def is_greeting_or_casual(text: str) -> bool:
 def wants_structured_plan_or_quiz(text: str) -> bool:
     low = (text or "").strip().lower()
     return any(k in low for k in _STRUCTURED_PLAN_KEYWORDS)
+
+
+_SKIP_NEGATION_PATTERNS = (
+    "不要跳过", "别跳过", "不用跳过", "不跳过", "不要略过", "别略过",
+    "不要进入下一", "别进入下一", "先不跳", "别跳",
+    "don't skip", "dont skip", "do not skip", "never skip", "not skip", "no skip",
+    "don't move on", "do not move on", "don't advance", "do not advance",
+)
+
+
+def wants_skip_node(text: str) -> bool:
+    low = (text or "").strip().lower()
+    if not low:
+        return False
+    if any(neg in low for neg in _SKIP_NEGATION_PATTERNS):
+        return False
+    return any(k in low for k in _SKIP_NODE_KEYWORDS)
 
 
 def _ground_personal(system: str, prompt: str, personal: str) -> tuple[str, str]:
@@ -758,6 +780,44 @@ def generate_teacher_next_step(
         answering an interactive card (`has_structured_answer=True`) or explicitly asking for
         a quiz / study roadmap (`wants_structured_plan_or_quiz`).
     """
+    if not has_structured_answer and next_node is not None and wants_skip_node(learner_input):
+        cur_title = str(current_node.get("title") or "当前节点")
+        nxt_title = str(next_node.get("title") or "下一节点")
+        if cfg.source != "unconfigured":
+            skip_prompt = (
+                f"学生决定暂时跳过学习路线中的当前节点「{cur_title}」（不判定为已掌握，标记为已跳过以便后续补测），"
+                f"直接进入下一节点「{nxt_title}」。请用简洁清晰的中文确认已记录跳过，并围绕「{nxt_title}」开讲核心要点。"
+                f"\n\n学生原话：{learner_input}"
+            )
+            reply_md, mode, inline_widget = generate_direct_agent_reply(
+                cfg,
+                subject=subject,
+                prov_name=prov_name,
+                user_message=skip_prompt,
+                recent_history=recent_history,
+                source_excerpt=source_excerpt,
+                personal_context=personal_context,
+                image_data_url=image_data_url,
+                allow_offline_fallback=allow_offline_fallback,
+                on_event=on_event,
+                cancel_event=cancel_event,
+            )
+            demo_arg = {"_inline_widget": inline_widget} if inline_widget is not None else None
+            return reply_md, None, demo_arg, True, mode
+        if allow_offline_fallback:
+            reply_md = (
+                f"好的，已将 **「{cur_title}」** 标记为 **已跳过**（暂不计入已掌握，后续可随时回看并通过迁移检验）。\n\n"
+                f"我们现在进入下一节点：**「{nxt_title}」**。你可以直接提出具体疑问，或让我为你拆解本节核心思路。"
+            )
+            _stream_demo_text(reply_md, on_event)
+            return reply_md, None, None, True, "offline_fallback"
+        honest_md = (
+            f"已将 **「{cur_title}」** 标记为 **已跳过**，并为你切换到 **「{nxt_title}」**。\n\n"
+            "当前尚未连接大模型，连接模型后即可实时精讲下一节点内容。"
+        )
+        _stream_demo_text(honest_md, on_event)
+        return honest_md, None, None, True, "unconfigured"
+
     if not has_structured_answer and not wants_structured_plan_or_quiz(learner_input):
         reply_md, mode, inline_widget = generate_direct_agent_reply(
             cfg,

@@ -108,8 +108,8 @@ export function CommandPalette({
   theme = 'paper',
   onToggleTheme,
   includeSoundToggle = true,
-  placeholder = '搜索书房空间、学科实验、阅读灯光或快捷操作…',
-  emptyMessage = '未找到匹配的书房指令',
+  placeholder = '搜索页面、实验、主题或快捷操作…',
+  emptyMessage = '未找到匹配的操作',
   className,
 }: CommandPaletteProps): React.JSX.Element | null {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen)
@@ -168,9 +168,9 @@ export function CommandPalette({
       if (onNewInquiry) {
         builtIn.push({
           id: 'orrery-new-inquiry',
-          group: '§ 01 · 快捷探究',
-          label: '新建探究',
-          description: '开启一页全新的数学、物理或化学深度研习',
+          group: '快捷操作',
+          label: '新建提问',
+          description: '开始一道新的数学、物理或化学问题',
           icon: <Plus size={15} strokeWidth={1.9} />,
           shortcut: ['N'],
           keywords: ['new', 'inquiry', 'ask', 'question', 'xinjian', 'tanjiu', '新建', '提问'],
@@ -182,19 +182,19 @@ export function CommandPalette({
         builtIn.push(
           {
             id: 'orrery-nav-learn',
-            group: '§ 02 · 书房空间',
-            label: '学习 · 研习案头',
-            description: '沉浸式学科探究、定理推演与互动实验',
+            group: '主要页面',
+            label: '学习',
+            description: '分步讲解、拍照识题与互动演示',
             icon: <BookOpen size={15} strokeWidth={1.8} />,
             shortcut: ['G', 'L'],
-            keywords: ['learn', 'study', 'desk', 'xuexi', '学习', '案头'],
+            keywords: ['learn', 'study', 'desk', 'xuexi', '学习', '提问'],
             onSelect: () => onNavigate('/learn'),
           },
           {
             id: 'orrery-nav-explore',
-            group: '§ 02 · 书房空间',
+            group: '主要页面',
             label: '探索 · 科学展馆',
-            description: '浏览数学、物理、化学互动仪器标本与公开作品',
+            description: '浏览数学、物理、化学互动演示与公开作品',
             icon: <Compass size={15} strokeWidth={1.8} />,
             shortcut: ['G', 'E'],
             keywords: ['explore', 'gallery', 'science', 'tansuo', 'zhanguan', '探索', '展馆', '实验'],
@@ -202,9 +202,9 @@ export function CommandPalette({
           },
           {
             id: 'orrery-nav-me',
-            group: '§ 02 · 书房空间',
-            label: '我的 · 知识档案',
-            description: '统一管理知识星图、复习闪卡、错题本与笔记',
+            group: '主要页面',
+            label: '我的',
+            description: '查看知识图谱、复习闪卡、错题本与笔记',
             icon: <FolderKanban size={15} strokeWidth={1.8} />,
             shortcut: ['G', 'M'],
             keywords: ['me', 'profile', 'archive', 'wode', '我的', '档案', '错题', '笔记'],
@@ -212,17 +212,17 @@ export function CommandPalette({
           },
           {
             id: 'orrery-nav-graph',
-            group: '§ 02 · 书房空间',
-            label: '知识星图',
-            description: '在深邃夜空中漫游概念脉络与掌握度',
+            group: '主要页面',
+            label: '知识图谱',
+            description: '查看各科知识点关联与掌握度',
             icon: <Network size={15} strokeWidth={1.8} />,
-            keywords: ['graph', 'constellation', 'map', 'xingtu', '星图', '图谱'],
+            keywords: ['graph', 'constellation', 'map', 'xingtu', 'tupu', '星图', '图谱'],
             onSelect: () => onNavigate('/graph'),
           },
           {
             id: 'orrery-nav-flashcards',
-            group: '§ 02 · 书房空间',
-            label: '间隔复习闪卡',
+            group: '主要页面',
+            label: '复习闪卡',
             description: '巩固关键定理、化学平衡与物理模型记忆',
             icon: <Layers size={15} strokeWidth={1.8} />,
             keywords: ['flashcards', 'review', 'memory', 'shanka', '闪卡', '复习'],
@@ -234,18 +234,18 @@ export function CommandPalette({
       if (onToggleTheme) {
         builtIn.push({
           id: 'orrery-toggle-theme',
-          group: '§ 03 · 书房环境',
-          label: isNightLamp ? '切换至纸本白昼（Cotton Paper）' : '点亮夜读台灯（Night Lamp）',
+          group: '外观与设置',
+          label: isNightLamp ? '切换到浅色纸张' : '切换到深色护眼',
           description: isNightLamp
-            ? '恢复柔和棉纸底色与碳黑墨水排版'
-            : '切换温暖黑曜石桌面与古铜台灯护眼配色',
+            ? '浅色暖纸底色，适合白天阅读'
+            : '深色暖灯护眼配色，适合夜间学习',
           icon: isNightLamp ? (
             <Sun size={15} strokeWidth={1.8} />
           ) : (
             <LampDesk size={15} strokeWidth={1.8} />
           ),
-          badge: isNightLamp ? '夜读中' : '纸本',
-          keywords: ['theme', 'paper', 'night', 'lamp', 'dark', 'light', 'zhuti', 'yedu', '台灯', '夜间', '纸本'],
+          badge: isNightLamp ? '深色' : '浅色',
+          keywords: ['theme', 'paper', 'night', 'lamp', 'dark', 'light', 'zhuti', 'yedu', '台灯', '夜间', '浅色', '纸张'],
           onSelect: onToggleTheme,
         })
       }
@@ -253,9 +253,9 @@ export function CommandPalette({
       if (includeSoundToggle) {
         builtIn.push({
           id: 'orrery-toggle-sound',
-          group: '§ 03 · 书房环境',
-          label: feedback.enabled ? '关闭机械触感音效' : '开启机械触感音效',
-          description: '滑块刻度棘轮声与按键微声反馈（纯 Web Audio 合成）',
+          group: '外观与设置',
+          label: feedback.enabled ? '关闭按键音效' : '开启按键音效',
+          description: '滑块刻度和按钮的轻触音效反馈',
           icon: feedback.enabled ? (
             <Volume2 size={15} strokeWidth={1.8} />
           ) : (
@@ -285,7 +285,7 @@ export function CommandPalette({
   const grouped = useMemo(() => {
     const map = new Map<string, CommandPaletteItem[]>()
     for (const item of mergedItems) {
-      const heading = item.group ?? '§ 快捷指令'
+      const heading = item.group ?? '快捷指令'
       const list = map.get(heading) ?? []
       list.push(item)
       map.set(heading, list)
@@ -314,10 +314,10 @@ export function CommandPalette({
           className="orrery-cmdk-backdrop"
           onClick={() => setOpen(false)}
         />
-        <div className="orrery-cmdk-shell" role="dialog" aria-modal="true" aria-label="书房指令面板">
+        <div className="orrery-cmdk-shell" role="dialog" aria-modal="true" aria-label="快捷指令面板">
           <div className={['orrery-cmdk', className].filter(Boolean).join(' ')}>
               <Command
-                label="Orrery 书房指令面板"
+                label="Orrery 快捷指令面板"
                 filter={bilingualCommandFilter}
                 loop
               >
@@ -392,7 +392,7 @@ export function CommandPalette({
                 </Command.List>
 
                 <div className="orrery-cmdk__footer">
-                  <span className="orrery-section-num">§ Orrery Study</span>
+                  <span className="orrery-section-num">Orrery</span>
                   <div className="orrery-cmdk__footer-hints">
                     <span className="orrery-cmdk__footer-hint">
                       <kbd className="orrery-kbd">↑↓</kbd> 选择

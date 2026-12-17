@@ -73,9 +73,9 @@ const SUBJECT_META: Record<
   SubjectKey,
   { short: string; full: string; marker: string; colorVar: string }
 > = {
-  math: { short: '数学', full: '高中数学', marker: '§ 01 数学', colorVar: 'var(--indigo)' },
-  physics: { short: '物理', full: '高中物理', marker: '§ 02 物理', colorVar: 'var(--vermilion)' },
-  chemistry: { short: '化学', full: '高中化学', marker: '§ 03 化学', colorVar: 'var(--emerald)' },
+  math: { short: '数学', full: '高中数学', marker: '数学', colorVar: 'var(--indigo)' },
+  physics: { short: '物理', full: '高中物理', marker: '物理', colorVar: 'var(--vermilion)' },
+  chemistry: { short: '化学', full: '高中化学', marker: '化学', colorVar: 'var(--emerald)' },
 }
 
 const FILTER_TABS: ReadonlyArray<FolioTabItem<SubjectFilter>> = [
@@ -117,9 +117,9 @@ const PATH_SUBJECT_OPTIONS: ReadonlyArray<SegmentedControlOption<SubjectFilter>>
 
 function sanitizeStatement(raw: string | undefined): string {
   return (raw || '')
-    .replace(/通过\s*POE-T\s*探究/gi, '通过书房推演')
-    .replace(/POE-T\s*探究/gi, '书房推演')
-    .replace(/\bPOE-T\b/gi, '书房推演')
+    .replace(/通过\s*POE-T\s*探究/gi, '通过分步讲解')
+    .replace(/POE-T\s*探究/gi, '分步讲解')
+    .replace(/\bPOE-T\b/gi, '分步讲解')
     .trim()
 }
 
@@ -257,7 +257,7 @@ function ExtractFilesModal({
         fd,
         { timeout: 0 },
       )
-      notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条关联，已收录至星图`)
+      notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条关联，已收录到知识图谱`)
       setTitle('')
       onDone()
     } catch (e) {
@@ -278,7 +278,7 @@ function ExtractFilesModal({
         { title: title.trim(), subject, content: content.trim() },
         { timeout: 180000 },
       )
-      notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条关联，已收录至星图`)
+      notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条关联，已收录到知识图谱`)
       setTitle('')
       setContent('')
       onDone()
@@ -295,9 +295,8 @@ function ExtractFilesModal({
       onOpenChange={(next) => {
         if (!next && !busy) onClose()
       }}
-      sectionMarker="§ 资料提炼"
       title="从课本或笔记提炼知识脉络"
-      description="上传讲义、课本摘录或粘贴个人笔记，自动提炼核心概念与前提→结论推理关联。"
+      description="上传讲义或粘贴笔记，自动提取知识点和推导关系。"
       size="md"
       disablePointerDismissal={busy}
     >
@@ -394,7 +393,7 @@ function ExtractFilesModal({
                 disabled={content.trim().length < 20 || !title.trim()}
                 iconLeft={<Sparkles size={14} />}
               >
-                {busy ? '正在提炼脉络…' : '提炼并收录至星图'}
+                {busy ? '正在提炼脉络…' : '提炼并收录到图谱'}
               </TactileButton>
             </div>
           </form>
@@ -456,23 +455,22 @@ function StageLearningPathDrawer({
       open={open}
       onOpenChange={onOpenChange}
       direction="right"
-      sectionMarker="§ 阶段学习路径"
-      title="分省考纲与掌握脉络"
+      title="分省考纲与掌握进度"
       description={
         data
           ? `${data.province_name} · ${data.exam_region}`
-          : '结合考区考纲权重与个人真实学习轨迹生成的阶段路径'
+          : undefined
       }
       className="orrery-drawer-content--wide"
     >
       <div className="space-y-4">
         <div className="flex flex-col gap-3">
           {data && (
-            <div className="flex flex-wrap items-baseline justify-between gap-2 text-[12.5px] text-[var(--muted)]">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 text-[13px] text-[var(--muted)]">
               <span className="font-medium text-[var(--ink-2)]">
                 {data.province_name} · {data.exam_region}
               </span>
-              <span className="font-mono tabular-nums text-[12px]">
+              <span className="font-mono tabular-nums text-[13px]">
                 共 <strong className="text-[var(--ink)]">{visibleStages.length}</strong> 个阶段 ·
                 已掌握 <strong className="text-[var(--emerald)]">{summary.mastered}</strong> ·
                 学习中 <strong className="text-[var(--brass)]">{summary.learning}</strong>
@@ -503,8 +501,8 @@ function StageLearningPathDrawer({
             >
               该学科暂无阶段路径条目
             </div>
-            <p className="m-0 text-[12.5px] text-[var(--muted)]">
-              可切换至「全部」查看当前考区的完整数理化阶段脉络。
+            <p className="m-0 text-[13px] text-[var(--muted)]">
+              可切换至「全部」查看当前考区的完整数理化阶段进度。
             </p>
             {subFilter !== 'all' && (
               <div className="pt-1">
@@ -518,7 +516,7 @@ function StageLearningPathDrawer({
 
         {data && visibleStages.length > 0 && (
           <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--muted)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--muted)]">
               <div className="inline-flex items-center gap-3">
                 <span className="inline-flex items-center gap-1">
                   <MasteryGlyph level="new" color={MASTERY_COLOR.new} size={8} />
@@ -561,7 +559,7 @@ function StageLearningPathDrawer({
                     className="py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 transition-colors hover:bg-[var(--bg)]/50 px-1.5 -mx-1.5 rounded-[var(--radius-sm,6px)]"
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
                         <span
                           className="inline-flex items-center gap-1.5 font-medium"
                           style={{ color: meta.colorVar }}
@@ -575,13 +573,13 @@ function StageLearningPathDrawer({
                         </span>
 
                         {stage.province_weight && (
-                          <span className="rounded-[4px] border border-[var(--line)] bg-[var(--bg)] px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-[var(--ink-2)]">
+                          <span className="rounded-[4px] border border-[var(--line)] bg-[var(--bg)] px-1.5 py-0.5 text-[13px] font-mono tabular-nums text-[var(--ink-2)]">
                             {stage.province_weight}
                           </span>
                         )}
 
                         <span
-                          className="inline-flex items-center gap-1 text-[11.5px] font-medium"
+                          className="inline-flex items-center gap-1 text-[13px] font-medium"
                           style={{ color: MASTERY_COLOR[mastery] }}
                         >
                           <MasteryGlyph level={mastery} color={MASTERY_COLOR[mastery]} size={9} />
@@ -596,7 +594,7 @@ function StageLearningPathDrawer({
                         <MathText text={stage.topic} />
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] font-mono tabular-nums text-[var(--muted)]">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px] font-mono tabular-nums text-[var(--muted)]">
                         <span
                           className={
                             stage.wrong_unmastered > 0
@@ -683,9 +681,8 @@ function CurriculumCatalogModal({
       onOpenChange={(next) => {
         if (!next && !busy) onClose()
       }}
-      sectionMarker="§ 考纲目录"
       title="高中考纲参考目录"
-      description="择一章节直接开启案头研习，理解后将自然沉淀进你的个人知识星图。"
+      description="选一个章节开始学习，学完会自动收进知识图谱。"
       size="lg"
       disablePointerDismissal={busy}
     >
@@ -714,12 +711,12 @@ function CurriculumCatalogModal({
                 <strong className="text-[14px] font-semibold block text-[var(--ink)]">
                   {ch.title}
                 </strong>
-                <span className="text-[12px] text-[var(--muted)] leading-relaxed block mt-0.5">
+                <span className="text-[13px] text-[var(--muted)] leading-relaxed block mt-0.5">
                   {ch.exam_tips}
                 </span>
               </div>
-              <span className="shrink-0 text-[12px] font-medium text-[var(--indigo)] px-2.5 py-1 rounded-[var(--radius-xs,4px)] bg-[var(--indigo-soft)]">
-                开始研习
+              <span className="shrink-0 text-[13px] font-medium text-[var(--indigo)] px-2.5 py-1 rounded-[var(--radius-xs,4px)] bg-[var(--indigo-soft)]">
+                开始学习
               </span>
             </button>
           ))}
@@ -761,7 +758,7 @@ function ConceptMarginaliaDetail({
 
   const sourceDesc =
     node.source_type === 'session'
-      ? '书房推演沉淀'
+      ? '学习记录整理'
       : clusterLabel
         ? `资料提炼 · ${truncateCluster(clusterLabel)}`
         : '资料提炼'
@@ -770,15 +767,15 @@ function ConceptMarginaliaDetail({
     <>
       <div className="armillary-inspector__kicker-row">
         <span className="orrery-section-num">
-          {isHoverPreview ? '§ 概念速览' : '§ 概念批注'}
+          {isHoverPreview ? '概念速览' : '概念详情'}
         </span>
         {onClose && !isHoverPreview && (
           <button
             type="button"
             className="armillary-inspector__close"
             onClick={onClose}
-            aria-label="返回星图索引"
-            title="返回星图索引 (Esc)"
+            aria-label="返回图谱索引"
+            title="返回图谱索引 (Esc)"
           >
             <X size={15} />
           </button>
@@ -805,7 +802,7 @@ function ConceptMarginaliaDetail({
         {cleanStmt ? (
           <MathText text={cleanStmt} />
         ) : (
-          <span className="text-[var(--muted)]">暂无命题摘要，可前往案头继续推演完善。</span>
+          <span className="text-[var(--muted)]">暂无摘要，可以去提问继续补充。</span>
         )}
       </p>
 
@@ -1220,11 +1217,10 @@ export default function KnowledgeGraph() {
       {isStandalone && (
         <header className="armillary-standalone-head">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="orrery-section-num">§ 知识星图</span>
-            <h1 className="armillary-standalone-head__title">个人浑天知识图谱</h1>
+            <h1 className="armillary-standalone-head__title">知识图谱</h1>
           </div>
-          <span className="text-[12.5px] text-[var(--muted)]">
-            真实研习与资料提炼沉淀出的数理化概念脉络
+          <span className="text-[13px] text-[var(--muted)]">
+            从学习记录和资料中自动整理出的数理化知识脉络
           </span>
         </header>
       )}
@@ -1251,7 +1247,7 @@ export default function KnowledgeGraph() {
                 variant="underline"
                 accent="vermilion"
                 size="sm"
-                ariaLabel="按学科筛选知识星图"
+                ariaLabel="按学科筛选知识图谱"
                 className="armillary-subject-tabs"
               />
 
@@ -1286,7 +1282,7 @@ export default function KnowledgeGraph() {
                       }
                     }}
                     placeholder="检索概念…"
-                    aria-label="检索星图概念（按 / 聚焦）"
+                    aria-label="检索图谱概念（按 / 聚焦）"
                   />
                   {searchQuery ? (
                     <button
@@ -1339,8 +1335,8 @@ export default function KnowledgeGraph() {
                   }
                 >
                   <div className="armillary-chain-popover__head">
-                    <span>§ 推理链筛选</span>
-                    <span className="font-mono text-[11px]">{chains.length}</span>
+                    <span>推理链筛选</span>
+                    <span className="font-mono text-[13px]">{chains.length}</span>
                   </div>
                   <div className="armillary-chain-list">
                     <button
@@ -1478,12 +1474,12 @@ export default function KnowledgeGraph() {
 
               {/* Compact icon-only zoom / fit controls tucked at bottom-right */}
               {!isGlobalEmpty && !isSliceEmpty && (
-                <div className="armillary-zoom-controls" role="group" aria-label="星图缩放控制">
+                <div className="armillary-zoom-controls" role="group" aria-label="图谱缩放控制">
                   <motion.button
                     type="button"
                     className="armillary-zoom-btn"
                     title="缩小"
-                    aria-label="缩小星图"
+                    aria-label="缩小图谱"
                     whileTap={TAP_PRESS}
                     transition={SPRING_TACTILE}
                     onClick={() => canvasRef.current?.zoomOut()}
@@ -1494,7 +1490,7 @@ export default function KnowledgeGraph() {
                     type="button"
                     className="armillary-zoom-btn"
                     title="放大"
-                    aria-label="放大星图"
+                    aria-label="放大图谱"
                     whileTap={TAP_PRESS}
                     transition={SPRING_TACTILE}
                     onClick={() => canvasRef.current?.zoomIn()}
@@ -1516,15 +1512,13 @@ export default function KnowledgeGraph() {
                 </div>
               )}
 
-              {/* Serene Engraved Copperplate Empty State (0 total nodes) */}
+              {/* Empty State (0 total nodes) */}
               {isGlobalEmpty && (
                 <div className="armillary-empty">
                   <div className="armillary-empty__plate">
-                    <span className="orrery-section-num">§ 空白星盘</span>
-                    <h2 className="armillary-empty__title">尚无沉淀的知识星轨</h2>
+                    <h2 className="armillary-empty__title">还没有知识图谱</h2>
                     <p className="armillary-empty__desc">
-                      个人知识星图由真实研习与资料萃取自然沉淀，不预置静态假节点。
-                      前往案头完成一次概念推演，或导入课本笔记即可绘制你的第一组关联脉络。
+                      完成一次提问讲解，或导入课本笔记后，知识点关联会自动整理在这里。
                     </p>
                     <div className="armillary-empty__actions">
                       <TactileButton
@@ -1533,7 +1527,7 @@ export default function KnowledgeGraph() {
                         iconLeft={<BookOpenText size={14} />}
                         onClick={() => navigate('/learn')}
                       >
-                        去案头开始研习
+                        去提问学习
                       </TactileButton>
                       <TactileButton
                         variant="outline"
@@ -1561,11 +1555,11 @@ export default function KnowledgeGraph() {
                   <div className="armillary-empty__plate">
                     <span className="orrery-section-num">{SUBJECT_META[subjectFilter].marker}</span>
                     <h2 className="armillary-empty__title">
-                      {SUBJECT_META[subjectFilter].full}尚无概念沉淀
+                      {SUBJECT_META[subjectFilter].full}还没有知识点
                     </h2>
                     <p className="armillary-empty__desc">
-                      可切换回全部学科浏览已有脉络，或导入{SUBJECT_META[subjectFilter].short}
-                      笔记直接提炼概念关联。
+                      可以切换回全部学科查看已有内容，或导入{SUBJECT_META[subjectFilter].short}
+                      笔记直接提取。
                     </p>
                     <div className="armillary-empty__actions">
                       <TactileButton
@@ -1609,9 +1603,9 @@ export default function KnowledgeGraph() {
                   <>
                     <div className="armillary-index__section">
                       <div className="armillary-inspector__kicker-row">
-                        <span className="orrery-section-num">§ 卷首索引</span>
-                        <span className="text-[11px] text-[var(--muted)]">
-                          悬停或点按星点查看批注
+                        <span className="orrery-section-num">知识索引</span>
+                        <span className="text-[13px] text-[var(--muted)]">
+                          悬停或点按节点查看详情
                         </span>
                       </div>
                       <div className="armillary-subject-summary">
@@ -1646,8 +1640,8 @@ export default function KnowledgeGraph() {
                     {topEntries.length > 0 && (
                       <div className="armillary-index__section">
                         <div className="armillary-index__heading">
-                          <span>核心枢轴概念</span>
-                          <span className="font-mono text-[10.5px]">关联度</span>
+                          <span>核心知识点</span>
+                          <span className="font-mono text-[13px]">关联度</span>
                         </div>
                         <div className="armillary-index-entries">
                           {topEntries.map((entry) => {
@@ -1682,7 +1676,7 @@ export default function KnowledgeGraph() {
                       <div className="armillary-index__section">
                         <div className="armillary-index__heading">
                           <span>当前推理链</span>
-                          <span className="font-mono text-[10.5px]">{chains.length} 组</span>
+                          <span className="font-mono text-[13px]">{chains.length} 组</span>
                         </div>
                         <div className="armillary-index-entries">
                           {chains.slice(0, 3).map((ch) => (

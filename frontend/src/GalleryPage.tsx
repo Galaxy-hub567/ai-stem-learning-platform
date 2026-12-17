@@ -319,7 +319,7 @@ export default function GalleryPage() {
               size="sm"
               sound="toggle"
               active={verifiedOnly}
-              className="w-full sm:w-auto !h-[34px] !min-h-[34px] !py-0 !px-3 !text-[12.5px] shrink-0"
+              className="w-full sm:w-auto !h-[34px] !min-h-[34px] !py-0 !px-3 !text-[13px] shrink-0"
               iconLeft={<Check size={12.5} strokeWidth={2.3} />}
               onClick={() =>
                 updateParam((next) => {
@@ -395,7 +395,7 @@ export default function GalleryPage() {
                 {/* Quiet 3-Layer Editorial Metadata & Actions */}
                 <div className="flex flex-col flex-1 pt-3 px-1">
                   {/* Layer 1: Quiet inline subject eyebrow + optional verified mark */}
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11.5px]">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-caption">
                     <span className="inline-flex items-center gap-1.5 font-medium text-[var(--muted,#7B7263)]">
                       <span
                         aria-hidden="true"
@@ -405,7 +405,7 @@ export default function GalleryPage() {
                       {sm.label}
                     </span>
                     {card.teacher_verified && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--emerald,#2B6E57)]/90">
+                      <span className="inline-flex items-center gap-1 text-caption font-medium text-[var(--emerald,#2B6E57)]/90">
                         <Check size={11.5} strokeWidth={2.2} />
                         教研精选
                       </span>
@@ -428,9 +428,9 @@ export default function GalleryPage() {
 
                   {/* Layer 3: Subtle footer metadata + two tactile actions */}
                   <div className="mt-auto pt-2.5 border-t border-[var(--line,#DFD7C5)]/80 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--muted,#7B7263)]">
+                    <div className="flex items-center justify-between gap-2 text-caption text-[var(--muted,#7B7263)]">
                       <span className="truncate">{card.author_name}</span>
-                      <span className="inline-flex items-center gap-2.5 shrink-0 tabular-nums font-mono text-[11px] opacity-85">
+                      <span className="inline-flex items-center gap-2.5 shrink-0 tabular-nums font-mono text-caption opacity-85">
                         <span className="inline-flex items-center gap-1" title="浏览次数">
                           <Eye size={11.5} />
                           {card.view_count}
@@ -503,16 +503,15 @@ export default function GalleryPage() {
         onOpenChange={(open) => {
           if (!open && !assignBusy) setAssignCard(null)
         }}
-        sectionMarker="§ 教研派发"
         title="布置交互实验给班级"
-        description="学生将直接收到此实验手稿，可拖动参数探究并复刻进自己的书房。"
+        description="学生收到后可以拖动参数探究，并保存到自己的记录中。"
         size="md"
         disablePointerDismissal={assignBusy}
       >
         {assignCard && (
           <form className="space-y-4" onSubmit={submitAssignment}>
             <div className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface-2,#EFE8D9)] p-3.5">
-              <div className="text-[11.5px] text-[var(--muted,#7B7263)] mb-1">选定展品</div>
+              <div className="text-caption text-[var(--muted,#7B7263)] mb-1">选定展品</div>
               <div
                 className="text-[15px] font-semibold text-[var(--ink,#1B1A17)]"
                 style={{ fontFamily: 'var(--font-serif)' }}

@@ -46,7 +46,7 @@ function Preview({ question: q }: { question: Required<QuestionCreate> | Questio
                 className={'tw-mcq-opt' + (isAnswer ? ' tw-mcq-opt--correct' : '')}
               >
                 <strong
-                  className="font-mono text-xs mt-0.5 shrink-0"
+                  className="font-mono text-caption mt-0.5 shrink-0"
                   style={{ color: isAnswer ? 'var(--emerald)' : 'var(--muted)' }}
                 >
                   {letter}.
@@ -65,14 +65,14 @@ function Preview({ question: q }: { question: Required<QuestionCreate> | Questio
       </div>
       {q.q_type === 'short' && !!q.rubric.length && (
         <div className="teacher-inset space-y-2">
-          <div className="text-xs font-semibold muted">评分采分点</div>
+          <div className="text-caption font-semibold muted">评分采分点</div>
           {q.rubric.map((s, i) => (
             <div key={i} className="flex justify-between items-start gap-4 text-[13px]">
               <span className="min-w-0 flex-1">
-                <span className="font-mono text-xs muted mr-2">{i + 1}.</span>
+                <span className="font-mono text-caption muted mr-2">{i + 1}.</span>
                 <MathText text={s.step || '—'} />
               </span>
-              <span className="font-mono text-xs font-semibold text-[var(--emerald)] shrink-0">
+              <span className="font-mono text-caption font-semibold text-[var(--emerald)] shrink-0">
                 {s.points} 分
               </span>
             </div>
@@ -294,7 +294,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
           ))}
           {!!rubric.length && (
             <p
-              className="text-xs font-mono"
+              className="text-caption font-mono"
               style={{ color: sum !== +points ? 'var(--crimson)' : 'var(--emerald)' }}
             >
               采分步骤合计 {sum} 分
@@ -316,7 +316,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
       </Field>
 
       <div className="teacher-inset">
-        <div className="text-xs muted mb-3 flex items-center gap-1.5 font-medium">
+        <div className="text-caption muted mb-3 flex items-center gap-1.5 font-medium">
           <Eye size={14} />
           实时 LaTeX 排版预览
         </div>
@@ -417,7 +417,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
       <header className="tw-masthead">
         <div className="tw-masthead__copy">
           <div className="tw-masthead__kicker">
-            <span className="orrery-section-num">§ 试卷编校</span>
+            <span className="orrery-section-num">试卷编校</span>
             <Status status={meta.status} />
           </div>
           <h1 className="tw-masthead__title">
@@ -451,11 +451,10 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
         </div>
       </header>
 
-      {/* § 01 Metadata Panel */}
+      {/* Metadata Panel */}
       <section className="tw-panel">
         <div className="tw-panel__header">
           <div className="tw-section-head__title-row">
-            <span className="orrery-section-num">§ 01</span>
             <h2 className="tw-section-head__title">试卷元信息</h2>
           </div>
           <TactileButton
@@ -491,13 +490,12 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
         </div>
       </section>
 
-      {/* § 02 Questions List */}
+      {/* Questions List */}
       <div className="space-y-3">
         <div className="tw-section-head">
           <div className="tw-section-head__title-row">
-            <span className="orrery-section-num">§ 02</span>
             <h2 className="tw-section-head__title">试题明细</h2>
-            <span className="text-xs muted orrery-tabular">({questions.length})</span>
+            <span className="text-caption muted orrery-tabular">({questions.length})</span>
           </div>
           {editing !== 'new' && (
             <TactileButton
@@ -520,7 +518,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
                   #{String(i + 1).padStart(2, '0')}
                 </span>
                 <span className="badge">{q.q_type === 'mcq' ? '选择题' : '简答题'}</span>
-                <span className="text-xs muted">
+                <span className="text-caption muted">
                   <MathText text={q.knowledge_point} /> · {levels[q.difficulty - 1] ?? '中档'} ·{' '}
                   <strong className="font-mono text-[var(--ink)]">{q.max_score} 分</strong>
                 </span>

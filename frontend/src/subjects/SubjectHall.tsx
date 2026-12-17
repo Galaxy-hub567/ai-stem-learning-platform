@@ -457,10 +457,10 @@ function Laboratory({ subject }: { subject: SubjectKey }) {
               iconRight={<ArrowRight size={14} />}>进入递进讲堂</TactileButton>
             {open && <div className="ml-auto"><ModelSwitcher align="down" compact /></div>}
           </div>
-          <div className="row text-xs muted">
+          <div className="row text-caption muted">
             <span>试一道例题</span>
             {meta.examples.map((ex) => (
-              <button key={ex.label} disabled={busy} className="link text-xs" onClick={() => void run('sim', ex.prompt)}>
+              <button key={ex.label} disabled={busy} className="link text-caption" onClick={() => void run('sim', ex.prompt)}>
                 {ex.label}
               </button>
             ))}
@@ -469,7 +469,7 @@ function Laboratory({ subject }: { subject: SubjectKey }) {
         {task && (
           <div className="row mt-2 text-sm" role="status">
             {progress}
-            <button className="link text-xs" onClick={stop}><Square size={12} />停止</button>
+            <button className="link text-caption" onClick={stop}><Square size={12} />停止</button>
           </div>
         )}
         <ErrorNotice error={error} />

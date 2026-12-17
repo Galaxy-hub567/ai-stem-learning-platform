@@ -219,7 +219,7 @@ def test_transfer_quiz_uses_only_suggestion_consent(users, monkeypatch, suggest,
     lesson = ok(a.post("/api/harness/sessions", json=dict(topic="力学分析", defer_run=True, skip_probe=True)))
     with Session(engine) as db:
         quiz = LearningTurn(session_id=lesson["id"], role="assistant", phase="teaching",
-                            widget_json=json.dumps(dict(kind="quiz", role="transfer", correct_id="a", question="练习题")))
+                            widget_json=json.dumps(dict(kind="quiz", role="transfer", correct_id="a", question="练习题", is_fallback_template=False)))
         db.add(quiz)
         db.commit()
         answer = dict(turn_id=quiz.id, choice_id="b")

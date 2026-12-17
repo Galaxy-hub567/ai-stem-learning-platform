@@ -145,7 +145,6 @@ export default function Scratchpad({ open, close }: { open: boolean; close: () =
     >
       <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-2">
         <div className="flex items-baseline gap-2">
-          <span className="orrery-section-num">§</span>
           <h2
             className="m-0 text-[15px] font-semibold tracking-tight text-[var(--ink)]"
             style={{ fontFamily: 'var(--font-serif)' }}
@@ -257,7 +256,7 @@ export default function Scratchpad({ open, close }: { open: boolean; close: () =
         }}
       />
 
-      <small className="text-[11.5px] leading-4 text-[var(--muted)]">
+      <small className="text-caption leading-4 text-[var(--muted)]">
         草稿随主题自动重绘，仅在本次作答期间保留，不随试卷提交。
       </small>
     </aside>

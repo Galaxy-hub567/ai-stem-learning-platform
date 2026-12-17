@@ -773,7 +773,7 @@ function Lab({
           <div className="orrery-inst-title-group">
             <div className="orrery-inst-eyebrow">
               <span className="orrery-section-num">
-                § {em ? "电磁组合场轨迹仪" : "斜面动力学能量仪"}
+                {em ? "电磁组合场轨迹仪" : "斜面动力学能量仪"}
               </span>
             </div>
             <h2 className="orrery-inst-title">
@@ -912,7 +912,7 @@ function Lab({
                     </TactileButton>
                   )}
                   <ScholarCitation
-                    marker="§ 内核"
+                    marker="内核"
                     title={em ? "RK4 电磁场动力学积分" : "斜面动力学功能守恒模型"}
                     variant="vermilion"
                     side="bottom"
@@ -1248,7 +1248,6 @@ function Lab({
             <div className="orrery-panel-section">
               <div className="orrery-panel-head orrery-wide-only-flex">
                 <h3 className="orrery-panel-heading">
-                  <span className="orrery-section-num">§ 01</span>
                   实验参数调控
                 </h3>
                 {paramsDifferFromInitial && (
@@ -1354,7 +1353,7 @@ function Lab({
                       <span>
                         <MathText text={effectiveBadge.label} />
                       </span>
-                      <span className="orrery-section-num">§ 守恒核验</span>
+                      <span className="orrery-section-num">守恒核验</span>
                     </h4>
                     <p className="orrery-proof-slip__scope">
                       <MathText text={effectiveBadge.scope_notice} />

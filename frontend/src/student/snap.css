@@ -113,7 +113,7 @@
 }
 .snap-followup small {
   width: 100%;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 .snap-results .orrery-scroll-area__viewport {
@@ -190,7 +190,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
-.snap-crop-fields label { min-width: 0; color: var(--muted); font-size: 12px; }
+.snap-crop-fields label { min-width: 0; color: var(--muted); font-size: var(--text-caption); }
 .snap-crop-fields input.field { width: 100%; padding: 6px; color: var(--ink); }
 @media (max-width: 840px) {
   .snap-workspace .solver {

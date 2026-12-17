@@ -11,11 +11,11 @@ import type {
 } from './types'
 
 const KIND_MARKERS: Record<StudyPlanItemOut['kind'], string> = {
-  fsrs_review: '§ 遗忘预警',
-  wrong_redo: '§ 薄弱闭环',
-  vault_continue: '§ 个人库续读',
-  concept_study: '§ 概念进阶',
-  experiment_revisit: '§ 实验复盘',
+  fsrs_review: '快忘了',
+  wrong_redo: '再做一次错题',
+  vault_continue: '接着看资料',
+  concept_study: '概念进阶',
+  experiment_revisit: '实验复盘',
 }
 
 const SUBJECT_LABELS: Record<StudyPlanItemOut['subject'], string> = {
@@ -268,7 +268,7 @@ export default function TodayPrescriptionStrip({
           { status: nextStatus },
           { timeout: 10000 },
         )
-        notify(nextStatus === 'deferred' ? '已推迟至稍后提醒' : '今日已忽略该项处方')
+        notify(nextStatus === 'deferred' ? '已推迟到稍后提醒' : '今天已忽略这项提醒')
         void fetchToday()
       } catch (e) {
         setHiddenIds((prev) => {
@@ -291,10 +291,10 @@ export default function TodayPrescriptionStrip({
     return (
       <section
         className={['learn-rx-empty', className].filter(Boolean).join(' ')}
-        aria-label="今日个性化研习处方"
+        aria-label="今天复习什么"
       >
         <p className="learn-rx-empty__text">
-          完成首次推演、错题重做或导入个人资料后，这里将按你的记忆曲线生成今日处方
+          完成首次提问、错题重做或导入资料后，这里会自动安排今天要复习的内容
         </p>
         <Link to="/me/vault" className="learn-rx-empty__link">
           <span>前往个人资料库</span>
@@ -309,11 +309,11 @@ export default function TodayPrescriptionStrip({
     return (
       <section
         className={['learn-rx-empty', className].filter(Boolean).join(' ')}
-        aria-label="今日个性化研习处方"
+        aria-label="今天复习什么"
       >
         <p className="learn-rx-empty__text">
           {plan.summary_note?.trim() ||
-            '今日研习处方已告一段落，可直接在上方发起新推演或前往资料库温故。'}
+            '今天的复习安排已完成，可以直接在上方提问或去资料库看看。'}
         </p>
         <Link to="/me/vault" className="learn-rx-empty__link">
           <span>前往个人资料库</span>
@@ -333,10 +333,10 @@ export default function TodayPrescriptionStrip({
   return (
     <section
       className={['learn-rx', className].filter(Boolean).join(' ')}
-      aria-label="今日个性化研习处方"
+      aria-label="今天复习什么"
     >
       <div className="learn-rx__header">
-        <span className="orrery-section-num">§ 今日个性化研习处方</span>
+        <span className="orrery-section-num">今天复习什么</span>
         <span className="learn-rx__rule" aria-hidden="true" />
         <span className="learn-rx__budget orrery-tabular">
           {plan.province_name} · 约 {displayedMinutes} 分钟
@@ -351,9 +351,9 @@ export default function TodayPrescriptionStrip({
           const kindMarker =
             item.kind === 'fsrs_review'
               ? item.retrievability != null
-                ? '§ 遗忘预警'
-                : '§ 间隔复习'
-              : KIND_MARKERS[item.kind] ?? '§ 研习建议'
+                ? '快忘了'
+                : '间隔复习'
+              : KIND_MARKERS[item.kind] ?? '复习建议'
           const primaryEvidence = item.evidence?.[0]?.detail || item.subtitle
           const hasSparkline =
             item.retrievability != null &&
@@ -422,7 +422,7 @@ export default function TodayPrescriptionStrip({
                   side="top"
                   align="end"
                   sideOffset={6}
-                  ariaLabel="处方操作"
+                  ariaLabel="复习项操作"
                   contentClassName="learn-rx-menu"
                   trigger={
                     <button

@@ -95,9 +95,9 @@ const EMPTY_REDO: RedoState = { pick: '', note: '', revealed: false }
 const EMPTY_REMEDIATION: RemediationState = { taskId: '', pending: false, error: '', count: 0 }
 
 const SUB_META: Record<string, { label: string; numeral: string; dot: string }> = {
-  math: { label: '数学', numeral: '§ 01', dot: 'var(--indigo, #23486A)' },
-  physics: { label: '物理', numeral: '§ 02', dot: 'var(--vermilion, #B84A32)' },
-  chemistry: { label: '化学', numeral: '§ 03', dot: 'var(--emerald, #2B6E57)' },
+  math: { label: '数学', numeral: '01', dot: 'var(--indigo, #23486A)' },
+  physics: { label: '物理', numeral: '02', dot: 'var(--vermilion, #B84A32)' },
+  chemistry: { label: '化学', numeral: '03', dot: 'var(--emerald, #2B6E57)' },
 }
 
 const STATUS_OPTIONS: ReadonlyArray<SegmentedControlOption<StatusFilter>> = [
@@ -758,7 +758,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       {/* Calm Editorial Header */}
       <header className="wrong-header">
         <div className="space-y-1">
-          <div className="orrery-section-num">§ 错题重做 · 主动纠偏</div>
+          <div className="orrery-section-num">再做一次错题</div>
           {embedded ? (
             <h2
               className="m-0 text-[20px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink)]"
@@ -1036,7 +1036,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                   >
                     返回列表
                   </TactileButton>
-                  <span className="font-mono text-[12px] text-[var(--muted)] tabular-nums">
+                  <span className="font-mono text-caption text-[var(--muted)] tabular-nums">
                     {activeIndex + 1} / {items.length}
                   </span>
                 </div>
@@ -1064,7 +1064,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                   </div>
 
                   <div className="wrong-folio__head-right">
-                    <span className="font-mono text-[12px] text-[var(--muted)] tabular-nums">
+                    <span className="font-mono text-caption text-[var(--muted)] tabular-nums">
                       {activeIndex + 1} / {items.length}
                     </span>
                     <span className={activeItem.mastered ? 'badge teal' : 'badge rose'}>
@@ -1176,9 +1176,9 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                                   )}
                                 </div>
                                 {activeRedo.submitting ? (
-                                  <div className="text-[12px] opacity-75">正在记录有效重做…</div>
+                                  <div className="text-caption opacity-75">正在记录有效重做…</div>
                                 ) : activeAttempt ? (
-                                  <div className="text-[12px] opacity-90 font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <div className="text-caption opacity-90 font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                     <span>
                                       有效重做 {activeAttempt.valid_attempt_count} 次 · 命中{' '}
                                       {activeAttempt.recent_correct_count} 次
@@ -1234,7 +1234,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                               role="status"
                               className={
                                 activeRedo.memoryDecision === 'active'
-                                  ? 'flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md,10px)] border border-[color-mix(in_srgb,var(--emerald,#2B6E57)_34%,var(--line,#DFD7C5))] bg-[var(--emerald-soft)] px-3.5 py-2 text-[12.5px] text-[var(--emerald,#2B6E57)]'
+                                  ? 'flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md,10px)] border border-[color-mix(in_srgb,var(--emerald,#2B6E57)_34%,var(--line,#DFD7C5))] bg-[var(--emerald-soft)] px-3.5 py-2 text-caption text-[var(--emerald,#2B6E57)]'
                                   : 'flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-md,10px)] border border-[color-mix(in_srgb,var(--brass,#B67822)_44%,var(--line,#DFD7C5))] bg-[var(--brass-soft,rgba(182,120,34,0.11))] px-3.5 py-2.5 text-[13px] text-[var(--ink,#1B1A17)]'
                               }
                             >
@@ -1250,7 +1250,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                                 <>
                                   <div className="min-w-0 flex-1 leading-relaxed">
                                     <span className="font-semibold text-[var(--brass,#B67822)]">
-                                      § 提炼出一条学习记忆候选：
+                                      提炼出一条学习记忆候选：
                                     </span>
                                     <MathText text={memoryCandidate.content} />
                                   </div>
@@ -1421,7 +1421,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                   </div>
 
                   <div className="wrong-folio__subfoot">
-                    <span className="text-[12px] text-[var(--muted)]">
+                    <span className="text-caption text-[var(--muted)]">
                       {activeItem.mastered && `曾错 ${activeItem.wrong_count} 次 · `}最近错答{' '}
                       {dateLabel(activeItem.last_wrong_at)}
                     </span>

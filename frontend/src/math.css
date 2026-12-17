@@ -68,7 +68,7 @@
   .math-table .cell-heading {
     display: block;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--text-caption);
     line-height: 1.6;
   }
   .math-table td:first-child {

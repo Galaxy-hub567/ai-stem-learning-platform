@@ -245,7 +245,7 @@
 
 .orrery-cond-eq {
   font-family: var(--font-serif);
-  font-size: 0.79rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   line-height: 1.35;
   color: var(--ink);
@@ -262,7 +262,7 @@
 }
 
 .orrery-cond-sub {
-  font-size: 0.74rem;
+  font-size: var(--text-caption);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -279,7 +279,7 @@
 .orrery-cond-bar .orrery-btn--xs {
   min-height: 24px;
   padding: 0.16rem 0.42rem;
-  font-size: 0.72rem;
+  font-size: var(--text-caption);
   gap: 0.26rem;
 }
 
@@ -299,7 +299,7 @@
   align-items: center;
   flex-wrap: nowrap;
   gap: 0.55rem;
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--ink-2);
   flex-shrink: 0;
 }
@@ -399,7 +399,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.25rem;
-  font-size: 0.68rem;
+  font-size: var(--text-caption);
   line-height: 1.2;
   color: var(--muted);
   white-space: nowrap;
@@ -412,7 +412,7 @@
   align-items: baseline;
   gap: 0.28rem;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   line-height: 1.25;
   color: var(--ink);
@@ -427,7 +427,7 @@
 
 .orrery-telemetry-badge {
   font-family: var(--font-sans);
-  font-size: 0.64rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   line-height: 1.15;
   padding: 0.04rem 0.3rem;
@@ -460,7 +460,7 @@
   padding: 0.42rem 0.85rem;
   border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--ink-2);
 }
 
@@ -485,7 +485,7 @@
   flex-wrap: wrap;
   gap: 0.3rem 0.8rem;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
 }
 
 .orrery-probe-chip {
@@ -504,7 +504,7 @@
 .orrery-plate__caption {
   padding: 0.42rem 0.85rem;
   border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  font-size: 0.74rem;
+  font-size: var(--text-caption);
   line-height: 1.45;
   color: var(--muted);
   display: flex;
@@ -544,7 +544,7 @@
 
 .orrery-delta {
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -609,11 +609,11 @@
 }
 
 .orrery-slider-stack .orrery-brass-slider__label {
-  font-size: 0.79rem;
+  font-size: var(--text-caption);
 }
 
 .orrery-slider-stack .orrery-brass-slider__readout {
-  font-size: 0.79rem;
+  font-size: var(--text-caption);
   padding: 0.06rem 0.34rem;
 }
 
@@ -713,7 +713,7 @@
   background: transparent;
   color: var(--muted);
   font-family: var(--font-sans);
-  font-size: 0.77rem;
+  font-size: var(--text-caption);
   font-weight: 500;
   cursor: pointer;
   transition: color 140ms var(--ease-out);
@@ -785,7 +785,7 @@
   background: var(--surface);
   color: var(--ink-2);
   font-family: var(--font-sans);
-  font-size: 0.74rem;
+  font-size: var(--text-caption);
   font-weight: 500;
   line-height: 1.3;
   cursor: pointer;
@@ -847,7 +847,7 @@
 
 .orrery-proof-slip__scope {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-caption);
   line-height: 1.55;
   color: var(--ink-2);
 }
@@ -864,7 +864,7 @@
   display: flex;
   align-items: baseline;
   gap: 0.45rem;
-  font-size: 0.76rem;
+  font-size: var(--text-caption);
   line-height: 1.48;
   color: var(--ink-2);
 }
@@ -890,7 +890,7 @@
   padding-top: 0.4rem;
   border-top: 1px solid var(--line);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 
@@ -901,7 +901,7 @@
   border: 1px solid color-mix(in srgb, var(--crimson) 38%, var(--line));
   background: var(--crimson-soft);
   color: var(--crimson);
-  font-size: 0.78rem;
+  font-size: var(--text-caption);
   line-height: 1.45;
 }
 
@@ -925,7 +925,7 @@
 
 .orrery-share-popover__desc {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-caption);
   line-height: 1.5;
   color: var(--muted);
 }
@@ -938,7 +938,7 @@
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--surface-2);
-  font-size: 0.8rem;
+  font-size: var(--text-caption);
   color: var(--ink);
   cursor: pointer;
 }
@@ -951,7 +951,7 @@
 
 .orrery-share-check small {
   display: block;
-  font-size: 0.72rem;
+  font-size: var(--text-caption);
   color: var(--muted);
   margin-top: 0.12rem;
 }
@@ -975,7 +975,7 @@
   border-top: 1px solid color-mix(in srgb, var(--brass) 34%, var(--line));
   background: color-mix(in srgb, var(--brass-soft) 72%, var(--surface));
   color: var(--ink);
-  font-size: 0.77rem;
+  font-size: var(--text-caption);
   min-height: 36px;
 }
 
@@ -1016,7 +1016,7 @@
 
 .orrery-time-rail__label {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   color: var(--brass);
   white-space: nowrap;
@@ -1111,7 +1111,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.3rem 0.8rem;
-  font-size: 0.74rem;
+  font-size: var(--text-caption);
   color: var(--ink-2);
   font-family: var(--font-mono);
 }
@@ -1132,7 +1132,7 @@
   --mafs-yellow: var(--brass);
   --mafs-pink: var(--vermilion);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   display: block;
 }
 
@@ -1292,7 +1292,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0.32rem 0.55rem;
-  font-size: 0.78rem;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 
@@ -1306,7 +1306,7 @@
   align-items: center;
   gap: 0.28rem;
   font-weight: 600;
-  font-size: 0.76rem;
+  font-size: var(--text-caption);
 }
 
 .orrery-share-live-badge--verified {
@@ -1339,7 +1339,7 @@
   align-items: center;
   gap: 0.9rem;
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: var(--text-caption);
   color: var(--muted);
   padding-bottom: 0.18rem;
 }

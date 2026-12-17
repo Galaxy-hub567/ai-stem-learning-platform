@@ -642,3 +642,16 @@ class VaultChange(SQLModel, table=True):
     operation: str
     revision: int = 1
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class WebSearchCache(SQLModel, table=True):
+    """Public 24h anonymized STEM web/video search cache (never stores user IDs or private info)."""
+    __tablename__ = "web_search_cache"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    query_hash: str = Field(index=True, unique=True, max_length=64)
+    subject: str = Field(default="", index=True, max_length=32)
+    query_text: str = Field(max_length=300)
+    provider: str = Field(default="curated_fallback", max_length=48)
+    results_json: str = Field(default="[]")
+    created_at: datetime = Field(default_factory=utc_now, index=True)

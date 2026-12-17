@@ -269,7 +269,7 @@ export default function Adaptive() {
       {/* Style C Masthead */}
       <header className="space-y-3 border-b border-[var(--line)] pb-5 pt-1">
         <div className="flex items-center justify-between gap-4">
-          <div className="orrery-section-num">§ 自适应阶梯训练</div>
+          <div className="orrery-section-num">自适应阶梯训练</div>
           <Link
             to="/exams"
             className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--indigo)]"
@@ -309,7 +309,7 @@ export default function Adaptive() {
         <section className="card stack">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3.5">
             <h2 className="section-title">设置本轮练习</h2>
-            <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2.5 py-0.5 text-xs text-[var(--ink-2)]">
+            <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2.5 py-0.5 text-caption text-[var(--ink-2)]">
               目标考区 · {provinceLabel}
             </span>
           </div>
@@ -423,7 +423,7 @@ export default function Adaptive() {
                   <Verdict correct={response.graded.is_correct} />
                   <div className="flex flex-wrap items-center gap-2.5">
                     {next && (
-                      <span className="orrery-tabular text-[12.5px] text-[var(--muted)]">
+                      <span className="orrery-tabular text-caption text-[var(--muted)]">
                         下一题 · Level {next.difficulty}
                       </span>
                     )}
@@ -493,12 +493,12 @@ export default function Adaptive() {
             </h2>
             <div className="my-5 flex gap-8 orrery-tabular">
               <div>
-                <p className="mb-1 text-xs text-[var(--muted)]">正确 / 已答</p>
+                <p className="mb-1 text-caption text-[var(--muted)]">正确 / 已答</p>
                 <strong className="text-2xl text-[var(--ink)]">{correct}</strong>
                 <span className="text-[var(--muted)]"> / {answered.length}</span>
               </div>
               <div>
-                <p className="mb-1 text-xs text-[var(--muted)]">正确率</p>
+                <p className="mb-1 text-caption text-[var(--muted)]">正确率</p>
                 <strong className="text-2xl text-[var(--emerald)]">
                   {answered.length ? Math.round((correct / answered.length) * 100) + '%' : '—'}
                 </strong>

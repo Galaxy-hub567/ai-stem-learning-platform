@@ -42,6 +42,7 @@ import {
 } from '../design'
 import { ErrorNotice, Loading, MathText, useWorkspace } from '../ui'
 import { MarkdownMath } from '../MarkdownMath'
+import { LiveResourceDiscoverySection } from '../components/LiveResourceDiscoverySection'
 import {
   clearOfflineMirror,
   deriveVaultDeepLink,
@@ -82,7 +83,7 @@ const FILTER_OPTIONS: ReadonlyArray<SegmentedControlOption<VaultFilterKind>> = [
   { value: 'note', label: '笔记' },
   { value: 'wrong', label: '错题' },
   { value: 'card', label: '卡片' },
-  { value: 'concept', label: '星图' },
+  { value: 'concept', label: '图谱' },
   { value: 'experiment', label: '实验' },
 ]
 
@@ -143,7 +144,7 @@ const KIND_LABELS: Record<VaultItemKind, string> = {
   note: '笔记',
   wrong: '错题',
   card: '卡片',
-  concept: '星图',
+  concept: '图谱',
   experiment: '实验',
   lesson: '课堂手稿',
   memory: 'AI 记忆',
@@ -186,10 +187,10 @@ const SUMMARY_ENTITY_LABELS: Record<string, string> = {
   items: '知识库条目',
   vault_item: '知识库条目',
   vault_items: '知识库条目',
-  chunk: '检索切片',
-  chunks: '检索切片',
-  vault_chunk: '检索切片',
-  vault_chunks: '检索切片',
+  chunk: '检索片段',
+  chunks: '检索片段',
+  vault_chunk: '检索片段',
+  vault_chunks: '检索片段',
   vault_originals: '原始附件',
   originals: '原始附件',
   memory: 'AI 记忆',
@@ -211,10 +212,10 @@ const SUMMARY_ENTITY_LABELS: Record<string, string> = {
   review_log: '复习日志',
   review_logs: '复习日志',
   flashcard_review_logs: '复习日志',
-  concept_node: '知识星图',
-  concept_nodes: '知识星图',
-  concept_edge: '星图连边',
-  concept_edges: '星图连边',
+  concept_node: '知识图谱',
+  concept_nodes: '知识图谱',
+  concept_edge: '图谱连边',
+  concept_edges: '图谱连边',
   profile: '学习画像',
   learner_profile: '学习画像',
 }
@@ -605,7 +606,7 @@ export default function PersonalVaultPage() {
                 item_kind: fallbackItem.kind,
                 subject: fallbackItem.subject,
                 ordinal: 1,
-                text: fallbackItem.snippet || '当前处于离线只读镜像模式，完整全文切片将在重新联网后加载。',
+                text: fallbackItem.snippet || '当前处于离线只读镜像模式，完整全文片段将在重新联网后加载。',
                 page_start: null,
                 page_end: null,
                 section_title: '本地离线摘要',
@@ -797,8 +798,8 @@ export default function PersonalVaultPage() {
     const ok = await confirmAction({
       title: projected ? `从知识库索引移除「${item.title}」？` : `删除私有资料「${item.title}」？`,
       description: projected
-        ? '仅将其移出个人知识库检索索引，不会删除你的原始笔记、错题、闪卡或知识星图记录。'
-        : '将永久删除这份私有资料文件及其所有检索切片，且无法恢复。',
+        ? '仅将其移出个人知识库检索索引，不会删除你的原始笔记、错题、闪卡或知识图谱记录。'
+        : '将永久删除这份私有资料文件及其所有检索片段，且无法恢复。',
       confirmLabel: projected ? '移出索引' : '确认删除',
       cancelLabel: '取消',
       tone: 'danger',
@@ -890,7 +891,7 @@ export default function PersonalVaultPage() {
         if (uploaded.index_status === 'pending_ocr') {
           notify('图片原件已保存（文字待识别，当前可按标题检索）')
         } else {
-          notify('私有资料已导入并完成切片索引')
+          notify('私有资料已导入并完成索引')
         }
         setAddOpen(false)
         resetAddForm()
@@ -1360,11 +1361,10 @@ export default function PersonalVaultPage() {
       ) : (
         /* Balanced Two-Column Editorial Layout (58% / 42% on >=1024px) */
         <div className="vault-columns">
-          {/* LEFT COLUMN (58%) — § 01 个人知识库索引 */}
+          {/* LEFT COLUMN (58%) — 个人知识库索引 */}
           <section className="vault-col vault-col--left" aria-labelledby="vault-index-heading">
             <div className="vault-section-head">
               <div className="vault-section-title-group">
-                <span className="orrery-section-num">§ 01</span>
                 <h2 id="vault-index-heading" className="vault-section-heading">
                   个人知识库索引
                 </h2>
@@ -1377,7 +1377,7 @@ export default function PersonalVaultPage() {
                   记忆与画像 ↓
                 </a>
                 <span className="vault-section-meta">
-                  {items.length} 份索引 · {totalChunks} 切片
+                  {items.length} 份资料 · {totalChunks} 片段
                 </span>
               </div>
             </div>
@@ -1401,7 +1401,7 @@ export default function PersonalVaultPage() {
                   <span>
                     {searching
                       ? '正在检索个人库…'
-                      : `找到 ${searchTotal} 条相关切片${searchOfflineFallback ? '（来自本地离线镜像）' : ''}`}
+                      : `找到 ${searchTotal} 条相关片段${searchOfflineFallback ? '（来自本地离线镜像）' : ''}`}
                   </span>
                   {filterKind !== 'all' && !searching && (
                     <button
@@ -1419,7 +1419,7 @@ export default function PersonalVaultPage() {
                 {!searching && searchHits.length === 0 && !searchError ? (
                   <div className="vault-empty">
                     <Search size={24} />
-                    <strong>未找到匹配切片</strong>
+                    <strong>未找到匹配片段</strong>
                     <span>
                       试试更简短的关键词、公式符号，或切换为「全部」类型进行检索。
                     </span>
@@ -1503,7 +1503,7 @@ export default function PersonalVaultPage() {
                                 to={buildLearnCitationUrl(hit.item_id, hit.subject, hit.chunk_id)}
                                 className="vault-text-action"
                               >
-                                在案头引用
+                                用这份资料提问
                                 <ArrowUpRight size={13} aria-hidden="true" />
                               </Link>
                             </div>
@@ -1523,8 +1523,8 @@ export default function PersonalVaultPage() {
                 </strong>
                 <span>
                   {filterKind === 'all'
-                    ? '上传讲义、试卷、公式摘录，或在书房记录笔记与错题，都会统一汇入此处的个人知识库。'
-                    : '你可以切换其他分类，或直接导入一份新的私有学习资料。'}
+                    ? '上传讲义、试卷、公式摘录，或者平时记的笔记与错题，都会自动收进这里。'
+                    : '可以切换其他分类，或直接导入一份新的学习资料。'}
                 </span>
                 {!readOnlyMode && (filterKind === 'all' || filterKind === 'document') && (
                   <TactileButton
@@ -1576,7 +1576,7 @@ export default function PersonalVaultPage() {
 
                       <div className="vault-row__foot">
                         <div className="vault-row__meta">
-                          <span>{item.chunk_count} 切片</span>
+                          <span>{item.chunk_count} 片段</span>
                           {item.citation_count > 0 && <span>被引用 {item.citation_count} 次</span>}
                           <span>更新于 {formatDateTime(item.updated_at)}</span>
                         </div>
@@ -1601,14 +1601,14 @@ export default function PersonalVaultPage() {
                             onClick={() => void openItemDrawer(item.id)}
                           >
                             <Eye size={13} aria-hidden="true" />
-                            查看切片
+                            查看片段
                           </button>
 
                           <Link
                             to={buildLearnCitationUrl(item.id, item.subject)}
                             className="vault-text-action"
                           >
-                            在案头引用
+                            用这份资料提问
                             <ArrowUpRight size={13} aria-hidden="true" />
                           </Link>
 
@@ -1641,9 +1641,9 @@ export default function PersonalVaultPage() {
             )}
           </section>
 
-          {/* RIGHT COLUMN (42%) — § 02 AI 长期学习记忆 + § 03 个人学习画像与节奏 */}
+          {/* RIGHT COLUMN (42%) — AI 长期学习记忆 + 个人学习画像与节奏 */}
           <aside className="vault-col vault-col--right" aria-label="AI 长期学习记忆与个人画像">
-            {/* § 02 AI 长期学习记忆 */}
+            {/* AI 长期学习记忆 */}
             <section
               id="vault-memories-section"
               className="flex flex-col gap-3"
@@ -1651,7 +1651,6 @@ export default function PersonalVaultPage() {
             >
               <div className="vault-section-head">
                 <div className="vault-section-title-group">
-                  <span className="orrery-section-num">§ 02</span>
                   <h2 id="vault-memory-heading" className="vault-section-heading">
                     AI 长期学习记忆
                   </h2>
@@ -2025,11 +2024,10 @@ export default function PersonalVaultPage() {
               )}
             </section>
 
-            {/* § 03 个人学习画像与节奏 */}
+            {/* 个人学习画像与节奏 */}
             <section className="vault-profile-section" aria-labelledby="vault-profile-heading">
               <div className="vault-section-head">
                 <div className="vault-section-title-group">
-                  <span className="orrery-section-num">§ 03</span>
                   <h2 id="vault-profile-heading" className="vault-section-heading">
                     学习画像与节奏
                   </h2>
@@ -2080,7 +2078,7 @@ export default function PersonalVaultPage() {
                     <div className="vault-switch-row__copy">
                       <span className="vault-switch-row__title">个人库自动关联</span>
                       <span className="vault-switch-row__desc">
-                        在案头提问时，允许导师检索标为「AI 可读」的个人资料并附上边注出处。
+                        提问时，允许 AI 导师检索标为「AI 可读」的个人资料并标注出处。
                       </span>
                     </div>
                     <button
@@ -2135,10 +2133,10 @@ export default function PersonalVaultPage() {
                   </div>
                 </div>
 
-                {/* Subtle preview box showing how /learn cites § 个人库 marginalia */}
+                {/* Subtle preview box showing how /learn cites personal vault items */}
                 <div className="vault-marginalia-preview">
                   <div className="vault-marginalia-preview__kicker">
-                    <span>案头边注引用预览</span>
+                    <span>引用内容预览</span>
                     <span>
                       {profile?.vault_context_enabled ?? true ? '自动引用已开启' : '仅手动引用'}
                     </span>
@@ -2146,9 +2144,9 @@ export default function PersonalVaultPage() {
                   <p className="m-0">
                     讲解到磁场边界临界条件时，导师会直接标注
                     <span className="orrery-citation-chip" aria-hidden="true">
-                      § 个人库 1
+                      个人库 1
                     </span>
-                    ，点按即可在案头边栏核对你的原切片、笔记页码与错因提醒。
+                    ，点按即可核对你的原片段、笔记页码与错因提醒。
                   </p>
                 </div>
               </div>
@@ -2157,16 +2155,22 @@ export default function PersonalVaultPage() {
         </div>
       )}
 
+      {/* Personalized live web learning resources (Bilibili WBI + public STEM search) */}
+      {!offline && (
+        <section className="mt-6" aria-label="个性化实时资料发现">
+          <LiveResourceDiscoverySection onSavedToVault={() => void loadVaultAll({ silent: true })} />
+        </section>
+      )}
+
       {/* Chunk Inspector SpatialDrawer */}
       <SpatialDrawer
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
         direction="right"
-        sectionMarker="§ 知识切片"
-        title={drawerItem ? <MathText text={drawerItem.title} /> : '查看资料切片'}
+        title={drawerItem ? <MathText text={drawerItem.title} /> : '查看资料片段'}
         description={
           drawerItem
-            ? `${KIND_LABELS[drawerItem.kind] ?? drawerItem.kind} · 共 ${drawerItem.chunks.length} 段可检索切片`
+            ? `${KIND_LABELS[drawerItem.kind] ?? drawerItem.kind} · 共 ${drawerItem.chunks.length} 段可检索片段`
             : undefined
         }
         className="orrery-drawer-content--wide"
@@ -2197,7 +2201,7 @@ export default function PersonalVaultPage() {
                     className="vault-text-action"
                     onClick={() => setDrawerOpen(false)}
                   >
-                    整份在案头引用
+                    用整份资料提问
                     <ArrowUpRight size={13} aria-hidden="true" />
                   </Link>
                 </div>
@@ -2205,11 +2209,11 @@ export default function PersonalVaultPage() {
                 {drawerItem.chunks.length === 0 ? (
                   <div className="vault-empty">
                     <FileText size={22} />
-                    <strong>该条目暂无文本切片</strong>
+                    <strong>该条目暂无文本片段</strong>
                     <span>可能尚未完成解析或正文为空。</span>
                   </div>
                 ) : (
-                  <ScrollArea maxHeight="calc(100dvh - 210px)" ariaLabel="资料切片正文">
+                  <ScrollArea maxHeight="calc(100dvh - 210px)" ariaLabel="资料片段正文">
                     <div className="vault-chunk-list">
                       {drawerItem.chunks.map((chunk) => {
                         const isFocused = focusedChunkId === chunk.id
@@ -2232,7 +2236,7 @@ export default function PersonalVaultPage() {
                           >
                             <div className="vault-chunk-card__head">
                               <span className="orrery-tabular">
-                                <strong className="text-[var(--vermilion)]">§ {chunk.ordinal}</strong>
+                                <strong className="text-[var(--vermilion)]">第 {chunk.ordinal} 段</strong>
                                 {locator ? ` · ${locator}` : ''}
                               </span>
                               <Link
@@ -2244,7 +2248,7 @@ export default function PersonalVaultPage() {
                                 className="vault-text-action"
                                 onClick={() => setDrawerOpen(false)}
                               >
-                                在案头引用此段
+                                用这段资料提问
                                 <ArrowUpRight size={13} aria-hidden="true" />
                               </Link>
                             </div>
@@ -2267,9 +2271,8 @@ export default function PersonalVaultPage() {
       <SpatialModal
         open={addOpen}
         onOpenChange={setAddOpen}
-        sectionMarker="§ 导入私有资料"
         title="收录到个人知识库"
-        description="支持上传讲义、试卷与图片，或直接摘录公式与二级结论；文件仅对你本人可见。"
+        description="上传讲义、试卷或摘录公式，文件仅对你本人可见。"
         size="md"
         footer={
           <div className="flex items-center justify-end gap-2 w-full">
@@ -2334,7 +2337,7 @@ export default function PersonalVaultPage() {
                 <div className="text-sm font-medium text-[var(--ink)]">
                   点击选择文件，或拖拽至此处
                 </div>
-                <div className="text-xs text-[var(--muted)]">
+                <div className="text-[13px] text-[var(--muted)]">
                   支持 PDF、DOCX、Markdown、TXT 及题目/板书图片
                 </div>
                 {uploadFile && (
@@ -2423,7 +2426,7 @@ export default function PersonalVaultPage() {
             <div className="vault-switch-row__copy">
               <span className="vault-switch-row__title">允许 AI 导师检索此资料</span>
               <span className="vault-switch-row__desc">
-                开启后，你在案头提问相关考点时导师可检索并注明出处；随时可关闭。
+                开启后，提问相关考点时 AI 导师可检索并注明出处，随时可关闭。
               </span>
             </div>
             <button
@@ -2444,9 +2447,8 @@ export default function PersonalVaultPage() {
       <SpatialModal
         open={backupOpen}
         onOpenChange={setBackupOpen}
-        sectionMarker="§ 个人库可携带"
         title="备份与迁移"
-        description="完整导出你的个人知识库、切片索引、AI 记忆与学习画像，或从备份安全恢复。"
+        description="导出或恢复你的个人资料、片段索引与 AI 记忆。"
         size="lg"
       >
         <div className="flex flex-col gap-4">
@@ -2478,7 +2480,7 @@ export default function PersonalVaultPage() {
 
               <div className="orrery-marginalia">
                 {exportFormat === 'db'
-                  ? 'SQLite 单文件（.orrery.db）包含完整结构化表、FTS5 全文检索切片与学习画像，可跨设备单文件迁移或直接用任意 SQLite 工具查验。'
+                  ? 'SQLite 单文件（.orrery.db）包含完整结构化表、FTS5 全文检索片段与学习画像，可跨设备单文件迁移或直接用任意 SQLite 工具查验。'
                   : 'JSON 快照（.orrery.json）为可读纯文本归档，便于版本控制、脚本检视与跨平台导入恢复。'}
               </div>
 
@@ -2554,7 +2556,7 @@ export default function PersonalVaultPage() {
                 <div className="text-sm font-medium text-[var(--ink)]">
                   {previewingImport ? '正在解析备份文件并检测冲突…' : '选择 .orrery.db 或 .orrery.json 备份文件'}
                 </div>
-                <div className="text-xs text-[var(--muted)]">
+                <div className="text-[13px] text-[var(--muted)]">
                   先展示精确条目数与冲突预检，由你确认后再写入恢复
                 </div>
                 {importFile && (
@@ -2595,7 +2597,7 @@ export default function PersonalVaultPage() {
                   )}
 
                   {importPreview.warnings?.length > 0 && (
-                    <div className="flex flex-col gap-1 text-xs text-[var(--crimson)]">
+                    <div className="flex flex-col gap-1 text-[13px] text-[var(--crimson)]">
                       {importPreview.warnings.map((w, idx) => (
                         <div key={idx} className="inline-flex items-start gap-1.5">
                           <AlertTriangle size={13} className="shrink-0 mt-0.5" />

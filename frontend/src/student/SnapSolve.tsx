@@ -322,7 +322,7 @@ export default function SnapSolve() {
                 {busy && busy !== '转存中…' ? busy : '开始分步解析'}
               </TactileButton>
               {!result && problem.trim() && (
-                <button className="link text-sm" onClick={() => openLesson()}>带本题进入案头讲堂 <ArrowRight size={14} /></button>
+                <button className="link text-sm" onClick={() => openLesson()}>带本题去提问讲解 <ArrowRight size={14} /></button>
               )}
             </div>
             <ErrorNotice error={error} />
@@ -372,12 +372,12 @@ export default function SnapSolve() {
                   {stem ? (
                     <>
                       <TactileButton variant="primary" onClick={() => openLesson()} iconRight={<ArrowRight size={14} />}>
-                        带本题进入案头讲堂
+                        带本题去提问讲解
                       </TactileButton>
                       <button className="link" onClick={() => openLesson(true)}>练一道变式</button>
                     </>
                   ) : (
-                    <p className="muted text-sm">请先补充文字题干，再带入案头讲堂。</p>
+                    <p className="muted text-sm">请先补充文字题干，再带去提问讲解。</p>
                   )}
                   {demo && stem && <small>带入的是你输入的文字，图片不会随题发送。</small>}
                 </div>

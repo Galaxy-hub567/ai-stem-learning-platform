@@ -74,11 +74,11 @@ function parseIsoMs(iso?: string | null): number {
 }
 
 function sessionPhaseLabel(s: StudentSessionSummary): string {
-  if (s.extracted_at) return '已沉淀星图'
-  if (s.phase === 'completed') return '已完成研习'
-  if (s.phase === 'teaching') return '讲堂推演中'
-  if (s.phase === 'probing') return '摸底诊断中'
-  return '研习进行中'
+  if (s.extracted_at) return '已收入图谱'
+  if (s.phase === 'completed') return '已完成'
+  if (s.phase === 'teaching') return '讲解中'
+  if (s.phase === 'probing') return '摸底中'
+  return '学习中'
 }
 
 export default function StudentClassroom({ embedded = false }: { embedded?: boolean }) {
@@ -121,7 +121,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
     [selected?.id],
   )
 
-  // Real personal study sessions & submissions for § 03 我的近期记录 (strictly own data)
+  // Real personal study sessions & submissions for 我的近期记录 (strictly own data)
   const myActivity = useLoad(
     async () => {
       if (!selected) {
@@ -260,7 +260,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
     return map
   }, [mapData?.concepts])
 
-  // § 02 值得再练的薄弱点: own weak/exploring cells + anonymous class focus (excluding mastered)
+  // 值得再练的薄弱点: own weak/exploring cells + anonymous class focus (excluding mastered)
   const weakFocusItems = useMemo<WeakFocusItem[]>(() => {
     const items: WeakFocusItem[] = []
     const seen = new Set<string>()
@@ -344,7 +344,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
       })
   }, [conceptMetaByKey, myRow])
 
-  // § 03 我的近期记录: real chronological timeline from own sessions & submissions
+  // 我的近期记录: real chronological timeline from own sessions & submissions
   const recentRecords = useMemo<TimelineRecord[]>(() => {
     if (!room) return []
     const records: TimelineRecord[] = []
@@ -363,7 +363,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
         timestamp: ts,
         sortKey: parseIsoMs(ts),
         kind: isClassLab ? 'lab' : 'session',
-        tag: isClassLab ? '班级实验' : '讲堂研习',
+        tag: isClassLab ? '班级实验' : '学习记录',
         title: s.title,
         subject: s.subject,
         meta: sessionPhaseLabel(s),
@@ -427,7 +427,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
         <ErrorNotice error={list.error} retry={list.reload} />
 
         <section className="mx-auto max-w-[500px] rounded-[var(--radius-lg)] border border-[var(--line)] bg-[var(--surface)] px-7 py-8 shadow-[var(--shadow-sm)]">
-          <div className="orrery-section-num mb-2">§ 我的班级</div>
+          <div className="orrery-section-num mb-2">我的班级</div>
           <h2
             className="m-0 text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink)]"
             style={{ fontFamily: 'var(--font-serif)' }}
@@ -442,7 +442,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
             <div className="space-y-1.5">
               <label
                 htmlFor="student-join-code-empty"
-                className="block text-xs font-medium text-[var(--ink-2)]"
+                className="block text-caption font-medium text-[var(--ink-2)]"
               >
                 6 位班级邀请码
               </label>
@@ -555,7 +555,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                     >
                       加入其他班级
                     </div>
-                    <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    <p className="mt-0.5 text-caption text-[var(--muted)]">
                       输入任课老师提供的 6 位班级邀请码
                     </p>
                   </div>
@@ -621,11 +621,10 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
 
           <ErrorNotice error={heatmap.error} retry={heatmap.reload} />
 
-          {/* § 01 本周实验与任务 */}
+          {/* 本周实验与任务 */}
           <section className="space-y-3.5" aria-labelledby="student-sec-assignments">
             <div className="flex items-baseline justify-between gap-3">
               <div className="flex items-baseline gap-2.5">
-                <span className="orrery-section-num">§ 01</span>
                 <h3
                   id="student-sec-assignments"
                   className="m-0 text-[17px] font-semibold tracking-[-0.015em] text-[var(--ink)]"
@@ -635,7 +634,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                 </h3>
               </div>
               {assignments.length > 0 && (
-                <span className="text-xs text-[var(--muted)] orrery-tabular">
+                <span className="text-caption text-[var(--muted)] orrery-tabular">
                   共 {assignments.length} 项
                 </span>
               )}
@@ -662,9 +661,9 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                     >
                       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 flex-1 space-y-2.5">
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 text-caption">
                             <span
-                              className="inline-flex items-center rounded-[var(--radius-xs)] border px-2 py-0.5 text-[11.5px] font-medium"
+                              className="inline-flex items-center rounded-[var(--radius-xs)] border px-2 py-0.5 text-caption font-medium"
                               style={{
                                 background: subjTone.bg,
                                 color: subjTone.color,
@@ -674,18 +673,18 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                               {subjectName[a.subject] || a.subject}
                             </span>
                             {a.teacher_verified && (
-                              <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--emerald)]">
+                              <span className="inline-flex items-center gap-1 text-caption font-medium text-[var(--emerald)]">
                                 <CheckCircle2 size={12} />
                                 教研认证
                               </span>
                             )}
                             {existingSession && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--emerald-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--emerald)]">
-                                已加入研习手稿
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--emerald-soft)] px-2 py-0.5 text-caption font-medium text-[var(--emerald)]">
+                                已加入学习记录
                               </span>
                             )}
                             {publishedLabel && (
-                              <span className="text-[11.5px] text-[var(--muted)] orrery-tabular">
+                              <span className="text-caption text-[var(--muted)] orrery-tabular">
                                 {publishedLabel} 发布
                               </span>
                             )}
@@ -721,7 +720,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                           </TactileButton>
                           <button
                             type="button"
-                            className="link px-1.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--ink)]"
+                            className="link px-1.5 py-1 text-caption text-[var(--muted)] hover:text-[var(--ink)]"
                             onClick={() => navigate(`/share/${a.share_slug}`)}
                           >
                             <ExternalLink size={12} />
@@ -736,10 +735,9 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
             )}
           </section>
 
-          {/* § 02 值得再练的薄弱点 */}
+          {/* 值得再练的薄弱点 */}
           <section className="space-y-3.5" aria-labelledby="student-sec-weak">
             <div className="flex items-baseline gap-2.5">
-              <span className="orrery-section-num">§ 02</span>
               <h3
                 id="student-sec-weak"
                 className="m-0 text-[17px] font-semibold tracking-[-0.015em] text-[var(--ink)]"
@@ -793,18 +791,18 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                             <MathText text={item.topic} />
                           </strong>
                           {item.subject && subjectName[item.subject] && (
-                            <span className="text-xs text-[var(--muted)]">
+                            <span className="text-caption text-[var(--muted)]">
                               {subjectName[item.subject]}
                             </span>
                           )}
                           <span
-                            className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                            className="inline-flex items-center rounded-full px-2 py-0.5 text-caption font-medium"
                             style={{ background: badgeBg, color: badgeColor }}
                           >
                             {item.badgeText}
                           </span>
                         </div>
-                        <p className="m-0 pl-4 text-xs text-[var(--muted)]">
+                        <p className="m-0 pl-4 text-caption text-[var(--muted)]">
                           {item.reason}
                         </p>
                       </div>
@@ -827,10 +825,9 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
             )}
           </section>
 
-          {/* § 03 我的近期记录 */}
+          {/* 我的近期记录 */}
           <section className="space-y-3.5" aria-labelledby="student-sec-records">
             <div className="flex items-baseline gap-2.5">
-              <span className="orrery-section-num">§ 03</span>
               <h3
                 id="student-sec-records"
                 className="m-0 text-[17px] font-semibold tracking-[-0.015em] text-[var(--ink)]"
@@ -841,7 +838,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
             </div>
 
             {myMasteredConcepts.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-caption">
                 <span className="inline-flex items-center gap-1.5 font-medium text-[var(--emerald)]">
                   <CheckCircle2 size={14} />
                   已通过迁移检验
@@ -849,7 +846,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                 {myMasteredConcepts.map((c) => (
                   <span
                     key={c.key}
-                    className="inline-flex items-center rounded-[var(--radius-xs)] border px-2 py-0.5 text-[11.5px]"
+                    className="inline-flex items-center rounded-[var(--radius-xs)] border px-2 py-0.5 text-caption"
                     style={{
                       background: 'var(--emerald-soft)',
                       borderColor:
@@ -868,7 +865,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                 {myMemberRecord?.joined_at ? (
                   <div className="flex items-center justify-between gap-3">
                     <span>已加入本班级，打开上方实验或完成讲堂推演后会自动记录轨迹。</span>
-                    <span className="shrink-0 text-xs orrery-tabular">
+                    <span className="shrink-0 text-caption orrery-tabular">
                       {formatShortDate(myMemberRecord.joined_at)} 加入
                     </span>
                   </div>
@@ -916,11 +913,11 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                               className="shrink-0 text-[var(--muted)]"
                               aria-hidden="true"
                             />
-                            <span className="text-[11px] font-medium text-[var(--muted)]">
+                            <span className="text-caption font-medium text-[var(--muted)]">
                               {rec.tag}
                             </span>
                             {rec.subject && subjectName[rec.subject] && (
-                              <span className="text-[11px] text-[var(--muted)]">
+                              <span className="text-caption text-[var(--muted)]">
                                 · {subjectName[rec.subject]}
                               </span>
                             )}
@@ -928,11 +925,11 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                               <MathText text={rec.title} />
                             </span>
                           </div>
-                          <div className="text-xs text-[var(--muted)]">
+                          <div className="text-caption text-[var(--muted)]">
                             {rec.meta}
                           </div>
                         </div>
-                        <span className="inline-flex items-center gap-1 text-xs text-[var(--muted)] orrery-tabular shrink-0">
+                        <span className="inline-flex items-center gap-1 text-caption text-[var(--muted)] orrery-tabular shrink-0">
                           {formatDateTime(rec.timestamp)}
                           <ArrowUpRight
                             size={13}
@@ -953,7 +950,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
               type="button"
               disabled={leaving}
               onClick={() => void handleLeaveClass()}
-              className="inline-flex items-center gap-1.5 rounded-[var(--radius-xs)] px-2 py-1 text-xs text-[var(--muted)] transition-colors hover:bg-[var(--crimson-soft)] hover:text-[var(--crimson)]"
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-xs)] px-2 py-1 text-caption text-[var(--muted)] transition-colors hover:bg-[var(--crimson-soft)] hover:text-[var(--crimson)]"
             >
               <LogOut size={13} />
               {leaving ? '正在退出…' : '退出当前班级'}

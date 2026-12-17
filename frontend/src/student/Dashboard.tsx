@@ -98,7 +98,7 @@ function Countdown({ date }: { date: CurriculumOverview['countdown'] }) {
           </div>
         ))}
       </div>
-      <p className="text-xs muted text-center">北京时间 · {date.target_date} 09:00</p>
+      <p className="text-caption muted text-center">北京时间 · {date.target_date} 09:00</p>
     </aside>
   )
 }
@@ -283,7 +283,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                 </span>
                 <ChevronRight size={14} />
               </button>
-              <button type="button" className="link text-xs" onClick={() => navigate('/provinces')}>
+              <button type="button" className="link text-caption" onClick={() => navigate('/provinces')}>
                 全国 31 省考情
                 <ChevronRight size={13} />
               </button>
@@ -342,7 +342,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
               <Sparkles className="text-brand" size={20} />
               今日三步 AI 备考路径
             </h2>
-            <span className="muted text-xs">
+            <span className="muted text-caption">
               按当前考区（{shortRegion(cockpit.data.province_name)}）与个人学情自动编排
             </span>
           </div>
@@ -352,14 +352,14 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                 <div>
                   <div className="row justify-between mb-2.5">
                     <span className="badge blue tabular-nums">0{item.step}</span>
-                    <span className="muted inline-flex items-center gap-1 text-xs tabular-nums">
+                    <span className="muted inline-flex items-center gap-1 text-caption tabular-nums">
                       <Clock3 size={13} />约 {item.duration_min} 分钟
                     </span>
                   </div>
                   <h3 className="text-[15px] font-semibold leading-snug text-ink">
                     <MathText text={item.title} />
                   </h3>
-                  <p className="muted mt-1.5 text-xs leading-5">
+                  <p className="muted mt-1.5 text-caption leading-5">
                     <MathText text={item.subtitle} />
                   </p>
                 </div>
@@ -455,7 +455,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
             <div className="card">
               <div className="row justify-between plot-title">
                 <h3 className="section-title">知识点掌握率</h3>
-                {points.length > 0 && <span className="muted text-xs">{points.length} 个知识点</span>}
+                {points.length > 0 && <span className="muted text-caption">{points.length} 个知识点</span>}
               </div>
               {points.length ? (
                 <RadarChart
@@ -476,7 +476,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                     <BookOpenText size={18} className="text-brand" />
                     {cockpit.data.total_chapters} 章新课标通关矩阵
                   </h2>
-                  <p className="muted mt-1 text-xs">
+                  <p className="muted mt-1 text-caption">
                     覆盖必修第一册至选择性必修全册核心章节，直接关联专题测验与复习讲义
                   </p>
                 </div>
@@ -523,7 +523,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                         }
                       >
                         <div className="space-y-2">
-                          <div className="row justify-between gap-2 text-xs">
+                          <div className="row justify-between gap-2 text-caption">
                             <span className="muted">
                               {ch.book_name} · {ch.grade_hint}
                             </span>
@@ -541,7 +541,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                           </div>
                         </div>
                         <div className="space-y-2 border-t border-line pt-3">
-                          <div className="row justify-between text-xs tabular-nums">
+                          <div className="row justify-between text-caption tabular-nums">
                             <span className="muted">
                               {ch.question_count} 题 · {ch.resource_count} 份资料
                             </span>
@@ -559,7 +559,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                             {ch.quizzes.length > 0 ? (
                               <button
                                 type="button"
-                                className="link text-xs"
+                                className="link text-caption"
                                 onClick={() => navigate('/exams/take/' + ch.quizzes[0].id)}
                               >
                                 专题测验
@@ -568,7 +568,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                             ) : (
                               <button
                                 type="button"
-                                className="link text-xs"
+                                className="link text-caption"
                                 onClick={() => navigate('/adaptive?subject=' + ch.subject)}
                               >
                                 自适应刷题
@@ -578,7 +578,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
                             <button
                               type="button"
                               disabled={!ch.handbook_resource_id}
-                              className="link text-xs"
+                              className="link text-caption"
                               onClick={() => navigate('/notes?handbook=' + ch.handbook_resource_id)}
                             >
                               精读讲义

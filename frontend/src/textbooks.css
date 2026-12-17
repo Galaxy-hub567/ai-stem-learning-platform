@@ -56,7 +56,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 7px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .shelf-byline { color: var(--binding); }
 .shelf-cover strong {
@@ -190,7 +190,7 @@
   gap: 4px;
 }
 .gpt-chapter-heading {
-  font-size: 11px;
+  font-size: var(--text-caption);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
@@ -228,7 +228,7 @@
   font-weight: 600;
 }
 .gpt-ch-idx {
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   opacity: 0.65;
   flex-shrink: 0;
@@ -246,7 +246,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--rose);
   align-self: flex-start;
   border-radius: 6px;
@@ -352,7 +352,7 @@
 }
 .gpt-starter-card:hover { background: var(--indigo-wash); }
 .gpt-starter-card strong { font-size: 14px; color: var(--indigo); }
-.gpt-starter-card span { font-size: 12.5px; color: var(--muted); }
+.gpt-starter-card span { font-size: var(--text-caption); color: var(--muted); }
 
 /* Conversation Messages */
 .gpt-messages {
@@ -432,7 +432,7 @@
   color: var(--ink);
 }
 .gpt-mode-tag {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   padding: 2px 9px;
   border-radius: 999px;
   background: var(--surface-2);
@@ -452,7 +452,7 @@
   gap: 5px;
   padding: 5px 10px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   color: var(--muted);
   background: transparent;
 }
@@ -526,7 +526,7 @@
 .gpt-style-pills button {
   padding: 5px 11px;
   border-radius: 999px;
-  font-size: 12.5px;
+  font-size: var(--text-caption);
   color: var(--muted);
   background: var(--surface-2);
   border: 1px solid transparent;
@@ -661,7 +661,7 @@
   .gpt-header-right, .gpt-header-left { gap: 3px; }
   .gpt-tool-btn { padding: 7px; }
   .gpt-style-pills { gap: 3px; }
-  .gpt-style-pills button { padding: 4px 6px; font-size: 12px; }
+  .gpt-style-pills button { padding: 4px 6px; font-size: var(--text-caption); }
   .gpt-composer { padding: 9px; }
   .gpt-analysis-scroll { padding: 12px; }
   .gpt-composer textarea { font-size: 14px; }

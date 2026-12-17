@@ -113,7 +113,7 @@
   color: var(--muted);
   border: 1px solid var(--line);
   padding: 4px 7px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   border-radius: 6px;
 }
 .no-scores {
@@ -228,11 +228,11 @@
     font-size: 22px;
   }
   .today {
-    font-size: 12px;
+    font-size: var(--text-caption);
   }
   .exam-context {
     margin: 25px 0 16px;
-    font-size: 12px;
+    font-size: var(--text-caption);
   }
   .quick {
     display: grid;
@@ -244,7 +244,7 @@
     gap: 5px;
     min-height: 36px;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--text-caption);
   }
   .quick .btn svg {
     width: 14px;
@@ -260,7 +260,7 @@
     padding: 14px 10px;
   }
   .metric-label {
-    font-size: 12px;
+    font-size: var(--text-caption);
   }
   .metric-no {
     font-size: 23px;
@@ -381,7 +381,7 @@
 }
 .digits small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .digits div + div:before {
   content: ':';
@@ -446,7 +446,7 @@
     max-width: none;
   }
   .quick .btn {
-    font-size: 12px;
+    font-size: var(--text-caption);
     padding: 8px 5px;
   }
   .digits {

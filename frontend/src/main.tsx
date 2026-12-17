@@ -3,10 +3,13 @@ import { BrowserRouter } from 'react-router-dom'
 import { MotionConfig } from 'motion/react'
 import { Toaster } from 'sonner'
 import { getStoredUserId, selectUser } from './api'
+import { initReadingFont } from './fonts'
 import App from './App'
 import { TactileFeedbackProvider } from './design'
 import './styles.css'
 import './design/tokens.css'
+
+initReadingFont()
 
 // Keep bookmarks created by the previous hash router working.
 if (location.hash.startsWith('#/'))

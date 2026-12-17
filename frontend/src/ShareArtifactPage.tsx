@@ -223,7 +223,7 @@ export default function ShareArtifactPage() {
               <div className="orrery-share-head__left">
                 <div className="orrery-share-meta">
                   <span className="orrery-section-num">
-                    § {SUBJECT_CN[item.subject] || item.subject}
+                    {SUBJECT_CN[item.subject] || item.subject}
                   </span>
                   <span className="orrery-share-meta__dot" aria-hidden="true">
                     ·

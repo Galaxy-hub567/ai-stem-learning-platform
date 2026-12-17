@@ -196,7 +196,7 @@ export function ShortAnswer({ value, onChange }: { value: string; onChange: (v: 
         onChange={(e) => onChange(e.target.value)}
       />
       <div className="border-t bg-stone-50 p-4">
-        <div className="muted mb-2 text-xs">实时预览</div>
+        <div className="muted mb-2 text-caption">实时预览</div>
         {value.trim() ? (
           <MathText text={value} className="stem" />
         ) : (

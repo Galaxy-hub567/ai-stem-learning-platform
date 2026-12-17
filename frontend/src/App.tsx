@@ -40,6 +40,7 @@ import {
   Server,
   Sparkles,
   Sun,
+  Type,
   Users,
   Volume2,
   VolumeX,
@@ -77,6 +78,7 @@ import BrandMark from './BrandMark'
 import ServerConnectionDrawer from './ServerConnectionDrawer'
 import WelcomeLanding from './WelcomeLanding'
 import { ModelSettings, ProvinceSettings } from './Settings'
+import { applyReadingFont, getReadingFont, type ReadingFontMode } from './fonts'
 
 const SubjectHall = lazy(() => import('./subjects/SubjectHall'))
 const TextbookStudio = lazy(() => import('./TextbookStudio'))
@@ -107,22 +109,22 @@ const studentSpaces: ReadonlyArray<FolioTabItem<StudentSpace>> = [
   {
     id: 'learn',
     label: '学习',
-    title: '学习 · 研习案头',
-    ariaLabel: '学习空间',
+    title: '学习',
+    ariaLabel: '学习',
     icon: <BookOpenText size={18} strokeWidth={1.75} />,
   },
   {
     id: 'explore',
     label: '探索',
     title: '探索 · 科学展馆',
-    ariaLabel: '探索空间',
+    ariaLabel: '探索',
     icon: <Compass size={18} strokeWidth={1.75} />,
   },
   {
     id: 'me',
     label: '我的',
-    title: '我的 · 个人书斋',
-    ariaLabel: '我的空间',
+    title: '我的',
+    ariaLabel: '我的',
     icon: <FolderKanban size={18} strokeWidth={1.75} />,
   },
 ]
@@ -190,12 +192,10 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
       open={open}
       onOpenChange={onOpenChange}
       direction="right"
-      sectionMarker="§ 后台队列"
       title="任务中心"
-      description="智能出题、讲义生成与简答题批改的实时进度"
     >
       <div className="row justify-between mb-4">
-        <span className="muted text-xs">最近的后台任务</span>
+        <span className="muted text-[13px]">最近的后台任务</span>
         <button type="button" className="btn" onClick={reload} disabled={loading}>
           <RefreshCw size={14} />
           刷新
@@ -204,7 +204,7 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
       {loading && !data?.length && <Loading />}
       <ErrorNotice error={error} retry={reload} />
       {!loading && data?.length === 0 && (
-        <Empty title="还没有后台任务" description="生成题目、讲义和简答题评分的进度会显示在这里。" />
+        <Empty title="还没有后台任务" description="出题、讲义和简答题评分进度会显示在这里。" />
       )}
       {data?.map((t) => {
         const { submission_id, quiz_id, resource_id } = t.result ?? {}
@@ -232,18 +232,18 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
                 {taskStates[t.status] ?? t.status}
               </span>
             </div>
-            <p className="muted text-xs my-1.5 orrery-tabular">
+            <p className="muted text-[13px] my-1.5 orrery-tabular">
               {new Date(
                 /Z$|[+-]\d\d:\d\d$/.test(t.created_at) ? t.created_at : t.created_at + 'Z',
               ).toLocaleString('zh-CN')}
             </p>
             {t.error_msg && (
-              <p className="text-xs text-[var(--crimson)] break-words whitespace-pre-wrap">{t.error_msg}</p>
+              <p className="text-[13px] text-[var(--crimson)] break-words whitespace-pre-wrap">{t.error_msg}</p>
             )}
             {action && (
               <button
                 type="button"
-                className="link text-xs mt-1"
+                className="link text-[13px] mt-1"
                 onClick={() => {
                   onOpenChange(false)
                   go(action[0])
@@ -331,7 +331,7 @@ function resolvePageTitle(pathname: string, isTeacher: boolean): string {
   if (pathname === '/' || pathname === '/learn' || pathname.startsWith('/learn/')) return '学习'
   if (pathname === '/gallery' || pathname === '/explore') return '探索 · 科学展馆'
   if (pathname.startsWith('/subjects/')) return '探索 · 学科实验室'
-  if (pathname === '/me') return '知识星图'
+  if (pathname === '/me') return '知识图谱'
   if (pathname === '/me/review') return '复习'
   if (pathname === '/me/notes') return '讲义与笔记'
   if (pathname === '/me/vault') return '个人资料库'
@@ -426,6 +426,7 @@ function Session({
   const [theme, setTheme] = useState<ThemeWorld>(() =>
     normalizeTheme(document.documentElement.dataset.theme),
   )
+  const [readingFont, setReadingFont] = useState<ReadingFontMode>(() => getReadingFont())
   const [recentSessions, setRecentSessions] = useState<
     { id: number; title: string; subject: string }[]
   >([])
@@ -465,6 +466,13 @@ function Session({
     feedback.toggle(!isNightLamp)
     setTheme((prev) => (prev === 'paper' ? 'night-lamp' : 'paper'))
   }, [feedback, isNightLamp])
+
+  const toggleReadingFont = useCallback(() => {
+    const next: ReadingFontMode = readingFont === 'wenkai' ? 'sans' : 'wenkai'
+    feedback.toggle(next === 'wenkai')
+    applyReadingFont(next)
+    setReadingFont(next)
+  }, [feedback, readingFont])
 
   // Health & user/province boot
   useEffect(() => {
@@ -541,7 +549,7 @@ function Session({
 
   // Sync page title & close transient menus on navigation
   useEffect(() => {
-    document.title = needsLogin && !isSharePage ? 'Orrery · 高中数理化个人科学书房' : `${pageTitle} · Orrery`
+    document.title = needsLogin && !isSharePage ? 'Orrery · 高中数理化学习助手' : `${pageTitle} · Orrery`
     // Each retained study page restores its own reading position.
     if (!studyPaths.has(pathname.replace(/\/+$/, ''))) window.scrollTo(0, 0)
     setTeacherMobileNav(false)
@@ -588,7 +596,7 @@ function Session({
       commands.push({
         id: 'open-history',
         group: '当前页面',
-        label: '打开最近研习手稿',
+        label: '打开最近学习记录',
         icon: <History size={15} />,
         onSelect: () => setHistoryDrawerOpen(true),
       })
@@ -636,7 +644,7 @@ function Session({
       for (const [path, label, Icon] of teacherNav) {
         list.push({
           id: `teacher-nav-${path}`,
-          group: '§ 01 · 教研空间',
+          group: '教研页面',
           label,
           icon: <Icon size={15} strokeWidth={1.8} />,
           onSelect: () => navigate(path),
@@ -646,43 +654,43 @@ function Session({
       list.push(
         {
           id: 'new-inquiry',
-          group: '§ 01 · 快捷探究',
-          label: '开启新的学科探究',
-          description: '在棉纸案头直接提问、贴图或手绘草图',
+          group: '快捷操作',
+          label: '开始新提问',
+          description: '直接打字、贴图或手绘草图提问',
           icon: <Plus size={15} strokeWidth={1.9} />,
           keywords: ['new', 'ask', 'study', 'xinjian', '新建', '提问', '探究'],
           onSelect: () => navigate('/learn'),
         },
         {
           id: 'space-learn',
-          group: '§ 02 · 三大书房空间',
-          label: '学习 · 研习案头',
-          description: '分步推演、识图答疑与交互实验',
+          group: '主要页面',
+          label: '学习',
+          description: '分步讲解、识图答疑与互动演示',
           icon: <BookOpenText size={15} strokeWidth={1.8} />,
-          keywords: ['learn', 'study', 'xuexi', '学习', '案头'],
+          keywords: ['learn', 'study', 'xuexi', '学习', '提问'],
           onSelect: () => navigate('/learn'),
         },
         {
           id: 'space-explore',
-          group: '§ 02 · 三大书房空间',
+          group: '主要页面',
           label: '探索 · 科学展馆',
-          description: '浏览数理化可交互仪器标本与公开作品',
+          description: '浏览数理化互动演示与公开作品',
           icon: <Compass size={15} strokeWidth={1.8} />,
           keywords: ['explore', 'gallery', 'tansuo', 'zhanguan', '探索', '展馆', '作品'],
           onSelect: () => navigate('/explore'),
         },
         {
           id: 'mod-graph',
-          group: '§ 02 · 三大书房空间',
-          label: '我的 · 知识星图',
-          description: '漫游概念关联脉络与掌握度星图',
+          group: '主要页面',
+          label: '我的 · 知识图谱',
+          description: '查看知识点关联与掌握情况',
           icon: <Orbit size={15} strokeWidth={1.8} />,
-          keywords: ['me', '我的', '书房', 'graph', 'constellation', 'xingtu', '星图', '图谱'],
+          keywords: ['me', '我的', 'graph', 'constellation', 'xingtu', 'tupu', '星图', '图谱'],
           onSelect: () => navigate('/me'),
         },
         {
           id: 'mod-flashcards',
-          group: '§ 03 · 研习档案与工具',
+          group: '学习工具',
           label: '今日闪卡',
           description: '基于间隔记忆巩固关键定理与模型',
           icon: <Layers size={15} strokeWidth={1.8} />,
@@ -691,8 +699,8 @@ function Session({
         },
         {
           id: 'mod-wrong',
-          group: '§ 03 · 研习档案与工具',
-          label: '错题重做',
+          group: '学习工具',
+          label: '再做一次错题',
           description: '错因归纳与举一反三变式巩固',
           icon: <BookMarked size={15} strokeWidth={1.8} />,
           keywords: ['wrong', 'mistake', 'cuoti', '错题'],
@@ -700,8 +708,8 @@ function Session({
         },
         {
           id: 'mod-notes',
-          group: '§ 03 · 研习档案与工具',
-          label: '讲义与笔记',
+          group: '学习工具',
+          label: '我的笔记',
           description: '整理专题讲义与数学推导笔记',
           icon: <NotebookPen size={15} strokeWidth={1.8} />,
           keywords: ['notes', 'biji', '笔记', '讲义'],
@@ -709,16 +717,16 @@ function Session({
         },
         {
           id: 'mod-vault',
-          group: '§ 03 · 研习档案与工具',
+          group: '学习工具',
           label: '个人资料库与 AI 记忆',
-          description: '检索私有资料切片、透明编辑 AI 记忆并导出可携带库',
+          description: '检索私有资料片段、编辑 AI 记忆并导出备份',
           icon: <Database size={15} strokeWidth={1.8} />,
           keywords: ['vault', 'memory', 'backup', 'ziliaoku', 'jiyi', '资料库', '知识库', '记忆', '备份', '离线'],
           onSelect: () => navigate('/me/vault'),
         },
         {
           id: 'mod-textbooks',
-          group: '§ 03 · 研习档案与工具',
+          group: '学习工具',
           label: 'AI 课本选章精讲',
           description: '按教材章节结构化展开学习',
           icon: <LibraryBig size={15} strokeWidth={1.8} />,
@@ -727,7 +735,7 @@ function Session({
         },
         {
           id: 'mod-exams',
-          group: '§ 03 · 研习档案与工具',
+          group: '学习工具',
           label: '真题与专题测验',
           description: '限时自测与简答题逐点批阅',
           icon: <FileCheck2 size={15} strokeWidth={1.8} />,
@@ -736,7 +744,7 @@ function Session({
         },
         {
           id: 'mod-snap',
-          group: '§ 03 · 研习档案与工具',
+          group: '学习工具',
           label: '拍照识题与巩固',
           description: '上传题目截图或自适应变式练习',
           icon: <ScanLine size={15} strokeWidth={1.8} />,
@@ -745,7 +753,7 @@ function Session({
         },
         {
           id: 'mod-classes',
-          group: '§ 03 · 研习档案与工具',
+          group: '学习工具',
           label: '我的班级',
           description: '查看老师布置的练习与讲义',
           icon: <Users size={15} strokeWidth={1.8} />,
@@ -754,7 +762,7 @@ function Session({
         },
         {
           id: 'mod-provinces',
-          group: '§ 03 · 研习档案与工具',
+          group: '学习工具',
           label: '全国 31 省考情地图',
           description: '对比新课标卷与地方考区命题结构',
           icon: <Map size={15} strokeWidth={1.8} />,
@@ -763,7 +771,7 @@ function Session({
         },
         {
           id: 'mod-labs',
-          group: '§ 03 · 研习档案与工具',
+          group: '学习工具',
           label: '数理化交互实验室',
           description: '直达物理、数学与化学独立演示工坊',
           icon: <FlaskConical size={15} strokeWidth={1.8} />,
@@ -778,7 +786,7 @@ function Session({
       for (const s of meaningfulSessions) {
         list.push({
           id: `session-${s.id}`,
-          group: '§ 04 · 最近研习手稿',
+          group: '最近学习记录',
           label: s.title,
           badge: subjectCn[s.subject] || s.subject,
           icon: <MessageSquare size={14} strokeWidth={1.8} />,
@@ -791,21 +799,31 @@ function Session({
     list.push(
       {
         id: 'env-theme',
-        group: '§ 05 · 书房环境与设置',
-        label: isNightLamp ? '切换至棉纸白昼（Archival Paper）' : '点亮夜读台灯（Night Lamp）',
+        group: '外观与设置',
+        label: isNightLamp ? '切换到浅色纸张' : '切换到深色护眼',
         description: isNightLamp
-          ? '恢复温暖棉纸底色与深碳墨排版'
-          : '切换黑曜石桌面与古铜台灯护眼氛围',
+          ? '浅色暖纸底色，适合白天阅读'
+          : '深色暖灯护眼配色，适合夜间学习',
         icon: isNightLamp ? <Sun size={15} strokeWidth={1.8} /> : <LampDesk size={15} strokeWidth={1.8} />,
-        badge: isNightLamp ? '夜读中' : '纸本',
-        keywords: ['theme', 'paper', 'night', 'lamp', 'dark', 'light', '台灯', '纸本', '主题'],
+        badge: isNightLamp ? '深色' : '浅色',
+        keywords: ['theme', 'paper', 'night', 'lamp', 'dark', 'light', '台灯', '浅色', '深色', '纸张', '主题'],
         onSelect: toggleTheme,
       },
       {
+        id: 'env-font',
+        group: '外观与设置',
+        label: readingFont === 'wenkai' ? '阅读字体：切换为清晰黑体' : '阅读字体：切换为书卷文楷',
+        description: '切换长讲解与笔记正文的阅读字体',
+        icon: <Type size={15} strokeWidth={1.8} />,
+        badge: readingFont === 'wenkai' ? '书卷文楷' : '清晰黑体',
+        keywords: ['font', 'wenkai', 'sans', 'ziti', '字体', '黑体', '文楷', '楷体'],
+        onSelect: toggleReadingFont,
+      },
+      {
         id: 'env-sound',
-        group: '§ 05 · 书房环境与设置',
-        label: feedback.enabled ? '关闭机械触感音效' : '开启机械触感音效',
-        description: '按键轻击与黄铜标尺刻度反馈（纯 Web Audio）',
+        group: '外观与设置',
+        label: feedback.enabled ? '关闭按键音效' : '开启按键音效',
+        description: '按键和滑块的轻触音效反馈',
         icon: feedback.enabled ? <Volume2 size={15} strokeWidth={1.8} /> : <VolumeX size={15} strokeWidth={1.8} />,
         badge: feedback.enabled ? '已开启' : '静音',
         keywords: ['sound', 'audio', 'tactile', 'mute', '音效', '声音', '触感'],
@@ -813,8 +831,8 @@ function Session({
       },
       {
         id: 'env-model',
-        group: '§ 05 · 书房环境与设置',
-        label: '模型与推理接口设置',
+        group: '外观与设置',
+        label: '模型与接口设置',
         description: '配置大模型服务商、订阅或本地模型',
         icon: <Bot size={15} strokeWidth={1.8} />,
         keywords: ['model', 'llm', 'api', 'moxing', '模型', '设置'],
@@ -822,7 +840,7 @@ function Session({
       },
       {
         id: 'env-province',
-        group: '§ 05 · 书房环境与设置',
+        group: '外观与设置',
         label: isTeacher ? '切换教研考区' : '设置考区与年级',
         description: `当前：${shortName(prov?.name || '未设置')}${!isTeacher && user.grade ? ' · ' + user.grade : ''}`,
         icon: <MapPin size={15} strokeWidth={1.8} />,
@@ -831,13 +849,13 @@ function Session({
       },
       {
         id: 'env-server',
-        group: '§ 05 · 书房环境与设置',
+        group: '外观与设置',
         label: '服务器与数据模式（便携 / 云端切换）',
         description: customServerUrl
           ? `远程服务器：${customServerUrl}`
           : serverHealth?.mode === 'production'
-            ? '当前：云端正式多人在线版'
-            : '当前：本机便携模式（OrreryData）',
+            ? '当前：云端在线版'
+            : '当前：本机离线模式（OrreryData）',
         icon: <Server size={15} strokeWidth={1.8} />,
         badge: serverHealth?.mode === 'production' || customServerUrl ? '云端' : '便携',
         keywords: ['server', 'cloud', 'portable', 'fuwuqi', '服务器', '云端', '便携', '安装', '密码'],
@@ -845,11 +863,11 @@ function Session({
       },
       {
         id: 'env-copilot',
-        group: '§ 05 · 书房环境与设置',
-        label: '唤醒伴学助教抽屉',
+        group: '外观与设置',
+        label: '打开 AI 导师',
         description: '随时针对当前页面内容提问答疑',
         icon: <Sparkles size={15} strokeWidth={1.8} />,
-        keywords: ['copilot', 'ai', 'zhujiao', '助教'],
+        keywords: ['copilot', 'ai', 'daoshi', 'zhujiao', '导师', '助教'],
         onSelect: () => askCopilot(),
       },
     )
@@ -862,8 +880,10 @@ function Session({
     isTeacher,
     navigate,
     prov?.name,
+    readingFont,
     recentSessions,
     serverHealth?.mode,
+    toggleReadingFont,
     toggleTheme,
     user.grade,
   ])
@@ -892,14 +912,26 @@ function Session({
           }}
         >
           <History size={15} />
-          <span className="flex-1">最近研习手稿</span>
+          <span className="flex-1">最近学习记录</span>
           {recentSessions.length > 0 && (
-            <span className="text-[11px] text-[var(--muted)] orrery-tabular">
+            <span className="text-[13px] text-[var(--muted)] orrery-tabular">
               {recentSessions.length}
             </span>
           )}
         </button>
       )}
+
+      <button
+        type="button"
+        className="orrery-account-pop__item"
+        onClick={toggleReadingFont}
+      >
+        <Type size={15} />
+        <span className="flex-1">阅读字体</span>
+        <span className="text-caption text-[var(--muted)]">
+          {readingFont === 'wenkai' ? '书卷文楷' : '清晰黑体'}
+        </span>
+      </button>
 
       <button
         type="button"
@@ -922,7 +954,7 @@ function Session({
         }}
       >
         <Bot size={15} />
-        <span>模型与推理设置</span>
+        <span>模型与接口设置</span>
       </button>
 
       <button
@@ -935,7 +967,7 @@ function Session({
       >
         <Server size={15} />
         <span className="flex-1">服务器与数据模式</span>
-        <span className="text-[11px] text-[var(--muted)]">
+        <span className="text-[13px] text-[var(--muted)]">
           {serverHealth?.mode === 'production' || customServerUrl ? '云端' : '便携'}
         </span>
       </button>
@@ -990,25 +1022,26 @@ function Session({
       {allowDemoAuth && (
         <>
           <div className="orrery-account-pop__sep" />
-          <div className="orrery-account-pop__section">§ 身份切换（学生 / 教师）</div>
+          <div className="orrery-account-pop__section">切换身份</div>
           {fallbackUsers.map((u) => (
             <button
               key={u.id}
               type="button"
+              aria-current={user.id === u.id || undefined}
               className="orrery-account-pop__item"
               onClick={() => {
                 closeAccounts()
                 switchUser(u)
               }}
             >
-              <span style={accountInk} className="avatar !w-6 !h-6 !text-[11px] shrink-0">{u.display_name[0]}</span>
-              <span className="flex-1 truncate text-[12.5px]">
+              <span style={accountInk} className="avatar !w-6 !h-6 !text-[13px] shrink-0">{u.display_name[0]}</span>
+              <span className="flex-1 truncate text-[13.5px]">
                 {shortName(u.display_name)}
-                <span className="ml-1.5 text-[11px] text-[var(--muted)]">
+                <span className="ml-1.5 text-[13px] text-[var(--muted)]">
                   {u.role === 'teacher' ? '教师端' : u.grade}
                 </span>
               </span>
-              {user.id === u.id && <Check size={14} className="text-[var(--vermilion)] shrink-0" />}
+              {user.id === u.id && <Check size={15} className="text-[var(--indigo)] shrink-0" />}
             </button>
           ))}
         </>
@@ -1143,8 +1176,8 @@ function Session({
             switchUser(nextUser, token)
             notify(
               isNewAccount
-                ? `欢迎来到你的 Orrery 书房，${shortName(nextUser.display_name)}`
-                : `欢迎回到书房，${shortName(nextUser.display_name)}`,
+                ? `欢迎使用 Orrery，${shortName(nextUser.display_name)}`
+                : `欢迎回来，${shortName(nextUser.display_name)}`,
             )
           }}
         />
@@ -1178,7 +1211,7 @@ function Session({
                 <div className="brand">
                   <BrandMark size={25} className="shrink-0" />
                   <b>Orrery</b>
-                  <span className="badge ml-auto text-[11px]">教研端</span>
+                  <span className="badge ml-auto text-[13px]">教研端</span>
                   <button
                     type="button"
                     className="icon-btn mobile-only"
@@ -1190,7 +1223,7 @@ function Session({
                 </div>
 
                 <nav aria-label="教师导航">
-                  <div className="nav-label">§ 教学与教研</div>
+                  <div className="nav-label">教学与教研</div>
                   {teacherNav.map(([path, label, Icon]) => (
                     <Fragment key={path}>
                       <NavLink
@@ -1264,18 +1297,28 @@ function Session({
                   <button
                     type="button"
                     className="top-btn"
+                    onClick={() => askCopilot()}
+                    title="旁侧 AI 导师"
+                    aria-label="打开旁侧 AI 导师"
+                  >
+                    <Sparkles size={15} className="text-[var(--vermilion)]" />
+                    <span className="hidden sm:inline text-[13px] font-medium text-[var(--ink)]">AI 导师</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="top-btn"
                     onClick={openCommands}
                     title="指令面板 (⌘K)"
                   >
                     <CommandIcon size={15} />
-                    <span className="hidden sm:inline text-xs text-[var(--muted)]">⌘K</span>
+                    <span className="hidden sm:inline text-[13px] text-[var(--muted)]">⌘K</span>
                   </button>
                   <button
                     type="button"
                     className="icon-btn"
                     onClick={toggleTheme}
-                    aria-label={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
-                    title={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
+                    aria-label={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
+                    title={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
                   >
                     <ThemeLampIcon isNightLamp={isNightLamp} />
                   </button>
@@ -1327,14 +1370,14 @@ function Session({
         >
           {!focused && (
             <>
-              {/* Desktop (≥768px) 56px Slim Archival Left Rail */}
-              <aside className="orrery-rail" aria-label="书房主导航">
+              {/* Desktop (≥768px) 56px Slim Left Rail */}
+              <aside className="orrery-rail" aria-label="主导航">
                 <div className="orrery-rail__top">
                   <motion.button
                     type="button"
                     className="orrery-rail__brand"
-                    title="Orrery · 学习案头"
-                    aria-label="Orrery 学习案头"
+                    title="Orrery · 学习"
+                    aria-label="Orrery 学习"
                     whileTap={TAP_PRESS}
                     transition={SPRING_TACTILE}
                     onClick={() => {
@@ -1348,8 +1391,8 @@ function Session({
                   <motion.button
                     type="button"
                     className="orrery-rail__new"
-                    title="开启新探究"
-                    aria-label="开启新探究"
+                    title="新建提问"
+                    aria-label="新建提问"
                     whileTap={TAP_PRESS}
                     transition={SPRING_TACTILE}
                     onClick={() => {
@@ -1361,7 +1404,7 @@ function Session({
                   </motion.button>
                 </div>
 
-                <nav className="orrery-rail__nav" aria-label="三大书房空间">
+                <nav className="orrery-rail__nav" aria-label="主导航栏目">
                   <FolioTabs
                     items={studentSpaces}
                     value={activeSpace}
@@ -1369,7 +1412,7 @@ function Session({
                     variant="rail"
                     accent="vermilion"
                     layoutId="orrery-student-rail"
-                    ariaLabel="学习、探索、我的三大空间"
+                    ariaLabel="学习、探索、我的"
                   />
                 </nav>
 
@@ -1377,8 +1420,21 @@ function Session({
                   <button
                     type="button"
                     className="orrery-rail__btn"
-                    title="书房指令面板 (⌘K)"
-                    aria-label="打开指令面板"
+                    title="旁侧 AI 导师"
+                    aria-label="打开旁侧 AI 导师"
+                    onClick={() => {
+                      feedback.click()
+                      askCopilot()
+                    }}
+                  >
+                    <Sparkles size={16} strokeWidth={1.85} className="text-[var(--vermilion)]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="orrery-rail__btn"
+                    title="快捷指令 (⌘K)"
+                    aria-label="打开快捷指令"
                     onClick={openCommands}
                   >
                     <CommandIcon size={16} strokeWidth={1.8} />
@@ -1388,8 +1444,8 @@ function Session({
                     type="button"
                     className="orrery-rail__btn"
                     data-active={isNightLamp ? 'true' : undefined}
-                    title={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
-                    aria-label={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
+                    title={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
+                    aria-label={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
                     aria-pressed={isNightLamp}
                     onClick={toggleTheme}
                   >
@@ -1403,8 +1459,8 @@ function Session({
                       color: feedback.enabled ? 'color-mix(in srgb, var(--brass) 70%, var(--ink))' : 'var(--ink-2)',
                       background: feedback.enabled ? 'var(--brass-soft)' : undefined,
                     }}
-                    title={feedback.enabled ? '关闭机械触感音效' : '开启机械触感音效'}
-                    aria-label={feedback.enabled ? '关闭机械触感音效' : '开启机械触感音效'}
+                    title={feedback.enabled ? '关闭按键音效' : '开启按键音效'}
+                    aria-label={feedback.enabled ? '关闭按键音效' : '开启按键音效'}
                     aria-pressed={feedback.enabled}
                     onClick={() => feedback.toggleEnabled()}
                   >
@@ -1422,7 +1478,7 @@ function Session({
                     align="end"
                     sideOffset={12}
                     contentClassName="orrery-account-pop"
-                    ariaLabel="个人账户与书房设置"
+                    ariaLabel="个人账户与设置"
                     trigger={
                       <button
                         type="button"
@@ -1464,7 +1520,7 @@ function Session({
                     <button
                       type="button"
                       className="icon-btn"
-                      aria-label={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
+                      aria-label={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
                       onClick={toggleTheme}
                     >
                       <ThemeLampIcon isNightLamp={isNightLamp} />
@@ -1480,7 +1536,7 @@ function Session({
                       trigger={
                         <button
                           type="button"
-                          className="orrery-rail__avatar-btn !mt-0 !w-8 !h-8 !text-xs"
+                          className="orrery-rail__avatar-btn !mt-0 !w-8 !h-8 !text-[13px]"
                           style={accountInk}
                           aria-label="账户与设置"
                         >
@@ -1527,7 +1583,7 @@ function Session({
         includeDefaults={false}
         items={contextCommands ? [...contextCommands, ...commandItems] : commandItems}
         theme={theme}
-        placeholder="搜索书房空间、学科档案、最近研习、夜读台灯或设置…"
+        placeholder="搜索页面、资料、最近记录、字体或设置…"
       />
 
       {/* Clean On-Demand Recent Study Sessions Drawer */}
@@ -1536,12 +1592,10 @@ function Session({
           open={historyDrawerOpen}
           onOpenChange={setHistoryDrawerOpen}
           direction="left"
-          sectionMarker="§ 研习档案"
-          title="最近研习手稿"
-          description="点按任意一页即可回到原推导进度与互动仪器"
+          title="最近学习记录"
         >
           {recentSessions.length === 0 ? (
-            <Empty title="尚无研习记录" description="在学习案头提出第一个问题后，手稿会自动收录于此。" />
+            <Empty title="还没有学习记录" description="提问后，历史记录会自动保存在这里。" />
           ) : (
             <div className="orrery-session-list">
               {recentSessions.map((s) => {
@@ -1559,7 +1613,7 @@ function Session({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <BookOpen size={14} className="text-[var(--muted)] shrink-0" />
-                      <span className="truncate text-[13.5px]">
+                      <span className="truncate text-[14px]">
                         <MathText text={s.title} />
                       </span>
                     </div>

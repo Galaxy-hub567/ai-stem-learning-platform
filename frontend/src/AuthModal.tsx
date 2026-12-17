@@ -209,12 +209,11 @@ export default function AuthModal({
         if (!next && !busy && !required) onClose()
       }}
       size="sm"
-      sectionMarker="§ 个人书房"
-      title={isRegister ? '创建书房账号' : '登录 Orrery'}
+      title={isRegister ? '创建账号' : '登录 Orrery'}
       description={
         isRegister
-          ? '配置身份与考区，同步专属知识星图与讲义档案'
-          : '进入你的私密数理化书房，继续上次研习进度'
+          ? '选择身份与省份，同步你的知识图谱和笔记'
+          : '输入账号密码继续学习'
       }
       disablePointerDismissal={busy || required}
     >
@@ -238,7 +237,7 @@ export default function AuthModal({
         <fieldset className="space-y-3.5" disabled={busy}>
           {isRegister && (
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-[var(--ink-2)]">
+              <span className="block text-caption font-medium text-[var(--ink-2)]">
                 身份
               </span>
               <SegmentedControl
@@ -258,7 +257,7 @@ export default function AuthModal({
           <div className="space-y-1">
             <label
               htmlFor="orrery-auth-username"
-              className="block text-xs font-medium text-[var(--ink-2)]"
+              className="block text-caption font-medium text-[var(--ink-2)]"
             >
               用户名
             </label>
@@ -282,7 +281,7 @@ export default function AuthModal({
             {fieldErrors.username && (
               <p
                 role="alert"
-                className="flex items-center gap-1.5 text-xs text-[var(--crimson)] pt-0.5"
+                className="flex items-center gap-1.5 text-caption text-[var(--crimson)] pt-0.5"
               >
                 <CircleAlert size={13} className="shrink-0" />
                 <span>{fieldErrors.username}</span>
@@ -294,7 +293,7 @@ export default function AuthModal({
           <div className="space-y-1">
             <label
               htmlFor="orrery-auth-password"
-              className="block text-xs font-medium text-[var(--ink-2)]"
+              className="block text-caption font-medium text-[var(--ink-2)]"
             >
               密码
             </label>
@@ -329,7 +328,7 @@ export default function AuthModal({
             {fieldErrors.password && (
               <p
                 role="alert"
-                className="flex items-center gap-1.5 text-xs text-[var(--crimson)] pt-0.5"
+                className="flex items-center gap-1.5 text-caption text-[var(--crimson)] pt-0.5"
               >
                 <CircleAlert size={13} className="shrink-0" />
                 <span>{fieldErrors.password}</span>
@@ -343,7 +342,7 @@ export default function AuthModal({
               <div className="space-y-1">
                 <label
                   htmlFor="orrery-auth-displayname"
-                  className="block text-xs font-medium text-[var(--ink-2)]"
+                  className="block text-caption font-medium text-[var(--ink-2)]"
                 >
                   昵称
                 </label>
@@ -365,7 +364,7 @@ export default function AuthModal({
                 {fieldErrors.display_name && (
                   <p
                     role="alert"
-                    className="flex items-center gap-1.5 text-xs text-[var(--crimson)] pt-0.5"
+                    className="flex items-center gap-1.5 text-caption text-[var(--crimson)] pt-0.5"
                   >
                     <CircleAlert size={13} className="shrink-0" />
                     <span>{fieldErrors.display_name}</span>
@@ -376,7 +375,7 @@ export default function AuthModal({
               <div className="space-y-1.5">
                 <label
                   htmlFor="orrery-auth-province"
-                  className="block text-xs font-medium text-[var(--ink-2)]"
+                  className="block text-caption font-medium text-[var(--ink-2)]"
                 >
                   {role === 'teacher' ? '教研参考考区' : '目标考区'}
                 </label>
@@ -395,7 +394,7 @@ export default function AuthModal({
 
               {role === 'student' && (
                 <div className="space-y-1.5">
-                  <span className="block text-xs font-medium text-[var(--ink-2)]">
+                  <span className="block text-caption font-medium text-[var(--ink-2)]">
                     当前年级
                   </span>
                   <SegmentedControl
@@ -441,7 +440,7 @@ export default function AuthModal({
             type="button"
             disabled={busy}
             aria-expanded={showDemo}
-            className="w-full flex items-center justify-center gap-1.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+            className="w-full flex items-center justify-center gap-1.5 py-1 text-caption text-[var(--muted)] hover:text-[var(--ink)] transition-colors cursor-pointer"
             onClick={() => setShowDemo((v) => !v)}
           >
             <span>体验演示账号</span>
@@ -464,7 +463,7 @@ export default function AuthModal({
                 className="overflow-hidden"
               >
                 <div className="pt-2.5 space-y-2">
-                  <p className="text-center text-[11.5px] text-[var(--muted)]">
+                  <p className="text-center text-caption text-[var(--muted)]">
                     内置示例档案，免注册快速预览（默认密码 123456）
                   </p>
                   <div className="grid grid-cols-2 gap-2">
@@ -503,7 +502,7 @@ export default function AuthModal({
             <button
               type="button"
               disabled={busy}
-              className="text-xs text-[var(--muted)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+              className="text-caption text-[var(--muted)] hover:text-[var(--ink)] transition-colors cursor-pointer"
               onClick={onOpenServerSettings}
             >
               切换服务器地址 / 本机便携模式

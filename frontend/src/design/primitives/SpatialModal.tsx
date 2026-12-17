@@ -12,7 +12,7 @@ export interface SpatialModalProps {
   onOpenChange: (open: boolean) => void
   title?: React.ReactNode
   description?: React.ReactNode
-  /** Optional vermilion section index badge, e.g. `§ 02` */
+  /** Legacy optional section label prop (kept for backwards compatibility; no longer rendered) */
   sectionMarker?: string
   headerExtra?: React.ReactNode
   footer?: React.ReactNode
@@ -41,7 +41,7 @@ export function SpatialModal({
   onOpenChange,
   title,
   description,
-  sectionMarker,
+  sectionMarker: _sectionMarker,
   headerExtra,
   footer,
   size = 'md',
@@ -82,7 +82,7 @@ export function SpatialModal({
     actionsRef.current?.unmount()
   }, [])
 
-  const hasHeader = Boolean(title || description || sectionMarker || headerExtra || showClose)
+  const hasHeader = Boolean(title || description || headerExtra || showClose)
 
   return (
     <Dialog.Root
@@ -124,9 +124,6 @@ export function SpatialModal({
                 {hasHeader && (
                   <div className="orrery-modal__header">
                     <div className="orrery-modal__heading">
-                      {sectionMarker && (
-                        <span className="orrery-section-num">{sectionMarker}</span>
-                      )}
                       {title !== undefined && title !== null && (
                         <Dialog.Title className="orrery-modal__title">
                           {title}
@@ -208,7 +205,7 @@ export function SpatialDrawer({
   direction = 'bottom',
   title,
   description,
-  sectionMarker,
+  sectionMarker: _sectionMarker,
   footer,
   showClose = true,
   showHandle,
@@ -252,7 +249,7 @@ export function SpatialDrawer({
 
   const resolvedShowHandle =
     showHandle ?? (direction === 'bottom' || direction === 'top')
-  const hasVisibleHeader = Boolean(title || description || sectionMarker || showClose)
+  const hasVisibleHeader = Boolean(title || description || showClose)
 
   return (
     <Dialog.Root
@@ -301,9 +298,6 @@ export function SpatialDrawer({
                 {hasVisibleHeader ? (
                   <div className="orrery-modal__header">
                     <div className="orrery-modal__heading">
-                      {sectionMarker && (
-                        <span className="orrery-section-num">{sectionMarker}</span>
-                      )}
                       {title !== undefined && title !== null ? (
                         <Dialog.Title className="orrery-modal__title">
                           {title}

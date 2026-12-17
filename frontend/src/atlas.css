@@ -174,7 +174,7 @@
 .archive small,
 .pair small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 400;
 }
 .archive button:is(:hover, [aria-pressed='true']) {
@@ -248,7 +248,7 @@
   margin-top: auto;
 }
 .graph-legend {
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--secondary);
   gap: 14px;
 }

@@ -69,6 +69,18 @@ export interface LLMCatalog {
   models: CatalogModel[]
 }
 
+export interface ModelSessionOverride {
+  provider: string
+  model_name: string
+  reasoning_effort: string
+  onSelect: (next: {
+    provider: string
+    model_name: string
+    label: string
+    reasoning_effort: string
+  }) => void
+}
+
 const EFFORTS = ['low', 'medium', 'high'] as const
 type Effort = (typeof EFFORTS)[number]
 
@@ -88,10 +100,12 @@ export default function ModelSwitcher({
   onChanged,
   align = 'up',
   compact = false,
+  sessionOverride,
 }: {
   onChanged?: () => void
   align?: 'up' | 'down'
   compact?: boolean
+  sessionOverride?: ModelSessionOverride
 }) {
   const { settings, notify } = useWorkspace()
   const [catalog, setCatalog] = useState<LLMCatalog>()
@@ -123,11 +137,45 @@ export default function ModelSwitcher({
   }, [open])
 
   const active = catalog?.active
-  const effort: Effort = EFFORTS.includes(
-    (active?.reasoning_effort as Effort) || 'medium',
+  const globalConfigured = Boolean(active && active.source !== 'unconfigured')
+
+  const effectiveProvider = sessionOverride
+    ? sessionOverride.provider || (globalConfigured ? active?.provider ?? '' : '')
+    : globalConfigured
+      ? active?.provider ?? ''
+      : ''
+  const effectiveModelName = sessionOverride
+    ? sessionOverride.model_name || (globalConfigured ? active?.model_name ?? '' : '')
+    : globalConfigured
+      ? active?.model_name ?? ''
+      : ''
+
+  const rawEffort = (
+    sessionOverride
+      ? sessionOverride.reasoning_effort || active?.reasoning_effort || 'medium'
+      : active?.reasoning_effort || 'medium'
+  ) as Effort
+  const effort: Effort = EFFORTS.includes(rawEffort) ? rawEffort : 'medium'
+
+  const isUnconfigured = sessionOverride
+    ? !effectiveProvider || !effectiveModelName
+    : !globalConfigured
+
+  const matchedModel = (catalog?.models ?? []).find(
+    (m) => m.provider === effectiveProvider && m.model_id === effectiveModelName,
   )
-    ? ((active?.reasoning_effort as Effort) ?? 'medium')
-    : 'medium'
+  const effectiveDisplayName = matchedModel?.label || effectiveModelName
+
+  function isRowActive(m: CatalogModel): boolean {
+    if (sessionOverride) {
+      return (
+        !isUnconfigured &&
+        m.provider === effectiveProvider &&
+        m.model_id === effectiveModelName
+      )
+    }
+    return m.active
+  }
 
   async function pickModel(m: CatalogModel) {
     if (!m.available) {
@@ -138,6 +186,18 @@ export default function ModelSwitcher({
           ? '请先在设置中点击「连接 ChatGPT 账号」完成授权'
           : `请先在模型设置中配置 ${m.provider_name} 密钥后即可切换至 ${m.model_id}`,
       )
+      return
+    }
+    if (sessionOverride) {
+      sessionOverride.onSelect({
+        provider: m.provider,
+        model_name: m.model_id,
+        label: m.label,
+        reasoning_effort: effort,
+      })
+      setOpen(false)
+      onChanged?.()
+      notify(`已为当前对话切换至 ${m.label}`)
       return
     }
     setBusy(true)
@@ -161,12 +221,24 @@ export default function ModelSwitcher({
   }
 
   async function setEffortValue(next: Effort) {
-    if (!active || active.source === 'unconfigured') {
+    if (isUnconfigured) {
       setOpen(false)
       settings('model')
       return
     }
     if (next === effort) return
+    if (sessionOverride) {
+      sessionOverride.onSelect({
+        provider: effectiveProvider,
+        model_name: effectiveModelName,
+        label: effectiveDisplayName,
+        reasoning_effort: next,
+      })
+      onChanged?.()
+      notify(`思考深度已切换为「${EFFORT_LABEL[next]}」`)
+      return
+    }
+    if (!active) return
     setBusy(true)
     try {
       await api.post('/api/llm/switch', {
@@ -200,20 +272,23 @@ export default function ModelSwitcher({
     )
   })
   const sorted = [...filtered].sort((a, b) => {
-    if (a.active !== b.active) return a.active ? -1 : 1
+    const aActive = isRowActive(a)
+    const bActive = isRowActive(b)
+    if (aActive !== bActive) return aActive ? -1 : 1
     if (a.available !== b.available) return a.available ? -1 : 1
     if (a.channel !== b.channel) return a.channel === 'subscription' ? -1 : 1
     return 0
   })
 
-  const isUnconfigured = !active || active.source === 'unconfigured'
   const currentLabel = isUnconfigured
     ? compact
       ? '配置模型'
       : '未连接模型（点击接入）'
-    : compact
-      ? '模型'
-      : active.model_name
+    : sessionOverride
+      ? effectiveDisplayName
+      : compact
+        ? '模型'
+        : effectiveModelName
 
   return (
     <div className="lh-switcher">
@@ -228,7 +303,7 @@ export default function ModelSwitcher({
         trigger={
           <button
             type="button"
-            className="lh-pill"
+            className="lh-pill !text-[13px]"
             style={
               isUnconfigured
                 ? {
@@ -243,7 +318,7 @@ export default function ModelSwitcher({
             title={
               isUnconfigured
                 ? '点击配置推理模型'
-                : `当前模型：${active.model_name}（${EFFORT_LABEL[effort]}）`
+                : `当前模型：${effectiveDisplayName}（${EFFORT_LABEL[effort]}）`
             }
           >
             <Sparkles
@@ -252,7 +327,7 @@ export default function ModelSwitcher({
                 color: isUnconfigured ? 'var(--brass)' : 'var(--indigo)',
               }}
             />
-            <span className="truncate max-w-[140px]">{currentLabel}</span>
+            <span className="truncate max-w-[152px]">{currentLabel}</span>
             <ChevronDown
               size={13}
               className={
@@ -274,7 +349,7 @@ export default function ModelSwitcher({
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2 text-xs">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2 text-[13px]">
           <span className="text-[var(--muted)]">思考深度</span>
           <SegmentedControl
             ariaLabel="切换思考深度"
@@ -285,7 +360,11 @@ export default function ModelSwitcher({
             }}
             size="xs"
             tone="indigo"
-            layoutId="orrery-switcher-effort"
+            layoutId={
+              sessionOverride
+                ? 'orrery-switcher-effort-session'
+                : 'orrery-switcher-effort'
+            }
           />
         </div>
 
@@ -293,50 +372,53 @@ export default function ModelSwitcher({
           {sorted.length === 0 ? (
             <div className="lh-pop-empty">未找到匹配模型</div>
           ) : (
-            sorted.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                disabled={busy}
-                className={
-                  'lh-model-row cursor-pointer' +
-                  (m.active ? ' is-active' : '') +
-                  (!m.available ? ' is-locked' : '')
-                }
-                onClick={() => void pickModel(m)}
-              >
-                <div className="lh-mr-left">
-                  <div className="lh-mr-title">
-                    <span className="truncate">{m.label}</span>
-                    {m.active && (
-                      <Check
-                        size={13}
-                        className="shrink-0"
-                        style={{ color: 'var(--emerald)' }}
-                      />
-                    )}
+            sorted.map((m) => {
+              const rowActive = isRowActive(m)
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={busy}
+                  className={
+                    'lh-model-row cursor-pointer' +
+                    (rowActive ? ' is-active' : '') +
+                    (!m.available ? ' is-locked' : '')
+                  }
+                  onClick={() => void pickModel(m)}
+                >
+                  <div className="lh-mr-left">
+                    <div className="lh-mr-title">
+                      <span className="truncate">{m.label}</span>
+                      {rowActive && (
+                        <Check
+                          size={13}
+                          className="shrink-0"
+                          style={{ color: 'var(--emerald)' }}
+                        />
+                      )}
+                    </div>
+                    <div className="lh-mr-sub">
+                      {m.provider_name} · {m.model_id}
+                    </div>
                   </div>
-                  <div className="lh-mr-sub">
-                    {m.provider_name} · {m.model_id}
+                  <div className="lh-mr-right">
+                    <span
+                      className={
+                        'lh-mr-price ' +
+                        (m.channel === 'subscription' ? 'is-sub' : '')
+                      }
+                    >
+                      {m.available
+                        ? m.price
+                        : m.provider === 'chatgpt_oauth'
+                          ? '前往授权'
+                          : '未配置密钥'}
+                    </span>
+                    <span className="lh-mr-ctx">{m.context}</span>
                   </div>
-                </div>
-                <div className="lh-mr-right">
-                  <span
-                    className={
-                      'lh-mr-price ' +
-                      (m.channel === 'subscription' ? 'is-sub' : '')
-                    }
-                  >
-                    {m.available
-                      ? m.price
-                      : m.provider === 'chatgpt_oauth'
-                        ? '前往授权'
-                        : '未配置密钥'}
-                  </span>
-                  <span className="lh-mr-ctx">{m.context}</span>
-                </div>
-              </button>
-            ))
+                </button>
+              )
+            })
           )}
         </div>
 
@@ -344,7 +426,7 @@ export default function ModelSwitcher({
           <span className="truncate">
             {isUnconfigured
               ? '当前：内置演示引擎'
-              : `${active.model_name} · ${EFFORT_LABEL[effort]}`}
+              : `${effectiveDisplayName} · ${EFFORT_LABEL[effort]}${sessionOverride ? ' · 仅本会话' : ''}`}
           </span>
           <button
             type="button"
@@ -363,7 +445,7 @@ export default function ModelSwitcher({
       {!compact && (
         <button
           type="button"
-          className="lh-pill lh-effort"
+          className="lh-pill lh-effort !text-[13px]"
           disabled={busy}
           onClick={() => void cycleEffort()}
           title="点击切换思考深度（快速 / 标准 / 深度）"

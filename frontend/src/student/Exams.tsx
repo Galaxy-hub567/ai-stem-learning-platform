@@ -297,7 +297,7 @@ function Library() {
       {/* Style C Editorial Masthead */}
       <header className="space-y-4 border-b border-[var(--line)] pb-5 pt-1">
         <div className="flex items-center justify-between gap-4">
-          <div className="orrery-section-num">§ 专题与真题测验</div>
+          <div className="orrery-section-num">专题与真题测验</div>
           <Link
             to="/explore"
             className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--indigo)]"
@@ -415,7 +415,7 @@ function Library() {
                 可选试卷清单
               </h2>
               {quizzes.data && (
-                <span className="orrery-tabular text-xs text-[var(--muted)]">
+                <span className="orrery-tabular text-caption text-[var(--muted)]">
                   显示 {visibleQuizzes.length} 套
                 </span>
               )}
@@ -453,7 +453,7 @@ function Library() {
                             <MathText text={q.title} />
                           </h3>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-[18px] text-xs text-[var(--muted)]">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-[18px] text-caption text-[var(--muted)]">
                           <span className="font-medium text-[var(--ink-2)]">
                             {subjects[q.subject] ?? q.subject}
                           </span>
@@ -468,7 +468,7 @@ function Library() {
                           {q.source_origin && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)]/70 px-1.5 py-0.5 text-[11px] text-[var(--ink-2)]">
+                              <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)]/70 px-1.5 py-0.5 text-caption text-[var(--ink-2)]">
                                 {q.source_origin}
                               </span>
                             </>
@@ -477,7 +477,7 @@ function Library() {
                       </div>
 
                       <div className="flex items-center justify-between gap-4 pl-[18px] sm:justify-end sm:pl-0">
-                        <div className="orrery-tabular text-right text-xs text-[var(--muted)]">
+                        <div className="orrery-tabular text-right text-caption text-[var(--muted)]">
                           <span className="font-medium text-[var(--ink-2)]">
                             {q.question_count} 题
                           </span>
@@ -517,7 +517,7 @@ function Library() {
                 <button
                   type="button"
                   onClick={() => setTab('history')}
-                  className="inline-flex items-center gap-0.5 text-xs font-medium text-[var(--indigo)] hover:text-[var(--vermilion)]"
+                  className="inline-flex items-center gap-0.5 text-caption font-medium text-[var(--indigo)] hover:text-[var(--vermilion)]"
                 >
                   全部 {dedupedHistory.length} 条
                   <ChevronRight size={13} />
@@ -549,12 +549,12 @@ function Library() {
                       <div className="line-clamp-2 text-[13.5px] font-medium leading-snug text-[var(--ink)] group-hover:text-[var(--indigo)]">
                         <MathText text={row.quiz_title} />
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--muted)]">
+                      <div className="flex flex-wrap items-center gap-1.5 text-caption text-[var(--muted)]">
                         <span>{row.mode === 'remediation' ? '错题巩固' : subjects[row.subject]}</span>
                         <span aria-hidden="true">·</span>
                         <span className="orrery-tabular">{dateLabel(row.submitted_at)}</span>
                         {row.duplicateCount > 1 && (
-                          <span className="rounded-[var(--radius-xs)] border border-[var(--line)] px-1 text-[10.5px]">
+                          <span className="rounded-[var(--radius-xs)] border border-[var(--line)] px-1 text-caption">
                             ×{row.duplicateCount}
                           </span>
                         )}
@@ -562,7 +562,7 @@ function Library() {
                     </div>
                     <div className="shrink-0 text-right orrery-tabular">
                       {row.status === 'pending_short_grading' ? (
-                        <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]">
+                        <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 text-caption text-[var(--muted)]">
                           待批改
                         </span>
                       ) : (
@@ -572,7 +572,7 @@ function Library() {
                             <span className="font-normal text-[var(--muted)]">/{row.max_score}</span>
                           </div>
                           <div
-                            className="text-[11.5px] font-medium"
+                            className="text-caption font-medium"
                             style={{
                               color:
                                 row.accuracy_pct >= 80
@@ -627,12 +627,12 @@ function Library() {
                         <MathText text={row.quiz_title} />
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 pl-4 text-xs text-[var(--muted)]">
+                    <div className="flex flex-wrap items-center gap-2 pl-4 text-caption text-[var(--muted)]">
                       <span>{row.mode === 'remediation' ? '错题巩固' : subjects[row.subject]}</span>
                       <span aria-hidden="true">·</span>
                       <span className="orrery-tabular">{dateLabel(row.submitted_at)}</span>
                       {row.duplicateCount > 1 && (
-                        <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--ink-2)]">
+                        <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 text-caption text-[var(--ink-2)]">
                           合并 {row.duplicateCount} 次同分提交
                         </span>
                       )}
@@ -646,12 +646,12 @@ function Library() {
                       <div className="text-right">
                         <div className="text-[15px] font-semibold text-[var(--ink)]">
                           {row.total_score}{' '}
-                          <span className="text-xs font-normal text-[var(--muted)]">
+                          <span className="text-caption font-normal text-[var(--muted)]">
                             / {row.max_score}
                           </span>
                         </div>
                         <div
-                          className="text-xs font-medium"
+                          className="text-caption font-medium"
                           style={{
                             color:
                               row.accuracy_pct >= 80
@@ -990,7 +990,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
         <aside className="card exam-sheet" data-scroll-area="true">
           <div className="flex items-center justify-between">
             <h2 className="section-title">答题卡</h2>
-            <span className="orrery-tabular text-xs text-[var(--muted)]">共 {total} 题</span>
+            <span className="orrery-tabular text-caption text-[var(--muted)]">共 {total} 题</span>
           </div>
           <div className="exam-grid">
             {questions.map((item, i) => {
@@ -1102,7 +1102,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
             </div>
           </section>
 
-          <div className="space-y-1 text-center text-xs text-[var(--muted)]">
+          <div className="space-y-1 text-center text-caption text-[var(--muted)]">
             <p className="m-0 leading-5">
               ← / → 切换题目{q.q_type === 'mcq' && ' · 1–4 或 A–D 选择答案'} · F 标记或取消存疑
             </p>
@@ -1226,7 +1226,7 @@ function Review({ id }: { id: number }) {
       {/* Masthead */}
       <header className="space-y-3 border-b border-[var(--line)] pb-5 pt-1">
         <div className="flex items-center justify-between gap-4">
-          <div className="orrery-section-num">§ 测验复盘与错题归因</div>
+          <div className="orrery-section-num">测验复盘与错题归因</div>
           <TactileButton
             variant="ghost"
             size="sm"
@@ -1246,7 +1246,7 @@ function Review({ id }: { id: number }) {
               <MathText text={data?.quiz_title || '测验结果'} />
             </h1>
             {data && (
-              <p className="m-0 text-xs text-[var(--muted)] orrery-tabular">
+              <p className="m-0 text-caption text-[var(--muted)] orrery-tabular">
                 {subjects[data.subject] ?? data.subject} · {dateLabel(data.submitted_at)} · 共{' '}
                 {data.answers.length} 题
               </p>
@@ -1256,7 +1256,7 @@ function Review({ id }: { id: number }) {
           {data && (
             <div className="flex shrink-0 items-baseline gap-7 orrery-tabular">
               <div>
-                <div className="text-[11.5px] text-[var(--muted)]">
+                <div className="text-caption text-[var(--muted)]">
                   {pending ? '当前得分' : '总得分'}
                 </div>
                 <div className="mt-0.5 text-[24px] font-semibold leading-none text-[var(--ink)]">
@@ -1267,7 +1267,7 @@ function Review({ id }: { id: number }) {
                 </div>
               </div>
               <div>
-                <div className="text-[11.5px] text-[var(--muted)]">
+                <div className="text-caption text-[var(--muted)]">
                   {pending ? '当前得分率' : '得分率'}
                 </div>
                 <div
@@ -1336,7 +1336,7 @@ function Review({ id }: { id: number }) {
                     </span>{' '}
                     题值得复盘
                   </h2>
-                  <p className="m-0 text-xs text-[var(--muted)] orrery-tabular">
+                  <p className="m-0 text-caption text-[var(--muted)] orrery-tabular">
                     答对 {correctCount} 题 · 失分 {missedEntries.length} 题
                     {pendingCount > 0 ? ` · 待批改 ${pendingCount} 题` : ''}
                     {weakPoints.length > 0 && (
@@ -1347,7 +1347,7 @@ function Review({ id }: { id: number }) {
                     )}
                   </p>
                 </div>
-                <span className="text-xs text-[var(--muted)]">点击题号直达错题解析</span>
+                <span className="text-caption text-[var(--muted)]">点击题号直达错题解析</span>
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -1356,7 +1356,7 @@ function Review({ id }: { id: number }) {
                     key={item.answer_id}
                     type="button"
                     onClick={() => jumpToAnswer(item.answer_id)}
-                    className="inline-flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 py-1.5 text-xs text-[var(--ink)] transition-colors hover:border-[var(--vermilion)] hover:bg-[var(--vermilion-soft)]"
+                    className="inline-flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 py-1.5 text-caption text-[var(--ink)] transition-colors hover:border-[var(--vermilion)] hover:bg-[var(--vermilion-soft)]"
                   >
                     <span className="orrery-tabular font-semibold text-[var(--vermilion)]">
                       第 {order} 题
@@ -1397,7 +1397,7 @@ function Review({ id }: { id: number }) {
                 tone="vermilion"
                 ariaLabel="复盘筛选"
               />
-              <span className="text-xs text-[var(--muted)]">
+              <span className="text-caption text-[var(--muted)]">
                 {activeFilter === 'mistakes'
                   ? '默认优先聚焦失分题目，随时可切换查看全卷'
                   : '正在按原卷题号顺序查看全部题目'}

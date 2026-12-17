@@ -311,13 +311,12 @@ export default function DrawingPadModal({
         if (!next) onClose()
       }}
       size="xl"
-      sectionMarker="§ 手绘草图"
       title="受力图与几何草图板"
-      description="绘制受力分析矢量、几何辅助线或分子结构草图，附入讲堂由 Orrery 识图点评"
+      description="画好受力分析、几何辅助线或分子结构后附入提问。"
       bodyClassName="!p-0"
       footer={
         <div className="w-full flex items-center justify-between gap-3 flex-wrap">
-          <span className="text-xs text-[var(--muted)] orrery-tabular">
+          <span className="text-caption text-[var(--muted)] orrery-tabular">
             已绘制 {strokes.length} 笔 · 支持鼠标或触控笔绘制（Ctrl + Z 撤销）
           </span>
           <div className="flex items-center gap-2">

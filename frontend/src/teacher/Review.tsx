@@ -457,7 +457,7 @@ export default function Review() {
       <header className="tw-masthead">
         <div className="tw-masthead__copy">
           <div className="tw-masthead__kicker">
-            <span className="orrery-section-num">§ 批阅工作台</span>
+            <span className="orrery-section-num">批阅工作台</span>
           </div>
           <h1 className="tw-masthead__title">答卷复核</h1>
           <p className="tw-masthead__desc">
@@ -465,7 +465,7 @@ export default function Review() {
           </p>
         </div>
         <div className="tw-masthead__actions">
-          <div className="hidden xl:flex items-center gap-2 text-xs muted mr-2">
+          <div className="hidden xl:flex items-center gap-2 text-caption muted mr-2">
             <span className="inline-flex items-center gap-1">
               <kbd className="tw-kbd">J</kbd>
               <kbd className="tw-kbd">K</kbd>
@@ -511,7 +511,7 @@ export default function Review() {
           {/* Compact Top Workbench Bar */}
           <div className="tw-review-bar">
             <div className="tw-review-bar__left">
-              <span className="text-xs font-medium muted shrink-0">当前试卷</span>
+              <span className="text-caption font-medium muted shrink-0">当前试卷</span>
               <div className="tw-review-bar__quiz">
                 <SearchCombobox
                   size="sm"
@@ -524,7 +524,7 @@ export default function Review() {
                   emptyText="未找到匹配试卷"
                 />
               </div>
-              <span className="text-xs muted orrery-tabular hidden sm:inline">
+              <span className="text-caption muted orrery-tabular hidden sm:inline">
                 {subjects[selectedQuiz.subject]} · {provinceName(selectedQuiz.province_code)} ·{' '}
                 {selectedQuiz.question_count} 题
               </span>
@@ -563,10 +563,9 @@ export default function Review() {
               <aside className="tw-review-col" aria-label="学生答卷队列">
                 <div className="tw-review-col__head">
                   <span className="tw-review-col__title">
-                    <span className="orrery-section-num">§ 01</span>
                     <span>学生答卷</span>
                   </span>
-                  <span className="font-mono text-xs muted orrery-tabular">
+                  <span className="font-mono text-caption muted orrery-tabular">
                     {activeSubIndex >= 0 ? `${activeSubIndex + 1}/` : ''}
                     {filteredSubmissions.length}
                   </span>
@@ -585,7 +584,7 @@ export default function Review() {
                 </div>
                 <div className="tw-review-col__scroll" data-scroll-area="true">
                   {!filteredSubmissions.length ? (
-                    <div className="p-4 text-center text-xs muted">当前筛选条件下无匹配答卷</div>
+                    <div className="p-4 text-center text-caption muted">当前筛选条件下无匹配答卷</div>
                   ) : (
                     filteredSubmissions.map((s) => {
                       const active = s.submission_id === activeSubId
@@ -616,10 +615,10 @@ export default function Review() {
                           <div className="tw-sub-row__score">
                             <div className="text-[13px] font-semibold text-[var(--ink)]">
                               {s.total_score}
-                              <span className="font-normal muted text-[11.5px]"> / {s.max_score}</span>
+                              <span className="font-normal muted text-caption"> / {s.max_score}</span>
                             </div>
                             <div
-                              className="text-[11px]"
+                              className="text-caption"
                               style={{ color: isPending ? 'var(--vermilion)' : 'var(--muted)' }}
                             >
                               {isPending ? '简答待复核' : `${s.accuracy_pct}%`}
@@ -652,7 +651,7 @@ export default function Review() {
                           {paper.student_name}
                         </span>
                         <Status status={paper.status} />
-                        <span className="text-xs muted orrery-tabular hidden sm:inline">
+                        <span className="text-caption muted orrery-tabular hidden sm:inline">
                           {localDate(paper.submitted_at, true)}
                         </span>
                       </div>
@@ -718,7 +717,7 @@ export default function Review() {
                             />
                             <span>{idx + 1}</span>
                             {ans.q_type === 'short' && (
-                              <span className="text-[10px] opacity-80">简</span>
+                              <span className="text-caption opacity-80">简</span>
                             )}
                           </button>
                         )
@@ -753,10 +752,10 @@ export default function Review() {
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--line)]">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="orrery-section-num">
-                              § {String(activeQIndex + 1).padStart(2, '0')}
+                              第 {activeQIndex + 1} 题
                             </span>
                             <span className="badge">{activeIsShort ? '简答题' : '选择题'}</span>
-                            <span className="text-xs muted">
+                            <span className="text-caption muted">
                               <MathText text={activeAnswer.knowledge_point} />
                             </span>
                           </div>
@@ -796,7 +795,7 @@ export default function Review() {
                               return (
                                 <div key={idx} className={cls}>
                                   <strong
-                                    className="font-mono text-xs mt-0.5 shrink-0"
+                                    className="font-mono text-caption mt-0.5 shrink-0"
                                     style={{
                                       color: isCorrectOpt
                                         ? 'var(--emerald)'
@@ -820,7 +819,7 @@ export default function Review() {
                         <div className="tw-answer-box tw-answer-box--student">
                           <div className="tw-answer-box__label">
                             <span>学生原始作答</span>
-                            <span className="font-mono text-[11px]">{paper.student_name}</span>
+                            <span className="font-mono text-caption">{paper.student_name}</span>
                           </div>
                           <div className="leading-7 text-[var(--ink)] whitespace-pre-wrap">
                             <MathText text={activeAnswer.student_answer || '（未作答）'} />
@@ -840,7 +839,7 @@ export default function Review() {
                         {/* Explanation */}
                         {activeAnswer.explanation && (
                           <div className="teacher-inset">
-                            <div className="text-xs font-semibold muted mb-2">试题解析</div>
+                            <div className="text-caption font-semibold muted mb-2">试题解析</div>
                             <div className="text-[13.5px] leading-7 text-[var(--ink-2)]">
                               <MathText text={activeAnswer.explanation} />
                             </div>
@@ -856,7 +855,6 @@ export default function Review() {
               <aside className="tw-review-col tw-review-col--rubric" aria-label="评分标准与快速调分">
                 <div className="tw-review-col__head">
                   <span className="tw-review-col__title">
-                    <span className="orrery-section-num">§ 03</span>
                     <span>采分与核分</span>
                   </span>
                   {activeAnswer &&
@@ -875,22 +873,22 @@ export default function Review() {
                 </div>
 
                 {!activeAnswer ? (
-                  <div className="p-5 text-xs muted text-center">选择答卷后可在此核对采分点并调分</div>
+                  <div className="p-5 text-caption muted text-center">选择答卷后可在此核对采分点并调分</div>
                 ) : (
                   <>
                     <div className="tw-review-col__scroll" data-scroll-area="true">
                       <div className="tw-rubric-body">
                         {/* AI Grading & Feedback Record */}
                         <div className="tw-callout">
-                          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--ink)]">
+                          <div className="flex items-center justify-between gap-2 text-caption font-semibold text-[var(--ink)]">
                             <span>AI 批改与复核记录</span>
-                            <span className="font-mono text-[11.5px] muted">
+                            <span className="font-mono text-caption muted">
                               {activeWaitingAi || activeAnswer.is_correct === null
                                 ? 'AI 待评'
                                 : `AI 评 ${activeAnswer.ai_score} 分`}
                             </span>
                           </div>
-                          <div className="text-[12.5px] leading-6 whitespace-pre-wrap text-[var(--ink-2)]">
+                          <div className="text-caption leading-6 whitespace-pre-wrap text-[var(--ink-2)]">
                             <MathText text={displayFeedback || '暂无 AI 评语，请直接对照采分点人工核分。'} />
                           </div>
                         </div>
@@ -899,13 +897,13 @@ export default function Review() {
                         {!!activeAnswer.rubric.length && (
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-[var(--ink)]">
+                              <span className="text-caption font-semibold text-[var(--ink)]">
                                 采分步骤（点选自动累加）
                               </span>
-                              <div className="flex items-center gap-2 text-[11.5px]">
+                              <div className="flex items-center gap-2 text-caption">
                                 <button
                                   type="button"
-                                  className="teacher-action text-[11.5px]"
+                                  className="teacher-action text-caption"
                                   onClick={() => {
                                     setCheckedSteps(activeAnswer.rubric.map((_, i) => i))
                                     setScoreInput(String(activeAnswer.max_score))
@@ -915,7 +913,7 @@ export default function Review() {
                                 </button>
                                 <button
                                   type="button"
-                                  className="teacher-action text-[11.5px]"
+                                  className="teacher-action text-caption"
                                   onClick={() => {
                                     setCheckedSteps([])
                                     setScoreInput('0')
@@ -939,10 +937,10 @@ export default function Review() {
                                     <span className="tw-rubric-step__check" aria-hidden="true">
                                       <Check size={12} strokeWidth={2.6} />
                                     </span>
-                                    <span className="flex-1 min-w-0 text-[12.5px] leading-5 text-[var(--ink)]">
+                                    <span className="flex-1 min-w-0 text-caption leading-5 text-[var(--ink)]">
                                       <MathText text={step.step} />
                                     </span>
-                                    <span className="font-mono text-xs font-semibold text-[var(--emerald)] shrink-0">
+                                    <span className="font-mono text-caption font-semibold text-[var(--emerald)] shrink-0">
                                       +{step.points}
                                     </span>
                                   </button>
@@ -967,7 +965,7 @@ export default function Review() {
                                 <span className="teacher-field__label">
                                   快速核分（满分 {activeAnswer.max_score}）
                                 </span>
-                                <span className="font-mono text-xs text-[var(--indigo)]">
+                                <span className="font-mono text-caption text-[var(--indigo)]">
                                   当前 {scoreInput || '0'} 分
                                 </span>
                               </div>
@@ -1051,7 +1049,7 @@ export default function Review() {
                           </form>
                         ) : (
                           <div className="space-y-3 pt-2 border-t border-[var(--line)]">
-                            <p className="text-xs muted leading-6">
+                            <p className="text-caption muted leading-6">
                               该题为客观选择题，系统已自动比对标准答案判分。如需特殊改分可手动开启调分面板。
                             </p>
                             <TactileButton

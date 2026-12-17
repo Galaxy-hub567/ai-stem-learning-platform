@@ -194,7 +194,7 @@ export default function MemoryCandidateBanner({
         >
           <div className="learn-mem-banner__head">
             <span className="orrery-section-num">
-              § 书房记录了一条学习画像候选（确认后才会生效）
+              记下了一条学习习惯候选（确认后才会生效）
             </span>
             <div className="learn-mem-banner__meta">
               <span

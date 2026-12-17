@@ -17,6 +17,7 @@ from app.routers import (
     classrooms,
     copilot,
     curriculum,
+    discover,
     flashcards,
     harness,
     health,
@@ -96,6 +97,7 @@ app.include_router(notes.router)
 app.include_router(personal.router)
 app.include_router(study_plan.router)
 app.include_router(vault.router)
+app.include_router(discover.router)
 app.include_router(copilot.router)
 app.include_router(stats_reports.router)
 

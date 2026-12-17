@@ -260,7 +260,7 @@ export default function Knowledge({
       ) : (
         <header className="space-y-4 border-b border-[var(--line)] pb-5 pt-1">
           <div className="flex items-center justify-between gap-4">
-            <div className="orrery-section-num">§ 探索 · 公共知识档案库</div>
+            <div className="orrery-section-num">探索 · 公共知识库</div>
             <Link
               to="/explore"
               className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--indigo)]"
@@ -373,7 +373,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
           />
         </div>
         {overview.data && (
-          <span className="orrery-tabular text-xs text-[var(--muted)]">
+          <span className="orrery-tabular text-caption text-[var(--muted)]">
             当前 {grouped.reduce((count, [, rows]) => count + rows.length, 0)} 章 · 全库{' '}
             {overview.data.total_pool_questions} 题 · {overview.data.total_published_quizzes} 套专题卷
           </span>
@@ -398,7 +398,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
               <BookOpen size={16} className="text-[var(--emerald)]" aria-hidden="true" />
               {bookTitle}
             </h2>
-            <span className="orrery-tabular text-xs text-[var(--muted)]">
+            <span className="orrery-tabular text-caption text-[var(--muted)]">
               {chapters.length} 个核心章节
             </span>
           </div>
@@ -410,11 +410,11 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
                 className="flex flex-col justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] p-4 transition-colors hover:border-[var(--line-strong)]"
               >
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 text-caption">
                     <span className="orrery-section-num">
-                      § {String(ch.chapter_no).padStart(2, '0')} · {ch.grade_hint}
+                      第 {ch.chapter_no} 章 · {ch.grade_hint}
                     </span>
-                    <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)]/70 px-2 py-0.5 text-[11.5px] text-[var(--ink-2)]">
+                    <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)]/70 px-2 py-0.5 text-caption text-[var(--ink-2)]">
                       {ch.gaokao_weight}
                     </span>
                   </div>
@@ -426,7 +426,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
                     {ch.title}
                   </h3>
 
-                  <p className="m-0 text-[12.5px] leading-relaxed text-[var(--muted)]">
+                  <p className="m-0 text-caption leading-relaxed text-[var(--muted)]">
                     <MathText text={ch.exam_tips} />
                   </p>
 
@@ -436,7 +436,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
                         key={kp}
                         type="button"
                         title="点击查看该知识点题目"
-                        className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5 text-[12px] text-[var(--ink-2)] transition-colors hover:border-[color-mix(in_srgb,var(--indigo)_38%,transparent)] hover:bg-[var(--indigo-soft)] hover:text-[var(--indigo)]"
+                        className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5 text-caption text-[var(--ink-2)] transition-colors hover:border-[color-mix(in_srgb,var(--indigo)_38%,transparent)] hover:bg-[var(--indigo-soft)] hover:text-[var(--indigo)]"
                         onClick={() => update({ section: 'bank', subject: ch.subject, topic: kp })}
                       >
                         <MathText text={kp} />
@@ -446,7 +446,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
                 </div>
 
                 <div className="space-y-2.5 border-t border-[var(--line)] pt-3">
-                  <div className="flex items-center justify-between gap-2 text-xs orrery-tabular">
+                  <div className="flex items-center justify-between gap-2 text-caption orrery-tabular">
                     <span className="text-[var(--muted)]">
                       题库 {ch.question_count} 题 · 关联资料 {ch.resource_count} 份
                     </span>
@@ -522,7 +522,7 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
           <Sparkles size={15} aria-hidden="true" />
           资料与真题可溯源公开通道
         </div>
-        <p className="m-0 mt-1 text-xs leading-6 text-[var(--ink-2)]">
+        <p className="m-0 mt-1 text-caption leading-6 text-[var(--ink-2)]">
           ① 本页直达国家中小学智慧教育平台、人教社、名师公开课与真题检索，可直接跳转学习；②
           如需将网页文章、成套真题导入本校题库或生成讲义，可切换至「教师角色」，在资源库与试卷工坊中一键导入与建卷。
         </p>
@@ -589,7 +589,7 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
               className="flex flex-col justify-between gap-4 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] p-5 transition-colors hover:border-[var(--line-strong)]"
             >
               <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
                   <div className="flex flex-wrap items-center gap-1.5 text-[var(--muted)]">
                     <span
                       className="h-2 w-2 rounded-full"
@@ -602,7 +602,7 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
                     <span aria-hidden="true">·</span>
                     <span>{subjects[item.subject] ?? item.subject}</span>
                   </div>
-                  <span className="text-[11.5px] text-[var(--muted)]">
+                  <span className="text-caption text-[var(--muted)]">
                     {item.province_code === 'ALL'
                       ? '全国通用'
                       : provinces.find((p) => p.code === item.province_code)?.name.split(/[（(]/)[0] ||
@@ -626,7 +626,7 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
                     {item.knowledge_tags.map((t) => (
                       <span
                         key={t}
-                        className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5 text-[11.5px] text-[var(--ink-2)]"
+                        className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--bg)] px-2 py-0.5 text-caption text-[var(--ink-2)]"
                       >
                         <MathText text={t} />
                       </span>
@@ -739,7 +739,7 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
           {(topic || subject) && (
             <button
               type="button"
-              className="link text-xs"
+              className="link text-caption"
               onClick={() => update({ section: 'bank', topic: '', subject: '' })}
             >
               查看全部
@@ -780,12 +780,12 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
                         >
                           <MathText text={point.knowledge_point} className="min-w-0 truncate" />
                           {point.question_count === 0 ? (
-                            <span className="flex shrink-0 items-center gap-1 text-[11.5px] orrery-tabular text-[var(--emerald)]">
+                            <span className="flex shrink-0 items-center gap-1 text-caption orrery-tabular text-[var(--emerald)]">
                               <BookOpenText size={12} aria-hidden="true" />
                               资料 {point.resource_count}
                             </span>
                           ) : (
-                            <span className="shrink-0 text-[11.5px] orrery-tabular text-[var(--muted)]">
+                            <span className="shrink-0 text-caption orrery-tabular text-[var(--muted)]">
                               {point.question_count} 题
                             </span>
                           )}
@@ -815,12 +815,12 @@ function QuestionBank({ subject, province, topic, update }: Filters & { update: 
               </h2>
             )}
             {results && (
-              <span className="orrery-tabular text-xs text-[var(--muted)]">共 {results.length} 题</span>
+              <span className="orrery-tabular text-caption text-[var(--muted)]">共 {results.length} 题</span>
             )}
             {selected && selected.resource_count > 0 && (
               <button
                 type="button"
-                className="link text-xs"
+                className="link text-caption"
                 onClick={() => openPoint(selected, true)}
               >
                 相关资料 {selected.resource_count} 份
@@ -891,7 +891,7 @@ function QuestionList({
           key={q.id}
           className="space-y-4 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] p-5"
         >
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+          <div className="flex flex-wrap items-center gap-2 text-caption text-[var(--muted)]">
             <span
               className="h-2 w-2 rounded-full"
               style={{ backgroundColor: SUBJECT_DOT[q.subject] ?? 'var(--muted)' }}
@@ -911,13 +911,13 @@ function QuestionList({
           {q.q_type === 'mcq' && <ChoiceList options={q.options} />}
 
           <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-3.5">
-            <span className="min-w-0 text-xs text-[var(--muted)]">
+            <span className="min-w-0 text-caption text-[var(--muted)]">
               {region(q.province_code)} · <MathText text={q.quiz_title} />
             </span>
             <div className="flex shrink-0 items-center gap-3">
               <button
                 type="button"
-                className="link text-xs"
+                className="link text-caption"
                 onClick={() => askInLearn(q)}
               >
                 带本题进讲堂
@@ -955,7 +955,7 @@ function Topic({ text, clear }: { text: string; clear: () => void }) {
   return (
     <button
       type="button"
-      className="inline-flex items-center gap-1.5 rounded-[var(--radius-xs)] border border-[color-mix(in_srgb,var(--indigo)_32%,transparent)] bg-[var(--indigo-soft)] px-2.5 py-1 text-xs font-medium text-[var(--indigo)] transition-colors hover:bg-[var(--indigo)] hover:text-[var(--on-indigo)]"
+      className="inline-flex items-center gap-1.5 rounded-[var(--radius-xs)] border border-[color-mix(in_srgb,var(--indigo)_32%,transparent)] bg-[var(--indigo-soft)] px-2.5 py-1 text-caption font-medium text-[var(--indigo)] transition-colors hover:bg-[var(--indigo)] hover:text-[var(--on-indigo)]"
       title="清除知识点筛选"
       onClick={clear}
     >
@@ -1036,11 +1036,11 @@ function Materials({ subject, province, topic, update }: Filters & { update: Upd
             本校共享资料
           </h2>
           {topic && <Topic text={topic} clear={() => update({ section: 'resources', topic: '' })} />}
-          {data && <span className="orrery-tabular text-xs text-[var(--muted)]">共 {data.length} 份</span>}
+          {data && <span className="orrery-tabular text-caption text-[var(--muted)]">共 {data.length} 份</span>}
         </div>
         <button
           type="button"
-          className="link text-xs"
+          className="link text-caption"
           onClick={() => update({ section: 'directory' })}
         >
           前往权威公开资源找更多资料

@@ -234,7 +234,7 @@ function Compare({ pair, set }: { pair: ProvinceOut[]; set: (items: ProvinceOut[
           <ArrowRightLeft size={19} className="text-brand" />
           双省考情对比
         </h2>
-        <span className="muted text-xs">绿色标出两省共同考点</span>
+        <span className="muted text-caption">绿色标出两省共同考点</span>
       </div>
       <div className="pair">
         {pair.map((p, i) => (
@@ -404,7 +404,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
           ) : (
             <ErrorNotice error={geo.error} retry={geo.reload} />
           )}
-          <footer className="row justify-between muted text-xs">
+          <footer className="row justify-between muted text-caption">
             <span className="row">
               <Target size={15} className="text-brand" />
               当前考区 · {short(provinces.find((x) => x.code === user.province_code)?.name || '全国通用')}
@@ -425,7 +425,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
             </span>
           </div>
           <p className="mt-3">{detail.exam_mode}</p>
-          <p className="muted text-xs row mt-1">
+          <p className="muted text-caption row mt-1">
             <BookOpen size={15} />
             {detail.textbook_version}
           </p>
@@ -462,7 +462,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
           </div>
           <div className="row justify-between mt-3">
             <button
-              className="link text-xs"
+              className="link text-caption"
               onClick={() => {
                 setCompare([detail, pair[1].code === detail.code ? peer(detail) : pair[1]])
                 comparator.current?.scrollIntoView()
@@ -472,7 +472,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
               加入双省对比
             </button>
             <button
-              className="link text-xs"
+              className="link text-caption"
               onClick={() =>
                 askCopilot(
                   '请依据' +

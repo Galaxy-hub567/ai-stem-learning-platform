@@ -197,15 +197,14 @@ export default function ServerConnectionDrawer({
       open={open}
       onOpenChange={onOpenChange}
       direction="right"
-      sectionMarker="§ 正式软件连接"
       title="服务器与数据模式"
-      description="在本机便携库（OrreryData）与云端正式服务器之间自由切换，并管理应用安装与账号密码。"
+      description="切换本机离线库或班级云服务器，管理应用安装与密码。"
     >
       <div className="space-y-6">
         {/* Section 1: Current Active Environment */}
         <section className="rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="orrery-section-num">§ 01 · 当前连接状态</span>
+            <span className="orrery-section-num">当前连接状态</span>
             <span
               className={
                 'badge ' + (isCloudProd ? 'teal' : 'blue')
@@ -227,23 +226,23 @@ export default function ServerConnectionDrawer({
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--muted)] pt-1">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[var(--muted)] pt-1">
               <span className="inline-flex items-center gap-1">
-                <Database size={12} />
+                <Database size={13} />
                 数据库：{health?.database === 'postgresql' ? 'PostgreSQL（多人并发）' : 'SQLite（便携单文件）'}
               </span>
               <span className="inline-flex items-center gap-1">
-                <ShieldCheck size={12} />
+                <ShieldCheck size={13} />
                 认证：{health?.allow_demo_auth === false ? '正式账号强制登录' : '本机免密体验开启'}
               </span>
               <span className="inline-flex items-center gap-1">
-                <Server size={12} />
+                <Server size={13} />
                 版本：v{health?.version || '7.0.0'}
               </span>
             </div>
 
             {health?.portable_data_dir && (
-              <div className="mt-2 rounded-[var(--radius-sm)] border border-[var(--line)] bg-[var(--surface-2)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--ink-2)] break-all">
+              <div className="mt-2 rounded-[var(--radius-sm)] border border-[var(--line)] bg-[var(--surface-2)] px-2.5 py-1.5 font-mono text-[13px] text-[var(--ink-2)] break-all">
                 便携数据目录：{health.portable_data_dir}
               </div>
             )}
@@ -253,21 +252,21 @@ export default function ServerConnectionDrawer({
         {/* Section 2: Switch Remote Server / Local Portable Mode */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <span className="orrery-section-num">§ 02 · 切换远程服务器 / 本机便携库</span>
+            <span className="orrery-section-num">切换远程服务器 / 本机便携库</span>
           </div>
 
-          <p className="text-xs leading-relaxed text-[var(--muted)] m-0">
-            留空表示连接当前打开的本机便携服务（数据保存在软件旁边的 <code className="font-mono">OrreryData</code> 目录）；填写云服务器域名即可随时连入班级在线版（每个服务器独立保存登录凭证，多标签页切换互不串号）。
+          <p className="text-[13px] leading-relaxed text-[var(--muted)] m-0">
+            留空表示连接当前打开的本机便携服务（数据保存在软件旁边的 <code className="font-mono">OrreryData</code> 目录）；填写云服务器域名即可连入班级在线版（每个服务器独立保存登录凭证）。
           </p>
 
           <div className="space-y-2">
-            <label className="block text-xs font-medium text-[var(--ink-2)]" htmlFor="orrery-server-url-input">
+            <label className="block text-[13px] font-medium text-[var(--ink-2)]" htmlFor="orrery-server-url-input">
               目标服务器地址
             </label>
             <input
               id="orrery-server-url-input"
               type="url"
-              className="field w-full font-mono text-[13px]"
+              className="field w-full font-mono text-[13.5px]"
               placeholder="留空用本机默认，或填 https://study.yourdomain.com"
               value={draftUrl}
               onChange={(e) => {
@@ -279,13 +278,13 @@ export default function ServerConnectionDrawer({
           </div>
 
           {probeError && (
-            <div className="rounded-[var(--radius-sm)] border border-[var(--crimson)]/30 bg-[var(--crimson-soft)] px-3 py-2 text-xs text-[var(--crimson)]">
+            <div className="rounded-[var(--radius-sm)] border border-[var(--crimson)]/30 bg-[var(--crimson-soft)] px-3 py-2 text-[13px] text-[var(--crimson)]">
               {probeError}
             </div>
           )}
 
           {probeResult && (
-            <div className="rounded-[var(--radius-sm)] border border-[var(--emerald)]/35 bg-[var(--emerald-soft)] px-3 py-2 text-xs text-[var(--emerald)] flex flex-wrap items-center gap-2">
+            <div className="rounded-[var(--radius-sm)] border border-[var(--emerald)]/35 bg-[var(--emerald-soft)] px-3 py-2 text-[13px] text-[var(--emerald)] flex flex-wrap items-center gap-2">
               <CheckCircle2 size={14} className="shrink-0" />
               <span>
                 已连通（{probeResult.latencyMs} ms）·{' '}
@@ -335,16 +334,16 @@ export default function ServerConnectionDrawer({
 
         {/* Section 3: Install as Desktop / Mobile App (PWA) */}
         <section className="border-t border-[var(--line)] pt-5 space-y-2.5">
-          <span className="orrery-section-num">§ 03 · 安装为桌面 / 手机独立应用</span>
+          <span className="orrery-section-num">安装为桌面 / 手机独立应用</span>
           {isStandalone ? (
-            <p className="text-xs text-[var(--emerald)] flex items-center gap-1.5 m-0">
+            <p className="text-[13px] text-[var(--emerald)] flex items-center gap-1.5 m-0">
               <CheckCircle2 size={14} />
               当前已以独立应用窗口模式运行。
             </p>
           ) : installPrompt ? (
             <div className="space-y-2">
-              <p className="text-xs text-[var(--muted)] m-0">
-                可一键安装到桌面或任务栏，获得无浏览器地址栏的沉浸式软件窗口，并保留离线镜像能力。
+              <p className="text-[13px] text-[var(--muted)] m-0">
+                可一键安装到桌面或任务栏，获得独立软件窗口并支持离线缓存。
               </p>
               <TactileButton
                 type="button"
@@ -358,8 +357,8 @@ export default function ServerConnectionDrawer({
               </TactileButton>
             </div>
           ) : (
-            <p className="text-xs leading-relaxed text-[var(--muted)] m-0">
-              在 Edge / Chrome 访问 HTTPS 正式站点时，点击地址栏右侧的「安装应用」图标即可创建桌面快捷方式；iPhone / iPad 请在 Safari 中点击「分享 → 添加到主屏幕」；本机离线使用可直接双击项目根目录的 <code className="font-mono">Orrery.bat</code>。
+            <p className="text-[13px] leading-relaxed text-[var(--muted)] m-0">
+              在 Edge / Chrome 访问 HTTPS 站点时，点击地址栏右侧的「安装应用」图标即可创建桌面快捷方式；iPhone / iPad 请在 Safari 中点击「分享 → 添加到主屏幕」；本机离线使用可直接双击根目录的 <code className="font-mono">Orrery.bat</code>。
             </p>
           )}
         </section>
@@ -368,13 +367,13 @@ export default function ServerConnectionDrawer({
         {signedIn && (
           <section className="border-t border-[var(--line)] pt-5 space-y-3">
             <div className="flex items-center gap-1.5">
-              <KeyRound size={13} className="text-[var(--vermilion)]" />
-              <span className="orrery-section-num">§ 04 · 修改账号密码</span>
+              <KeyRound size={14} className="text-[var(--vermilion)]" />
+              <span className="orrery-section-num">修改账号密码</span>
             </div>
             <form onSubmit={handleChangePassword} className="space-y-2.5">
               <input
                 type="password"
-                className="field w-full text-[13px]"
+                className="field w-full text-[13.5px]"
                 placeholder="当前密码"
                 autoComplete="current-password"
                 value={currentPwd}
@@ -383,7 +382,7 @@ export default function ServerConnectionDrawer({
               />
               <input
                 type="password"
-                className="field w-full text-[13px]"
+                className="field w-full text-[13.5px]"
                 placeholder="新密码（至少 6 位）"
                 autoComplete="new-password"
                 value={newPwd}
@@ -392,7 +391,7 @@ export default function ServerConnectionDrawer({
               />
               <input
                 type="password"
-                className="field w-full text-[13px]"
+                className="field w-full text-[13.5px]"
                 placeholder="确认新密码"
                 autoComplete="new-password"
                 value={confirmPwd}
@@ -400,7 +399,7 @@ export default function ServerConnectionDrawer({
                 disabled={pwdBusy}
               />
               {pwdError && (
-                <p className="text-xs text-[var(--crimson)] m-0">{pwdError}</p>
+                <p className="text-[13px] text-[var(--crimson)] m-0">{pwdError}</p>
               )}
               <TactileButton type="submit" variant="outline" size="sm" loading={pwdBusy}>
                 更新密码

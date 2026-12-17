@@ -425,6 +425,12 @@ class CopilotChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=3000)
     page_context: str = Field(default="", max_length=128)
     subject: Optional[SubjectType] = None
+    provider: Optional[str] = Field(default=None, max_length=32)
+    model_name: Optional[str] = Field(default=None, max_length=128)
+    reasoning_effort: Optional[str] = Field(default=None, max_length=16)
+    use_web_search: bool = False
+    route_path: Optional[str] = Field(default=None, max_length=256)
+    selected_text: Optional[str] = Field(default=None, max_length=2000)
 
 
 class CopilotMessageOut(BaseModel):

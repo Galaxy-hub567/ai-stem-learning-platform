@@ -200,12 +200,11 @@ export function ProvinceSettings({
         if (!next && !saving) onClose()
       }}
       direction="right"
-      sectionMarker="§ 学习地区"
       title={teacher ? '考区考情' : '考区与年级'}
       description={
         teacher
           ? '切换教研参考考区以同步命题结构与教材版本'
-          : '根据目标考区与当前年级匹配高频考点与讲义风格'
+          : '按省份与年级匹配考纲和教材版本'
       }
       className="orrery-drawer-content--legacy"
       footer={
@@ -242,7 +241,7 @@ export function ProvinceSettings({
           <div className="space-y-1.5">
             <label
               htmlFor="orrery-province-combobox"
-              className="block text-xs font-medium text-[var(--ink-2)]"
+              className="block text-caption font-medium text-[var(--ink-2)]"
             >
               目标考区
             </label>
@@ -261,7 +260,7 @@ export function ProvinceSettings({
 
           {!teacher && (
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-[var(--ink-2)]">
+              <span className="block text-caption font-medium text-[var(--ink-2)]">
                 当前年级
               </span>
               <SegmentedControl
@@ -292,7 +291,7 @@ export function ProvinceSettings({
                 <span className="badge blue">{region.exam_region || '全国通用'}</span>
                 <button
                   type="button"
-                  className="link text-xs"
+                  className="link text-caption"
                   onClick={() => {
                     onClose()
                     navigate(teacher ? '/teacher/provinces' : '/provinces')
@@ -309,7 +308,7 @@ export function ProvinceSettings({
                 />
                 <span>{region.exam_mode}</span>
               </p>
-              <p className="flex items-start gap-2 text-xs leading-relaxed text-[var(--muted)]">
+              <p className="flex items-start gap-2 text-caption leading-relaxed text-[var(--muted)]">
                 <BookOpen size={15} className="mt-0.5 shrink-0" />
                 <span>{region.textbook_version}</span>
               </p>
@@ -331,13 +330,13 @@ export function ProvinceSettings({
                       <Icon size={15} style={{ color: accent }} />
                       {name}
                     </h3>
-                    <p className="text-xs leading-6 text-[var(--ink-2)]">
+                    <p className="text-caption leading-6 text-[var(--ink-2)]">
                       <MathText text={styleText} />
                     </p>
                     {topics.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 pt-0.5">
                         {topics.map((topic) => (
-                          <span key={topic} className="badge text-[11.5px]">
+                          <span key={topic} className="badge text-caption">
                             <MathText text={topic} />
                           </span>
                         ))}
@@ -369,9 +368,8 @@ export function ModelSettings({ onClose }: Close) {
         if (!next) onClose()
       }}
       direction="right"
-      sectionMarker="§ 书房设置"
       title="模型与连接设置"
-      description="管理订阅直连、自定义接口与默认思考深度"
+      description="管理订阅直连、自定义接口与思考深度"
       className="orrery-drawer-content--legacy"
     >
       {loading && !data ? (
@@ -390,7 +388,7 @@ export function ModelSettings({ onClose }: Close) {
 function TestResultCard({ res }: { res: LLMTestResponse }) {
   return (
     <div
-      className="rounded-xl border p-3.5 text-xs space-y-1.5"
+      className="rounded-xl border p-3.5 text-caption space-y-1.5"
       style={{
         background: res.ok ? 'var(--emerald-soft)' : 'var(--crimson-soft)',
         borderColor: res.ok
@@ -870,7 +868,7 @@ function ModelSettingsContent({
           {/* Current Default Model Summary */}
           <section className="rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--muted)]">
+              <span className="text-caption font-medium text-[var(--muted)]">
                 当前默认模型
               </span>
               <span
@@ -895,7 +893,7 @@ function ModelSettingsContent({
                   ? '尚未配置外部模型'
                   : active.model_name}
               </div>
-              <div className="text-xs text-[var(--muted)]">
+              <div className="text-caption text-[var(--muted)]">
                 {active.source === 'unconfigured'
                   ? '当前由内置演示引擎提供基础示例，连接外部模型后即可启用完整推导与识图能力。'
                   : activeProviderLabel}
@@ -904,7 +902,7 @@ function ModelSettingsContent({
 
             {active.source !== 'unconfigured' && (
               <div className="pt-2.5 border-t border-[var(--line)] flex items-center justify-between gap-3 flex-wrap">
-                <span className="text-xs font-medium text-[var(--ink-2)]">
+                <span className="text-caption font-medium text-[var(--ink-2)]">
                   默认思考深度
                 </span>
                 <SegmentedControl
@@ -920,15 +918,14 @@ function ModelSettingsContent({
             )}
           </section>
 
-          {/* § 01 订阅直连 */}
+          {/* 订阅直连 */}
           {sub && (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 px-0.5">
                 <h3 className="flex items-baseline gap-2 text-sm font-semibold text-[var(--ink)]">
-                  <span className="orrery-section-num">§ 01</span>
-                  <span style={{ fontFamily: 'var(--font-serif)' }}>订阅直连</span>
+                  <span>订阅直连</span>
                 </h3>
-                <span className="text-xs text-[var(--muted)]">
+                <span className="text-caption text-[var(--muted)]">
                   {activeOAuth ? `已连接 ${oauthAccounts.length} 个账号` : '未连接'}
                 </span>
               </div>
@@ -959,7 +956,7 @@ function ModelSettingsContent({
                             {activeOAuth ? '已连接' : '未连接'}
                           </span>
                         </div>
-                        <p className="text-xs text-[var(--muted)] truncate">
+                        <p className="text-caption text-[var(--muted)] truncate">
                           {activeOAuth
                             ? `${activeOAuth.email} · ${activeOAuth.plan_type.toUpperCase()}`
                             : '点击「连接 ChatGPT 账号」在浏览器完成登录授权'}
@@ -1077,14 +1074,13 @@ function ModelSettingsContent({
             </section>
           )}
 
-          {/* § 02 自定义接口 */}
+          {/* 自定义接口 */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <h3 className="flex items-baseline gap-2 text-sm font-semibold text-[var(--ink)]">
-                <span className="orrery-section-num">§ 02</span>
-                <span style={{ fontFamily: 'var(--font-serif)' }}>自定义接口</span>
+                <span>自定义接口</span>
               </h3>
-              <span className="text-xs text-[var(--muted)] orrery-tabular">
+              <span className="text-caption text-[var(--muted)] orrery-tabular">
                 {`${configuredApiCount} / ${catalog.api_providers.length} 已配置`}
               </span>
             </div>
@@ -1134,12 +1130,12 @@ function ModelSettingsContent({
                               <span className="badge teal">已配置</span>
                             ) : null}
                           </div>
-                          <div className="mt-0.5 text-xs font-mono text-[var(--muted)] truncate orrery-tabular">
+                          <div className="mt-0.5 text-caption font-mono text-[var(--muted)] truncate orrery-tabular">
                             {metaText}
                           </div>
                         </div>
                       </div>
-                      <span className="inline-flex items-center gap-1 shrink-0 text-xs text-[var(--muted)]">
+                      <span className="inline-flex items-center gap-1 shrink-0 text-caption text-[var(--muted)]">
                         {p.configured ? '编辑接口' : '配置'}
                         <ChevronRight size={14} />
                       </span>
@@ -1174,7 +1170,7 @@ function ModelSettingsContent({
                         {p.models.length > 4 && (
                           <button
                             type="button"
-                            className="text-[11.5px] text-[var(--muted)] hover:text-[var(--indigo)] px-1.5 py-0.5 cursor-pointer"
+                            className="text-caption text-[var(--muted)] hover:text-[var(--indigo)] px-1.5 py-0.5 cursor-pointer"
                             onClick={() => openProviderView(p)}
                           >
                             +{p.models.length - 4} 更多
@@ -1237,7 +1233,7 @@ function ModelSettingsContent({
 
           {oauthAccounts.length > 0 && (
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-[var(--ink-2)]">
+              <span className="block text-caption font-medium text-[var(--ink-2)]">
                 已连接账号
               </span>
               <SelectField
@@ -1254,7 +1250,7 @@ function ModelSettingsContent({
             </div>
           )}
 
-          <p className="text-xs leading-6 text-[var(--muted)]">
+          <p className="text-caption leading-6 text-[var(--muted)]">
             授权凭据仅保存在本机。点击「连接 ChatGPT 账号」后将在浏览器打开官方登录页，授权完成即可直接调用您的 ChatGPT Plus / Pro 订阅额度。
           </p>
 
@@ -1265,7 +1261,7 @@ function ModelSettingsContent({
               onChange={(e) => void toggleBackground(e.target.checked)}
               className="mt-0.5"
             />
-            <span className="text-xs leading-5 space-y-0.5">
+            <span className="text-caption leading-5 space-y-0.5">
               <strong className="block text-[13px] font-medium text-[var(--ink)]">
                 允许后台任务使用订阅额度
               </strong>
@@ -1282,7 +1278,7 @@ function ModelSettingsContent({
                   <div className="text-sm font-medium text-[var(--ink)] truncate">
                     {selectedOAuthAccount.email}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                  <div className="mt-0.5 flex items-center gap-1.5 text-caption text-[var(--muted)]">
                     <span className="badge">
                       {selectedOAuthAccount.plan_type.toUpperCase()}
                     </span>
@@ -1323,13 +1319,13 @@ function ModelSettingsContent({
               {sub && sub.models.length > 0 && selectedOAuthAccount.is_active && (
                 <div className="space-y-2 pt-2.5 border-t border-[var(--line)]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[var(--ink-2)]">
+                    <span className="text-caption font-medium text-[var(--ink-2)]">
                       选择订阅模型（点击设为当前默认）
                     </span>
                     <button
                       type="button"
                       disabled={!!busy}
-                      className="link text-xs"
+                      className="link text-caption"
                       onClick={() => void refreshChatGPTModels()}
                     >
                       <RefreshCw
@@ -1393,7 +1389,7 @@ function ModelSettingsContent({
 
           {pendingSession && (
             <div
-              className="rounded-xl border p-4 space-y-3 text-xs"
+              className="rounded-xl border p-4 space-y-3 text-caption"
               style={{
                 borderColor: 'color-mix(in srgb, var(--indigo) 38%, var(--line))',
                 background: 'var(--indigo-wash)',
@@ -1408,7 +1404,7 @@ function ModelSettingsContent({
                   href={pendingSession.auth_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="link text-xs"
+                  className="link text-caption"
                 >
                   重新打开授权页
                   <ExternalLink size={12} />
@@ -1419,7 +1415,7 @@ function ModelSettingsContent({
               </p>
               <button
                 type="button"
-                className="link text-xs"
+                className="link text-caption"
                 onClick={() => setShowManual((v) => !v)}
               >
                 {showManual
@@ -1429,7 +1425,7 @@ function ModelSettingsContent({
               {showManual && (
                 <form className="flex gap-2 pt-1" onSubmit={submitManualCallback}>
                   <input
-                    className="field flex-1 text-xs"
+                    className="field flex-1 text-caption"
                     value={manualUrl}
                     onChange={(e) => setManualUrl(e.target.value)}
                     placeholder="粘贴跳转后的完整回调地址"
@@ -1464,7 +1460,7 @@ function ModelSettingsContent({
               {busy === 'auth' ? '正在前往授权页…' : '连接 ChatGPT 账号'}
             </TactileButton>
 
-            <div className="flex items-center justify-center gap-5 text-xs text-[var(--muted)]">
+            <div className="flex items-center justify-center gap-5 text-caption text-[var(--muted)]">
               <a
                 href="https://openai.com/policies/privacy-policy"
                 target="_blank"
@@ -1520,12 +1516,12 @@ function ModelSettingsContent({
             </div>
           </div>
 
-          <p className="text-xs leading-6 text-[var(--muted)]">
+          <p className="text-caption leading-6 text-[var(--muted)]">
             {PROVIDER_SUMMARY[editingProvider.id] ?? editingProvider.notes}
           </p>
 
           <div className="space-y-3.5">
-            <label className="grid gap-1.5 text-xs font-medium text-[var(--ink-2)]">
+            <label className="grid gap-1.5 text-caption font-medium text-[var(--ink-2)]">
               接口地址（Base URL）
               <input
                 className="field font-mono text-[13px]"
@@ -1540,7 +1536,7 @@ function ModelSettingsContent({
               <div className="grid gap-1.5">
                 <label
                   htmlFor="orrery-provider-apikey"
-                  className="text-xs font-medium text-[var(--ink-2)]"
+                  className="text-caption font-medium text-[var(--ink-2)]"
                 >
                   API 密钥
                 </label>
@@ -1572,7 +1568,7 @@ function ModelSettingsContent({
 
             {editingProvider.models.length > 0 && (
               <div className="grid gap-1.5">
-                <span className="text-xs font-medium text-[var(--ink-2)]">
+                <span className="text-caption font-medium text-[var(--ink-2)]">
                   选择常用模型
                 </span>
                 <SelectField
@@ -1598,7 +1594,7 @@ function ModelSettingsContent({
               </div>
             )}
 
-            <label className="grid gap-1.5 text-xs font-medium text-[var(--ink-2)]">
+            <label className="grid gap-1.5 text-caption font-medium text-[var(--ink-2)]">
               默认或自定义模型 ID
               <input
                 className="field font-mono text-[13px]"
@@ -1698,7 +1694,7 @@ function ModelSettingsContent({
           {/* Direct Default Model Switcher for Already-Configured Provider */}
           {editingProvider.configured && editingProvider.models.length > 0 && (
             <section className="space-y-2 pt-2 border-t border-[var(--line)]">
-              <div className="text-xs font-medium text-[var(--muted)]">
+              <div className="text-caption font-medium text-[var(--muted)]">
                 切换该通道下的默认模型
               </div>
               <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] divide-y divide-[var(--line)] overflow-hidden">
@@ -1710,7 +1706,7 @@ function ModelSettingsContent({
                   return (
                     <div
                       key={m}
-                      className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-caption"
                     >
                       <span className="font-mono text-[var(--ink)] truncate">
                         {m}
@@ -1724,7 +1720,7 @@ function ModelSettingsContent({
                         <button
                           type="button"
                           disabled={!!busy}
-                          className="link text-xs shrink-0"
+                          className="link text-caption shrink-0"
                           onClick={() => void activateModel(editingProvider.id, m)}
                         >
                           设为当前默认

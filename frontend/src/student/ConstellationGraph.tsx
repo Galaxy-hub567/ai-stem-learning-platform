@@ -116,9 +116,9 @@ interface ArmillaryPalette {
 const SUBJECT_ORDER: readonly SubjectKey[] = ['math', 'physics', 'chemistry']
 
 const SUBJECT_SECTOR_META: Record<SubjectKey, string> = {
-  math: '§ 01 数学',
-  physics: '§ 02 物理',
-  chemistry: '§ 03 化学',
+  math: '数学',
+  physics: '物理',
+  chemistry: '化学',
 }
 
 function resolvePalette(): ArmillaryPalette {
@@ -915,10 +915,10 @@ const ConstellationCanvas = forwardRef<ConstellationCanvasHandle, ConstellationC
 
         ctx.restore() // Back to crisp screen-space pixels!
 
-        // Subtle subject sector rim markers (§ 01 数学 / § 02 物理 / § 03 化学) in crisp screen-space
+        // Subtle subject sector rim markers in crisp screen-space
         if (eng.sectors.length > 0) {
           ctx.save()
-          ctx.font = '600 11.5px "Source Serif 4", "Noto Serif SC", Georgia, serif'
+          ctx.font = '600 13px "Inter Variable", "Noto Sans SC Variable", sans-serif'
           ctx.fillStyle = pal.sepiaSectorText
           ctx.textBaseline = 'middle'
           for (const sec of eng.sectors) {

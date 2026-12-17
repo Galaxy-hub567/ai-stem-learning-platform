@@ -8,16 +8,16 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* --- Surfaces (Archival Cotton Paper) --- */
-  --bg: #F6F1E7;
-  --surface: #FCF9F2;
-  --surface-2: #EFE8D9;
-  --rail: #EFE9DB;
+  /* --- Surfaces (Clean Warm Paper — high readability, zero visual clutter) --- */
+  --bg: #FAF8F4;
+  --surface: #FFFFFF;
+  --surface-2: #F2EFE9;
+  --rail: #F4F1EB;
 
-  /* --- Ink & Marginalia (WCAG AA Upgraded: --muted ~5.75:1 on #F6F1E7) --- */
-  --ink: #1B1A17;
-  --ink-2: #3F3931;
-  --muted: #665D50;
+  /* --- Ink & Marginalia (High-Contrast Reading: >=13:1 Ink, >=5.8:1 Muted) --- */
+  --ink: #1A1917;
+  --ink-2: #3D3933;
+  --muted: #5F5950;
 
   /* --- Hairline Rules & Interactive Control Boundaries (>= 3:1) --- */
   --line: #DFD7C5;
@@ -108,26 +108,31 @@
   --orrery-terra: var(--vermilion);
   --orrery-brass: var(--brass);
 
-  /* --- Typography --- */
-  --font-serif:
-    'Source Serif 4',
-    'Noto Serif SC',
-    'Songti SC',
-    'STSong',
-    Georgia,
-    'Times New Roman',
-    serif;
+  /* --- Typography (Self-hosted variable Inter + Noto Sans SC; zero Windows SimSun/YaHei fallback) --- */
+  --text-caption: 0.8125rem; /* 13px */
+  --text-control: 0.875rem; /* 14px */
+  --text-body: 0.9375rem; /* 15px */
   --font-sans:
-    'Inter',
+    'Inter Variable',
+    'Noto Sans SC Variable',
     -apple-system,
     BlinkMacSystemFont,
-    'Segoe UI',
     'PingFang SC',
     'Hiragino Sans GB',
     'Microsoft YaHei',
     sans-serif;
+  --font-serif:
+    'Inter Variable',
+    'Noto Sans SC Variable',
+    -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei',
+    sans-serif;
+  --font-reading: var(--font-sans);
   --font-mono:
-    'JetBrains Mono',
+    'JetBrains Mono Variable',
     'SFMono-Regular',
     ui-monospace,
     'Cascadia Mono',
@@ -150,6 +155,30 @@
 
   color: var(--ink);
   font-family: var(--font-sans);
+}
+
+:root[data-font='wenkai'] {
+  --font-serif:
+    'LXGW WenKai Screen',
+    'Inter Variable',
+    'Noto Sans SC Variable',
+    -apple-system,
+    sans-serif;
+  --font-reading:
+    'LXGW WenKai Screen',
+    'Inter Variable',
+    'Noto Sans SC Variable',
+    -apple-system,
+    sans-serif;
+}
+
+:root[data-font='wenkai'] h1,
+:root[data-font='wenkai'] h2,
+:root[data-font='wenkai'] h3,
+:root[data-font='wenkai'] .markdown-body,
+:root[data-font='wenkai'] .stem,
+:root[data-font='wenkai'] .vault-memory-card__content {
+  font-family: var(--font-reading);
 }
 
 /* --- Secondary Reading World: Night Lamp (夜读台灯) --- */
@@ -274,29 +303,29 @@
   box-shadow: 0 1px 0 var(--spine-shadow);
 }
 
-/* Vermilion scholarly section numeral (§ 01) */
+/* Clean section label (modern sans, >= 13px) */
 .orrery-section-num {
   display: inline-flex;
   align-items: baseline;
   gap: 0.28em;
-  font-family: var(--font-serif);
-  font-size: 0.8125rem;
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
-  line-height: 1.2;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
   color: var(--vermilion);
   user-select: none;
 }
 
-/* Sepia marginalia notes (12.5px) */
+/* Quiet helper note (>= 13.5px) */
 .orrery-marginalia {
   font-family: var(--font-sans);
-  font-size: 12.5px;
-  line-height: 1.58;
+  font-size: 13.5px;
+  line-height: 1.65;
   color: var(--muted);
-  border-left: 1.5px solid var(--line-strong);
-  padding-left: 0.75rem;
+  border-left: 2px solid var(--line-strong);
+  padding-left: 0.8rem;
 }
 
 /* Tufte / LaTeX booktabs three-line scientific monograph table */
@@ -304,7 +333,7 @@
   width: 100%;
   border-collapse: collapse;
   border-spacing: 0;
-  font-size: 0.875rem;
+  font-size: var(--text-control);
   line-height: 1.5;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -318,7 +347,7 @@
   text-align: left;
   padding: 0 0 0.5rem;
   font-family: var(--font-serif);
-  font-size: 0.875rem;
+  font-size: var(--text-control);
   font-weight: 600;
   color: var(--ink-2);
 }
@@ -327,7 +356,7 @@
   padding: 0.55rem 0.7rem;
   text-align: left;
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--muted);
@@ -410,22 +439,22 @@
 
 /* Sizes */
 .orrery-btn--xs {
-  min-height: 26px;
-  padding: 0.22rem 0.52rem;
-  font-size: 0.75rem;
+  min-height: 30px;
+  padding: 0.25rem 0.6rem;
+  font-size: var(--text-caption);
   border-radius: var(--radius-xs);
 }
 
 .orrery-btn--sm {
   min-height: 32px;
   padding: 0.36rem 0.76rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .orrery-btn--md {
   min-height: 38px;
   padding: 0.48rem 1rem;
-  font-size: 0.875rem;
+  font-size: var(--text-control);
   border-radius: 8px;
 }
 
@@ -620,12 +649,12 @@
 
 .orrery-tab--sm {
   padding: 0.34rem 0.68rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .orrery-tab--md {
   padding: 0.48rem 0.85rem;
-  font-size: 0.875rem;
+  font-size: var(--text-control);
 }
 
 .orrery-tabs--rail .orrery-tab {
@@ -633,7 +662,7 @@
   flex-direction: column;
   padding: 0.48rem 0.25rem;
   gap: 0.2rem;
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   border-radius: var(--radius-sm);
 }
 
@@ -657,7 +686,7 @@
 
 .orrery-tab__badge {
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   padding: 0.04rem 0.34rem;
   border-radius: 999px;
@@ -746,7 +775,7 @@
   outline-offset: 2px;
 }
 
-/* Scholarly footnote chip (§ 1 / 注 2) */
+/* Footnote citation chip (注 1 / 来源 2) */
 .orrery-citation-chip {
   display: inline-flex;
   align-items: baseline;
@@ -759,7 +788,7 @@
   background: color-mix(in srgb, var(--citation-color, var(--vermilion)) 8%, var(--surface));
   color: var(--citation-color, var(--vermilion));
   font-family: var(--font-serif);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
@@ -811,7 +840,7 @@
 
 .orrery-citation-slip__marker {
   font-family: var(--font-serif);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--citation-color, var(--vermilion));
@@ -821,7 +850,7 @@
 .orrery-citation-slip__title {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 0.9375rem;
+  font-size: var(--text-body);
   font-weight: 600;
   line-height: 1.35;
   color: var(--ink);
@@ -842,13 +871,13 @@
   gap: 0.5rem;
   padding-top: 0.45rem;
   border-top: 1px solid var(--line);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 
 .orrery-citation-slip__loc {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   padding: 0.08rem 0.36rem;
   border-radius: var(--radius-xs);
@@ -887,7 +916,7 @@
   display: inline-flex;
   align-items: baseline;
   gap: 0.35rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 500;
   color: var(--ink-2);
   line-height: 1.3;
@@ -910,7 +939,7 @@
   border: 1px solid transparent;
   background: transparent;
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
@@ -939,7 +968,7 @@
 }
 
 .orrery-brass-slider__unit {
-  font-size: 0.72rem;
+  font-size: var(--text-caption);
   font-weight: 500;
   color: var(--muted);
 }
@@ -952,7 +981,7 @@
   background: var(--surface);
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -1070,13 +1099,13 @@
   justify-content: space-between;
   margin-top: 2px;
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
 .orrery-brass-slider__hint {
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   line-height: 1.45;
   color: var(--muted);
 }
@@ -1148,19 +1177,19 @@
 
 .orrery-modal__title {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 1.1875rem;
+  font-family: var(--font-sans);
+  font-size: 1.2rem;
   font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
   color: var(--ink);
   text-wrap: balance;
 }
 
 .orrery-modal__desc {
   margin: 0;
-  font-size: 0.84rem;
-  line-height: 1.5;
+  font-size: var(--text-control);
+  line-height: 1.58;
   color: var(--muted);
 }
 
@@ -1351,7 +1380,7 @@
   background: transparent;
   color: var(--ink);
   font-family: var(--font-sans);
-  font-size: 0.9375rem;
+  font-size: var(--text-body);
   line-height: 1.4;
   outline: none;
 }
@@ -1370,14 +1399,14 @@
 .orrery-cmdk__empty {
   padding: 2rem 1rem;
   text-align: center;
-  font-size: 0.875rem;
+  font-size: var(--text-control);
   color: var(--muted);
 }
 
 .orrery-cmdk [cmdk-group-heading] {
   padding: 0.45rem 0.65rem 0.28rem;
   font-family: var(--font-serif);
-  font-size: 0.72rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.06em;
   color: var(--muted);
@@ -1398,7 +1427,7 @@
   gap: 0.75rem;
   padding: 0.56rem 0.7rem;
   border-radius: var(--radius-sm);
-  font-size: 0.875rem;
+  font-size: var(--text-control);
   color: var(--ink-2);
   cursor: pointer;
   user-select: none;
@@ -1460,7 +1489,7 @@
 }
 
 .orrery-cmdk__item-desc {
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1475,7 +1504,7 @@
 }
 
 .orrery-cmdk__badge {
-  font-size: 0.7rem;
+  font-size: var(--text-caption);
   font-weight: 500;
   padding: 0.08rem 0.42rem;
   border-radius: 999px;
@@ -1495,7 +1524,7 @@
   background: var(--surface-2);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   font-weight: 500;
   line-height: 1.2;
   box-shadow: 0 1px 0 var(--line-strong);
@@ -1509,7 +1538,7 @@
   padding: 0.55rem 0.9rem;
   border-top: 1px solid var(--line);
   background: var(--surface-2);
-  font-size: 0.72rem;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 
@@ -1595,15 +1624,15 @@ body,
 }
 
 .orrery-select-trigger--sm {
-  min-height: 32px;
-  padding: 0.3rem 0.62rem 0.3rem 0.72rem;
-  font-size: 0.8125rem;
+  min-height: 34px;
+  padding: 6px 10px 6px 12px;
+  font-size: var(--text-caption);
 }
 
 .orrery-select-trigger--md {
   min-height: 38px;
-  padding: 0.44rem 0.7rem 0.44rem 0.82rem;
-  font-size: 0.875rem;
+  padding: 8px 10px 8px 12px;
+  font-size: var(--text-control);
 }
 
 .orrery-select-trigger:focus-visible,
@@ -1666,8 +1695,12 @@ body,
 
 .orrery-select-popup,
 .orrery-combobox-popup {
-  min-width: max(var(--anchor-width, 180px), 176px);
-  max-width: min(380px, calc(100vw - 24px));
+  --menu-width: min(400px, var(--available-width, 100vw), calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  min-width: min(var(--menu-width), max(var(--anchor-width, 0px), 184px));
+  max-width: var(--menu-width);
+  max-height: min(var(--available-height, 80dvh), 80dvh);
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--line-strong);
@@ -1680,21 +1713,20 @@ body,
 }
 
 .orrery-combobox-popup {
-  min-width: max(var(--anchor-width, 220px), 236px);
+  min-width: min(var(--menu-width), max(var(--anchor-width, 0px), 260px));
 }
 
 .orrery-select-list {
-  max-height: min(300px, 46dvh);
+  min-height: 0;
+  max-height: min(360px, 52dvh);
+  scroll-padding-block: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0.32rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  padding: 6px;
 }
 
 .orrery-combobox-list {
-  max-height: min(276px, 42dvh);
+  max-height: min(320px, 46dvh);
 }
 
 .orrery-select-group {
@@ -1704,11 +1736,12 @@ body,
 }
 
 .orrery-select-group-label {
-  padding: 0.42rem 0.62rem 0.22rem;
-  font-family: var(--font-serif);
-  font-size: 0.72rem;
+  padding: 8px 10px 4px;
+  line-height: 1.5;
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
   font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.01em;
   color: var(--muted);
   user-select: none;
 }
@@ -1724,16 +1757,17 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.65rem;
+  gap: 0.7rem;
   width: 100%;
-  padding: 0.46rem 0.62rem;
+  min-height: 40px;
+  padding: 9px 10px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-2);
   font-family: var(--font-sans);
-  font-size: 0.85rem;
-  line-height: 1.4;
+  font-size: var(--text-control);
+  line-height: 1.55;
   text-align: left;
   cursor: pointer;
   user-select: none;
@@ -1741,7 +1775,7 @@ body,
   transition: background-color 110ms var(--ease-out), color 110ms var(--ease-out);
 }
 
-.orrery-select-item[data-highlighted] {
+.orrery-select-item[data-highlighted]:not([data-disabled]):not(:disabled) {
   background: var(--surface-2);
   color: var(--ink);
 }
@@ -1752,37 +1786,36 @@ body,
   font-weight: 600;
 }
 
-.orrery-select-item[data-selected][data-highlighted] {
+.orrery-select-item[data-selected][data-highlighted]:not([data-disabled]):not(:disabled) {
   background: var(--indigo-soft);
   color: var(--indigo);
 }
 
 .orrery-select-item[data-disabled],
 .orrery-select-item:disabled {
-  opacity: 0.44;
+  color: var(--muted);
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
 .orrery-select-item__body {
   display: flex;
+  gap: 2px;
+  overflow-wrap: anywhere;
   flex-direction: column;
   min-width: 0;
   flex: 1;
 }
 
 .orrery-select-item__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .orrery-select-item__hint {
-  font-size: 0.72rem;
+  font-size: var(--text-caption);
   font-weight: 400;
+  line-height: 1.55;
   color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .orrery-select-item__check {
@@ -1794,9 +1827,9 @@ body,
 }
 
 .orrery-select-empty {
-  padding: 1.35rem 0.85rem;
+  padding: 24px 12px;
   text-align: center;
-  font-size: 0.8125rem;
+  font-size: var(--text-control);
   color: var(--muted);
 }
 
@@ -1805,9 +1838,19 @@ body,
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.52rem 0.68rem;
+  flex: none;
+  min-height: 46px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--bg);
+}
+
+.orrery-combobox-search:focus-within {
+  border-color: var(--indigo);
+}
+
+.orrery-combobox-search:focus-within .orrery-combobox-search__icon {
+  color: var(--indigo);
 }
 
 .orrery-combobox-search__icon {
@@ -1823,8 +1866,8 @@ body,
   background: transparent;
   color: var(--ink);
   font-family: var(--font-sans);
-  font-size: 0.835rem;
-  line-height: 1.4;
+  font-size: var(--text-control);
+  line-height: 1.5;
 }
 
 .orrery-combobox-search__input::placeholder {
@@ -1835,8 +1878,8 @@ body,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -1900,18 +1943,19 @@ body,
 }
 
 .orrery-segmented--xs .orrery-segmented__item {
-  padding: 0.2rem 0.56rem;
-  font-size: 0.75rem;
+  min-height: 26px;
+  padding: 0.25rem 0.56rem;
+  font-size: var(--text-caption);
 }
 
 .orrery-segmented--sm .orrery-segmented__item {
   padding: 0.32rem 0.78rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .orrery-segmented--md .orrery-segmented__item {
   padding: 0.44rem 0.96rem;
-  font-size: 0.875rem;
+  font-size: var(--text-control);
 }
 
 .orrery-segmented__item:focus-visible {
@@ -1972,7 +2016,7 @@ body,
 
 .orrery-segmented__badge {
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   padding: 0.03rem 0.34rem;
   border-radius: 999px;

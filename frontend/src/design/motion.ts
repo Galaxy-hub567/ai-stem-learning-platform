@@ -24,7 +24,7 @@ export const SPRING_TAB: Transition = {
   bounce: 0.30,
 }
 
-/** Origin-aware popovers and scholarly `§` citation slips */
+/** Origin-aware popovers and citation slips */
 export const SPRING_POPOVER: Transition = {
   type: 'spring',
   duration: 0.36,
@@ -88,29 +88,26 @@ export const TAP_SUBTLE: TargetAndTransition = {
   scale: 0.96,
 }
 
-/** Crisp spatial stage entry / exit states (subtle micro-blur clears on settle) */
+/** Crisp spatial stage entry / exit states (zero text blur for razor-sharp CJK rendering) */
 export const ENTER_STAGE: TargetAndTransition = {
   opacity: 1,
   y: 0,
   scale: 1,
-  filter: 'blur(0px)',
-  transition: SPRING_MORPH,
+  transition: { duration: 0.16, ease: [0.23, 1, 0.32, 1] },
 }
 
 export const EXIT_STAGE: TargetAndTransition = {
   opacity: 0,
-  y: 6,
-  scale: 0.985,
-  filter: 'blur(3px)',
-  transition: { duration: 0.18, ease: [0.23, 1, 0.32, 1] },
+  y: 4,
+  scale: 0.99,
+  transition: { duration: 0.13, ease: [0.23, 1, 0.32, 1] },
 }
 
 export const STAGE_VARIANTS: Variants = {
   initial: {
     opacity: 0,
-    y: 8,
-    scale: 0.985,
-    filter: 'blur(3px)',
+    y: 6,
+    scale: 0.99,
   },
   animate: ENTER_STAGE,
   exit: EXIT_STAGE,
@@ -119,43 +116,40 @@ export const STAGE_VARIANTS: Variants = {
 export const POPOVER_VARIANTS: Variants = {
   initial: {
     opacity: 0,
-    scale: 0.92,
-    filter: 'blur(4px)',
+    scale: 0.97,
+    y: -3,
   },
   animate: {
     opacity: 1,
     scale: 1,
-    filter: 'blur(0px)',
-    transition: SPRING_POPOVER,
+    y: 0,
+    transition: { duration: 0.14, ease: [0.23, 1, 0.32, 1] },
   },
   exit: {
     opacity: 0,
-    scale: 0.94,
-    filter: 'blur(3px)',
-    transition: EASE_OUT_FAST,
+    scale: 0.98,
+    y: -2,
+    transition: { duration: 0.11, ease: [0.23, 1, 0.32, 1] },
   },
 }
 
 export const MODAL_VARIANTS: Variants = {
   initial: {
     opacity: 0,
-    scale: 0.94,
-    y: 10,
-    filter: 'blur(4px)',
+    scale: 0.97,
+    y: 8,
   },
   animate: {
     opacity: 1,
     scale: 1,
     y: 0,
-    filter: 'blur(0px)',
-    transition: SPRING_MORPH,
+    transition: { duration: 0.17, ease: [0.23, 1, 0.32, 1] },
   },
   exit: {
     opacity: 0,
-    scale: 0.96,
-    y: 6,
-    filter: 'blur(3px)',
-    transition: EASE_OUT_FAST,
+    scale: 0.98,
+    y: 4,
+    transition: { duration: 0.13, ease: [0.23, 1, 0.32, 1] },
   },
 }
 

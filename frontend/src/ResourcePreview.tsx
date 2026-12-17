@@ -63,7 +63,7 @@ export function ResourceList({ items }: { items: Item[] }) {
                 <strong className="text-[var(--ink)] group-hover:text-[var(--indigo)] transition-colors">
                   <MathText text={r.title} />
                 </strong>
-                <span className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                <span className="mt-1.5 flex flex-wrap items-center gap-2 text-caption text-[var(--muted)]">
                   {r.source_origin && (
                     <span className="badge teal">{r.source_origin}</span>
                   )}
@@ -137,7 +137,6 @@ export function ResourcePreview({
         if (!next) onClose()
       }}
       size="lg"
-      sectionMarker="§ 研习资料"
       title={data ? <MathText text={data.title} /> : '学习资料'}
       description={
         data

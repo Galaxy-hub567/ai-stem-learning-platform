@@ -123,7 +123,7 @@ export default function Studio() {
       <header className="tw-masthead">
         <div className="tw-masthead__copy">
           <div className="tw-masthead__kicker">
-            <span className="orrery-section-num">§ 试卷工坊</span>
+            <span className="orrery-section-num">试卷工坊</span>
           </div>
           <h1 className="tw-masthead__title">试卷编排与台账</h1>
           <p className="tw-masthead__desc">
@@ -170,7 +170,6 @@ export default function Studio() {
         <section className="tw-panel">
           <div className="tw-panel__header">
             <div className="tw-section-head__title-row">
-              <span className="orrery-section-num">§ 队列</span>
               <h2 className="tw-section-head__title">后台出题任务</h2>
             </div>
             <TactileButton
@@ -275,9 +274,9 @@ export default function Studio() {
                       </button>
                       {(q.grade_hint || q.source_origin) && (
                         <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                          {q.grade_hint && <span className="badge text-[11px]">{q.grade_hint}</span>}
+                          {q.grade_hint && <span className="badge text-caption">{q.grade_hint}</span>}
                           {q.source_origin && (
-                            <span className="badge teal text-[11px]">{q.source_origin}</span>
+                            <span className="badge teal text-caption">{q.source_origin}</span>
                           )}
                         </div>
                       )}
@@ -285,7 +284,7 @@ export default function Studio() {
                     <td>
                       <div className="flex items-center gap-2 flex-wrap">
                         <SubjectTag subject={q.subject} />
-                        <span className="text-xs muted">{provinceName(q.province_code)}</span>
+                        <span className="text-caption muted">{provinceName(q.province_code)}</span>
                       </div>
                     </td>
                     <td>
@@ -293,9 +292,9 @@ export default function Studio() {
                     </td>
                     <td className="font-mono text-[13px] text-[var(--ink)]">
                       {q.question_count}
-                      <span className="muted text-xs ml-1">题</span>
+                      <span className="muted text-caption ml-1">题</span>
                     </td>
-                    <td className="font-mono text-xs muted whitespace-nowrap">
+                    <td className="font-mono text-caption muted whitespace-nowrap">
                       {compactDate(q.updated_at)}
                     </td>
                     <td>

@@ -86,9 +86,9 @@ interface DueResponse {
 }
 
 const SUB_META: Record<Subject, { label: string; numeral: string; dot: string }> = {
-  math: { label: '数学', numeral: '§ 01', dot: 'var(--indigo, #23486A)' },
-  physics: { label: '物理', numeral: '§ 02', dot: 'var(--vermilion, #B84A32)' },
-  chemistry: { label: '化学', numeral: '§ 03', dot: 'var(--emerald, #2B6E57)' },
+  math: { label: '数学', numeral: '01', dot: 'var(--indigo, #23486A)' },
+  physics: { label: '物理', numeral: '02', dot: 'var(--vermilion, #B84A32)' },
+  chemistry: { label: '化学', numeral: '03', dot: 'var(--emerald, #2B6E57)' },
 }
 
 const FILTER_TABS: ReadonlyArray<FolioTabItem<FilterSubject>> = [
@@ -517,7 +517,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
       <header className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="orrery-section-num">§ 间隔重复 · 主动回忆</div>
+            <div className="orrery-section-num">间隔重复 · 主动回忆</div>
             {embedded ? (
               <h2
                 className="m-0 text-[20px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink,#1B1A17)]"
@@ -642,7 +642,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
 
                 <div className="p-6 sm:p-8 space-y-6">
                   {/* Card Index Header */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--line,#DFD7C5)] text-[12.5px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--line,#DFD7C5)] text-caption">
                     <div className="inline-flex flex-wrap items-center gap-2.5">
                       <span className="orrery-section-num">
                         {activeMeta.numeral} · {activeMeta.label}
@@ -652,20 +652,20 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                       </span>
                       {hasValidFsrsRetention(activeCard) && (
                         <span
-                          className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--line,#DFD7C5)] bg-[var(--surface-2,#EFE8D9)]/75 px-2 py-0.5 text-[11.5px] font-mono tabular-nums text-[var(--ink-2,#4A443A)]"
+                          className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--line,#DFD7C5)] bg-[var(--surface-2,#EFE8D9)]/75 px-2 py-0.5 text-caption font-mono tabular-nums text-[var(--ink-2,#4A443A)]"
                           title={formatFsrsMarginalia(activeCard)}
                         >
                           <span>预计记忆留存 {Math.round(activeCard.retrievability * 100)}%</span>
                           {activeCard.fsrs_stability != null &&
                             Number.isFinite(activeCard.fsrs_stability) && (
-                              <span className="text-[11px] text-[var(--muted,#7B7263)]">
+                              <span className="text-caption text-[var(--muted,#7B7263)]">
                                 · FSRS-5 · 稳定度 {activeCard.fsrs_stability.toFixed(1)} 天
                               </span>
                             )}
                         </span>
                       )}
                       {isDeepLinkedActive && !activeCard.is_due && (
-                        <span className="rounded-[4px] border border-[var(--line,#DFD7C5)] bg-[var(--indigo-soft,rgba(35,72,106,0.10))] px-2 py-0.5 text-[11px] text-[var(--indigo,#23486A)]">
+                        <span className="rounded-[4px] border border-[var(--line,#DFD7C5)] bg-[var(--indigo-soft,rgba(35,72,106,0.10))] px-2 py-0.5 text-caption text-[var(--indigo,#23486A)]">
                           指定直达 · 提前复习
                         </span>
                       )}
@@ -676,12 +676,12 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                         <button
                           type="button"
                           onClick={clearCardParam}
-                          className="text-[12px] text-[var(--indigo,#23486A)] bg-transparent border-0 p-0 cursor-pointer underline underline-offset-4 hover:opacity-80"
+                          className="text-caption text-[var(--indigo,#23486A)] bg-transparent border-0 p-0 cursor-pointer underline underline-offset-4 hover:opacity-80"
                         >
                           返回待复习队列
                         </button>
                       )}
-                      <span className="tabular-nums font-mono text-[12px]">
+                      <span className="tabular-nums font-mono text-caption">
                         剩余{' '}
                         <strong className="text-[var(--ink,#1B1A17)]">
                           <NumberTicker value={due.length} />
@@ -721,7 +721,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                       (!flipped ? 'cursor-pointer' : '')
                     }
                   >
-                    <div className="text-[11.5px] tracking-wider text-[var(--muted,#7B7263)] mb-2.5">
+                    <div className="text-caption tracking-wider text-[var(--muted,#7B7263)] mb-2.5">
                       主动回忆
                     </div>
                     <div
@@ -740,7 +740,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                         ) : (
                           <button
                             type="button"
-                            className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--brass,#B67822)] bg-transparent border-0 p-0 cursor-pointer hover:underline underline-offset-4"
+                            className="inline-flex items-center gap-1.5 text-caption text-[var(--brass,#B67822)] bg-transparent border-0 p-0 cursor-pointer hover:underline underline-offset-4"
                             onClick={() => setShowHint(true)}
                           >
                             <Lightbulb size={13} />
@@ -775,7 +775,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                             Space
                           </kbd>
                         </TactileButton>
-                        <span className="text-[11.5px] text-[var(--muted,#7B7263)]">
+                        <span className="text-caption text-[var(--muted,#7B7263)]">
                           点击卡片任意处或按空格键翻面
                         </span>
                       </motion.div>
@@ -789,7 +789,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                         className="space-y-5 pt-4 border-t border-[var(--line,#DFD7C5)]"
                       >
                         <div className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface-2,#EFE8D9)]/75 p-4 sm:p-5">
-                          <div className="text-[11.5px] font-medium text-[var(--muted,#7B7263)] mb-2">
+                          <div className="text-caption font-medium text-[var(--muted,#7B7263)] mb-2">
                             参考解析
                           </div>
                           <div className="text-[15px] leading-[1.68] text-[var(--ink,#1B1A17)]">
@@ -798,7 +798,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                         </div>
 
                         <div className="space-y-2.5">
-                          <div className="text-[12px] text-[var(--muted,#7B7263)] text-center">
+                          <div className="text-caption text-[var(--muted,#7B7263)] text-center">
                             评估回忆清晰度，系统自动安排下次复习间隔
                           </div>
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -824,7 +824,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                                     <span>{opt.label}</span>
                                     <kbd className="orrery-kbd">{opt.keyHint}</kbd>
                                   </span>
-                                  <span className="text-[11px] opacity-80 font-normal tabular-nums">
+                                  <span className="text-caption opacity-80 font-normal tabular-nums">
                                     {predictedInterval}
                                   </span>
                                 </TactileButton>
@@ -902,7 +902,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
             >
               藏卡目录
             </h2>
-            <span className="text-[12px] text-[var(--muted,#7B7263)] font-mono tabular-nums">
+            <span className="text-caption text-[var(--muted,#7B7263)] font-mono tabular-nums">
               共 {allCards.length} 张
             </span>
           </div>
@@ -917,7 +917,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                   className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] px-4 py-3 flex items-start justify-between gap-3 transition-colors hover:border-[var(--line-strong,#C5B9A1)]"
                 >
                   <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px]">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-caption">
                       <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-2,#4A443A)]">
                         <span
                           aria-hidden="true"
@@ -975,9 +975,8 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
         onOpenChange={(open) => {
           if (!open && !savingNew) setCreating(false)
         }}
-        sectionMarker="§ 手写藏卡"
-        title="新建主动回忆卡片"
-        description="支持行内与独立 LaTeX 公式，保存后将按记忆曲线纳入每日复习。"
+        title="新建复习卡片"
+        description="支持行内与独立 LaTeX 公式，保存后将按记忆曲线安排每日复习。"
         size="md"
         disablePointerDismissal={savingNew}
       >

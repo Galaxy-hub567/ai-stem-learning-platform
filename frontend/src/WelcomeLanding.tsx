@@ -45,30 +45,30 @@ const EXHIBITS: readonly FolioExhibit[] = [
   {
     id: 0,
     code: '01',
-    shortLabel: '提问与推演',
-    title: '一题一境，交互仿真与严谨板书同步生成',
+    shortLabel: '提问与演示',
+    title: '拍题或提问，一边拆步骤一边调参数看变化',
     description:
-      '输入任何高中数学、物理或化学问题，或直接 Ctrl+V 粘贴试卷截图——支持接入你自己的 GPT、Gemini 或国产模型，实时推导步骤并生成可调节参数的动态实验模型。',
+      '输入高中数学、物理或化学问题，或直接 Ctrl+V 粘贴试卷截图——支持接入你自己的模型，一步步讲清思路，并生成可调节参数的互动演示。',
     paperPos: { left: '53.5%', top: '28%', labelSide: 'left' as const },
     nightPos: { left: '56%', top: '16%', labelSide: 'left' as const },
   },
   {
     id: 1,
     code: '02',
-    shortLabel: '析理与考纲',
-    title: '对齐全国 31 省新高考考纲，整本课本随心导入',
+    shortLabel: '考纲与课本',
+    title: '按省份考纲学习，整本课本和试卷直接导入',
     description:
-      '按你所在的省份与年级精准匹配考纲与教材版本，不限体积上传整本课本 PDF、复习讲义与大试卷，自动拆题 OCR 并串联对应章节知识点。',
+      '选好所在省份与年级自动对齐考纲和教材版本，支持上传整本 PDF 课本、复习讲义与试卷，自动拆题识别并关联对应章节知识点。',
     paperPos: { left: '78.5%', top: '81%', labelSide: 'left' as const },
     nightPos: { left: '79%', top: '79%', labelSide: 'left' as const },
   },
   {
     id: 2,
     code: '03',
-    shortLabel: '归档与记忆',
-    title: '专属个人数据库与 FSRS-5 科学遗忘曲线',
+    shortLabel: '笔记与复习',
+    title: '笔记、错题和复习提醒，都归你自己管理',
     description:
-      '所有笔记、错题重做轨迹与个人资料均归属于你的独立账号，按 FSRS-5 记忆算法安排每日复习；既可本机离线便携保存，也能随时连入班级云端多人同步。',
+      '笔记、错题重做记录与个人资料按账号独立保存，按遗忘规律安排每日复习；既可本机离线使用，也能随时连入班级云端同步。',
     paperPos: { left: '76%', top: '43%', labelSide: 'right' as const },
     nightPos: { left: '81%', top: '26%', labelSide: 'right' as const },
   },
@@ -215,7 +215,7 @@ export default function WelcomeLanding({
         return
       }
       if (!displayName.trim()) {
-        setError('请填写你在书房里的称呼或姓名')
+        setError('请填写你的名字或昵称')
         return
       }
       if (password.length < 6) {
@@ -269,8 +269,8 @@ export default function WelcomeLanding({
           <BrandMark size={28} />
           <span className="orrery-welcome__wordmark">Orrery</span>
           <span className="orrery-welcome__mode-tag">
-            {isCloudProd || activeRemoteUrl ? <Cloud size={11} /> : <HardDrive size={11} />}
-            {isCloudProd || activeRemoteUrl ? '云端多人版' : '本机便携书房'}
+            {isCloudProd || activeRemoteUrl ? <Cloud size={12} /> : <HardDrive size={12} />}
+            {isCloudProd || activeRemoteUrl ? '云端版' : '本机离线版'}
           </span>
         </div>
 
@@ -292,8 +292,8 @@ export default function WelcomeLanding({
             type="button"
             className="orrery-welcome__ghost-btn orrery-welcome__icon-btn"
             onClick={onToggleTheme}
-            aria-label={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
-            title={isNightLamp ? '切换至棉纸白昼' : '点亮夜读台灯'}
+            aria-label={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
+            title={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
@@ -327,7 +327,7 @@ export default function WelcomeLanding({
             <motion.img
               key={isNightLamp ? 'night' : 'paper'}
               src={isNightLamp ? '/art/welcome-night.jpg' : '/art/welcome-paper.jpg'}
-              alt="Orrery 科学星盘与光学棱镜典藏主视觉"
+              alt="Orrery 科学演示主视觉"
               className="orrery-welcome__art-img"
               initial={{ opacity: 0, scale: 1.015 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -380,16 +380,14 @@ export default function WelcomeLanding({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.48, ease: [0.23, 1, 0.32, 1] }}
         >
-          <div className="orrery-welcome__eyebrow">§ High School STEM Studio</div>
-
           <h1 className="orrery-welcome__headline">
-            一页静纸，
+            哪一步卡住了？
             <br />
-            推演<span className="orrery-welcome__headline-accent">万物数理</span>。
+            拍下来，<span className="orrery-welcome__headline-accent">一步步弄懂</span>。
           </h1>
 
           <p className="orrery-welcome__lead">
-            面向高中数学、物理与化学的个人科学书房。从零开始沉淀你的笔记、课本与错题，让实时动态仿真与 FSRS-5 复习节律陪伴每一次顿悟。
+            高中数理化答疑与互动演示工具，把笔记、课本和错题收在一起，按节奏复习巩固。
           </p>
 
           <div className="orrery-welcome__cta-row">
@@ -399,7 +397,7 @@ export default function WelcomeLanding({
               onClick={openRegister}
             >
               <Sparkles size={16} />
-              <span>开启我的书房</span>
+              <span>开始使用</span>
               <ArrowRight size={15} />
             </button>
 
@@ -408,7 +406,7 @@ export default function WelcomeLanding({
               className="orrery-welcome__secondary-cta"
               onClick={openLogin}
             >
-              <span>已有账号登录</span>
+              <span>登录</span>
             </button>
           </div>
 
@@ -435,8 +433,8 @@ export default function WelcomeLanding({
                 className="orrery-welcome__folio-next"
                 onClick={() => selectExhibit((activeExhibit + 1) % EXHIBITS.length)}
               >
-                <span>下一览</span>
-                <ArrowRight size={12} />
+                <span>下一项</span>
+                <ArrowRight size={13} />
               </button>
             </div>
 
@@ -459,14 +457,11 @@ export default function WelcomeLanding({
         <div aria-hidden="true" />
       </main>
 
-      {/* Quiet Colophon Footer */}
+      {/* Quiet Footer */}
       <footer className="orrery-welcome__footer">
         <span className="orrery-welcome__footer-note">
-          <ShieldCheck size={13} />
-          纯净零预置数据 · 每位同学与教师的数据按独立账号严格隔离
-        </span>
-        <span>
-          点按画中 <strong className="font-mono text-[var(--ink-2)]">01 · 02 · 03</strong> 编号可浏览核心体验
+          <ShieldCheck size={14} />
+          个人数据按账号独立保存，支持本机离线与班级云端切换
         </span>
       </footer>
 
@@ -478,31 +473,26 @@ export default function WelcomeLanding({
         }}
         size="sm"
         className="orrery-welcome__modal"
-        sectionMarker={
-          sheetMode === 'login'
-            ? '§ 回到书房'
-            : `§ 引导设置 · 第 ${registerStep} / 2 步`
-        }
         title={
           sheetMode === 'login'
-            ? '登录你的 Orrery 账号'
+            ? '登录 Orrery'
             : registerStep === 1
-              ? '定制你的身份与考区'
-              : '创建专属账号'
+              ? '选择身份和省份'
+              : '创建账号'
         }
         description={
           sheetMode === 'login'
-            ? '输入用户名和密码，恢复你的个人知识库、笔记与复习进度。'
+            ? '输入账号和密码继续学习。'
             : registerStep === 1
-              ? '我们会按你所在的省份考纲与身份，为你准备好干净的专属学习空间。'
-              : '账号密码仅用于保护你的个人学习记录，注册完成即刻进入书房。'
+              ? '按省份考纲和年级准备你的学习内容。'
+              : '设置账号密码，完成后直接进入。'
         }
       >
         {sheetMode === 'register' && registerStep === 1 ? (
           <div className="space-y-6">
             <div className="space-y-2.5">
-              <label className="block text-xs font-medium text-[var(--ink-2)]">
-                1. 请选择你的使用身份
+              <label className="block text-[13.5px] font-medium text-[var(--ink-2)]">
+                1. 请选择使用身份
               </label>
               <div className="orrery-role-grid">
                 <button
@@ -513,12 +503,12 @@ export default function WelcomeLanding({
                     setRole('student')
                   }}
                 >
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                  <div className="flex items-center gap-2 text-[14.5px] font-semibold text-[var(--ink)]">
                     <GraduationCap size={16} className="text-[var(--vermilion,var(--accent))]" />
                     <span>学生</span>
                   </div>
-                  <p className="m-0 text-xs leading-relaxed text-[var(--muted)]">
-                    AI 实时推演讲堂、个人知识库、错题重做与 FSRS-5 每日记忆卡
+                  <p className="m-0 text-[13px] leading-relaxed text-[var(--muted)]">
+                    AI 分步讲解、互动演示、错题重做与每日复习
                   </p>
                 </button>
 
@@ -530,12 +520,12 @@ export default function WelcomeLanding({
                     setRole('teacher')
                   }}
                 >
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                  <div className="flex items-center gap-2 text-[14.5px] font-semibold text-[var(--ink)]">
                     <BookOpen size={16} className="text-[var(--teal,var(--emerald))]" />
                     <span>教师 / 教研</span>
                   </div>
-                  <p className="m-0 text-xs leading-relaxed text-[var(--muted)]">
-                    创建班级与邀请码、上传校本资料试卷、查看班级薄弱点热力图
+                  <p className="m-0 text-[13px] leading-relaxed text-[var(--muted)]">
+                    创建班级与邀请码、上传校本资料试卷、查看班级薄弱点
                   </p>
                 </button>
               </div>
@@ -543,10 +533,10 @@ export default function WelcomeLanding({
 
             <div className="space-y-2">
               <label
-                className="block text-xs font-medium text-[var(--ink-2)]"
+                className="block text-[13.5px] font-medium text-[var(--ink-2)]"
                 id="welcome-province-label"
               >
-                2. 选择所在高考省份 / 考区（支持搜索）
+                2. 选择高考省份 / 考区（支持搜索）
               </label>
               <SearchCombobox
                 value={provinceCode}
@@ -558,7 +548,7 @@ export default function WelcomeLanding({
                 emptyText="未找到匹配考区"
               />
               {selectedProvince && (
-                <p className="m-0 text-xs text-[var(--muted)]">
+                <p className="m-0 text-[13px] text-[var(--muted)]">
                   当前考区：{selectedProvince.name}
                   {selectedProvince.exam_region ? ` · ${selectedProvince.exam_region}` : ''}
                   {selectedProvince.exam_mode ? `（${selectedProvince.exam_mode}）` : ''}
@@ -568,7 +558,7 @@ export default function WelcomeLanding({
 
             {role === 'student' && (
               <div className="space-y-2">
-                <span className="block text-xs font-medium text-[var(--ink-2)]">
+                <span className="block text-[13.5px] font-medium text-[var(--ink-2)]">
                   3. 当前年级
                 </span>
                 <div className="grid grid-cols-3 gap-2">
@@ -604,14 +594,14 @@ export default function WelcomeLanding({
                   setRegisterStep(2)
                 }}
               >
-                <span>下一步 · 创建登录账号</span>
+                <span>下一步</span>
                 <ArrowRight size={15} />
               </button>
 
-              <div className="flex items-center justify-between text-xs text-[var(--muted)] pt-1">
+              <div className="flex items-center justify-between text-[13px] text-[var(--muted)] pt-1">
                 <button
                   type="button"
-                  className="bg-transparent border-0 p-0 text-xs text-[var(--ink-2)] underline underline-offset-4 cursor-pointer hover:text-[var(--ink)]"
+                  className="bg-transparent border-0 p-0 text-[13px] text-[var(--ink-2)] underline underline-offset-4 cursor-pointer hover:text-[var(--ink)]"
                   onClick={() => {
                     setError('')
                     setSheetMode('login')
@@ -621,7 +611,7 @@ export default function WelcomeLanding({
                 </button>
                 <button
                   type="button"
-                  className="bg-transparent border-0 p-0 text-xs text-[var(--muted)] cursor-pointer hover:text-[var(--ink)]"
+                  className="bg-transparent border-0 p-0 text-[13px] text-[var(--muted)] cursor-pointer hover:text-[var(--ink)]"
                   onClick={() => {
                     setSheetMode(null)
                     onOpenServerSettings()
@@ -635,26 +625,26 @@ export default function WelcomeLanding({
         ) : (
           <form className="space-y-4" onSubmit={handleSubmit}>
             {sheetMode === 'register' && (
-              <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink-2)]">
+              <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-[13px] text-[var(--ink-2)]">
                 <span>
                   {role === 'teacher' ? '教师' : `学生 · ${grade}`} · {selectedProvince?.name || provinceCode}
                 </span>
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 bg-transparent border-0 p-0 text-xs text-[var(--vermilion,var(--accent))] cursor-pointer hover:underline"
+                  className="inline-flex items-center gap-1 bg-transparent border-0 p-0 text-[13px] text-[var(--vermilion,var(--accent))] cursor-pointer hover:underline"
                   onClick={() => {
                     setError('')
                     setRegisterStep(1)
                   }}
                 >
-                  <ArrowLeft size={12} />
+                  <ArrowLeft size={13} />
                   修改
                 </button>
               </div>
             )}
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[var(--ink-2)]" htmlFor="welcome-username">
+              <label className="block text-[13.5px] font-medium text-[var(--ink-2)]" htmlFor="welcome-username">
                 登录账号（用户名）
               </label>
               <input
@@ -670,8 +660,8 @@ export default function WelcomeLanding({
 
             {sheetMode === 'register' && (
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-[var(--ink-2)]" htmlFor="welcome-displayname">
-                  你的名字 / 书房称呼
+                <label className="block text-[13.5px] font-medium text-[var(--ink-2)]" htmlFor="welcome-displayname">
+                  你的名字或昵称
                 </label>
                 <input
                   id="welcome-displayname"
@@ -685,7 +675,7 @@ export default function WelcomeLanding({
             )}
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[var(--ink-2)]" htmlFor="welcome-password">
+              <label className="block text-[13.5px] font-medium text-[var(--ink-2)]" htmlFor="welcome-password">
                 登录密码
               </label>
               <input
@@ -702,7 +692,7 @@ export default function WelcomeLanding({
 
             {sheetMode === 'register' && (
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-[var(--ink-2)]" htmlFor="welcome-password-confirm">
+                <label className="block text-[13.5px] font-medium text-[var(--ink-2)]" htmlFor="welcome-password-confirm">
                   确认密码
                 </label>
                 <input
@@ -721,7 +711,7 @@ export default function WelcomeLanding({
             {error && (
               <div
                 role="alert"
-                className="rounded-[var(--radius-sm)] border border-[var(--crimson)]/35 bg-[var(--crimson-soft)] px-3 py-2 text-xs text-[var(--crimson)]"
+                className="rounded-[var(--radius-sm)] border border-[var(--crimson)]/35 bg-[var(--crimson-soft)] px-3 py-2 text-[13px] text-[var(--crimson)]"
               >
                 {error}
               </div>
@@ -737,17 +727,17 @@ export default function WelcomeLanding({
                   {busy
                     ? '正在处理…'
                     : sheetMode === 'register'
-                      ? '完成创建并进入书房'
-                      : '登录并进入书房'}
+                      ? '完成注册并进入'
+                      : '登录'}
                 </span>
                 {!busy && <ArrowRight size={15} />}
               </button>
 
-              <div className="flex items-center justify-between text-xs text-[var(--muted)] pt-1">
+              <div className="flex items-center justify-between text-[13px] text-[var(--muted)] pt-1">
                 {sheetMode === 'register' ? (
                   <button
                     type="button"
-                    className="bg-transparent border-0 p-0 text-xs text-[var(--ink-2)] underline underline-offset-4 cursor-pointer hover:text-[var(--ink)]"
+                    className="bg-transparent border-0 p-0 text-[13px] text-[var(--ink-2)] underline underline-offset-4 cursor-pointer hover:text-[var(--ink)]"
                     onClick={() => {
                       setError('')
                       setSheetMode('login')
@@ -758,7 +748,7 @@ export default function WelcomeLanding({
                 ) : (
                   <button
                     type="button"
-                    className="bg-transparent border-0 p-0 text-xs text-[var(--ink-2)] underline underline-offset-4 cursor-pointer hover:text-[var(--ink)]"
+                    className="bg-transparent border-0 p-0 text-[13px] text-[var(--ink-2)] underline underline-offset-4 cursor-pointer hover:text-[var(--ink)]"
                     onClick={() => {
                       setError('')
                       setRegisterStep(1)
@@ -771,7 +761,7 @@ export default function WelcomeLanding({
 
                 <button
                   type="button"
-                  className="bg-transparent border-0 p-0 text-xs text-[var(--muted)] cursor-pointer hover:text-[var(--ink)]"
+                  className="bg-transparent border-0 p-0 text-[13px] text-[var(--muted)] cursor-pointer hover:text-[var(--ink)]"
                   onClick={() => {
                     setSheetMode(null)
                     onOpenServerSettings()

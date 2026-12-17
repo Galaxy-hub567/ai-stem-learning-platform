@@ -186,11 +186,11 @@ export default function SandboxArtifactFrame({
   const stageHeight = isFrameless ? Math.min(height, 540) : height
   const cleanNotes = artifact.notes ? cleanText(artifact.notes) : ''
   const action =
-    'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--ink)] disabled:opacity-45'
+    'inline-flex items-center gap-1 rounded-md px-2 py-1 text-caption text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--ink)] disabled:opacity-45'
 
   return (
     <div
-      className={`flex min-w-0 flex-col overflow-hidden text-xs text-[var(--ink-2)] ${
+      className={`flex min-w-0 flex-col overflow-hidden text-caption text-[var(--ink-2)] ${
         expanded
           ? 'fixed inset-0 z-[90] overflow-y-auto bg-[var(--bg)] p-3'
           : isFrameless
@@ -215,7 +215,7 @@ export default function SandboxArtifactFrame({
               <MathText text={artifact.title} />
             </h3>
           ) : (
-            <span className="truncate pl-0.5 text-[11.5px] font-medium text-[var(--muted)]">
+            <span className="truncate pl-0.5 text-caption font-medium text-[var(--muted)]">
               {engineLabel}
               {artifact.verified ? ' · 已校验' : ''}
             </span>
@@ -287,7 +287,7 @@ export default function SandboxArtifactFrame({
           {codeVisible && (
             <div className="flex h-full flex-col bg-[var(--surface)]">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-1.5">
-                <span className="truncate font-mono text-[11px] text-[var(--muted)]">
+                <span className="truncate font-mono text-caption text-[var(--muted)]">
                   实验源码预览
                 </span>
                 <div className="flex items-center gap-1">
@@ -300,7 +300,7 @@ export default function SandboxArtifactFrame({
                   </button>
                 </div>
               </div>
-              <pre className="flex-1 overflow-auto px-3.5 py-2.5 font-mono text-[11.5px] leading-5 text-[var(--ink)]">
+              <pre className="flex-1 overflow-auto px-3.5 py-2.5 font-mono text-caption leading-5 text-[var(--ink)]">
                 <code>{artifact.manim_code || artifact.html}</code>
               </pre>
             </div>
@@ -364,7 +364,7 @@ export default function SandboxArtifactFrame({
         </div>
 
         {showNotes && (
-          <div className="mt-1.5 max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[11.5px] leading-5 text-[var(--ink-2)] [overflow-wrap:anywhere]">
+          <div className="mt-1.5 max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-caption leading-5 text-[var(--ink-2)] [overflow-wrap:anywhere]">
             <p className="m-0 font-medium text-[var(--ink)]">
               {engineLabel}
               {artifact.verified != null && (artifact.verified ? ' · 校验通过' : ' · 校验未通过')}

@@ -6,9 +6,9 @@ import { OriginPopover, type PopoverAlign, type PopoverSide } from './OriginPopo
 export type ScholarCitationVariant = 'vermilion' | 'indigo' | 'brass' | 'emerald'
 
 export interface ScholarCitationProps {
-  /** Marker text on the inline chip, e.g. `§ 1`, `注 2`, `定理 3` */
+  /** Marker text on the inline chip, e.g. `注 1`, `来源 2`, `定理 3` */
   marker?: string
-  /** Shorthand index rendered as `§ ${index}` when `marker` is omitted */
+  /** Shorthand index rendered as `注 ${index}` when `marker` is omitted */
   index?: number | string
   /** Archival slip title (rendered in serif) */
   title: string
@@ -54,7 +54,7 @@ export function ScholarCitation({
   slipClassName,
 }: ScholarCitationProps): React.JSX.Element {
   const displayMarker =
-    marker ?? (index !== undefined ? `§ ${index}` : '§ 1')
+    marker ?? (index !== undefined ? `注 ${index}` : '注 1')
 
   const colorStyle = {
     '--citation-color': CITATION_COLOR_MAP[variant],

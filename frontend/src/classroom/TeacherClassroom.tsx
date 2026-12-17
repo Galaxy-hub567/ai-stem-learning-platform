@@ -400,7 +400,6 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
             setError('')
           }
         }}
-        sectionMarker="§ 新建班级"
         title="创建班级"
         description="创建后自动生成 6 位专属邀请码，学生输入即可加入本班。"
         size="md"
@@ -409,7 +408,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
           <div className="space-y-1.5">
             <label
               htmlFor="teacher-create-name"
-              className="block text-xs font-medium text-[var(--ink-2)]"
+              className="block text-caption font-medium text-[var(--ink-2)]"
             >
               班级名称
             </label>
@@ -431,7 +430,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
             <div className="space-y-1.5">
               <span
                 id="teacher-create-subject-label"
-                className="block text-xs font-medium text-[var(--ink-2)]"
+                className="block text-caption font-medium text-[var(--ink-2)]"
               >
                 学科
               </span>
@@ -452,7 +451,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
             <div className="space-y-1.5">
               <span
                 id="teacher-create-grade-label"
-                className="block text-xs font-medium text-[var(--ink-2)]"
+                className="block text-caption font-medium text-[var(--ink-2)]"
               >
                 年级
               </span>
@@ -474,7 +473,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
           <div className="space-y-1.5">
             <span
               id="teacher-create-province-label"
-              className="block text-xs font-medium text-[var(--ink-2)]"
+              className="block text-caption font-medium text-[var(--ink-2)]"
             >
               考区
             </span>
@@ -495,7 +494,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
           <div className="space-y-1.5">
             <label
               htmlFor="teacher-create-desc"
-              className="block text-xs font-medium text-[var(--ink-2)]"
+              className="block text-caption font-medium text-[var(--ink-2)]"
             >
               班级简介（可选）
             </label>
@@ -544,21 +543,20 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
         onOpenChange={(next) => {
           if (!next && !busy) setAssigning(false)
         }}
-        sectionMarker="§ 派发实验"
         title={room ? `向「${plainMathLabel(room.name)}」布置互动实验` : '布置互动实验'}
-        description="从作品精选广场选择已校验的交互实验，学生端将立即收到本周实验任务。"
+        description="从科学展馆选择已校验的交互实验，学生端将立即收到本周实验任务。"
         size="md"
       >
         <form className="space-y-4" onSubmit={submitAssignment}>
           <div className="space-y-1.5">
             <span
               id="teacher-assign-experiment-label"
-              className="block text-xs font-medium text-[var(--ink-2)]"
+              className="block text-caption font-medium text-[var(--ink-2)]"
             >
               选择交互实验卡片
             </span>
             {galleryCards.loading && !galleryCards.data?.length ? (
-              <div className="rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
+              <div className="rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5 text-caption text-[var(--muted)]">
                 正在加载精选实验列表…
               </div>
             ) : (
@@ -582,7 +580,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
           <div className="space-y-1.5">
             <label
               htmlFor="teacher-assign-note"
-              className="block text-xs font-medium text-[var(--ink-2)]"
+              className="block text-caption font-medium text-[var(--ink-2)]"
             >
               课堂 / 课后探究要求
             </label>
@@ -636,7 +634,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
         <div className="class-layout">
           {/* Teacher Cohort Selector Rail */}
           <aside className="stack !gap-2.5" aria-label="我的授课班级">
-            <div className="px-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+            <div className="px-1 text-caption font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
               授课班级（{classes.length}）
             </div>
             {classes.map((c) => {
@@ -656,11 +654,11 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                     <strong className="text-[14.5px] leading-snug text-[var(--ink)]">
                       <MathText text={c.name} />
                     </strong>
-                    <span className="shrink-0 rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 font-mono text-[10.5px] tracking-wider text-[var(--ink-2)]">
+                    <span className="shrink-0 rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 font-mono text-caption tracking-wider text-[var(--ink-2)]">
                       {c.invite_code}
                     </span>
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--muted)] orrery-tabular">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-[var(--muted)] orrery-tabular">
                     <span className="inline-flex items-center gap-1">
                       <Users size={13} />
                       {c.member_count} 人
@@ -690,7 +688,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                       >
                         <MathText text={room.name} />
                       </h2>
-                      <p className="m-0 text-xs text-[var(--muted)] orrery-tabular">
+                      <p className="m-0 text-caption text-[var(--muted)] orrery-tabular">
                         {room.grade} · {subjects[room.subject] || '数理化综合'} ·{' '}
                         {provinceNameByCode.get(room.province_code) ||
                           room.province_code}{' '}
@@ -737,7 +735,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                     <NumberTickerGroup>
                       <div className="grid grid-cols-2 gap-2.5 border-t border-[var(--line)] pt-3.5 sm:grid-cols-4">
                         <div className="rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5">
-                          <div className="text-[11px] font-medium text-[var(--muted)]">
+                          <div className="text-caption font-medium text-[var(--muted)]">
                             在班学生
                           </div>
                           <div className="mt-1 text-[20px] font-semibold leading-none text-[var(--ink)]">
@@ -746,7 +744,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                         </div>
 
                         <div className="rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5">
-                          <div className="text-[11px] font-medium text-[var(--muted)]">
+                          <div className="text-caption font-medium text-[var(--muted)]">
                             追踪知识点
                           </div>
                           <div className="mt-1 text-[20px] font-semibold leading-none text-[var(--ink)]">
@@ -755,7 +753,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                         </div>
 
                         <div className="rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5">
-                          <div className="text-[11px] font-medium text-[var(--muted)]">
+                          <div className="text-caption font-medium text-[var(--muted)]">
                             高危共性误区
                           </div>
                           <div
@@ -775,7 +773,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                         </div>
 
                         <div className="rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5">
-                          <div className="text-[11px] font-medium text-[var(--muted)]">
+                          <div className="text-caption font-medium text-[var(--muted)]">
                             迁移校验掌握率
                           </div>
                           <div
@@ -793,12 +791,11 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                   )}
                 </section>
 
-                {/* § 01 Student × Concept Misconception Heatmap Matrix */}
+                {/* Student × Concept Misconception Heatmap Matrix */}
                 <section className="card space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="orrery-section-num">§ 01</span>
                         <h3 className="section-title m-0 inline-flex items-center gap-1.5">
                           <Grid2x2
                             size={16}
@@ -807,13 +804,13 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                           班级共性误区热力矩阵（学生 × 知识点）
                         </h3>
                       </div>
-                      <p className="mt-1 text-xs text-[var(--muted)]">
+                      <p className="mt-1 text-caption text-[var(--muted)]">
                         综合全班待巩固错题、知识星图与迁移记录生成；悬停列标题查看完整知识点，点击格子查看诊断证据。
                       </p>
                     </div>
 
                     {/* Style C Pigment Legend */}
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5 text-caption">
                       {([1, 2, 3, 0] as const).map((stateCode) => {
                         const tone = heatmapCellTone(stateCode)
                         return (
@@ -856,7 +853,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                               'color-mix(in srgb, var(--vermilion) 36%, transparent)',
                           }}
                         >
-                          <div className="flex items-start gap-2 text-xs leading-5 text-[var(--ink)]">
+                          <div className="flex items-start gap-2 text-caption leading-5 text-[var(--ink)]">
                             <AlertTriangle
                               size={15}
                               className="mt-0.5 shrink-0"
@@ -904,7 +901,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                           fadeMasks={false}
                           ariaLabel="学生与知识点误区热力矩阵"
                         >
-                          <table className="w-max min-w-full border-collapse text-xs">
+                          <table className="w-max min-w-full border-collapse text-caption">
                             <thead>
                               <tr className="border-b border-[var(--line)] bg-[var(--surface-2)]">
                                 <th className="sticky left-0 z-10 min-w-[124px] whitespace-nowrap border-r border-[var(--line)] bg-[var(--surface-2)] px-3.5 py-2.5 text-left font-semibold text-[var(--ink)] shadow-[4px_0_10px_-4px_rgba(27,26,23,0.14)]">
@@ -951,13 +948,13 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                           </button>
                                         }
                                       >
-                                        <div className="space-y-2 text-xs">
+                                        <div className="space-y-2 text-caption">
                                           <div className="flex items-center justify-between gap-2">
                                             <span className="badge">
                                               {subjectName[c.subject] || c.subject}
                                             </span>
                                             <span
-                                              className="rounded-full px-2 py-0.5 text-[11px] font-medium orrery-tabular"
+                                              className="rounded-full px-2 py-0.5 text-caption font-medium orrery-tabular"
                                               style={{
                                                 background: riskBg,
                                                 color: riskColor,
@@ -974,7 +971,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                           </div>
                                           <div className="grid grid-cols-3 gap-1.5 border-t border-[var(--line)] pt-2 text-center orrery-tabular">
                                             <div>
-                                              <div className="text-[10px] text-[var(--muted)]">
+                                              <div className="text-caption text-[var(--muted)]">
                                                 误区
                                               </div>
                                               <div
@@ -985,7 +982,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                               </div>
                                             </div>
                                             <div>
-                                              <div className="text-[10px] text-[var(--muted)]">
+                                              <div className="text-caption text-[var(--muted)]">
                                                 探究中
                                               </div>
                                               <div
@@ -999,7 +996,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                               </div>
                                             </div>
                                             <div>
-                                              <div className="text-[10px] text-[var(--muted)]">
+                                              <div className="text-caption text-[var(--muted)]">
                                                 已掌握
                                               </div>
                                               <div
@@ -1011,14 +1008,14 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                             </div>
                                           </div>
                                           {c.total_wrongs > 0 && (
-                                            <div className="text-[11px] text-[var(--muted)] orrery-tabular">
+                                            <div className="text-caption text-[var(--muted)] orrery-tabular">
                                               全班累计待巩固错题 {c.total_wrongs} 次
                                             </div>
                                           )}
                                         </div>
                                       </OriginPopover>
 
-                                      <div className="mt-1.5 flex items-center justify-center gap-1.5 whitespace-nowrap text-[10px]">
+                                      <div className="mt-1.5 flex items-center justify-center gap-1.5 whitespace-nowrap text-caption">
                                         <span className="shrink-0 text-[var(--muted)]">
                                           {subjectName[c.subject] || c.subject}
                                         </span>
@@ -1046,7 +1043,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                   <td className="sticky left-0 z-10 min-w-[124px] whitespace-nowrap border-r border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 font-medium text-[var(--ink)] shadow-[4px_0_10px_-4px_rgba(27,26,23,0.14)]">
                                     <div>{row.display_name}</div>
                                     {row.grade && (
-                                      <div className="text-[10px] font-normal text-[var(--muted)]">
+                                      <div className="text-caption font-normal text-[var(--muted)]">
                                         {row.grade}
                                       </div>
                                     )}
@@ -1086,7 +1083,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                                 cell.transfer_verified,
                                             })
                                           }
-                                          className="w-full cursor-pointer rounded-[var(--radius-sm)] border px-2 py-1.5 text-[11px] font-medium transition-transform hover:scale-[1.03] orrery-tabular"
+                                          className="w-full cursor-pointer rounded-[var(--radius-sm)] border px-2 py-1.5 text-caption font-medium transition-transform hover:scale-[1.03] orrery-tabular"
                                           style={{
                                             background: tone.bg,
                                             borderColor: isActive
@@ -1114,7 +1111,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
 
                       {/* Selected Cell Diagnostic Evidence Panel */}
                       {selectedCell && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--line-strong)] bg-[var(--surface-2)] px-4 py-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--line-strong)] bg-[var(--surface-2)] px-4 py-3 text-caption">
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <strong className="text-[13px] text-[var(--ink)]">
@@ -1139,7 +1136,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                 const tone = heatmapCellTone(selectedCell.state)
                                 return (
                                   <span
-                                    className="inline-flex items-center rounded-[var(--radius-xs)] border px-1.5 py-0.5 text-[11px] font-medium"
+                                    className="inline-flex items-center rounded-[var(--radius-xs)] border px-1.5 py-0.5 text-caption font-medium"
                                     style={{
                                       background: tone.bg,
                                       borderColor: tone.border,
@@ -1187,12 +1184,11 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                   )}
                 </section>
 
-                {/* § 02 Assigned Interactive Experiments */}
+                {/* Assigned Interactive Experiments */}
                 <section className="card space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="orrery-section-num">§ 02</span>
                         <h3 className="section-title m-0 inline-flex items-center gap-1.5">
                           <FlaskConical
                             size={16}
@@ -1201,7 +1197,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                           班级互动实验作业
                         </h3>
                       </div>
-                      <p className="mt-1 text-xs text-[var(--muted)]">
+                      <p className="mt-1 text-caption text-[var(--muted)]">
                         实时追踪全班实操复刻覆盖率；学生点击「打开实验」后自动计入实操进度。
                       </p>
                     </div>
@@ -1241,7 +1237,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span
-                                    className="inline-flex items-center rounded-[var(--radius-xs)] border px-2 py-0.5 text-[11px] font-medium"
+                                    className="inline-flex items-center rounded-[var(--radius-xs)] border px-2 py-0.5 text-caption font-medium"
                                     style={{
                                       background: subjTone.bg,
                                       color: subjTone.color,
@@ -1251,12 +1247,12 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                     {subjectName[a.subject] || a.subject}
                                   </span>
                                   {a.teacher_verified && (
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--emerald)]">
+                                    <span className="inline-flex items-center gap-1 text-caption font-medium text-[var(--emerald)]">
                                       <CheckCircle2 size={12} />
                                       教研认证
                                     </span>
                                   )}
-                                  <span className="text-[11px] text-[var(--muted)] orrery-tabular">
+                                  <span className="text-caption text-[var(--muted)] orrery-tabular">
                                     {formatShortDate(a.created_at)}
                                   </span>
                                 </div>
@@ -1278,7 +1274,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                               </strong>
 
                               {a.instructions && (
-                                <p className="m-0 text-xs leading-5 text-[var(--muted)]">
+                                <p className="m-0 text-caption leading-5 text-[var(--muted)]">
                                   <MathText
                                     text={sanitizeClassCopy(a.instructions)}
                                   />
@@ -1287,7 +1283,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                             </div>
 
                             <div className="space-y-2 border-t border-[var(--line)] pt-2.5">
-                              <div className="flex items-center justify-between text-[11px] text-[var(--muted)] orrery-tabular">
+                              <div className="flex items-center justify-between text-caption text-[var(--muted)] orrery-tabular">
                                 <span>班级复刻实操进度</span>
                                 <span>
                                   {a.forked_students} / {a.total_students} 人（
@@ -1340,11 +1336,10 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                   )}
                 </section>
 
-                {/* § 03 High-Frequency Weak Points & Monograph Roster */}
+                {/* High-Frequency Weak Points & Roster */}
                 <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
                   <section className="card space-y-3.5 xl:col-span-2">
                     <div className="flex items-center gap-2">
-                      <span className="orrery-section-num">§ 03</span>
                       <h3 className="section-title m-0">班级高频错题排行</h3>
                     </div>
                     {!room.class_weak_points.length ? (
@@ -1365,11 +1360,11 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                           return (
                             <div
                               key={w.knowledge_point}
-                              className="space-y-1 text-xs"
+                              className="space-y-1 text-caption"
                             >
                               <div className="flex items-baseline justify-between gap-2">
                                 <span className="min-w-0 truncate text-[var(--ink)]">
-                                  <span className="mr-2 font-mono text-[11px] text-[var(--muted)]">
+                                  <span className="mr-2 font-mono text-caption text-[var(--muted)]">
                                     {String(i + 1).padStart(2, '0')}
                                   </span>
                                   <MathText text={w.knowledge_point} />
@@ -1397,10 +1392,9 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                   <section className="card space-y-3.5 xl:col-span-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="orrery-section-num">§ 04</span>
                         <h3 className="section-title m-0">学生花名册</h3>
                       </div>
-                      <span className="text-xs text-[var(--muted)] orrery-tabular">
+                      <span className="text-caption text-[var(--muted)] orrery-tabular">
                         共 {room.members.length} 人
                       </span>
                     </div>
@@ -1431,7 +1425,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                 <td className="font-medium text-[var(--ink)]">
                                   <MathText text={m.display_name} />
                                   {m.grade && (
-                                    <span className="ml-1.5 text-[11px] font-normal text-[var(--muted)]">
+                                    <span className="ml-1.5 text-caption font-normal text-[var(--muted)]">
                                       {m.grade}
                                     </span>
                                   )}
@@ -1454,7 +1448,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                   <button
                                     type="button"
                                     disabled={busy}
-                                    className="link text-xs text-[var(--crimson)] hover:underline"
+                                    className="link text-caption text-[var(--crimson)] hover:underline"
                                     onClick={() =>
                                       void removeMemberOrDisband(m)
                                     }

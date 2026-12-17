@@ -14,7 +14,7 @@ from sqlmodel import Session, select
 
 from app.database import create_db_and_tables, engine
 from app.main import app
-from app.models import ExtractedConceptNode, LearningEvidence, LearningSession, Textbook, User
+from app.models import ExtractedConceptNode, LearningEvidence, LearningSession, LearningTurn, Textbook, User
 from app.services.file_parser import chunk_text_with_provenance, retrieve_relevant_excerpts
 from app.services.harness_runtime import load_grounded_textbook_context
 
@@ -201,9 +201,22 @@ def test_verify_math_endpoint_and_unified_poet_loop(monkeypatch):
         ]
         assert len(transfer_turns) >= 1, "Explain stage must gate mastery behind an independent transfer quiz"
 
-        # 5. Pass Transfer Quiz -> promotes evidence & personal Knowledge Graph node to mastered!
+        # 5. Pass a genuine (non-fallback) Transfer Quiz -> promotes evidence & personal Knowledge Graph node to mastered!
         t_turn = transfer_turns[-1]
-        correct_id = t_turn["widget"]["correct_id"]
+        assert "correct_id" not in t_turn["widget"], "Unanswered quiz must not leak correct_id before submission"
+        assert "explanation" not in t_turn["widget"], "Unanswered quiz must not leak explanation before submission"
+
+        # Read server-side answer key from DB and clear offline fallback flag to verify real transfer mastery promotion
+        with Session(engine) as db:
+            db_turn = db.get(LearningTurn, t_turn["id"])
+            assert db_turn is not None
+            raw_widget = json.loads(db_turn.widget_json)
+            correct_id = raw_widget["correct_id"]
+            raw_widget["is_fallback_template"] = False
+            db_turn.widget_json = json.dumps(raw_widget, ensure_ascii=False)
+            db.add(db_turn)
+            db.commit()
+
         r_tr = client.post(
             f"/api/harness/sessions/{sid}/respond",
             headers=headers,
@@ -219,6 +232,9 @@ def test_verify_math_endpoint_and_unified_poet_loop(monkeypatch):
         assert r_tr.status_code == 200
         d_tr = r_tr.json()
         assert d_tr["evidence"]["transfer_passed"] is True
+        answered_tr = next(t for t in d_tr["turns"] if t["id"] == t_turn["id"])
+        assert answered_tr["widget"]["correct_id"] == correct_id
+        assert answered_tr["widget"]["explanation"]
 
         ev = client.get(f"/api/harness/sessions/{sid}/evidence", headers=headers).json()
         assert ev["transfer_passed"] is True

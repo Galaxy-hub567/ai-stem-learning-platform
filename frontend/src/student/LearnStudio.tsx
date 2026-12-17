@@ -46,7 +46,6 @@ import {
   X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
-import BrandMark from '../BrandMark'
 import {
   ConfirmDialog,
   FolioTabs,
@@ -288,7 +287,7 @@ const subjectTabs: ReadonlyArray<FolioTabItem<Subject>> = [
 ]
 
 interface EditorialSpecimen {
-  marker: string
+  id: string
   subject: Subject
   title: string
   preview: string
@@ -297,7 +296,7 @@ interface EditorialSpecimen {
 
 const curatedSpecimens: EditorialSpecimen[] = [
   {
-    marker: '§ 01',
+    id: 'specimen-physics',
     subject: 'physics',
     title: '带电粒子在组合场中的偏转',
     preview: '初速度 v₀ 垂直进入匀强电场 E 与匀强磁场 B 的临界轨迹与回旋半径',
@@ -305,14 +304,14 @@ const curatedSpecimens: EditorialSpecimen[] = [
       '带电粒子以初速度 v0=5m/s 垂直进入匀强电场 E=2N/C 再进入匀强磁场 B=1.2T 的组合场运动',
   },
   {
-    marker: '§ 02',
+    id: 'specimen-math',
     subject: 'math',
     title: '含参导数零点与切线放缩',
     preview: '讨论 f(x) = a·eˣ − x² 的单调区间、极值点迁移与零点个数边界',
     prompt: '含参函数 f(x)=a·e^x - x^2 的单调性、极值与零点个数讨论',
   },
   {
-    marker: '§ 03',
+    id: 'specimen-chemistry',
     subject: 'chemistry',
     title: '合成氨平衡移动与速率图像',
     preview: '温度、压强与催化剂扰动下 N₂ + 3H₂ ⇌ 2NH₃ 的平衡转化率变化',
@@ -356,9 +355,9 @@ const VAULT_KIND_LABEL: Record<VaultItemKind | 'memory', string> = {
   note: '个人笔记',
   wrong: '错题档案',
   card: '记忆闪卡',
-  concept: '概念星图',
-  experiment: '实验手稿',
-  lesson: '历史讲堂',
+  concept: '知识图谱',
+  experiment: '实验记录',
+  lesson: '学习记录',
   memory: '学习画像记忆',
   textbook_excerpt: '教材摘录',
 }
@@ -528,7 +527,7 @@ function usePersonalVaultControl(initialPaused = false) {
       setProfile(data)
       setPausedForTurn(false)
       void refreshStats()
-      notify('已开启个人库联动，后续推演将标注「§ 个人库引用」')
+      notify('已开启个人库联动，后续讲解将标注个人库引用来源')
       return true
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -655,7 +654,7 @@ function VaultComposerToggle({
       {vault.vaultEnabled ? (
         <div className="learn-vault-pop__body">
           <div className="learn-vault-pop__head">
-            <span className="orrery-section-num">§ 个人库联动</span>
+            <span className="orrery-section-num">个人库联动</span>
             <span className={'learn-vault-status' + (vault.pausedForTurn ? ' is-paused' : '')}>
               {vault.pausedForTurn ? '本轮已暂停' : '生效中'}
             </span>
@@ -678,7 +677,7 @@ function VaultComposerToggle({
           )}
 
           <p className="learn-vault-pop__desc">
-            推演时将按需检索你授权的笔记、错题与资料，并在回答下方以「§ 个人库」标注来源；新画像仍需你逐条确认。
+            讲解时会按需检索你授权的笔记、错题与资料，并在回答下方标注来源；新记忆仍需你逐条确认。
           </p>
 
           <div className="learn-vault-pop__actions">
@@ -724,12 +723,12 @@ function VaultComposerToggle({
       ) : (
         <div className="learn-vault-pop__body">
           <div className="learn-vault-pop__head">
-            <span className="orrery-section-num">§ 个人库联动</span>
+            <span className="orrery-section-num">个人库联动</span>
             <span className="learn-vault-status is-paused">未开启</span>
           </div>
 
           <p className="learn-vault-pop__desc">
-            开启后，AI 导师将在每次推演时检索你授权的个人笔记、错题与私有资料，并在回答中标注「§ 个人库引用」；新增长期记忆仍需你逐条确认。
+            开启后，AI 导师会在讲解时检索你授权的个人笔记、错题与资料，并在回答中标注来源；新记忆仍需你逐条确认。
           </p>
 
           <div className="learn-vault-pop__actions">
@@ -769,11 +768,11 @@ function TurnCitationsRow({ citations }: { citations: TurnCitationOut[] }) {
 
   return (
     <div className="learn-turn-citations" aria-label="个人库引用来源">
-      <span className="learn-turn-citations__lead">书房引据</span>
+      <span className="learn-turn-citations__lead">引用来源</span>
       <div className="learn-turn-citations__chips">
         {citations.map((c, idx) => {
           const isMemory = c.kind === 'memory'
-          const marker = isMemory ? '§ 记忆' : '§ 个人库'
+          const marker = isMemory ? '记忆' : '个人库'
           const sourceLabel = citationSourceLabel(c)
           return (
             <ScholarCitation
@@ -813,29 +812,28 @@ function pickRandomGreeting(displayName: string): string {
   const timeGreeting =
     hour < 6
       ? short
-        ? `夜读片刻，${short}。`
-        : '夜深灯暖，想推演哪一题？'
+        ? `夜深了，${short}。哪一道题卡住了？`
+        : '夜深了，想先看哪一道题？'
       : hour < 11
         ? short
-          ? `早安，${short}。今天想推演哪个问题？`
-          : '今天想推演哪个问题？'
+          ? `早上好，${short}。今天想弄懂哪个问题？`
+          : '今天想弄懂哪个问题？'
         : hour < 14
-          ? '午间静读，从一个具体问题开始。'
+          ? '中午好，从一个具体问题开始吧。'
           : hour < 18
             ? short
-              ? `下午好，${short}。翻开手稿，写下疑惑。`
-              : '翻开手稿，从一个具体问题开始。'
+              ? `下午好，${short}。哪一步卡住了？`
+              : '哪一步卡住了？发过来一步步拆。'
             : short
               ? `晚上好，${short}。今晚想弄懂什么？`
-              : '翻开手稿，从一个具体问题开始。'
+              : '晚上好，想先看哪一道题？'
 
   const pool = [
     timeGreeting,
-    '今天想推演哪个问题？',
-    '翻开手稿，从一个具体问题开始。',
-    '哪一道推导卡住了？摊开来一步步拆。',
-    '贴一道题，或从一个直觉猜想出发。',
-    '准备从哪条定律或几何图像切入？',
+    '今天想弄懂哪道题？',
+    '哪一步卡住了？发过来一步步拆。',
+    '贴一道题，或者直接问个概念。',
+    '想看哪个定理或实验演示？',
   ]
 
   let last = ''
@@ -982,6 +980,7 @@ function FocusedLauncher({
   const [sketchOpen, setSketchOpen] = useState(false)
   const [ocrBusy, setOcrBusy] = useState(false)
   const [ocrQuestions, setOcrQuestions] = useState<OcrExamQuestion[]>([])
+  const [ocrCollapsed, setOcrCollapsed] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const ocrFileRef = useRef<HTMLInputElement>(null)
   const launchRequest = useRef<AbortController | null>(null)
@@ -1117,6 +1116,7 @@ function FocusedLauncher({
         },
       )
       setOcrQuestions(data.questions || [])
+      setOcrCollapsed(false)
       notify(`试卷拆题完成：共识别 ${data.questions?.length || 0} 道题目`)
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -1192,11 +1192,7 @@ function FocusedLauncher({
     <div className="learn-launcher orrery-paper-surface">
       <div className="learn-launcher-inner">
         <header className="learn-folio-header">
-          <div className="learn-eyebrow-row">
-            <BrandMark size={26} />
-            <span className="orrery-section-num">§ 01 · 研习案头</span>
-          </div>
-          <h1>{busy && initialTopic ? '正在打开讲堂…' : scan ? '拍下题目，或粘贴一张截图' : greeting}</h1>
+          <h1>{busy && initialTopic ? '正在打开讲解…' : scan ? '拍下题目，或粘贴一张截图' : greeting}</h1>
         </header>
 
         <form
@@ -1215,7 +1211,7 @@ function FocusedLauncher({
             <div className="learn-vault-ref-chip" role="note" aria-label="已引用个人资料">
               <div className="learn-vault-ref-chip__head">
                 <span className="orrery-section-num learn-vault-ref-chip__title">
-                  § 引用个人资料：<MathText text={attachedVaultRef.title} />
+                  引用个人资料：<MathText text={attachedVaultRef.title} />
                 </span>
                 {attachedVaultRef.locatorLabel && (
                   <span className="learn-vault-ref-chip__loc">
@@ -1262,7 +1258,7 @@ function FocusedLauncher({
                   <X size={11} />
                 </button>
               </div>
-              <span className="muted text-xs">已附上题目图像，按回车即可展开分步推演</span>
+              <span className="muted text-[13px]">已附上题目图片，按回车即可开始分步讲解</span>
             </div>
           )}
 
@@ -1400,50 +1396,63 @@ function FocusedLauncher({
 
         {ocrQuestions.length > 0 && (
           <div className="learn-ocr-card space-y-2.5">
-            <div className="flex items-center justify-between text-xs muted">
-              <span className="orrery-section-num">§ 拆卷结果 · 共 {ocrQuestions.length} 题</span>
-              <button
-                type="button"
-                className="bg-transparent border-0 text-xs muted cursor-pointer"
-                onClick={() => setOcrQuestions([])}
-              >
-                收起
-              </button>
-            </div>
-            <div className="space-y-1.5 max-h-56 overflow-y-auto">
-              {ocrQuestions.map((q) => (
+            <div className="flex items-center justify-between gap-3 text-[13px] muted">
+              <span className="orrery-section-num">拆卷结果 · 共 {ocrQuestions.length} 题</span>
+              <div className="flex items-center gap-3">
                 <button
-                  key={q.index}
                   type="button"
-                  disabled={busy}
-                  onClick={() => void launch(q.question_md, q.subject)}
-                  className="learn-ocr-item"
+                  className="bg-transparent border-0 text-[13px] text-[var(--indigo)] font-medium cursor-pointer hover:underline"
+                  onClick={() => setOcrCollapsed((v) => !v)}
                 >
-                  <div className="text-xs font-medium text-[var(--indigo)]">
-                    第 {q.index} 题 · {subCn[q.subject]} · <MathText text={q.title} />
-                  </div>
-                  <div className="text-xs muted line-clamp-2 mt-0.5">
-                    <MathText text={q.question_md} />
-                  </div>
+                  {ocrCollapsed ? '展开' : '收起'}
                 </button>
-              ))}
+                <button
+                  type="button"
+                  className="bg-transparent border-0 text-[13px] muted cursor-pointer hover:text-[var(--crimson)]"
+                  onClick={() => {
+                    setOcrQuestions([])
+                    setOcrCollapsed(false)
+                  }}
+                >
+                  清空
+                </button>
+              </div>
             </div>
+            {!ocrCollapsed && (
+              <div className="space-y-2 max-h-72 overflow-y-auto">
+                {ocrQuestions.map((q) => (
+                  <button
+                    key={q.index}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void launch(q.question_md, q.subject)}
+                    className="learn-ocr-item"
+                  >
+                    <div className="text-[13.5px] font-medium text-[var(--indigo)]">
+                      第 {q.index} 题 · {subCn[q.subject]} · <MathText text={q.title} />
+                    </div>
+                    <div className="text-[14.5px] leading-relaxed text-[var(--ink-2)] line-clamp-3 mt-1">
+                      <MathText text={q.question_md} />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         <TodayPrescriptionStrip />
 
-        <section className="learn-specimen-grid" aria-label="精选推演标本">
+        <section className="learn-specimen-grid" aria-label="推荐示例问题">
           {curatedSpecimens.map((spec) => (
             <button
-              key={spec.marker}
+              key={spec.id}
               type="button"
               disabled={busy}
               className="learn-specimen-card"
               onClick={() => void launch(spec.prompt, spec.subject)}
             >
               <div className="learn-specimen-card__meta">
-                <span className="orrery-section-num">{spec.marker}</span>
                 <span className="learn-specimen-card__sub">{subCn[spec.subject]}</span>
               </div>
               <h2 className="learn-specimen-card__title">{spec.title}</h2>
@@ -1454,16 +1463,16 @@ function FocusedLauncher({
 
         <div className="learn-foot-links">
           <Link to="/textbooks">
-            <BookOpen size={13} />
+            <BookOpen size={14} />
             <span>课本选章精讲</span>
           </Link>
           <Link to="/explore">
-            <Compass size={13} />
+            <Compass size={14} />
             <span>探索科学展馆</span>
           </Link>
           <Link to="/me">
-            <Orbit size={13} />
-            <span>个人知识星图</span>
+            <Orbit size={14} />
+            <span>个人知识图谱</span>
           </Link>
         </div>
       </div>
@@ -2049,8 +2058,8 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
         },
       },
       {
-        id: 'lesson-graph', group: '当前讲堂', icon: <Orbit size={15} />,
-        label: '将本课收入个人星图', disabled: extracting || busy, onSelect: () => void extractToGraph(),
+        id: 'lesson-graph', group: '当前讲解', icon: <Orbit size={15} />,
+        label: '将本节收入知识图谱', disabled: extracting || busy, onSelect: () => void extractToGraph(),
       },
     ]
     if (activeArtifact) {
@@ -2128,7 +2137,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                       {turn.phase === 'teaching'
                         ? '直觉预判完成 · 进入分步推演'
                         : turn.phase === 'completed'
-                          ? '本节推演已完成 · 可随时收入个人星图'
+                          ? '本节讲解已完成 · 可随时收入知识图谱'
                           : turn.phase}
                     </span>
                   </div>
@@ -2288,7 +2297,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                 <X size={11} />
               </button>
             </div>
-            <span className="muted text-xs">已附上图像，回车或点击发送即可继续推演</span>
+            <span className="muted text-[13px]">已附上图片，回车或点击发送即可继续讲解</span>
           </div>
         )}
 
@@ -2450,11 +2459,11 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
             type="button"
             className="learn-top-btn"
             onClick={() => navigate('/learn')}
-            aria-label="返回案头"
-            title="返回案头"
+            aria-label="返回提问首页"
+            title="返回提问首页"
           >
             <ArrowLeft size={15} />
-            <span className="hidden sm:inline">案头</span>
+            <span className="hidden sm:inline">返回</span>
           </button>
 
           <button
@@ -2464,8 +2473,8 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               feedback.thunk()
               setHistoryOpen(true)
             }}
-            aria-label="打开历史手稿"
-            title="打开最近研习手稿"
+            aria-label="打开最近学习记录"
+            title="打开最近学习记录"
           >
             <History size={15} />
             <span className="hidden sm:inline">历史</span>
@@ -2584,7 +2593,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
             title={!activeArtifact ? '为当前步骤生成动态演示' : stageOpen ? '收起演示，保留参数' : '展开动态演示'}
           >
             {!activeArtifact ? <Film size={15} /> : stageOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-            <span>{!isDesktop && stageOpen ? '书稿' : '动态演示'}</span>
+            <span>{!isDesktop && stageOpen ? '讲解' : '动态演示'}</span>
           </button>
 
           <OriginPopover
@@ -2594,7 +2603,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
             align="end"
             sideOffset={8}
             contentClassName="learn-menu-pop"
-            ariaLabel="更多研习工具"
+            ariaLabel="更多工具"
             trigger={
               <button type="button" className="icon-btn" aria-label="更多工具">
                 <MoreHorizontal size={17} />
@@ -2626,7 +2635,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
             </button>
             <button type="button" onClick={() => void extractToGraph()} disabled={extracting}>
               <Orbit size={14} />
-              <span>{extracting ? '正在收入星图…' : '收入个人星图'}</span>
+              <span>{extracting ? '正在收入图谱…' : '收入知识图谱'}</span>
             </button>
             <button
               type="button"
@@ -2636,7 +2645,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               }}
             >
               <Plus size={14} />
-              <span>开启新探究</span>
+              <span>新建提问</span>
             </button>
             <button
               type="button"
@@ -2646,7 +2655,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               }}
             >
               <Orbit size={14} />
-              <span>前往知识星图</span>
+              <span>前往知识图谱</span>
             </button>
             <div className="h-px my-1 mx-2 bg-[var(--line)]" />
             <button type="button" className="is-danger" onClick={() => {
@@ -2654,7 +2663,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               setDeleteOpen(true)
             }}>
               <Trash2 size={14} />
-              <span>删除本页手稿</span>
+              <span>删除这条记录</span>
             </button>
           </OriginPopover>
         </div>
@@ -2708,9 +2717,9 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="删除本页手稿？"
-        description="本课的对话、实验和学习记录会一并删除，无法恢复。"
-        confirmLabel="删除手稿"
+        title="删除这条学习记录？"
+        description="本次对话、演示和记录会一并删除，无法恢复。"
+        confirmLabel="删除"
         tone="danger"
         onConfirm={removeSession}
       />
@@ -2720,12 +2729,10 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
         open={historyOpen}
         onOpenChange={setHistoryOpen}
         direction="left"
-        sectionMarker="§ 研习档案"
-        title="最近研习手稿"
-        description="点击任意一页即可回到原推导步骤与交互仪器"
+        title="最近学习记录"
       >
         {recentSessions.length === 0 ? (
-          <Empty title="暂无更多手稿" description="新的学科探究都会自动保存在这里。" />
+          <Empty title="暂无更多记录" description="提问后会自动保存在这里。" />
         ) : (
           <div className="orrery-session-list">
             {recentSessions.map((s) => (
@@ -2741,7 +2748,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <BookOpen size={14} className="text-[var(--muted)] shrink-0" />
-                  <span className="truncate text-[13.5px]">
+                  <span className="truncate text-[14px]">
                     <MathText text={s.title} />
                   </span>
                 </div>
@@ -2791,7 +2798,7 @@ function InlineQuizCard({
   return (
     <div className={'learn-card' + (answered ? ' is-done' : '')}>
       <div className="learn-card-head">
-        <span className="orrery-section-num">§ {roleLabel}</span>
+        <span className="orrery-section-num">{roleLabel}</span>
         {answered && (
           <span className={answered.is_correct ? 'badge teal' : 'badge amber'}>
             {answered.is_dont_know
@@ -2847,15 +2854,15 @@ function InlineQuizCard({
         <div className="learn-card-foot">
           {showThink ? (
             <input
-              className="field flex-1 text-xs"
+              className="field flex-1 text-[13px]"
               value={thinking}
               onChange={(e) => setThinking(e.target.value)}
-              placeholder="可选：写一句你的判断依据，方便针对性推演…"
+              placeholder="可选：写一句你的判断依据，方便针对性讲解…"
             />
           ) : (
             <button
               type="button"
-              className="link text-xs"
+              className="link text-[13px]"
               onClick={() => setShowThink(true)}
             >
               + 附上我的思路（可选）
@@ -2898,7 +2905,7 @@ function InlineExplainCard({
   return (
     <div className={'learn-card' + (answered ? ' is-done' : '')}>
       <div className="learn-card-head">
-        <span className="orrery-section-num">§ 口述复盘</span>
+        <span className="orrery-section-num">口述复盘</span>
       </div>
       <div className="learn-card-q">
         <MathText text={widget.prompt} />
@@ -2927,7 +2934,7 @@ function InlineExplainCard({
         </div>
       ) : (
         <div className="space-y-2.5">
-          <div className="rounded-md bg-[var(--surface-2)] border border-[var(--line)] p-3 text-xs">
+          <div className="rounded-md bg-[var(--surface-2)] border border-[var(--line)] p-3 text-[13.5px]">
             <strong className="muted">你的复述：</strong>
             <MathText text={answered.text} />
           </div>
@@ -2949,7 +2956,7 @@ function EmbeddedDemo({ visual }: { visual: DynamicVisualResult }) {
         <strong className="text-sm font-serif truncate">
           <MathText text={visual.title} />
         </strong>
-        <button type="button" className="btn text-xs" onClick={() => setExpanded((v) => !v)}>
+        <button type="button" className="btn text-[13px]" onClick={() => setExpanded((v) => !v)}>
           {expanded ? '收起全屏' : '全屏演示'}
         </button>
       </div>

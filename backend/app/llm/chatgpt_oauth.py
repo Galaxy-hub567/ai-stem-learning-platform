@@ -15,7 +15,7 @@ Protocol:
 from __future__ import annotations
 
 import base64
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -666,8 +666,12 @@ def stream_chatgpt_oauth_events(
     reasoning_effort: str = "low",
     image_data_url: Optional[str] = None,
     timeout: int = 180,
+    cancel_event: Optional[threading.Event] = None,
+    on_register_closer: Optional[Callable[[Callable[[], None]], None]] = None,
 ) -> Iterator[tuple[str, str]]:
     """Direct token-by-token HTTPS streaming to `https://api.openai.com/v1/responses` (thinking + text)."""
+    if cancel_event is not None and cancel_event.is_set():
+        return
     with Session(engine) as session:
         acct = get_active_chatgpt_account(session, user_id)
         if not acct:
@@ -692,8 +696,17 @@ def stream_chatgpt_oauth_events(
     }
 
     emitted = False
-    with httpx.Client(timeout=httpx.Timeout(timeout, connect=20.0)) as client:
+    client = httpx.Client(timeout=httpx.Timeout(timeout, connect=20.0))
+    if callable(on_register_closer):
+        on_register_closer(client.close)
+    try:
+        if cancel_event is not None and cancel_event.is_set():
+            return
         with client.stream("POST", CHATGPT_RESPONSES_URL, headers=headers, json=payload) as resp:
+            if callable(on_register_closer):
+                on_register_closer(resp.close)
+            if cancel_event is not None and cancel_event.is_set():
+                return
             if resp.status_code == 401:
                 raise RuntimeError("ChatGPT 授权已失效（401），请在「模型设置」重新点击 Continue with ChatGPT 授权。")
             if resp.status_code == 429:
@@ -703,6 +716,8 @@ def stream_chatgpt_oauth_events(
                 raise RuntimeError(f"ChatGPT 订阅接口调用失败（HTTP {resp.status_code}）：{err_txt}")
 
             for raw_line in resp.iter_lines():
+                if cancel_event is not None and cancel_event.is_set():
+                    return
                 line = raw_line.strip()
                 if not line.startswith("data:"):
                     continue
@@ -728,8 +743,17 @@ def stream_chatgpt_oauth_events(
                     raise RuntimeError(f"ChatGPT 响应失败：{err_obj.get('message') or err_obj or '未知错误'}")
                 elif etype == "error":
                     raise RuntimeError(f"ChatGPT 流式错误：{evt.get('message') or evt}")
+    except Exception:
+        if cancel_event is not None and cancel_event.is_set():
+            return
+        raise
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
 
-    if not emitted:
+    if not emitted and not (cancel_event is not None and cancel_event.is_set()):
         raise ValueError("ChatGPT 未返回有效文本内容，请确认当前模型名受您的订阅计划支持。")
 
 

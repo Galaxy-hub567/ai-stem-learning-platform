@@ -95,11 +95,11 @@ export default function ThinkingPanel({
                       <MathText text={step.label} />
                     </span>
                     {isActive ? (
-                      <span className="shrink-0 text-xs tabular-nums text-[var(--emerald)]">
+                      <span className="shrink-0 text-caption tabular-nums text-[var(--emerald)]">
                         {liveDur.toFixed(1)}s
                       </span>
                     ) : finalDur !== null && finalDur >= 0.1 ? (
-                      <span className="shrink-0 text-xs tabular-nums text-[var(--muted)]">
+                      <span className="shrink-0 text-caption tabular-nums text-[var(--muted)]">
                         {finalDur.toFixed(1)}s
                       </span>
                     ) : null}
@@ -111,7 +111,7 @@ export default function ThinkingPanel({
           {summary && (
             <div
               ref={thoughtRef}
-              className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-[var(--surface-2)]/65 px-3 py-2 text-xs leading-5 text-[var(--muted)]"
+              className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-[var(--surface-2)]/65 px-3 py-2 text-caption leading-5 text-[var(--muted)]"
             >
               <MathText text={summary} />
             </div>

@@ -45,8 +45,8 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
     animation: false,
     textStyle: {
       color: muted,
-      fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, Microsoft YaHei, PingFang SC, sans-serif',
-      fontSize: 12,
+      fontFamily: '"Inter Variable", "Noto Sans SC Variable", sans-serif',
+      fontSize: 13,
     },
     tooltip: {
       trigger: 'axis',
@@ -56,7 +56,7 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
       borderColor: line,
       borderWidth: 1,
       padding: [9, 12],
-      textStyle: { color: ink, fontSize: 12 },
+      textStyle: { color: ink, fontSize: 13 },
       axisPointer: { lineStyle: { color: muted, type: 'dashed' } },
       valueFormatter: (v: number) => (kind === 'difficulty' ? 'Level ' + v : v + '%'),
     },
@@ -72,7 +72,7 @@ function options({ labels, values, kind, scoreDetails }: ChartProps, width: numb
         splitNumber: 5,
         radius,
         axisNameGap: 10,
-        axisName: { fontSize: 12, color: ink, width: available, overflow: 'truncate' },
+        axisName: { fontSize: 13, color: ink, width: available, overflow: 'truncate' },
         indicator: labels.map((name) => ({ name, min: 0, max: 100 })),
         splitArea: { areaStyle: { color: [surface, soft] } },
         splitLine: { lineStyle: { color: line } },
@@ -251,7 +251,7 @@ export function RadarChart({ labels, values }: Data) {
         kind="mastery"
       />
       {pages > 1 && (
-        <div className="row justify-center text-xs">
+        <div className="row justify-center text-caption">
           <button
             className="btn ghost"
             aria-label="上一组知识点"

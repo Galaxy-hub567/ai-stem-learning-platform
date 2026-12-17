@@ -162,7 +162,7 @@ export function SelectField({
           <Select.Value className="orrery-select-trigger__value">
             {() =>
               selectedOption ? (
-                <span className="orrery-select-trigger__text">
+                <span className="orrery-select-trigger__text" title={selectedOption.label}>
                   {selectedOption.label}
                 </span>
               ) : (

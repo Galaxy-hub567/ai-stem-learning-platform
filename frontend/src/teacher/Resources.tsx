@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, download, errorMessage } from '../api'
+import { LiveResourceDiscoverySection } from '../components/LiveResourceDiscoverySection'
 import {
   confirmAction,
   FolioTabs,
@@ -277,7 +278,7 @@ function ResourceForm({
         if (!next && !busy) close()
       }}
       size="lg"
-      sectionMarker={item ? '§ 编辑资料' : '§ 多通道入库'}
+      sectionMarker={item ? '编辑资料' : '多通道入库'}
       title={item ? '编辑资料信息' : '多通道添加教学资源'}
       description={
         item
@@ -357,7 +358,7 @@ function ResourceForm({
             <span className="font-medium break-all">
               {file ? file.name : '点击选择本地文件，或直接拖放到此处'}
             </span>
-            <span className="muted text-xs">
+            <span className="muted text-caption">
               支持 TXT、MD、PDF、DOCX；入库后自动抽取全文与公式供 AI 出题调用
             </span>
             <input
@@ -597,7 +598,7 @@ function OpenDirectoryPicker({ close, onImported }: { close: () => void; onImpor
         if (!next) close()
       }}
       size="lg"
-      sectionMarker="§ 权威收录"
+      sectionMarker="权威收录"
       title="权威公开资源库一键收录"
       description="精选国家中小学智慧教育平台、人教社、名师专题与公开真题库，收录后立即同步给学生端。"
       headerExtra={
@@ -626,7 +627,7 @@ function OpenDirectoryPicker({ close, onImported }: { close: () => void; onImpor
                     <SubjectTag subject={item.subject} />
                   </div>
                   <h3 className="text-[13.5px] font-semibold text-[var(--ink)]">{item.title}</h3>
-                  <p className="muted text-xs leading-5">{item.description}</p>
+                  <p className="muted text-caption leading-5">{item.description}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {/^https?:\/\//i.test(item.source_url) && (
@@ -707,7 +708,7 @@ function ResourcePreviewDrawer({
         if (!next) onClose()
       }}
       direction="right"
-      sectionMarker="§ 资源阅览"
+      sectionMarker="资源阅览"
       title={data ? <MathText text={data.title} /> : '加载资料详情…'}
       description={
         data
@@ -943,7 +944,7 @@ export default function Resources() {
       <header className="tw-masthead">
         <div className="tw-masthead__copy">
           <div className="tw-masthead__kicker">
-            <span className="orrery-section-num">§ 教研资料库</span>
+            <span className="orrery-section-num">教研资料库</span>
           </div>
           <h1 className="tw-masthead__title">AI 课本与资源</h1>
           <p className="tw-masthead__desc">
@@ -982,7 +983,7 @@ export default function Resources() {
         <section className="tw-panel">
           <div className="tw-panel__header">
             <div className="tw-section-head__title-row">
-              <span className="orrery-section-num">§ 队列</span>
+              <span className="orrery-section-num">队列</span>
               <h2 className="tw-section-head__title">AI 专题讲义生成进度</h2>
             </div>
             <TactileButton
@@ -1007,6 +1008,8 @@ export default function Resources() {
           </div>
         </section>
       )}
+
+      <LiveResourceDiscoverySection />
 
       <section className="tw-panel">
         <div className="tw-toolbar">
@@ -1038,7 +1041,7 @@ export default function Resources() {
             </div>
           </div>
           {data && (
-            <span className="font-mono text-xs muted orrery-tabular shrink-0">
+            <span className="font-mono text-caption muted orrery-tabular shrink-0">
               共 {data.length} 条资源
             </span>
           )}
@@ -1099,12 +1102,12 @@ export default function Resources() {
                             {!!visibleTags.length && (
                               <div className="flex flex-wrap items-center gap-1 mt-1.5">
                                 {visibleTags.map((t) => (
-                                  <span key={t} className="badge text-[11px] !py-0">
+                                  <span key={t} className="badge text-caption !py-0">
                                     <MathText text={t} />
                                   </span>
                                 ))}
                                 {extraTagCount > 0 && (
-                                  <span className="text-[11px] muted font-mono">+{extraTagCount}</span>
+                                  <span className="text-caption muted font-mono">+{extraTagCount}</span>
                                 )}
                               </div>
                             )}
@@ -1115,17 +1118,17 @@ export default function Resources() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="badge">{kinds[r.resource_type] ?? r.resource_type}</span>
                           {r.source_origin && (
-                            <span className="badge teal text-[11px]">{r.source_origin}</span>
+                            <span className="badge teal text-caption">{r.source_origin}</span>
                           )}
                         </div>
                       </td>
                       <td>
                         <div className="flex items-center gap-2 flex-wrap">
                           <SubjectTag subject={r.subject} />
-                          <span className="text-xs muted">{provinceName(r.province_code)}</span>
+                          <span className="text-caption muted">{provinceName(r.province_code)}</span>
                         </div>
                       </td>
-                      <td className="font-mono text-xs muted whitespace-nowrap">
+                      <td className="font-mono text-caption muted whitespace-nowrap">
                         {compactDate(r.created_at)}
                       </td>
                       <td>

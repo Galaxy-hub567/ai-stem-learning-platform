@@ -280,7 +280,6 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
         if (!next && !busy) close()
       }}
       size="lg"
-      sectionMarker="§ 试卷创建"
       title="新建试卷"
       description="支持 AI 自动命题、CSV/Markdown 整卷导入、网页模型 JSON 导入与空白手工编卷。"
       disablePointerDismissal={busy}
@@ -372,7 +371,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
             <div className="tw-callout flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="space-y-0.5 min-w-0">
                 <strong className="text-[13px] text-[var(--ink)]">成套真题 / 作业秒级导入</strong>
-                <p className="muted text-xs">
+                <p className="muted text-caption">
                   下载标准 Markdown 或 CSV 模板整理题目，自动解析 LaTeX 公式、采分点 rubric 与难度等级。
                 </p>
               </div>
@@ -467,7 +466,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
                 rows={8}
                 maxLength={200000}
                 disabled={busy}
-                className="field font-mono text-xs"
+                className="field font-mono text-caption"
                 value={bulkContent}
                 onChange={(e) => setBulkContent(e.target.value)}
                 placeholder={
@@ -616,9 +615,9 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
 
             {prompt && (
               <details>
-                <summary className="teacher-action cursor-pointer text-xs">查看完整提示词</summary>
+                <summary className="teacher-action cursor-pointer text-caption">查看完整提示词</summary>
                 <ScrollArea maxHeight={220} className="mt-2 rounded-md border border-[var(--line)] bg-[var(--surface-2)]">
-                  <pre className="p-3 whitespace-pre-wrap break-words font-mono text-xs leading-6 text-[var(--ink-2)]">
+                  <pre className="p-3 whitespace-pre-wrap break-words font-mono text-caption leading-6 text-[var(--ink-2)]">
                     {prompt}
                   </pre>
                 </ScrollArea>
@@ -629,7 +628,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
               <textarea
                 readOnly
                 aria-label="手动复制提示词"
-                className="field font-mono text-xs"
+                className="field font-mono text-caption"
                 rows={4}
                 value={prompt}
                 onFocus={(e) => e.target.select()}
@@ -640,7 +639,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
               <textarea
                 rows={5}
                 disabled={busy}
-                className="field font-mono text-xs"
+                className="field font-mono text-caption"
                 placeholder='粘贴包含 "questions" 数组的完整模型回复'
                 value={raw}
                 onChange={(e) => setRaw(e.target.value)}

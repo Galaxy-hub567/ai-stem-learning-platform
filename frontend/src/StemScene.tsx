@@ -407,7 +407,7 @@ function Lab({
         <header className="orrery-inst-head">
           <div className="orrery-inst-title-group">
             <div className="orrery-inst-eyebrow">
-              <span className="orrery-section-num">§ 含参函数微积分图仪</span>
+              <span className="orrery-section-num">含参函数微积分图仪</span>
             </div>
             <h2 className="orrery-inst-title">
               <MathText text={scene.title} />
@@ -525,7 +525,7 @@ function Lab({
                     </TactileButton>
                   )}
                   <ScholarCitation
-                    marker="§ 内核"
+                    marker="内核"
                     title="SymPy 符号微积分与数值核验"
                     variant="vermilion"
                     side="bottom"
@@ -765,7 +765,6 @@ function Lab({
               <div className="orrery-panel-section">
                 <div className="orrery-panel-head orrery-wide-only-flex">
                   <h3 className="orrery-panel-heading">
-                    <span className="orrery-section-num">§ 01</span>
                     函数参数调控
                   </h3>
                   {differsFromInitial && (
@@ -868,7 +867,7 @@ function Lab({
                       <span>
                         <MathText text={effectiveBadge.label} />
                       </span>
-                      <span className="orrery-section-num">§ 符号核验</span>
+                      <span className="orrery-section-num">符号核验</span>
                     </h4>
                     <p className="orrery-proof-slip__scope">
                       <MathText text={effectiveBadge.scope_notice} />

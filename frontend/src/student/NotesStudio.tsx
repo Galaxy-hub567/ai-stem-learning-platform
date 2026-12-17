@@ -859,8 +859,7 @@ export default function NotesStudio() {
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
         direction="left"
-        sectionMarker="§ 书斋手札"
-        title="笔记与参考讲义"
+        title="我的笔记与讲义"
         className="notes-mobile-drawer"
         bodyClassName="notes-mobile-drawer-body"
       >
@@ -1036,11 +1035,10 @@ function WelcomeFolio({
     <div className="notes-state-pane">
       <MobileToolbarStub onOpenDrawer={onOpenDrawer} />
       <div className="notes-welcome">
-        <span className="orrery-section-num">§ 书斋手札</span>
-        <h2 className="notes-welcome-title">案头初启，记下第一页思考</h2>
+        <span className="orrery-section-num">我的笔记</span>
+        <h2 className="notes-welcome-title">写下你的第一篇笔记</h2>
         <p className="notes-welcome-desc">
-          这里收录你自己的推导手记、公式卡片与错题反思。支持 Markdown 与 LaTeX 实时排版、AI
-          提炼速记与自测闪卡，也可随时翻阅并复刻 {chapterCount || 30} 章精读讲义。
+          整理推导步骤、公式卡片与错题总结，支持 Markdown 与 LaTeX 实时排版，也可随时查阅 {chapterCount || 30} 章精读讲义。
         </p>
         <div className="notes-welcome-actions">
           <TactileButton
@@ -1134,7 +1132,7 @@ function HandbookReader({
               iconLeft={<Sparkles size={13} />}
               onClick={onAskAtDesk}
             >
-              去案头追问本章
+              去提问追问本章
             </TactileButton>
             <TactileButton
               variant="subtle"
@@ -1155,7 +1153,7 @@ function HandbookReader({
             <div className="notes-monograph-eyebrow">
               {chapter && (
                 <span className="orrery-section-num">
-                  § {String(chapter.chapter_no).padStart(2, '0')}
+                  第 {chapter.chapter_no} 章
                 </span>
               )}
               {chapter?.grade_hint && <span>{chapter.grade_hint}</span>}
@@ -1183,7 +1181,7 @@ function HandbookReader({
                 }
               >
                 <Sparkles size={13} aria-hidden="true" />
-                <span>问 AI 助教</span>
+                <span>问 AI 导师</span>
               </button>
             </div>
 
@@ -1818,7 +1816,7 @@ function NoteEditor({
                 }}
               >
                 <Sparkles size={13} aria-hidden="true" />
-                <span>问 AI 助教检查推导与易错点</span>
+                <span>问 AI 导师检查推导与易错点</span>
               </button>
             </div>
           </OriginPopover>
@@ -2110,7 +2108,7 @@ function NoteEditor({
             }
           >
             <Sparkles size={13} aria-hidden="true" />
-            <span>问 AI 助教检查推导</span>
+            <span>问 AI 导师检查推导</span>
           </button>
 
           {viewMode === 'preview' && draft.content_md.trim() && (

@@ -133,9 +133,6 @@ export default function Dashboard() {
     <div className="tw-page">
       <header className="tw-masthead">
         <div className="tw-masthead__copy">
-          <div className="tw-masthead__kicker">
-            <span className="orrery-section-num">§ 教研案头</span>
-          </div>
           <h1 className="tw-masthead__title">教研总览</h1>
           <p className="tw-masthead__desc">
             行动队列优先：集中处理待复核答卷、草稿校订、后台出题任务与班级学情台账。
@@ -252,7 +249,6 @@ export default function Dashboard() {
               <section className="tw-panel">
                 <div className="tw-panel__header">
                   <div className="tw-section-head__title-row">
-                    <span className="orrery-section-num">§ 01</span>
                     <h2 className="tw-section-head__title">待办行动队列</h2>
                   </div>
                   <SegmentedControl<QueueTab>
@@ -327,7 +323,7 @@ export default function Dashboard() {
                             </span>
                           </span>
                           <span className="tw-queue-row__end">
-                            <span className="text-xs font-medium text-[var(--indigo)]">进入批阅</span>
+                            <span className="text-caption font-medium text-[var(--indigo)]">进入批阅</span>
                             <ChevronRight size={15} className="muted" />
                           </span>
                         </button>
@@ -456,7 +452,6 @@ export default function Dashboard() {
                 <section className="tw-panel">
                   <div className="tw-panel__header">
                     <div className="tw-section-head__title-row">
-                      <span className="orrery-section-num">§ 02</span>
                       <h2 className="tw-section-head__title">快捷工作区</h2>
                     </div>
                   </div>
@@ -568,7 +563,6 @@ export default function Dashboard() {
                 <section className="tw-panel">
                   <div className="tw-panel__header">
                     <div className="tw-section-head__title-row">
-                      <span className="orrery-section-num">§ 03</span>
                       <h2 className="tw-section-head__title">高频错题知识点</h2>
                     </div>
                     {errors.length > 0 && (
@@ -613,7 +607,7 @@ export default function Dashboard() {
                                 <div className="font-medium text-[var(--ink)] truncate">
                                   <MathText text={item.knowledge_point} />
                                 </div>
-                                <div className="text-[11.5px] muted orrery-tabular">
+                                <div className="text-caption muted orrery-tabular">
                                   错 {item.wrong} / 共 {item.total} 题次
                                 </div>
                               </div>
@@ -624,7 +618,7 @@ export default function Dashboard() {
                                     style={{ width: `${Math.min(100, Math.max(4, item.error_rate))}%` }}
                                   />
                                 </span>
-                                <span className="font-mono text-xs font-medium text-[var(--ink)] w-11 text-right">
+                                <span className="font-mono text-caption font-medium text-[var(--ink)] w-11 text-right">
                                   {item.error_rate}%
                                 </span>
                               </div>
@@ -642,9 +636,8 @@ export default function Dashboard() {
             <section className="tw-panel">
               <div className="tw-panel__header">
                 <div className="tw-section-head__title-row">
-                  <span className="orrery-section-num">§ 04</span>
                   <h2 className="tw-section-head__title">试卷作答台账</h2>
-                  <span className="text-xs muted orrery-tabular">({filteredSummaries.length})</span>
+                  <span className="text-caption muted orrery-tabular">({filteredSummaries.length})</span>
                 </div>
                 <div className="row gap-2">
                   <SegmentedControl<LedgerFilter>
@@ -660,7 +653,7 @@ export default function Dashboard() {
                   />
                   <button
                     type="button"
-                    className="teacher-action text-xs"
+                    className="teacher-action text-caption"
                     onClick={() => navigate('/teacher/studio')}
                   >
                     <Files size={13} />
@@ -714,7 +707,7 @@ export default function Dashboard() {
                             <td>
                               <div className="flex items-center gap-2 flex-wrap">
                                 <SubjectTag subject={q.subject} />
-                                <span className="text-xs muted">{provinceName(q.province_code)}</span>
+                                <span className="text-caption muted">{provinceName(q.province_code)}</span>
                               </div>
                             </td>
                             <td>
@@ -722,7 +715,7 @@ export default function Dashboard() {
                             </td>
                             <td className="font-mono text-[13px] text-[var(--ink)]">
                               {q.submission_count}
-                              <span className="muted text-xs ml-1">份</span>
+                              <span className="muted text-caption ml-1">份</span>
                             </td>
                             <td>
                               {q.submission_count > 0 ? (
@@ -733,12 +726,12 @@ export default function Dashboard() {
                                       style={{ width: `${Math.min(100, q.avg_accuracy_pct)}%` }}
                                     />
                                   </span>
-                                  <span className="font-mono text-xs font-medium text-[var(--ink)]">
+                                  <span className="font-mono text-caption font-medium text-[var(--ink)]">
                                     {q.avg_accuracy_pct}%
                                   </span>
                                 </span>
                               ) : (
-                                <span className="muted text-xs">—</span>
+                                <span className="muted text-caption">—</span>
                               )}
                             </td>
                             <td>

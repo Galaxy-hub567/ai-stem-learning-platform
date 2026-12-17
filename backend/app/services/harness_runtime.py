@@ -13,13 +13,17 @@ with ONE authoritative execution path backed by:
 from __future__ import annotations
 
 import json
+import random
 import re
 import threading
 from typing import Any, Optional
 
+from sqlalchemy import update
 from sqlmodel import Session, select
 
 from app.llm.providers import ResolvedLLMConfig
+from app.llm.service import chat_tutor_with_llm
+from app.llm.validator import extract_and_parse_json
 from app.models import (
     LearningEvidence,
     LearningSession,
@@ -60,6 +64,77 @@ def _safe_json(raw: str, default: Any) -> Any:
         return default
 
 
+def _sanitize_widget_for_client(widget: Any) -> Any:
+    """Strip server-side answer key & explanation from unanswered quiz widgets."""
+    if not isinstance(widget, dict):
+        return widget
+    if widget.get("kind") == "quiz" and not widget.get("answered"):
+        clean = dict(widget)
+        clean.pop("correct_id", None)
+        clean.pop("explanation", None)
+        return clean
+    return widget
+
+
+def _shuffle_quiz_options(
+    options: list[dict[str, Any]],
+    correct_id: str,
+) -> tuple[list[dict[str, str]], str]:
+    """Shuffle quiz options randomly and remap IDs to a/b/c... while preserving the true correct option."""
+    target = str(correct_id or "").strip().lower()
+    tagged: list[tuple[str, bool]] = []
+    for opt in options:
+        if not isinstance(opt, dict):
+            continue
+        label = str(opt.get("label") or "").strip()
+        if not label:
+            continue
+        oid = str(opt.get("id") or "").strip().lower()
+        tagged.append((label, oid == target))
+    if not tagged:
+        return [], "a"
+    if not any(is_right for _, is_right in tagged):
+        tagged[0] = (tagged[0][0], True)
+    random.shuffle(tagged)
+    remapped: list[dict[str, str]] = []
+    new_correct = "a"
+    for idx, (label, is_right) in enumerate(tagged):
+        oid = chr(97 + idx)
+        remapped.append({"id": oid, "label": label})
+        if is_right:
+            new_correct = oid
+    return remapped, new_correct
+
+
+def _bind_widget_node(
+    widget: Any,
+    *,
+    node_id: str,
+    node_title: str,
+    shuffle_options: bool = False,
+) -> Any:
+    """Ensure every persisted quiz/explain widget is strictly bound to its target node."""
+    if not isinstance(widget, dict):
+        return widget
+    kind = widget.get("kind")
+    if kind not in {"quiz", "explain"}:
+        return widget
+    bound = dict(widget)
+    raw_nid = str(bound.get("node_id") or "").strip()
+    if not raw_nid or raw_nid == "transfer":
+        bound["node_id"] = str(node_id or "n1")
+    if not str(bound.get("node_title") or "").strip():
+        bound["node_title"] = str(node_title or "")
+    if kind == "quiz" and shuffle_options and not bound.get("answered"):
+        opts = bound.get("options")
+        if isinstance(opts, list) and len(opts) >= 2:
+            shuffled, new_correct = _shuffle_quiz_options(opts, str(bound.get("correct_id") or "a"))
+            if len(shuffled) >= 2:
+                bound["options"] = shuffled
+                bound["correct_id"] = new_correct
+    return bound
+
+
 def serialize_session(
     db: Session,
     ls: LearningSession,
@@ -95,7 +170,7 @@ def serialize_session(
                 "citations": refs.get(t.id, []),
                 "phase": t.phase,
                 "content_md": t.content_md,
-                "widget": _safe_json(t.widget_json, None),
+                "widget": _sanitize_widget_for_client(_safe_json(t.widget_json, None)),
                 "usage": safe_parse_usage(t.usage_json),
                 "mode": t.mode,
                 "created_at": t.created_at.isoformat(),
@@ -277,51 +352,111 @@ def materialize_native_chemistry_scene(
     }
 
 
-def _build_transfer_quiz(node_title: str, subject: str, topic: str) -> dict[str, Any]:
-    """Independent transfer check required before promoting a node to mastered."""
+def _build_transfer_quiz(
+    node_title: str,
+    subject: str,
+    topic: str,
+    *,
+    cfg: Optional[ResolvedLLMConfig] = None,
+    context_md: str = "",
+    node_id: str = "n1",
+) -> dict[str, Any]:
+    """
+    Independent transfer check required before promoting a node to mastered.
+    - When a live LLM is configured, generates a genuine topic-specific 3-option transfer check,
+      randomly shuffles options/correct_id, and sets `is_fallback_template=False`.
+    - When offline/unconfigured or generation fails, shuffles the fallback template options and
+      sets `is_fallback_template=True` so grading NEVER certifies fake mastery.
+    """
+    bound_node_id = str(node_id or "n1").strip() or "n1"
+    bound_node_title = str(node_title or topic or "当前节点").strip()
+    sub_cn = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}.get(subject, "高中数理化")
+
+    if cfg is not None and cfg.source != "unconfigured":
+        sys_p = (
+            f"你是严谨的{sub_cn}命题教师。请严格围绕当前学习节点设计 1 道独立的「迁移检验」3 选 1 单选题，"
+            "考查学生换条件、换参数或换情景后是否真正掌握规律，绝不使用空泛万能模板。\n"
+            "严格输出单个合法 JSON（LaTeX 反斜杠双写）：\n"
+            '{"question":"具体迁移题干（含具体情景或表达式）",'
+            '"options":[{"id":"a","label":"选项1"},{"id":"b","label":"选项2"},{"id":"c","label":"选项3"}],'
+            '"correct_id":"a","explanation":"2句话以内讲清依据与避坑点"}'
+        )
+        usr_parts = [f"学科：{sub_cn}", f"课程主题：{topic}", f"当前节点：{bound_node_title}"]
+        if context_md.strip():
+            usr_parts.append(f"刚刚讲解的上下文：\n{context_md.strip()[:1400]}")
+        try:
+            raw = chat_tutor_with_llm(cfg, sys_p, [{"role": "user", "content": "\n\n".join(usr_parts)}])
+            parsed = extract_and_parse_json(raw)
+            if isinstance(parsed, dict):
+                q_text = str(parsed.get("question") or "").strip()
+                raw_opts = parsed.get("options")
+                raw_cid = str(parsed.get("correct_id") or "").strip().lower()
+                exp_text = str(parsed.get("explanation") or "").strip()
+                if q_text and len(q_text) >= 8 and isinstance(raw_opts, list) and len(raw_opts) >= 3:
+                    cleaned_opts = [
+                        {
+                            "id": str(o.get("id") or chr(97 + idx)).strip().lower(),
+                            "label": str(o.get("label") or "").strip(),
+                        }
+                        for idx, o in enumerate(raw_opts[:3])
+                        if isinstance(o, dict) and str(o.get("label") or "").strip()
+                    ]
+                    unique_labels = {o["label"] for o in cleaned_opts}
+                    valid_ids = {o["id"] for o in cleaned_opts}
+                    if len(cleaned_opts) == 3 and len(unique_labels) == 3 and raw_cid in valid_ids:
+                        shuffled_opts, new_correct_id = _shuffle_quiz_options(cleaned_opts, raw_cid)
+                        return {
+                            "kind": "quiz",
+                            "role": "transfer",
+                            "node_id": bound_node_id,
+                            "node_title": bound_node_title,
+                            "question": q_text,
+                            "options": shuffled_opts,
+                            "correct_id": new_correct_id,
+                            "explanation": exp_text or f"需回到「{bound_node_title}」的核心定义与适用条件逐项判断。",
+                            "allow_dont_know": True,
+                            "is_fallback_template": False,
+                        }
+        except Exception:
+            pass
+
     if subject == "math":
-        return {
-            "kind": "quiz",
-            "role": "transfer",
-            "node_id": "transfer",
-            "question": f"【迁移检验 · {node_title}】若保持主体函数结构不变，将含参项系数 $a$ 增大为原来的 2 倍，以下哪项判别策略最严谨？",
-            "options": [
-                {"id": "a", "label": "重新求导令 $f'(x)=0$ 定位临界点，并按参数分界值讨论导数变号区间"},
-                {"id": "b", "label": "极值点横坐标一定直接变为原来的 2 倍，单调区间数量不变"},
-                {"id": "c", "label": "参数仅上下平移图像，不影响导数零点个数与极值存在性"},
-            ],
-            "correct_id": "a",
-            "explanation": "含参函数系数改变往往同时影响导函数 $f'(x)$ 的零点位置与个数，必须回到 $f'(x)=0$ 做临界分类讨论。",
-            "allow_dont_know": True,
-        }
-    if subject == "physics":
-        return {
-            "kind": "quiz",
-            "role": "transfer",
-            "node_id": "transfer",
-            "question": f"【迁移检验 · {node_title}】若将「{topic[:18]}」中的关键控制量（如磁感应强度 $B$ 或倾角 $\\theta$）加倍，如何判断运动临界状态？",
-            "options": [
-                {"id": "a", "label": "回到动力学/几何约束方程，检查临界半径或加速度幂次关系并重新检验边界条件"},
-                {"id": "b", "label": "所有临界速度、位移与时间都会同比例线性变为原来的 2 倍"},
-                {"id": "c", "label": "只要初速度不变，临界轨迹几何形状与边界相切条件就不变"},
-            ],
-            "correct_id": "a",
-            "explanation": "物理临界条件通常呈非线性幂次或几何相切约束，必须回到原始方程与边界条件逐项检验。",
-            "allow_dont_know": True,
-        }
-    return {
-        "kind": "quiz",
-        "role": "transfer",
-        "node_id": "transfer",
-        "question": f"【迁移检验 · {node_title}】若在「{topic[:18]}」达到平衡后仅改变温度（其余条件不变），下列推理正确的是？",
-        "options": [
+        question = f"【迁移检验 · {bound_node_title}】若保持主体函数结构不变，将含参项系数 $a$ 增大为原来的 2 倍，以下哪项判别策略最严谨？"
+        raw_options = [
+            {"id": "a", "label": "重新求导令 $f'(x)=0$ 定位临界点，并按参数分界值讨论导数变号区间"},
+            {"id": "b", "label": "极值点横坐标一定直接变为原来的 2 倍，单调区间数量不变"},
+            {"id": "c", "label": "参数仅上下平移图像，不影响导数零点个数与极值存在性"},
+        ]
+        explanation = "含参函数系数改变往往同时影响导函数 $f'(x)$ 的零点位置与个数，必须回到 $f'(x)=0$ 做临界分类讨论。"
+    elif subject == "physics":
+        question = f"【迁移检验 · {bound_node_title}】若将「{topic[:18]}」中的关键控制量（如磁感应强度 $B$ 或倾角 $\\theta$）加倍，如何判断运动临界状态？"
+        raw_options = [
+            {"id": "a", "label": "回到动力学/几何约束方程，检查临界半径或加速度幂次关系并重新检验边界条件"},
+            {"id": "b", "label": "所有临界速度、位移与时间都会同比例线性变为原来的 2 倍"},
+            {"id": "c", "label": "只要初速度不变，临界轨迹几何形状与边界相切条件就不变"},
+        ]
+        explanation = "物理临界条件通常呈非线性幂次或几何相切约束，必须回到原始方程与边界条件逐项检验。"
+    else:
+        question = f"【迁移检验 · {bound_node_title}】若在「{topic[:18]}」达到平衡后仅改变温度（其余条件不变），下列推理正确的是？"
+        raw_options = [
             {"id": "a", "label": "平衡常数 $K$ 必然改变，需比较新的 $Q$ 与 $K(T)$ 判断移动方向与新转化率"},
             {"id": "b", "label": "只要加入高效催化剂即可抵消温度变化带来的平衡移动"},
             {"id": "c", "label": "温度升高一定使所有化学反应的平衡转化率同步提高"},
-        ],
-        "correct_id": "a",
-        "explanation": "温度是唯一改变平衡常数 $K$ 的因素，需结合 $\\Delta H$ 正负与 $Q$、$K$ 关系重新判定移动方向。",
+        ]
+        explanation = "温度是唯一改变平衡常数 $K$ 的因素，需结合 $\\Delta H$ 正负与 $Q$、$K$ 关系重新判定移动方向。"
+
+    shuffled_opts, new_correct_id = _shuffle_quiz_options(raw_options, "a")
+    return {
+        "kind": "quiz",
+        "role": "transfer",
+        "node_id": bound_node_id,
+        "node_title": bound_node_title,
+        "question": question,
+        "options": shuffled_opts,
+        "correct_id": new_correct_id,
+        "explanation": explanation,
         "allow_dont_know": True,
+        "is_fallback_template": True,
     }
 
 
@@ -634,7 +769,18 @@ def execute_harness_turn(
                 )
                 usage.add_completion(lesson_md)
                 ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
-                ls.current_node_id = new_plan["nodes"][0]["id"] if new_plan.get("nodes") else "n1"
+                first_node = (
+                    new_plan["nodes"][0]
+                    if new_plan.get("nodes")
+                    else {"id": "n1", "title": ls.title}
+                )
+                ls.current_node_id = first_node["id"]
+                widget = _bind_widget_node(
+                    widget,
+                    node_id=first_node["id"],
+                    node_title=first_node.get("title") or ls.title,
+                    shuffle_options=(mode == "demo_engine"),
+                )
                 ls.updated_at = utc_now()
                 db.add(ls)
                 db.add(
@@ -737,6 +883,12 @@ def execute_harness_turn(
             )
             if mode == "demo_engine":
                 intro_md = "先凭直觉选一个答案。你是根据哪个条件作出判断的？"
+            probe_widget = _bind_widget_node(
+                probe_widget,
+                node_id=str(current_node.get("id") or "baseline"),
+                node_title=str(current_node.get("title") or ls.title),
+                shuffle_options=(mode == "demo_engine"),
+            )
             usage.add_completion(intro_md)
             db.add(
                 LearningTurn(
@@ -764,6 +916,10 @@ def execute_harness_turn(
     answered_role: Optional[str] = None
     transfer_verified_this_turn = False
     answered_turn_id: Optional[int] = None
+    answered_node_id: Optional[str] = None
+    answered_node_title: Optional[str] = None
+    answered_is_fallback_template = False
+    duplicate_answer_ignored = False
 
     if obs_clean:
         record_poe_evidence(
@@ -791,81 +947,176 @@ def execute_harness_turn(
         target_id = answer.get("turn_id")
         target_turn = db.get(LearningTurn, target_id) if target_id else None
         if target_turn and target_turn.session_id == session_id and target_turn.widget_json:
-            answered_turn_id = target_turn.id
-            w = _safe_json(target_turn.widget_json, {})
+            original_widget_json = target_turn.widget_json
+            w = _safe_json(original_widget_json, {})
             if isinstance(w, dict):
                 if w.get("kind") == "quiz":
-                    cid = str(answer.get("choice_id") or "idk").strip().lower()
-                    is_idk = cid in {"idk", "dont_know", "unknown"}
-                    is_correct = (not is_idk) and (cid == str(w.get("correct_id") or "").strip().lower())
-                    thinking_txt = str(answer.get("thinking") or "").strip()
-                    w["answered"] = {
-                        "choice_id": cid,
-                        "thinking": thinking_txt,
-                        "is_correct": is_correct,
-                        "is_dont_know": is_idk,
-                    }
-                    target_turn.widget_json = json.dumps(w, ensure_ascii=False)
-                    db.add(target_turn)
+                    # P0 Integrity: Strictly idempotent — never re-grade or re-emit mastery/memory on already-answered quizzes
+                    if w.get("answered"):
+                        duplicate_answer_ignored = True
+                    else:
+                        cid = str(answer.get("choice_id") or "idk").strip().lower()
+                        idk_choices = {"idk", "dont_know", "unknown"}
+                        raw_opts = w.get("options") or []
+                        valid_opt_ids = {
+                            str(opt.get("id") or "").strip().lower()
+                            for opt in raw_opts
+                            if isinstance(opt, dict) and str(opt.get("id") or "").strip()
+                        }
+                        if valid_opt_ids:
+                            if cid not in valid_opt_ids and cid not in idk_choices:
+                                raise ValueError(f"无效的选项：{cid}")
+                        else:
+                            expected_cid = str(w.get("correct_id") or "").strip().lower()
+                            if cid not in idk_choices and cid not in {"a", "b", "c", "d", expected_cid}:
+                                raise ValueError(f"无效的选项：{cid}")
 
-                    answered_role = str(w.get("role") or "predict").lower()
-                    poe_stage = "transfer" if answered_role == "transfer" else "predict"
-                    record_poe_evidence(
-                        db,
-                        session_id=session_id,
-                        user_id=user_id,
-                        node_id=current_node.get("id") or "n1",
-                        stage=poe_stage,
-                        prompt_text=str(w.get("question") or ""),
-                        learner_response=f"choice={cid}; thinking={thinking_txt}",
-                        is_verified=is_correct,
-                        source_turn_id=target_turn.id,
-                    )
-                    if poe_stage == "transfer":
-                        transfer_verified_this_turn = is_correct
+                        is_idk = cid in idk_choices
+                        is_correct = (not is_idk) and (cid == str(w.get("correct_id") or "").strip().lower())
+                        thinking_txt = str(answer.get("thinking") or "").strip()
+                        role_val = str(w.get("role") or "predict").lower()
+                        # P0 Integrity: Fail-closed for legacy transfer quizzes lacking explicit `is_fallback_template: False`
+                        if role_val == "transfer":
+                            is_fallback = w.get("is_fallback_template") is not False
+                        else:
+                            is_fallback = bool(w.get("is_fallback_template", False))
+
+                        # Resolve the exact node bound to this quiz (never contaminate another node)
+                        raw_quiz_node_id = str(w.get("node_id") or "").strip()
+                        if not raw_quiz_node_id or raw_quiz_node_id == "transfer":
+                            quiz_node_id = str(current_node.get("id") or "n1")
+                        else:
+                            quiz_node_id = raw_quiz_node_id
+                        matched_plan_node = next((n for n in nodes if n.get("id") == quiz_node_id), None)
+                        quiz_node_title = str(
+                            w.get("node_title")
+                            or (matched_plan_node.get("title") if matched_plan_node else "")
+                            or (current_node.get("title") if quiz_node_id == current_node.get("id") else "")
+                            or ls.title
+                        )
+
+                        poe_stage = "transfer" if role_val == "transfer" else "predict"
+                        answered_payload: dict[str, Any] = {
+                            "choice_id": cid,
+                            "thinking": thinking_txt,
+                            "is_correct": is_correct,
+                            "is_dont_know": is_idk,
+                        }
+                        if poe_stage == "transfer" and is_fallback:
+                            answered_payload["mastery_certified"] = False
+                        w["answered"] = answered_payload
+                        w["node_id"] = quiz_node_id
+                        w["node_title"] = quiz_node_title
+                        if role_val == "transfer" and "is_fallback_template" not in w:
+                            w["is_fallback_template"] = is_fallback
+                        new_widget_json = json.dumps(w, ensure_ascii=False)
+
+                        # P0 Integrity: Atomic CAS update ensures overlapping concurrent submissions
+                        # never double-grade, overwrite the first answer, or emit duplicate evidence.
+                        cas_res = db.exec(
+                            update(LearningTurn)
+                            .where(
+                                LearningTurn.id == target_turn.id,
+                                LearningTurn.session_id == session_id,
+                                LearningTurn.widget_json == original_widget_json,
+                            )
+                            .values(widget_json=new_widget_json)
+                        )
+                        db.commit()
+                        if (cas_res.rowcount or 0) != 1:
+                            db.refresh(target_turn)
+                            duplicate_answer_ignored = True
+                        else:
+                            db.refresh(target_turn)
+                            answered_turn_id = target_turn.id
+                            answered_is_fallback_template = is_fallback
+                            answered_node_id = quiz_node_id
+                            answered_node_title = quiz_node_title
+                            answered_role = role_val
+
+                            # CRITICAL GUARD: fallback / legacy template transfer quiz NEVER certifies mastery
+                            effective_transfer_passed = (not is_fallback) and is_correct
+                            effective_verified = effective_transfer_passed if poe_stage == "transfer" else is_correct
+                            record_poe_evidence(
+                                db,
+                                session_id=session_id,
+                                user_id=user_id,
+                                node_id=quiz_node_id,
+                                stage=poe_stage,
+                                prompt_text=str(w.get("question") or ""),
+                                learner_response=f"choice={cid}; thinking={thinking_txt}",
+                                is_verified=effective_verified,
+                                source_turn_id=target_turn.id,
+                            )
+                            if poe_stage == "transfer":
+                                transfer_verified_this_turn = effective_transfer_passed
+                                apply_evidence_to_graph(
+                                    db,
+                                    session=ls,
+                                    user_id=user_id,
+                                    node_id=quiz_node_id,
+                                    node_title=quiz_node_title,
+                                    statement=str(w.get("explanation") or ""),
+                                    transfer_passed=effective_transfer_passed,
+                                    source_turn_id=target_turn.id,
+                                )
+                            learner_summary = (
+                                "我选择了「不太确定」，请从直觉起点帮我搭建。"
+                                if is_idk
+                                else f"我选择了选项 {cid.upper()}（{'答对了' if is_correct else '答错了'}）"
+                                + (f"，我的思路：{thinking_txt}" if thinking_txt else "")
+                            )
+                elif w.get("kind") == "explain":
+                    if w.get("answered"):
+                        duplicate_answer_ignored = True
+                    else:
+                        answered_turn_id = target_turn.id
+                        txt = str(answer.get("text") or "").strip()
+                        explain_node_id = str(w.get("node_id") or current_node.get("id") or "n1")
+                        matched_plan_node = next((n for n in nodes if n.get("id") == explain_node_id), None)
+                        explain_node_title = str(
+                            w.get("node_title")
+                            or (matched_plan_node.get("title") if matched_plan_node else "")
+                            or (current_node.get("title") if explain_node_id == current_node.get("id") else "")
+                            or ls.title
+                        )
+                        answered_node_id = explain_node_id
+                        answered_node_title = explain_node_title
+                        w["answered"] = {"text": txt, "verdict": "submitted"}
+                        w["node_id"] = explain_node_id
+                        w["node_title"] = explain_node_title
+                        target_turn.widget_json = json.dumps(w, ensure_ascii=False)
+                        db.add(target_turn)
+                        answered_role = "explain"
+                        record_poe_evidence(
+                            db,
+                            session_id=session_id,
+                            user_id=user_id,
+                            node_id=explain_node_id,
+                            stage="explain",
+                            prompt_text=str(w.get("prompt") or ""),
+                            learner_response=txt,
+                            is_verified=len(txt) >= 6,
+                            source_turn_id=target_turn.id,
+                        )
                         apply_evidence_to_graph(
                             db,
                             session=ls,
                             user_id=user_id,
-                            node_id=current_node.get("id") or "n1",
-                            node_title=current_node.get("title") or ls.title,
-                            statement=str(w.get("explanation") or ""),
-                            transfer_passed=is_correct,
+                            node_id=explain_node_id,
+                            node_title=explain_node_title,
+                            transfer_passed=False,
                             source_turn_id=target_turn.id,
                         )
-                    learner_summary = (
-                        "我选择了「不太确定」，请从直觉起点帮我搭建。"
-                        if is_idk
-                        else f"我选择了选项 {cid.upper()}（{'答对了' if is_correct else '答错了'}）"
-                        + (f"，我的思路：{thinking_txt}" if thinking_txt else "")
-                    )
-                elif w.get("kind") == "explain":
-                    txt = str(answer.get("text") or "").strip()
-                    w["answered"] = {"text": txt, "verdict": "submitted"}
-                    target_turn.widget_json = json.dumps(w, ensure_ascii=False)
-                    db.add(target_turn)
-                    answered_role = "explain"
-                    record_poe_evidence(
-                        db,
-                        session_id=session_id,
-                        user_id=user_id,
-                        node_id=current_node.get("id") or "n1",
-                        stage="explain",
-                        prompt_text=str(w.get("prompt") or ""),
-                        learner_response=txt,
-                        is_verified=len(txt) >= 6,
-                        source_turn_id=target_turn.id,
-                    )
-                    apply_evidence_to_graph(
-                        db,
-                        session=ls,
-                        user_id=user_id,
-                        node_id=current_node.get("id") or "n1",
-                        node_title=current_node.get("title") or ls.title,
-                        transfer_passed=False,
-                        source_turn_id=target_turn.id,
-                    )
-                    learner_summary = f"我的口述解释：{txt}"
+                        learner_summary = f"我的口述解释：{txt}"
+
+    if duplicate_answer_ignored and not learner_summary and not obs_clean and not request_demo and not request_native_lab and not request_video and not image_data_url:
+        final_turns = _fetch_turns(db, session_id)
+        snap = usage.snapshot()
+        emit("usage", snap)
+        out = serialize_session(db, ls, final_turns)
+        emit("session", out)
+        return out, snap
 
     if not learner_summary and not request_demo and not request_native_lab and not request_video and not image_data_url:
         raise ValueError("请输入回复、作答交互卡片，或粘贴一张题目/草稿图片")
@@ -910,7 +1161,18 @@ def execute_harness_turn(
         usage.add_completion(lesson_md)
         ls.phase = "teaching"
         ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
-        ls.current_node_id = new_plan["nodes"][0]["id"] if new_plan.get("nodes") else "n1"
+        first_node = (
+            new_plan["nodes"][0]
+            if new_plan.get("nodes")
+            else {"id": "n1", "title": ls.title}
+        )
+        ls.current_node_id = first_node["id"]
+        widget = _bind_widget_node(
+            widget,
+            node_id=first_node["id"],
+            node_title=first_node.get("title") or ls.title,
+            shuffle_options=(mode == "demo_engine"),
+        )
         ls.updated_at = utc_now()
         db.add(ls)
         db.add(
@@ -994,31 +1256,50 @@ def execute_harness_turn(
         usage.add_completion(reply_md)
 
         # Guardrail: after student observes/explains, gate mastery promotion behind a `transfer` check
+        current_node_id = str(current_node.get("id") or "n1")
         ev_summary = summarize_session_evidence(db, session_id)
-        cur_node_ev = next((n for n in ev_summary["nodes"] if n["node_id"] == current_node.get("id")), None)
-        has_transfer_pass = bool(cur_node_ev and cur_node_ev.get("transfer_verified")) or transfer_verified_this_turn
+        cur_node_ev = next((n for n in ev_summary["nodes"] if n["node_id"] == current_node_id), None)
+        transfer_for_current = transfer_verified_this_turn and (answered_node_id == current_node_id)
+        has_transfer_pass = bool(cur_node_ev and cur_node_ev.get("transfer_verified")) or transfer_for_current
+
+        # If a previously unanswered transfer quiz for an EARLIER node was just passed,
+        # promote ONLY that bound node on the plan (never contaminate current_node).
+        if transfer_verified_this_turn and answered_node_id and answered_node_id != current_node_id and nodes:
+            bound_idx = next((i for i, n in enumerate(nodes) if n.get("id") == answered_node_id), None)
+            if bound_idx is not None:
+                nodes[bound_idx]["status"] = "mastered"
+                plan["nodes"] = nodes
+                ls.plan_json = json.dumps(plan, ensure_ascii=False)
 
         if answered_role == "explain" and not has_transfer_pass:
             # Inject an independent transfer quiz before certifying mastery
-            next_widget = _build_transfer_quiz(current_node["title"], ls.subject, ls.title)
+            next_widget = _build_transfer_quiz(
+                current_node["title"],
+                ls.subject,
+                ls.title,
+                cfg=cfg,
+                context_md=f"{reply_md}\n\n{excerpt[:1000]}".strip(),
+                node_id=current_node_id,
+            )
             advance = False
         elif obs_clean and (not next_widget or next_widget.get("kind") != "explain"):
             # After observing the lab, prompt the student to explain in their own words
             next_widget = {
                 "kind": "explain",
-                "node_id": current_node.get("id") or "n1",
+                "node_id": current_node_id,
+                "node_title": current_node.get("title") or ls.title,
                 "prompt": f"对照你的实验读数（{obs_clean[:80]}），用自己的话说说：这与你的初始预测一致还是相反？背后是哪一条数学/物理规律主导的？",
             }
             advance = False
 
-        if (advance or transfer_verified_this_turn) and nodes:
+        if (advance or transfer_for_current) and nodes:
             nodes[cur_idx]["status"] = "mastered" if has_transfer_pass else "current"
             if has_transfer_pass:
                 apply_evidence_to_graph(
                     db,
                     session=ls,
                     user_id=user_id,
-                    node_id=current_node.get("id") or "n1",
+                    node_id=current_node_id,
                     node_title=current_node["title"],
                     transfer_passed=True,
                     source_turn_id=answered_turn_id,
@@ -1029,22 +1310,39 @@ def execute_harness_turn(
                 else:
                     ls.phase = "completed"
             elif advance and next_node is not None and not answered_role:
-                # Allow natural progression when the user asks to move on directly, while keeping graph mastery honest
-                nodes[cur_idx]["status"] = "mastered"
+                # P0 Integrity: Moving on without verified transfer marks the node `skipped`, NEVER `mastered`
+                nodes[cur_idx]["status"] = "skipped"
                 nodes[cur_idx + 1]["status"] = "current"
                 ls.current_node_id = next_node["id"]
             plan["nodes"] = nodes
             ls.plan_json = json.dumps(plan, ensure_ascii=False)
 
+        if isinstance(next_widget, dict):
+            active_node = next((n for n in nodes if n.get("id") == ls.current_node_id), current_node)
+            raw_nw_nid = str(next_widget.get("node_id") or "").strip()
+            matched_nw_node = next((n for n in nodes if n.get("id") == raw_nw_nid), None) if raw_nw_nid else None
+            bind_node = matched_nw_node or active_node
+            next_widget = _bind_widget_node(
+                next_widget,
+                node_id=str(bind_node.get("id") or current_node_id),
+                node_title=str(bind_node.get("title") or ls.title),
+                shuffle_options=(mode == "offline_fallback" and next_widget.get("role") != "transfer"),
+            )
+
         candidate = None
-        if answered_role == "transfer" or (advance and has_transfer_pass):
-            node_title = current_node.get("title") or ls.title
+        if (answered_role == "transfer" and not answered_is_fallback_template) or (advance and has_transfer_pass):
+            mem_node_id = (answered_node_id if answered_role == "transfer" else current_node_id) or current_node_id
+            mem_node_title = (
+                answered_node_title
+                if answered_role == "transfer" and answered_node_title
+                else (current_node.get("title") or ls.title)
+            )
             passed = transfer_verified_this_turn if answered_role == "transfer" else has_transfer_pass
             result = "已通过本次迁移检验，可换一道题验证。" if passed else "本次迁移检验未通过，复习时先核对适用条件。"
             candidate = propose(
-                db, user_id, key=f"transfer:{session_id}:{current_node.get('id')}:{passed}",
-                subject=ls.subject, concept=node_title, kind="strength" if passed else "strategy",
-                content=f"「{node_title}」{result}", refs=[
+                db, user_id, key=f"transfer:{session_id}:{mem_node_id}:{passed}",
+                subject=ls.subject, concept=mem_node_title, kind="strength" if passed else "strategy",
+                content=f"「{mem_node_title}」{result}", refs=[
                     dict(kind="session", id=str(session_id), label=ls.title),
                     dict(kind="turn", id=str(answered_turn_id), label="迁移检验"),
                 ] if answered_turn_id else [dict(kind="session", id=str(session_id), label=ls.title)],
