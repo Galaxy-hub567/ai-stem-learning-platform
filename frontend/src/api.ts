@@ -133,7 +133,8 @@ export function setServerUrl(raw: string): string {
   const nextBase = getServerUrl()
   api.defaults.baseURL = nextBase
   if (prevBase !== nextBase) {
-    // Drop cached default headers from the previous server so credentials never cross servers.
+    // Drop cached default headers and active demo user ID so no identity leaks across servers.
+    activeUserId = ''
     const headers = api.defaults.headers.common
     delete headers.Authorization
     delete headers['X-User-Id']
@@ -179,20 +180,46 @@ export async function probeServerHealth(rawUrl: string): Promise<{
   }
 }
 
-let activeUserId =
-  (typeof localStorage !== 'undefined' ? localStorage.getItem('study.user') : null) || 'student_a'
+export function userStorageKey(baseUrl: string = getActiveBaseUrl()): string {
+  return `study.user::${canonicalServerKey(baseUrl)}`
+}
+
+export function getStoredUserId(baseUrl: string = getActiveBaseUrl()): string {
+  try {
+    if (localStorage.getItem('study.user') !== null) {
+      localStorage.removeItem('study.user')
+    }
+    return localStorage.getItem(userStorageKey(baseUrl)) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setStoredUserId(id: string | null, baseUrl: string = getActiveBaseUrl()): void {
+  try {
+    const key = userStorageKey(baseUrl)
+    if (id) localStorage.setItem(key, id)
+    else localStorage.removeItem(key)
+    localStorage.removeItem('study.user')
+  } catch {
+    /* ignore storage failures */
+  }
+}
+
+let activeUserId = getStoredUserId()
 
 export function identityHeaders(
   id: string = activeUserId,
   baseUrl: string = getActiveBaseUrl(),
 ): Record<string, string> {
   const token = getAuthToken(baseUrl)
-  return token ? { Authorization: 'Bearer ' + token } : { 'X-User-Id': id }
+  if (token) return { Authorization: 'Bearer ' + token }
+  return id ? { 'X-User-Id': id } : {}
 }
 
 let controller = new AbortController()
 export function selectUser(id: string) {
-  activeUserId = id || 'student_a'
+  activeUserId = id || ''
   controller.abort()
   controller = new AbortController()
   const headers = api.defaults.headers.common

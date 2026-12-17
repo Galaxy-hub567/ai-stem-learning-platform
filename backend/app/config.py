@@ -11,7 +11,8 @@ class Settings(BaseSettings):
     app_name: str = "高中数理化分省个性化学习 AI 平台"
     app_version: str = "7.0.0"
     app_mode: str = "local"
-    allow_demo_auth: bool = True
+    allow_demo_auth: bool = False
+    seed_demo_data: bool = False
     auth_secret_key: str = Field(default="", repr=False)
     orrery_data_dir: str = ""
     serve_frontend: bool = False

@@ -141,9 +141,28 @@ def seed_all(target_engine=None) -> None:
                 chapter_map[(ch["subject"], ch["chapter_no"])] = existing_ch.id  # type: ignore[assignment]
         session.commit()
 
-        # 3. Users: in local/portable mode seed demo accounts; in public cloud production lock system owner & rotate any legacy 123456 demo credentials
+        # 3. Clean start by default: do NOT seed fake demo accounts/notes/classes/quizzes unless SEED_DEMO_DATA=true.
+        #    When upgrading a pre-existing database in production (allow_demo_auth=False), still rotate any legacy `123456` demo hashes.
         allow_demo = bool(settings.allow_demo_auth)
+        seed_demo = bool(settings.seed_demo_data)
         admin_pw = (os.getenv("ORRERY_ADMIN_PASSWORD") or "").strip()
+
+        if not seed_demo:
+            if not allow_demo:
+                for demo_u_spec in SEED_USERS:
+                    existing_u = session.get(User, demo_u_spec["id"])
+                    if not existing_u:
+                        continue
+                    if demo_u_spec["id"] == "teacher_1" and admin_pw:
+                        if not existing_u.password_hash or not verify_password(admin_pw, existing_u.password_hash):
+                            existing_u.password_hash = hash_password(admin_pw)
+                            session.add(existing_u)
+                    elif not existing_u.password_hash or verify_password("123456", existing_u.password_hash):
+                        existing_u.password_hash = hash_password(secrets.token_hex(32))
+                        session.add(existing_u)
+                session.commit()
+            return
+
         if allow_demo:
             default_pw_hash = hash_password("123456")
             for u in SEED_USERS:

@@ -10,6 +10,8 @@ os.environ.update(
     VAULT_DIR=str(_root / "vaults"),
     UPLOAD_DIR=str(_root / "uploads"),
     EXPORT_DIR=str(_root / "exports"),
+    ALLOW_DEMO_AUTH="true",
+    SEED_DEMO_DATA="true",
     LLM_API_KEY="",
 )
 

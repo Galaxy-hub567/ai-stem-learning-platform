@@ -145,11 +145,14 @@ test('multi-tab per-server token isolation, legacy purge, and real Axios/SSE/lec
     const sseMod = await vite.ssrLoadModule('/src/sseClient.ts')
     const lectureMod = await vite.ssrLoadModule('/src/lecture.ts')
 
-    // 1) Legacy unscoped `study.token` of unknown provenance is purged and NEVER migrated or sent
+    // 1) Legacy unscoped `study.token` of unknown provenance is purged and NEVER migrated or sent;
+    //    unauthenticated empty user sends NO fake student_a header.
     apiMod.setServerUrl('')
+    apiMod.selectUser('')
     globalThis.localStorage.setItem('study.token', 'legacy-unknown-server-jwt')
     assert.equal(apiMod.getAuthToken(), null)
     assert.equal(globalThis.localStorage.getItem('study.token'), null)
+    assert.deepEqual(apiMod.identityHeaders(), {})
     assert.deepEqual(apiMod.identityHeaders('student_a'), { 'X-User-Id': 'student_a' })
 
     // 2) Tab A signs into same-origin local server
@@ -201,9 +204,11 @@ test('multi-tab per-server token isolation, legacy purge, and real Axios/SSE/lec
     assert.equal(apiMod.getActiveBaseUrl(), 'https://cloud.example.com')
     assert.deepEqual(apiMod.identityHeaders(), { Authorization: 'Bearer cloud-secret-jwt' })
 
-    // Switching to a third server with no token never reuses cloud or local tokens
+    // Switching to a third server with no token never reuses cloud/local tokens OR previous X-User-Id
+    apiMod.selectUser('student_a')
     apiMod.setServerUrl('https://school2.example.com')
     assert.equal(apiMod.getAuthToken(), null)
+    assert.deepEqual(apiMod.identityHeaders(), {})
     assert.deepEqual(apiMod.identityHeaders('student_a'), { 'X-User-Id': 'student_a' })
 
     // Reset back cleanly

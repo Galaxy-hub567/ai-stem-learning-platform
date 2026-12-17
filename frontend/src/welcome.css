@@ -1,0 +1,600 @@
+/* ==========================================================================
+   Orrery — Museum Folio Welcome & Guided Onboarding Page (Style C)
+   Archival Paper (#F6F1E7) + Night Lamp (#161513)
+   ========================================================================== */
+
+.orrery-welcome {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  overflow-x: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+}
+
+/* Full-bleed atmospheric artwork backdrop on desktop (seamless edge dissolution) */
+.orrery-welcome__art-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.orrery-welcome__art-frame {
+  position: absolute;
+  top: 50%;
+  right: -2%;
+  width: min(76vw, 1180px);
+  aspect-ratio: 16 / 9;
+  transform: translateY(-50%);
+  pointer-events: auto;
+}
+
+.orrery-welcome__art-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 62% 50%;
+  user-select: none;
+  -webkit-user-drag: none;
+  /* Soft seamless edge dissolution so the artwork melts invisibly into var(--bg) */
+  -webkit-mask-image:
+    linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.25) 14%, #000 32%, #000 88%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.25) 14%, #000 32%, #000 88%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%);
+  mask-composite: intersect;
+}
+
+/* Soft editorial veil on left half to guarantee razor-sharp typography contrast */
+.orrery-welcome__veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    98deg,
+    var(--bg) 0%,
+    var(--bg) 34%,
+    color-mix(in srgb, var(--bg) 82%, transparent) 46%,
+    transparent 64%
+  );
+}
+
+/* Top minimalist chrome */
+.orrery-welcome__header {
+  position: relative;
+  z-index: 20;
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 22px clamp(20px, 4vw, 48px) 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.orrery-welcome__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  text-decoration: none;
+  color: var(--ink);
+}
+
+.orrery-welcome__wordmark {
+  font-family: var(--font-serif);
+  font-size: 1.24rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.orrery-welcome__mode-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  color: var(--muted);
+  backdrop-filter: blur(8px);
+}
+
+.orrery-welcome__nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.orrery-welcome__ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  backdrop-filter: blur(10px);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    color 180ms ease,
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.orrery-welcome__ghost-btn:hover {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.orrery-welcome__ghost-btn:active {
+  transform: scale(0.97);
+}
+
+.orrery-welcome__icon-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+/* Main two-zone editorial canvas */
+.orrery-welcome__main {
+  position: relative;
+  z-index: 10;
+  flex: 1;
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: clamp(24px, 4vh, 52px) clamp(20px, 4vw, 48px) clamp(28px, 4vh, 44px);
+  display: grid;
+  grid-template-columns: minmax(340px, 500px) 1fr;
+  align-items: center;
+  gap: clamp(24px, 4vw, 56px);
+  pointer-events: none;
+}
+
+.orrery-welcome__spine {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.orrery-welcome__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--vermilion, var(--accent));
+}
+
+.orrery-welcome__eyebrow::before {
+  content: '';
+  display: inline-block;
+  width: 22px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.7;
+}
+
+.orrery-welcome__headline {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(2.15rem, 3.6vw, 3.35rem);
+  font-weight: 600;
+  line-height: 1.18;
+  letter-spacing: -0.026em;
+  color: var(--ink);
+}
+
+.orrery-welcome__headline-accent {
+  color: var(--vermilion, var(--accent));
+}
+
+.orrery-welcome__lead {
+  margin: 0;
+  max-width: 44ch;
+  font-size: 15px;
+  line-height: 1.78;
+  color: var(--ink-2);
+}
+
+.orrery-welcome__cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+/* Primary museum vermilion CTA */
+.orrery-welcome__primary-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 24px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--vermilion, #c85a32);
+  color: #fcf9f4;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow:
+    0 10px 26px -10px color-mix(in srgb, var(--vermilion, #c85a32) 55%, transparent),
+    0 1px 0 rgba(255, 255, 255, 0.16) inset;
+  transition:
+    transform 170ms cubic-bezier(0.23, 1, 0.32, 1),
+    filter 170ms ease,
+    box-shadow 170ms ease;
+}
+
+.orrery-welcome__primary-cta:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.orrery-welcome__primary-cta:active {
+  transform: scale(0.975);
+}
+
+.orrery-welcome__secondary-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 46px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  backdrop-filter: blur(10px);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 170ms ease,
+    background-color 170ms ease,
+    transform 170ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.orrery-welcome__secondary-cta:hover {
+  background: var(--surface);
+  border-color: var(--ink-2);
+}
+
+.orrery-welcome__secondary-cta:active {
+  transform: scale(0.975);
+}
+
+/* Interactive Museum-Plate Folio Caption (synced with 3 copperplate pins on artwork) */
+.orrery-welcome__folio {
+  margin-top: 8px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(14px);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-sm);
+}
+
+.orrery-welcome__folio-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.orrery-welcome__folio-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.orrery-welcome__folio-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.orrery-welcome__folio-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.orrery-welcome__folio-tab:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+}
+
+.orrery-welcome__folio-tab.is-active {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+.orrery-welcome__folio-num {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--vermilion, var(--accent));
+}
+
+.orrery-welcome__folio-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.orrery-welcome__folio-next:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+}
+
+.orrery-welcome__folio-title {
+  margin: 0 0 6px;
+  font-family: var(--font-serif);
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.orrery-welcome__folio-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+/* Numbered Museum-Plate Hotspots positioned right over the Orrery artwork */
+.orrery-welcome__pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink) 26%, transparent);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(10px);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 14;
+  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.24);
+  transition:
+    transform 220ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 200ms ease,
+    background-color 200ms ease,
+    color 200ms ease,
+    box-shadow 220ms ease;
+}
+
+.orrery-welcome__pin:hover {
+  transform: translate(-50%, -50%) scale(1.1);
+  border-color: var(--vermilion, var(--accent));
+}
+
+.orrery-welcome__pin.is-active {
+  background: var(--vermilion, #c85a32);
+  border-color: var(--vermilion, #c85a32);
+  color: #fcf9f4;
+  transform: translate(-50%, -50%) scale(1.14);
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--vermilion, #c85a32) 20%, transparent),
+    0 10px 24px -8px color-mix(in srgb, var(--vermilion, #c85a32) 60%, transparent);
+}
+
+.orrery-welcome__pin-label {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
+.orrery-welcome__pin-label.is-left {
+  left: auto;
+  right: calc(100% + 10px);
+}
+
+/* Quiet editorial colophon footer */
+.orrery-welcome__footer {
+  position: relative;
+  z-index: 15;
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 0 clamp(20px, 4vw, 48px) 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.orrery-welcome__footer-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Role cards inside 2-step onboarding drawer */
+.orrery-role-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.orrery-role-card {
+  text-align: left;
+  padding: 14px 14px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.orrery-role-card:hover {
+  border-color: var(--line-strong);
+}
+
+.orrery-role-card.is-selected {
+  border-color: var(--vermilion, var(--accent));
+  background: color-mix(in srgb, var(--vermilion, #c85a32) 7%, var(--surface));
+}
+
+.orrery-role-card:active {
+  transform: scale(0.985);
+}
+
+/* Responsive Tablet & Mobile */
+@media (max-width: 1024px) {
+  .orrery-welcome__art-stage {
+    position: relative;
+    height: auto;
+    pointer-events: auto;
+    order: 1;
+    padding: 8px 16px 0;
+  }
+
+  .orrery-welcome__art-frame {
+    position: relative;
+    top: auto;
+    right: auto;
+    width: 100%;
+    max-width: 680px;
+    margin: 0 auto;
+    transform: none;
+  }
+
+  .orrery-welcome__art-img {
+    object-position: 60% 50%;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 8%, #000 88%, transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 8%, #000 88%, transparent 100%);
+  }
+
+  .orrery-welcome__veil {
+    display: none;
+  }
+
+  .orrery-welcome__main {
+    order: 2;
+    grid-template-columns: 1fr;
+    padding-top: 12px;
+    gap: 20px;
+  }
+
+  .orrery-welcome__footer {
+    order: 3;
+  }
+
+  .orrery-welcome__pin-label {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .orrery-welcome__mode-tag {
+    display: none;
+  }
+  .orrery-welcome__ghost-btn span.hide-xs {
+    display: none;
+  }
+  .orrery-role-grid {
+    grid-template-columns: 1fr;
+  }
+  .orrery-welcome__pin {
+    width: 26px;
+    height: 26px;
+    font-size: 10px;
+  }
+  .orrery-welcome__folio-next {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orrery-welcome__pin,
+  .orrery-welcome__primary-cta,
+  .orrery-welcome__secondary-cta {
+    transition: none;
+  }
+}

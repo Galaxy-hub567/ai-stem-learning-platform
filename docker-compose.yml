@@ -25,6 +25,7 @@ services:
     environment:
       APP_MODE: production
       ALLOW_DEMO_AUTH: ${ALLOW_DEMO_AUTH:-false}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       ORRERY_ADMIN_PASSWORD: ${ORRERY_ADMIN_PASSWORD:-}
       UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orrery}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-orrery}

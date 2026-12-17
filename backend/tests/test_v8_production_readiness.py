@@ -138,7 +138,7 @@ def test_production_init_db_fk_safe_and_locks_demo_passwords(tmp_path, monkeypat
 
     import app.database as database_mod
     import init_db
-    from app.models import StudyNote, User
+    from app.models import Classroom, CurriculumChapter, ProvinceProfile, Quiz, Resource, StudyNote, Textbook, User
     from app.security import verify_password
 
     def _make_fk_engine(db_path):
@@ -152,11 +152,36 @@ def test_production_init_db_fk_safe_and_locks_demo_passwords(tmp_path, monkeypat
 
         return eng
 
-    # 1) Fresh production seed with strict FK enforcement must succeed without creating student_a or orphaned notes.
+    # 0) Clean start (default SEED_DEMO_DATA=False): ZERO fake users/notes/classes/quizzes/resources/textbooks;
+    #    ONLY static 32 provinces and 30 syllabus chapters exist.
+    clean_engine = _make_fk_engine(tmp_path / "clean_default.db")
+    try:
+        monkeypatch.setattr(database_mod, "engine", clean_engine)
+        monkeypatch.setattr(init_db, "engine", clean_engine)
+        monkeypatch.setattr(settings, "seed_demo_data", False)
+        monkeypatch.setattr(settings, "allow_demo_auth", False)
+
+        init_db.seed_all()
+
+        with Session(clean_engine) as db:
+            assert len(db.exec(select(ProvinceProfile)).all()) == 32
+            assert len(db.exec(select(CurriculumChapter)).all()) == 30
+            assert len(db.exec(select(User)).all()) == 0
+            assert len(db.exec(select(StudyNote)).all()) == 0
+            assert len(db.exec(select(Classroom)).all()) == 0
+            assert len(db.exec(select(Quiz)).all()) == 0
+            assert len(db.exec(select(Resource)).all()) == 0
+            assert len(db.exec(select(Textbook)).all()) == 0
+    finally:
+        clean_engine.dispose()
+
+    # 1) Fresh production seed with optional demo catalog (seed_demo_data=True, allow_demo_auth=False)
+    #    and strict FK enforcement must succeed without creating student_a or orphaned notes.
     fresh_engine = _make_fk_engine(tmp_path / "fresh_prod.db")
     try:
         monkeypatch.setattr(database_mod, "engine", fresh_engine)
         monkeypatch.setattr(init_db, "engine", fresh_engine)
+        monkeypatch.setattr(settings, "seed_demo_data", True)
         monkeypatch.setattr(settings, "allow_demo_auth", False)
         monkeypatch.setattr(settings, "app_mode", "production")
         monkeypatch.delenv("ORRERY_ADMIN_PASSWORD", raising=False)
@@ -172,11 +197,13 @@ def test_production_init_db_fk_safe_and_locks_demo_passwords(tmp_path, monkeypat
     finally:
         fresh_engine.dispose()
 
-    # 2) Upgrading an existing demo DB (all 123456) to production must rotate every default demo password.
+    # 2) Upgrading an existing demo DB (all 123456) to clean production (seed_demo_data=False, allow_demo_auth=False)
+    #    must still rotate every default demo password and honor ORRERY_ADMIN_PASSWORD.
     upgrade_engine = _make_fk_engine(tmp_path / "upgrade_prod.db")
     try:
         monkeypatch.setattr(database_mod, "engine", upgrade_engine)
         monkeypatch.setattr(init_db, "engine", upgrade_engine)
+        monkeypatch.setattr(settings, "seed_demo_data", True)
         monkeypatch.setattr(settings, "allow_demo_auth", True)
         monkeypatch.setattr(settings, "app_mode", "local")
         init_db.seed_all()
@@ -186,6 +213,7 @@ def test_production_init_db_fk_safe_and_locks_demo_passwords(tmp_path, monkeypat
                 u = db.get(User, uid)
                 assert u is not None and verify_password("123456", u.password_hash)
 
+        monkeypatch.setattr(settings, "seed_demo_data", False)
         monkeypatch.setattr(settings, "allow_demo_auth", False)
         monkeypatch.setattr(settings, "app_mode", "production")
         monkeypatch.setenv("ORRERY_ADMIN_PASSWORD", "StrongAdminPass!2026")

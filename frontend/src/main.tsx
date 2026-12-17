@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { MotionConfig } from 'motion/react'
 import { Toaster } from 'sonner'
-import { selectUser } from './api'
+import { getStoredUserId, selectUser } from './api'
 import App from './App'
 import { TactileFeedbackProvider } from './design'
 import './styles.css'
@@ -11,7 +11,7 @@ import './design/tokens.css'
 // Keep bookmarks created by the previous hash router working.
 if (location.hash.startsWith('#/'))
   history.replaceState(null, '', '/' + location.hash.slice(2).replace(/^\/+/, ''))
-const initialUser = localStorage.getItem('study.user') || 'student_a'
+const initialUser = getStoredUserId()
 selectUser(initialUser)
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

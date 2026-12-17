@@ -52,8 +52,10 @@ import {
   errorMessage,
   getActiveBaseUrl,
   getAuthToken,
+  getStoredUserId,
   selectUser,
   setAuthToken,
+  setStoredUserId,
   type ServerHealthInfo,
 } from './api'
 import {
@@ -73,6 +75,7 @@ import CopilotDrawer, { askCopilot } from './CopilotDrawer'
 import AuthModal from './AuthModal'
 import BrandMark from './BrandMark'
 import ServerConnectionDrawer from './ServerConnectionDrawer'
+import WelcomeLanding from './WelcomeLanding'
 import { ModelSettings, ProvinceSettings } from './Settings'
 
 const SubjectHall = lazy(() => import('./subjects/SubjectHall'))
@@ -365,15 +368,16 @@ export default function App({ initialUser }: { initialUser: string }) {
   function switchUser(user: UserOut, token?: string) {
     if (token) setAuthToken(token)
     else clearAuthToken()
+    setStoredUserId(user.id)
     selectUser(user.id)
-    localStorage.setItem('study.user', user.id)
     setSession((prev) => ({ id: user.id, revision: prev.revision + 1 }))
     go(user.role === 'teacher' ? '/teacher' : '/learn', { replace: true })
   }
 
   function resetForServerChange() {
-    selectUser(id)
-    setSession((prev) => ({ id: prev.id, revision: prev.revision + 1 }))
+    const nextScopedId = getStoredUserId()
+    selectUser(nextScopedId)
+    setSession((prev) => ({ id: nextScopedId, revision: prev.revision + 1 }))
   }
 
   return (
@@ -441,7 +445,7 @@ function Session({
   const isTeacher = user.role === 'teacher'
   const isNightLamp = theme === 'night-lamp'
   const offline = health === 'offline'
-  const allowDemoAuth = serverHealth ? serverHealth.allow_demo_auth !== false : true
+  const allowDemoAuth = serverHealth ? serverHealth.allow_demo_auth === true : false
   const customServerUrl = getActiveBaseUrl()
   const isSharePage = pathname.startsWith('/share/')
   const isExamFocus = !isTeacher && /^\/exams\/take\/[1-9]\d*$/.test(pathname) && !!provinces.length
@@ -471,7 +475,6 @@ function Session({
         const healthRes = await api.get<ServerHealthInfo>('/api/health', { timeout: 5000 })
         if (!live) return
         setServerHealth(healthRes.data)
-        const serverAllowsDemo = healthRes.data?.allow_demo_auth !== false
         if (boot) {
           try {
             const [regionsRes, meRes] = await Promise.allSettled([
@@ -487,8 +490,11 @@ function Session({
               setNeedsLogin(false)
             } else {
               const err = meRes.reason as { response?: { status?: number } }
-              if (err?.response?.status === 401 && !serverAllowsDemo) {
+              const status = err?.response?.status
+              if (status === 401 || status === 404) {
                 clearAuthToken()
+                setStoredUserId(null)
+                selectUser('')
                 setNeedsLogin(true)
                 setHealth('ready')
                 return
@@ -535,12 +541,12 @@ function Session({
 
   // Sync page title & close transient menus on navigation
   useEffect(() => {
-    document.title = `${pageTitle} · Orrery`
+    document.title = needsLogin && !isSharePage ? 'Orrery · 高中数理化个人科学书房' : `${pageTitle} · Orrery`
     // Each retained study page restores its own reading position.
     if (!studyPaths.has(pathname.replace(/\/+$/, ''))) window.scrollTo(0, 0)
     setTeacherMobileNav(false)
     closeAccounts()
-  }, [pathname, pageTitle, closeAccounts])
+  }, [pathname, pageTitle, closeAccounts, needsLogin, isSharePage])
 
   // Load recent study sessions cleanly for CommandPalette & Account history drawer (NOT dumped into rail!)
   useEffect(() => {
@@ -967,7 +973,8 @@ function Session({
             void api.post('/api/auth/logout').catch(() => {})
             if (!allowDemoAuth) {
               clearAuthToken()
-              selectUser(user.id)
+              setStoredUserId(null)
+              selectUser('')
               setNeedsLogin(true)
               notify('已安全退出登录')
             } else {
@@ -1121,6 +1128,36 @@ function Session({
       )}
     </>
   )
+
+  if (needsLogin && !isSharePage && health === 'ready') {
+    return (
+      <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline }}>
+        <WelcomeLanding
+          provinces={provinces}
+          isNightLamp={isNightLamp}
+          onToggleTheme={toggleTheme}
+          serverHealth={serverHealth}
+          onOpenServerSettings={() => settings('server')}
+          onAuthenticated={(nextUser, token, isNewAccount) => {
+            setNeedsLogin(false)
+            switchUser(nextUser, token)
+            notify(
+              isNewAccount
+                ? `欢迎来到你的 Orrery 书房，${shortName(nextUser.display_name)}`
+                : `欢迎回到书房，${shortName(nextUser.display_name)}`,
+            )
+          }}
+        />
+        <ServerConnectionDrawer
+          open={panel === 'server'}
+          onOpenChange={(next) => !next && settings(null)}
+          health={serverHealth}
+          signedIn={signedIn}
+          onServerChanged={onServerChanged}
+        />
+      </WorkspaceContext.Provider>
+    )
+  }
 
   return (
     <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline }}>
