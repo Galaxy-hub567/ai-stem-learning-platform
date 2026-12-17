@@ -3,11 +3,16 @@ import base64
 from pathlib import Path
 import tempfile
 import threading
-from typing import Optional
+from typing import Any, Optional
 
 from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses, stream_chatgpt_oauth_events
 from app.llm.codex_bridge import run_codex_cli_chat, stream_codex_cli_events
-from app.llm.providers import ResolvedLLMConfig, create_openai_client
+from app.llm.providers import (
+    ResolvedLLMConfig,
+    create_chat_completion_compat,
+    create_openai_client,
+    format_user_llm_error,
+)
 from app.llm.validator import (
     GeneratedQuestion,
     ShortAnswerGradeResult,
@@ -17,44 +22,83 @@ from app.llm.validator import (
 )
 
 
+def _as_nonempty_str_list(val: Any) -> list[str]:
+    if isinstance(val, str):
+        s = val.strip()
+        return [s] if s else []
+    if isinstance(val, list):
+        out: list[str] = []
+        for item in val:
+            if item is None:
+                continue
+            s = str(item).strip()
+            if s:
+                out.append(s)
+        return out
+    return []
+
+
+def _validate_solve_image_payload(parsed: Any) -> dict[str, Any]:
+    if not isinstance(parsed, dict):
+        raise ValueError("识题结果格式异常，请重试或切换其他模型")
+    recognized_stem = str(parsed.get("recognized_stem") or "").strip()
+    steps = _as_nonempty_str_list(parsed.get("steps"))
+    final_answer = str(parsed.get("final_answer") or "").strip()
+    knowledge_points = _as_nonempty_str_list(parsed.get("knowledge_points"))
+    pitfalls = _as_nonempty_str_list(parsed.get("pitfalls"))
+    if not steps or not final_answer:
+        raise ValueError("识题结果不完整，缺少解题步骤或最终结论，请重试或切换其他模型")
+    return {
+        "recognized_stem": recognized_stem,
+        "steps": steps,
+        "final_answer": final_answer,
+        "knowledge_points": knowledge_points,
+        "pitfalls": pitfalls,
+    }
+
+
 def _call_chat_json(cfg: ResolvedLLMConfig, messages: list[dict]) -> str:
     if cfg.provider == "chatgpt_oauth":
         sys_msg = "\n\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
         rest = [m for m in messages if m.get("role") != "system"]
-        return run_chatgpt_oauth_responses(
-            user_id=cfg.user_id,
-            model_name=cfg.model_name,
-            system_prompt=sys_msg,
-            messages=rest,
-            reasoning_effort=cfg.reasoning_effort,
-        )
+        out = (
+            run_chatgpt_oauth_responses(
+                user_id=cfg.user_id,
+                model_name=cfg.model_name,
+                system_prompt=sys_msg,
+                messages=rest,
+                reasoning_effort=cfg.reasoning_effort,
+            )
+            or ""
+        ).strip()
+        if not out:
+            raise ValueError("大模型返回内容为空")
+        return out
     if cfg.provider == "codex_cli":
         sys_msg = "\n\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")
         rest = [m for m in messages if m.get("role") != "system"]
-        return run_codex_cli_chat(cfg.model_name, sys_msg, rest, reasoning_effort=cfg.reasoning_effort)
+        out = (
+            run_codex_cli_chat(cfg.model_name, sys_msg, rest, reasoning_effort=cfg.reasoning_effort) or ""
+        ).strip()
+        if not out:
+            raise ValueError("大模型返回内容为空")
+        return out
 
     client = create_openai_client(cfg)
-    kwargs = {
-        "model": cfg.model_name,
-        "messages": messages,
-        "temperature": cfg.temperature,
-        "max_tokens": 4096,
-    }
-    try:
-        resp = client.chat.completions.create(**kwargs, response_format={"type": "json_object"})
-    except Exception as exc:
-        msg = str(exc).lower()
-        if "max_tokens" in msg and "max_completion_tokens" in msg:
-            kwargs.pop("max_tokens", None)
-            kwargs["max_completion_tokens"] = 4096
-            resp = client.chat.completions.create(**kwargs, response_format={"type": "json_object"})
-        elif "response_format" in msg or "json_object" in msg:
-            resp = client.chat.completions.create(**kwargs)
-        else:
-            raise
-    if not resp.choices or not resp.choices[0].message.content:
+    resp = create_chat_completion_compat(
+        client,
+        {
+            "model": cfg.model_name,
+            "messages": messages,
+            "temperature": cfg.temperature,
+            "max_tokens": 4096,
+            "response_format": {"type": "json_object"},
+        },
+    )
+    content = (resp.choices[0].message.content or "").strip() if resp.choices else ""
+    if not content:
         raise ValueError("大模型返回内容为空")
-    return resp.choices[0].message.content
+    return content
 
 
 def generate_questions_with_llm(
@@ -62,21 +106,74 @@ def generate_questions_with_llm(
     system_prompt: str,
     user_prompt: str,
     max_retries: int = 2,
+    *,
+    expected_mcq: Optional[int] = None,
+    expected_short: Optional[int] = None,
+    require_mcq_only: bool = False,
 ) -> list[GeneratedQuestion]:
-    """Call LLM and validate structured STEM questions with automatic format-repair retries."""
+    """Call LLM and validate structured STEM questions with count/type checks and automatic repair retries."""
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
     last_error: Optional[Exception] = None
+    want_mcq = expected_mcq if expected_mcq is not None else None
+    want_short = 0 if require_mcq_only else (expected_short if expected_short is not None else None)
+    acc_mcq: list[GeneratedQuestion] = []
+    acc_short: list[GeneratedQuestion] = []
+    seen_stems: set[str] = set()
+
     for attempt in range(max_retries + 1):
         raw = _call_chat_json(cfg, messages)
         try:
-            return validate_generated_questions(raw)
+            batch = validate_generated_questions(raw)
+            if require_mcq_only:
+                non_mcq = [q for q in batch if q.q_type != "mcq"]
+                valid_mcqs = [q for q in batch if q.q_type == "mcq"]
+                if non_mcq and not valid_mcqs:
+                    raise ValueError("本次任务仅支持标准 4 选 1 选择题，不能返回简答题")
+                batch = valid_mcqs
+
+            if want_mcq is None and want_short is None:
+                if not batch:
+                    raise ValueError("模型未返回有效题目")
+                return batch
+
+            for q in batch:
+                key = q.stem.strip()
+                if key in seen_stems:
+                    continue
+                if q.q_type == "mcq" and (want_mcq is None or len(acc_mcq) < want_mcq):
+                    seen_stems.add(key)
+                    acc_mcq.append(q)
+                elif q.q_type == "short" and not require_mcq_only and (want_short is None or len(acc_short) < want_short):
+                    seen_stems.add(key)
+                    acc_short.append(q)
+
+            need_mcq = max(0, (want_mcq or 0) - len(acc_mcq))
+            need_short = 0 if require_mcq_only else max(0, (want_short or 0) - len(acc_short))
+            if need_mcq == 0 and need_short == 0:
+                return acc_mcq + acc_short
+
+            raise ValueError(f"题量不足：仍缺少选择题 {need_mcq} 道、简答题 {need_short} 道")
         except Exception as exc:
             last_error = exc
             if attempt >= max_retries:
                 break
+            need_mcq = max(0, (want_mcq or 0) - len(acc_mcq)) if want_mcq is not None else None
+            need_short = (
+                0
+                if require_mcq_only
+                else (max(0, (want_short or 0) - len(acc_short)) if want_short is not None else None)
+            )
+            count_hint = ""
+            if need_mcq is not None or need_short is not None:
+                count_hint = (
+                    f"- 本次请补齐剩余题目：单选题 {need_mcq or 0} 道"
+                    + ("" if require_mcq_only else f"、简答题 {need_short or 0} 道")
+                    + "，请勿与已生成题干重复；\n"
+                )
+            type_hint = "- 本次仅允许输出 q_type 为 mcq 的 4 选 1 单选题，严禁输出 short 简答题；\n" if require_mcq_only else ""
             # Reset to clean system + user prompt with concise repair rule so a truncated/malformed
             # prior JSON draft does not poison the retry context.
             messages = [
@@ -85,14 +182,21 @@ def generate_questions_with_llm(
                     "role": "user",
                     "content": (
                         f"{user_prompt}\n\n"
-                        f"【格式修复要求】上一次输出未通过 JSON 校验（{exc}）。请重新生成并只输出完整合法的 JSON 对象：\n"
+                        "【格式修复要求】上一次输出未通过结构化校验或题量不完整。请重新生成并只输出完整合法的 JSON 对象：\n"
+                        f"{count_hint}"
+                        f"{type_hint}"
                         "- 字符串值内部禁止出现未转义英文双引号 \"（中文引号请一律用「」或“”）和裸换行；\n"
                         "- 所有 LaTeX 反斜杠必须双写（如 \\\\frac、\\\\Delta）；\n"
                         "- 每道选择题包含恰好 4 个不重复选项且 answer 为 A/B/C/D，解析精炼完整，确保 JSON 正常闭合。"
                     ),
                 },
             ]
-    raise ValueError(f"模型输出多次未通过格式校验：{last_error}")
+    msg = (
+        format_user_llm_error(last_error, "模型输出多次未通过格式校验或题量不足，请重试或适当减少单次题量")
+        if last_error
+        else "模型输出多次未通过格式校验，请重试或切换其他模型"
+    )
+    raise ValueError(msg)
 
 
 def grade_short_answer_with_llm(
@@ -115,14 +219,19 @@ def grade_short_answer_with_llm(
             last_error = exc
             if attempt >= max_retries:
                 break
-            messages.append({"role": "assistant", "content": raw})
-            messages.append(
+            messages = [
+                {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
-                    "content": f"JSON 校验失败：{exc}，请仅重新输出合法 JSON 评分对象。",
-                }
-            )
-    raise ValueError(f"简答题批改输出格式校验失败：{last_error}")
+                    "content": f"{user_prompt}\n\n【格式修复要求】上一次评分输出 JSON 校验未通过，请仅重新输出完整合法的 JSON 评分对象。",
+                },
+            ]
+    msg = (
+        format_user_llm_error(last_error, "简答题批改输出未通过格式校验，请稍后重试或转由教师复核")
+        if last_error
+        else "简答题批改输出未通过格式校验，请稍后重试"
+    )
+    raise ValueError(msg)
 
 
 def stream_events_with_llm(
@@ -187,14 +296,17 @@ def stream_events_with_llm(
         ]
     else:
         user_content = user_prompt
-    stream = client.chat.completions.create(
-        model=cfg.model_name,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},  # type: ignore[arg-type]
-        ],
-        temperature=cfg.temperature,
-        stream=True,
+    stream = create_chat_completion_compat(
+        client,
+        {
+            "model": cfg.model_name,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            "temperature": cfg.temperature,
+            "stream": True,
+        },
     )
     for chunk in stream:
         if not chunk.choices:
@@ -216,14 +328,20 @@ def generate_markdown_with_llm(
 ) -> str:
     """Call LLM for free-form Markdown study guide, Skill synthesis, or multimodal vision reply."""
     if cfg.provider == "chatgpt_oauth":
-        return run_chatgpt_oauth_responses(
-            user_id=cfg.user_id,
-            model_name=cfg.model_name,
-            system_prompt=system_prompt,
-            messages=[{"role": "user", "content": user_prompt}],
-            reasoning_effort=cfg.reasoning_effort,
-            image_data_url=image_data_url,
-        )
+        out = (
+            run_chatgpt_oauth_responses(
+                user_id=cfg.user_id,
+                model_name=cfg.model_name,
+                system_prompt=system_prompt,
+                messages=[{"role": "user", "content": user_prompt}],
+                reasoning_effort=cfg.reasoning_effort,
+                image_data_url=image_data_url,
+            )
+            or ""
+        ).strip()
+        if not out:
+            raise ValueError("大模型返回内容为空")
+        return out
     if cfg.provider == "codex_cli":
         if image_data_url and "," in image_data_url:
             header, b64_data = image_data_url.split(",", 1)
@@ -235,19 +353,31 @@ def generate_markdown_with_llm(
             with tempfile.TemporaryDirectory(prefix="zhixu_vis_") as tmpdir:
                 img_path = str(Path(tmpdir) / f"paste{ext}")
                 Path(img_path).write_bytes(base64.b64decode(b64_data))
-                return run_codex_cli_chat(
-                    cfg.model_name,
-                    system_prompt,
-                    [{"role": "user", "content": user_prompt}],
-                    image_path=img_path,
-                    reasoning_effort=cfg.reasoning_effort,
-                )
-        return run_codex_cli_chat(
-            cfg.model_name,
-            system_prompt,
-            [{"role": "user", "content": user_prompt}],
-            reasoning_effort=cfg.reasoning_effort,
-        )
+                out = (
+                    run_codex_cli_chat(
+                        cfg.model_name,
+                        system_prompt,
+                        [{"role": "user", "content": user_prompt}],
+                        image_path=img_path,
+                        reasoning_effort=cfg.reasoning_effort,
+                    )
+                    or ""
+                ).strip()
+                if not out:
+                    raise ValueError("大模型返回内容为空")
+                return out
+        out = (
+            run_codex_cli_chat(
+                cfg.model_name,
+                system_prompt,
+                [{"role": "user", "content": user_prompt}],
+                reasoning_effort=cfg.reasoning_effort,
+            )
+            or ""
+        ).strip()
+        if not out:
+            raise ValueError("大模型返回内容为空")
+        return out
     client = create_openai_client(cfg)
     if image_data_url:
         user_content: object = [
@@ -256,17 +386,21 @@ def generate_markdown_with_llm(
         ]
     else:
         user_content = user_prompt
-    resp = client.chat.completions.create(
-        model=cfg.model_name,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},  # type: ignore[arg-type]
-        ],
-        temperature=cfg.temperature,
+    resp = create_chat_completion_compat(
+        client,
+        {
+            "model": cfg.model_name,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            "temperature": cfg.temperature,
+        },
     )
-    if not resp.choices or not resp.choices[0].message.content:
+    content = (resp.choices[0].message.content or "").strip() if resp.choices else ""
+    if not content:
         raise ValueError("大模型返回内容为空")
-    return resp.choices[0].message.content.strip()
+    return content
 
 
 def chat_tutor_with_llm(
@@ -275,25 +409,40 @@ def chat_tutor_with_llm(
     history: list[dict],
 ) -> str:
     if cfg.provider == "chatgpt_oauth":
-        return run_chatgpt_oauth_responses(
-            user_id=cfg.user_id,
-            model_name=cfg.model_name,
-            system_prompt=system_prompt,
-            messages=history,
-            reasoning_effort=cfg.reasoning_effort,
-        )
+        out = (
+            run_chatgpt_oauth_responses(
+                user_id=cfg.user_id,
+                model_name=cfg.model_name,
+                system_prompt=system_prompt,
+                messages=history,
+                reasoning_effort=cfg.reasoning_effort,
+            )
+            or ""
+        ).strip()
+        if not out:
+            raise ValueError("AI 导师返回内容为空")
+        return out
     if cfg.provider == "codex_cli":
-        return run_codex_cli_chat(cfg.model_name, system_prompt, history, reasoning_effort=cfg.reasoning_effort)
+        out = (
+            run_codex_cli_chat(cfg.model_name, system_prompt, history, reasoning_effort=cfg.reasoning_effort) or ""
+        ).strip()
+        if not out:
+            raise ValueError("AI 导师返回内容为空")
+        return out
     client = create_openai_client(cfg)
     messages = [{"role": "system", "content": system_prompt}, *history]
-    resp = client.chat.completions.create(
-        model=cfg.model_name,
-        messages=messages,
-        temperature=cfg.temperature,
+    resp = create_chat_completion_compat(
+        client,
+        {
+            "model": cfg.model_name,
+            "messages": messages,
+            "temperature": cfg.temperature,
+        },
     )
-    if not resp.choices or not resp.choices[0].message.content:
+    content = (resp.choices[0].message.content or "").strip() if resp.choices else ""
+    if not content:
         raise ValueError("AI 导师返回内容为空")
-    return resp.choices[0].message.content.strip()
+    return content
 
 
 def solve_image_with_llm(
@@ -335,9 +484,7 @@ def solve_image_with_llm(
             image_data_url=image_data_url,
         )
         parsed = extract_and_parse_json(raw)
-        if not isinstance(parsed, dict):
-            raise ValueError("识题结果格式异常")
-        return parsed
+        return _validate_solve_image_payload(parsed)
 
     if cfg.provider == "codex_cli":
         prompt_text = "\n".join(prompt_parts)
@@ -364,27 +511,26 @@ def solve_image_with_llm(
                 [{"role": "user", "content": prompt_text}],
             )
         parsed = extract_and_parse_json(raw)
-        if not isinstance(parsed, dict):
-            raise ValueError("识题结果格式异常")
-        return parsed
+        return _validate_solve_image_payload(parsed)
 
     client = create_openai_client(cfg)
     user_content: list[dict] = [{"type": "text", "text": "\n".join(prompt_parts)}]
     if image_data_url:
         user_content.append({"type": "image_url", "image_url": {"url": image_data_url}})
 
-    resp = client.chat.completions.create(
-        model=cfg.model_name,
-        messages=[
-            {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": user_content},  # type: ignore[arg-type]
-        ],
-        temperature=0.2,
+    resp = create_chat_completion_compat(
+        client,
+        {
+            "model": cfg.model_name,
+            "messages": [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            "temperature": 0.2,
+        },
     )
     raw = (resp.choices[0].message.content or "").strip() if resp.choices else ""
     if not raw:
         raise ValueError("模型未返回识题结果")
     parsed = extract_and_parse_json(raw)
-    if not isinstance(parsed, dict):
-        raise ValueError("识题结果格式异常")
-    return parsed
+    return _validate_solve_image_payload(parsed)

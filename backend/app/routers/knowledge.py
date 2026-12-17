@@ -3,6 +3,7 @@ from collections import defaultdict
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import or_
 from sqlmodel import Session, select
 
 from app.database import get_session
@@ -35,6 +36,8 @@ def list_knowledge_points(
     q_stmt = select(Question, Quiz).join(Quiz, Question.quiz_id == Quiz.id)
     if user.role == "student":
         q_stmt = q_stmt.where(Quiz.status == "published")
+    else:
+        q_stmt = q_stmt.where(or_(Quiz.status == "published", Quiz.teacher_id == user.id))
     if subject:
         q_stmt = q_stmt.where(Quiz.subject == subject.strip().lower())
     if province_code:
@@ -95,6 +98,8 @@ def search_questions(
     stmt = select(Question, Quiz).join(Quiz, Question.quiz_id == Quiz.id).order_by(Question.id.desc())
     if user.role == "student":
         stmt = stmt.where(Quiz.status == "published")
+    else:
+        stmt = stmt.where(or_(Quiz.status == "published", Quiz.teacher_id == user.id))
     if subject:
         stmt = stmt.where(Quiz.subject == subject.strip().lower())
     if province_code:
@@ -151,7 +156,10 @@ def get_knowledge_graph(
         ch_stmt = ch_stmt.where(CurriculumChapter.subject == subject.strip().lower())
     chapters = session.exec(ch_stmt).all()
 
-    quizzes = session.exec(select(Quiz).where(Quiz.status == "published")).all()
+    qz_stmt = select(Quiz).where(Quiz.status == "published")
+    if subject:
+        qz_stmt = qz_stmt.where(Quiz.subject == subject.strip().lower())
+    quizzes = session.exec(qz_stmt).all()
     questions = session.exec(select(Question)).all()
     resources = session.exec(select(Resource)).all()
 
@@ -163,11 +171,15 @@ def get_knowledge_graph(
 
     ans_by_qid: dict[int, list[tuple[float, float]]] = defaultdict(list)
     if user.role == "student":
-        sub_ids = session.exec(select(Submission.id).where(Submission.student_id == user.id)).all()
-        if sub_ids:
-            for ans in session.exec(select(Answer).where(Answer.submission_id.in_(sub_ids))).all():
-                eff = ans.teacher_override_score if ans.teacher_override_score is not None else ans.score
-                ans_by_qid[ans.question_id].append((float(eff), float(ans.max_score)))
+        ans_rows = session.exec(
+            select(Answer)
+            .join(Submission, Answer.submission_id == Submission.id)
+            .where(Submission.student_id == user.id)
+            .order_by(Submission.submitted_at.asc(), Answer.id.asc())
+        ).all()
+        for ans in ans_rows:
+            eff = ans.teacher_override_score if ans.teacher_override_score is not None else ans.score
+            ans_by_qid[ans.question_id].append((float(eff), float(ans.max_score)))
 
     subject_labels = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}
     nodes: list[dict] = []

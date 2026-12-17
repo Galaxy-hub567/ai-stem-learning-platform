@@ -21,7 +21,7 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
-from app.llm.providers import ResolvedLLMConfig
+from app.llm.providers import ResolvedLLMConfig, format_user_llm_error
 from app.llm.service import generate_markdown_with_llm, stream_events_with_llm
 from app.llm.validator import extract_and_parse_json
 from app.models import (
@@ -279,7 +279,7 @@ def _llm_json_with_raw(
         else:
             raw = generate_markdown_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url)
     except Exception as exc:
-        return None, "", str(exc)
+        return None, "", format_user_llm_error(exc, "模型调用失败，请检查模型配置或稍后重试")
     try:
         parsed = extract_and_parse_json(raw)
         if isinstance(parsed, dict):
@@ -308,6 +308,9 @@ def _llm_json(
 ) -> Optional[dict]:
     parsed, _, _ = _llm_json_with_raw(cfg, sys_prompt, user_prompt, image_data_url=image_data_url, on_event=on_event)
     return parsed
+
+
+_DEFAULT_LLM_JSON = _llm_json
 
 
 _GREETING_EXACT = {
@@ -494,9 +497,10 @@ def generate_direct_agent_reply(
         else:
             raw = generate_markdown_with_llm(cfg, sys_p, usr_p, image_data_url=image_data_url).strip()
     except Exception as exc:
+        safe_err = format_user_llm_error(exc, "模型调用失败，请检查模型连接状态或切换其他可用模型后重试。")
         err_md = (
             f"### 模型调用失败（{model_identity}）\n\n"
-            f"错误信息：`{str(exc)[:360]}`\n\n"
+            f"{safe_err}\n\n"
             "请检查左下角模型连接状态或切换其他可用模型后重试。"
         )
         return err_md, "llm_error", None
@@ -597,9 +601,19 @@ def generate_prober_opening(
     source_excerpt: str = "",
     personal_context: str = "",
     image_data_url: Optional[str] = None,
+    allow_offline_fallback: bool = False,
     on_event: Optional[Callable[[str, dict], None]] = None,
-) -> tuple[str, dict, str]:
+) -> tuple[str, Optional[dict], str]:
     """Turn 1: Prober Agent generates a concise intro + 1 diagnostic probe card (supports pasted screenshots)."""
+    if cfg.source == "unconfigured" and not allow_offline_fallback:
+        honest = (
+            "### 尚未连接大模型\n\n"
+            "当前未配置可用模型，系统不会用固定模板假装生成摸底诊断题。"
+            "请先点击左下角模型选择器接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再开始。"
+        )
+        _stream_demo_text(honest, on_event)
+        return honest, None, "unconfigured"
+
     sub_cn = SUB_CN.get(subject, "高中数理化")
     sys_p = (
         f"你是 LearnHarness 风格的{sub_cn}「摸底探针（Prober）」导师（考区：{prov_name}）。\n"
@@ -612,7 +626,11 @@ def generate_prober_opening(
     )
     usr_p = f"学习主题/说明：{topic or '请识别图片中的题目'}\n参考节选：{source_excerpt[:1400]}"
     sys_p, usr_p = _ground_personal(sys_p, usr_p, personal_context)
-    parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
+    err: Optional[str] = None
+    if _llm_json is _DEFAULT_LLM_JSON:
+        parsed, _, err = _llm_json_with_raw(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
+    else:
+        parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
     if parsed and isinstance(parsed.get("probe"), dict):
         pr = parsed["probe"]
         parsed_opts = _parse_quiz_options(pr.get("options"))
@@ -632,6 +650,12 @@ def generate_prober_opening(
                 },
                 mode,
             )
+
+    if not allow_offline_fallback:
+        reason = err or "模型返回的结构化诊断题不完整，请重试或切换其他模型。"
+        err_md = f"### 摸底诊断题生成失败\n\n{reason}\n\n请检查左下角模型状态后重试。"
+        _stream_demo_text(err_md, on_event)
+        return err_md, None, "llm_error"
 
     intro, widget = _default_probe_for(topic, subject, prov_name)
     _stream_demo_text(intro, on_event)
@@ -674,9 +698,19 @@ def generate_plan_and_first_lesson(
     source_excerpt: str = "",
     personal_context: str = "",
     image_data_url: Optional[str] = None,
+    allow_offline_fallback: bool = False,
     on_event: Optional[Callable[[str, dict], None]] = None,
-) -> tuple[dict, str, dict, Optional[dict], str]:
+) -> tuple[dict, str, Optional[dict], Optional[dict], str]:
     """After probe concludes: build `plan_init` dependency map + teach node 1 + optional autonomous `demo`."""
+    if cfg.source == "unconfigured" and not allow_offline_fallback:
+        honest = (
+            "### 尚未连接大模型\n\n"
+            "当前未配置可用模型，系统不会用预设模板假装规划学习路线。"
+            "请先点击左下角模型选择器接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再试。"
+        )
+        _stream_demo_text(honest, on_event)
+        return {"nodes": [], "edges": []}, honest, None, None, "unconfigured"
+
     sub_cn = SUB_CN.get(subject, "高中数理化")
     sys_p = (
         f"你是 LearnHarness 架构的{sub_cn}主讲老师（考区：{prov_name}）。摸底刚刚结束。\n"
@@ -692,7 +726,11 @@ def generate_plan_and_first_lesson(
     )
     usr_p = f"主题：{topic}\n摸底结果：{probe_summary}\n参考教材：{source_excerpt[:1800]}"
     sys_p, usr_p = _ground_personal(sys_p, usr_p, personal_context)
-    parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
+    err: Optional[str] = None
+    if _llm_json is _DEFAULT_LLM_JSON:
+        parsed, _, err = _llm_json_with_raw(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
+    else:
+        parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
 
     mode = "demo_engine"
     if parsed and isinstance(parsed.get("plan"), dict) and parsed.get("lesson_md"):
@@ -745,7 +783,13 @@ def generate_plan_and_first_lesson(
             demo_brief = {"title": f"{topic} · 动态过程演示", "brief": topic}
         return plan, lesson_md, widget, demo_brief, mode
 
-    # Structured local engine fallback
+    if not allow_offline_fallback:
+        reason = err or "模型未能生成完整的学习路线与首步讲解，请重试或切换其他模型。"
+        err_md = f"### 学习路线生成失败\n\n{reason}\n\n系统已拒绝回退到固定预设课程，请检查左下角模型状态后重试。"
+        _stream_demo_text(err_md, on_event)
+        return {"nodes": [], "edges": []}, err_md, None, None, "llm_error"
+
+    # Structured local engine fallback (ONLY when allow_offline_fallback=True)
     plan = _default_plan_for(topic, subject)
     first = plan["nodes"][0]
     lesson_md = (
@@ -904,15 +948,15 @@ def generate_teacher_next_step(
         if err:
             return (
                 f"### 真实模型调用失败（{model_identity}）\n\n"
-                f"错误信息：`{err[:360]}`\n\n"
-                "系统已拒绝回退到预设假回复，请检查右下角模型状态或切换可用模型后重试。",
+                f"{err}\n\n"
+                "系统已拒绝回退到预设假回复，请检查左下角模型状态或切换可用模型后重试。",
                 None,
                 None,
                 False,
                 "llm_error",
             )
         if parsed and parsed.get("reply_md"):
-            advance = bool(parsed.get("advance_node", False))
+            advance = parsed.get("advance_node") is True
             nw = parsed.get("next_widget")
             widget = None
             if isinstance(nw, dict) and nw.get("kind") in {"quiz", "explain"}:

@@ -64,6 +64,24 @@ export function SpatialModal({
     wasOpenRef.current = open
   }, [feedback, open, sound])
 
+  useEffect(() => {
+    if (!open || disablePointerDismissal) return
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
+      if (
+        typeof document !== 'undefined' &&
+        (document.querySelector('[data-orrery-confirm-dialog="true"]') ||
+          document.querySelector('[role="listbox"]'))
+      ) {
+        return
+      }
+      e.preventDefault()
+      onOpenChange(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [disablePointerDismissal, onOpenChange, open])
+
   const handleOpenChange = useCallback(
     (nextOpen: boolean, eventDetails: Dialog.Root.ChangeEventDetails) => {
       if (!nextOpen) {

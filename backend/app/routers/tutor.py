@@ -5,7 +5,7 @@ from sqlmodel import Session, select
 from app.database import get_session
 from app.deps import require_student
 from app.llm.prompts import build_tutor_system_prompt
-from app.llm.providers import get_effective_llm_config
+from app.llm.providers import format_user_llm_error, get_effective_llm_config
 from app.llm.service import chat_tutor_with_llm
 from app.models import ProvinceProfile, Question, Quiz, TutorMessage, User
 from app.schemas import TutorAskRequest, TutorMessageOut
@@ -84,7 +84,10 @@ def ask_ai_tutor(
         try:
             reply_text = chat_tutor_with_llm(cfg, sys_prompt, history)
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"AI 导师调用失败：{exc}") from exc
+            raise HTTPException(
+                status_code=502,
+                detail=format_user_llm_error(exc, "AI 导师调用失败，请稍后重试或切换其他模型"),
+            ) from exc
     else:
         prov_name = prov.name if prov else student.province_code
         wrong_hint = (

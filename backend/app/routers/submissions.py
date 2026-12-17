@@ -230,14 +230,35 @@ def list_quiz_submissions(
     session: Session = Depends(get_session),
 ):
     qz = session.get(Quiz, quiz_id)
-    if not qz or qz.teacher_id != teacher.id:
+    if not qz:
         raise HTTPException(status_code=404, detail="试卷不存在或无权查看")
-    rows = session.exec(
+    is_system_quiz = (
+        qz.teacher_id == "system_ai"
+        or (qz.source_origin or "").strip() in SYSTEM_QUIZ_ORIGINS
+    )
+    if qz.teacher_id != teacher.id and not (is_system_quiz and qz.status == "published"):
+        raise HTTPException(status_code=404, detail="试卷不存在或无权查看")
+
+    stmt = (
         select(Submission, User)
         .join(User, Submission.student_id == User.id)
         .where(Submission.quiz_id == quiz_id)
-        .order_by(Submission.submitted_at.desc())
-    ).all()
+    )
+    if qz.teacher_id != teacher.id:
+        enrolled_student_ids = list(
+            set(
+                session.exec(
+                    select(ClassroomMember.student_id)
+                    .join(Classroom, ClassroomMember.classroom_id == Classroom.id)
+                    .where(Classroom.teacher_id == teacher.id)
+                ).all()
+            )
+        )
+        if not enrolled_student_ids:
+            return []
+        stmt = stmt.where(Submission.student_id.in_(enrolled_student_ids))
+
+    rows = session.exec(stmt.order_by(Submission.submitted_at.desc())).all()
     return [
         {
             "submission_id": sub.id,

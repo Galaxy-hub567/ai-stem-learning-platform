@@ -12,7 +12,12 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses, stream_chatgpt_oauth_responses
 from app.llm.codex_bridge import run_codex_cli_chat, stream_codex_cli_chat
-from app.llm.providers import create_openai_client, get_effective_llm_config
+from app.llm.providers import (
+    create_chat_completion_compat,
+    create_openai_client,
+    format_user_llm_error,
+    get_effective_llm_config,
+)
 from app.llm.service import chat_tutor_with_llm
 from app.llm.validator import extract_and_parse_json
 from app.models import ProvinceProfile, Textbook, TextbookLectureMessage, User
@@ -257,7 +262,7 @@ async def upload_textbook(
 ):
     sub = subject.strip().lower()
     if sub not in VALID_SUBJECTS:
-        raise HTTPException(status_code=400, detail="学科仅支持 math / physics / chemistry")
+        raise HTTPException(status_code=400, detail="学科仅支持数学、物理或化学")
     prov = province_code.strip().upper() or "ALL"
     if not session.get(ProvinceProfile, prov):
         prov = "ALL"
@@ -361,6 +366,8 @@ def analyze_whole_textbook(
     prov_name = prov.name if prov else user.province_code
     cfg = get_effective_llm_config(session, user.id)
 
+    local_analysis = _build_local_book_analysis(tb, chapters, prov_name)
+
     if cfg.source != "unconfigured":
         toc = "\n".join(f"- 第{c['index']+1}章 {c['title']}: {c.get('summary','')[:90]}" for c in chapters[:20])
         sys_p = (
@@ -383,29 +390,61 @@ def analyze_whole_textbook(
                 raw = run_codex_cli_chat(cfg.model_name, sys_p, [{"role": "user", "content": usr_p}])
             else:
                 client = create_openai_client(cfg)
-                resp = client.chat.completions.create(
-                    model=cfg.model_name,
-                    messages=[{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
-                    temperature=0.2,
+                resp = create_chat_completion_compat(
+                    client,
+                    {
+                        "model": cfg.model_name,
+                        "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
+                        "temperature": 0.2,
+                    },
                 )
                 raw = (resp.choices[0].message.content or "").strip() if resp.choices else ""
             parsed = extract_and_parse_json(raw)
-            if isinstance(parsed, dict) and parsed.get("overview"):
-                parsed["mode"] = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
-                if tb.owner_id == user.id:
-                    tb.analysis_json = json.dumps(parsed, ensure_ascii=False)
-                    session.add(tb)
-                    session.commit()
-                return parsed
+            if isinstance(parsed, dict) and isinstance(parsed.get("overview"), str) and parsed["overview"].strip():
+                has_extra = any(
+                    (
+                        isinstance(parsed.get(k), str) and parsed[k].strip()
+                        for k in ("difficulty_profile", "exam_strategy")
+                    )
+                ) or any(
+                    (
+                        isinstance(parsed.get(k), list) and len(parsed[k]) > 0
+                        for k in ("core_formulas", "study_roadmap", "chapter_weights")
+                    )
+                )
+                if has_extra:
+                    merged = dict(local_analysis)
+                    merged["overview"] = parsed["overview"].strip()
+                    if isinstance(parsed.get("difficulty_profile"), str) and parsed["difficulty_profile"].strip():
+                        merged["difficulty_profile"] = parsed["difficulty_profile"].strip()
+                    if isinstance(parsed.get("exam_strategy"), str) and parsed["exam_strategy"].strip():
+                        merged["exam_strategy"] = parsed["exam_strategy"].strip()
+                    if isinstance(parsed.get("core_formulas"), list):
+                        formulas = [str(f).strip() for f in parsed["core_formulas"] if str(f).strip()]
+                        if formulas:
+                            merged["core_formulas"] = formulas
+                    if isinstance(parsed.get("study_roadmap"), list):
+                        roadmap = [str(r).strip() for r in parsed["study_roadmap"] if str(r).strip()]
+                        if roadmap:
+                            merged["study_roadmap"] = roadmap
+                    if isinstance(parsed.get("chapter_weights"), list):
+                        weights = [w for w in parsed["chapter_weights"] if isinstance(w, dict) and w.get("title")]
+                        if weights:
+                            merged["chapter_weights"] = weights
+                    merged["mode"] = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
+                    if tb.owner_id == user.id:
+                        tb.analysis_json = json.dumps(merged, ensure_ascii=False)
+                        session.add(tb)
+                        session.commit()
+                    return merged
         except Exception:
-            pass  # Gracefully fall back to structured analyzer if model returns malformed JSON
+            pass  # Gracefully fall back to structured analyzer if model returns malformed or incomplete JSON
 
-    analysis = _build_local_book_analysis(tb, chapters, prov_name)
     if tb.owner_id == user.id:
-        tb.analysis_json = json.dumps(analysis, ensure_ascii=False)
+        tb.analysis_json = json.dumps(local_analysis, ensure_ascii=False)
         session.add(tb)
         session.commit()
-    return analysis
+    return local_analysis
 
 
 @router.get("/{textbook_id}/lectures", response_model=list[TextbookLectureMessageOut], summary="获取用户在课本指定章节下的实时 AI 讲解与问答历史")
@@ -550,7 +589,10 @@ def explain_textbook_chapter(
             reply_text = chat_tutor_with_llm(cfg, sys_p, hist)
             mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"AI 课本讲解调用失败：{exc}") from exc
+            raise HTTPException(
+                status_code=502,
+                detail=format_user_llm_error(exc, "AI 课本讲解调用失败，请稍后重试或切换其他模型"),
+            ) from exc
     else:
         reply_text = _build_demo_lecture(tb, ch, prov_name, body.style, body.question)
 
@@ -622,9 +664,9 @@ def explain_textbook_chapter_stream(
         mode = "demo_engine"
         if cfg.source != "unconfigured":
             sys_p = (
-                f"你是「知序学堂」高中数理化实时课本精讲名师（熟悉{prov_name}高考考情）。"
+                f"你是 Orrery 高中数理化实时课本精讲名师（熟悉{prov_name}高考考情）。"
                 f"当前课本：《{tb.title}》，当前章节：《{ch['title']}》。"
-                "请紧扣课本原文进行清晰、深入、像顶级 ChatGPT 导师一样循序渐进的互动讲解，所有数理化公式严格使用 $...$ 或 $$...$$：\n\n"
+                "请紧扣课本原文进行清晰、深入、循序渐进的互动讲解，所有数理化公式严格使用 $...$ 或 $$...$$：\n\n"
                 f"{ch['content'][:6000]}"
             )
             try:
@@ -653,11 +695,14 @@ def explain_textbook_chapter_stream(
                             yield f"data: {json.dumps({'delta': delta, 'mode': mode}, ensure_ascii=False)}\n\n"
                 else:
                     client = create_openai_client(cfg)
-                    stream = client.chat.completions.create(
-                        model=cfg.model_name,
-                        messages=[{"role": "system", "content": sys_p}, *prior_hist],
-                        temperature=cfg.temperature,
-                        stream=True,
+                    stream = create_chat_completion_compat(
+                        client,
+                        {
+                            "model": cfg.model_name,
+                            "messages": [{"role": "system", "content": sys_p}, *prior_hist],
+                            "temperature": cfg.temperature,
+                            "stream": True,
+                        },
                     )
                     mode = "live_llm"
                     for chunk in stream:
@@ -666,7 +711,8 @@ def explain_textbook_chapter_stream(
                             collected.append(delta)
                             yield f"data: {json.dumps({'delta': delta, 'mode': mode}, ensure_ascii=False)}\n\n"
             except Exception as exc:
-                yield f"data: {json.dumps({'error': f'实时流式讲解失败：{exc}'}, ensure_ascii=False)}\n\n"
+                safe_msg = format_user_llm_error(exc, "实时流式讲解失败，请稍后重试或切换其他模型")
+                yield f"data: {json.dumps({'error': safe_msg}, ensure_ascii=False)}\n\n"
                 return
         else:
             full = _build_demo_lecture(tb, ch, prov_name, body.style, body.question)
@@ -677,28 +723,30 @@ def explain_textbook_chapter_stream(
                 yield f"data: {json.dumps({'delta': part, 'mode': mode}, ensure_ascii=False)}\n\n"
 
         final_text = "".join(collected).strip()
-        if final_text:
-            session.add(
-                TextbookLectureMessage(
-                    textbook_id=textbook_id,
-                    chapter_index=body.chapter_index,
-                    user_id=user.id,
-                    role="user",
-                    content=user_prompt,
-                    mode=mode,
-                )
-            )
-            ai_row = TextbookLectureMessage(
+        if not final_text:
+            yield f"data: {json.dumps({'error': '模型未返回有效讲义内容，请重试或切换其他模型。'}, ensure_ascii=False)}\n\n"
+            return
+        session.add(
+            TextbookLectureMessage(
                 textbook_id=textbook_id,
                 chapter_index=body.chapter_index,
                 user_id=user.id,
-                role="assistant",
-                content=final_text,
+                role="user",
+                content=user_prompt,
                 mode=mode,
             )
-            session.add(ai_row)
-            session.commit()
-            session.refresh(ai_row)
-            yield f"data: {json.dumps({'done': True, 'mode': mode, 'message_id': ai_row.id}, ensure_ascii=False)}\n\n"
+        )
+        ai_row = TextbookLectureMessage(
+            textbook_id=textbook_id,
+            chapter_index=body.chapter_index,
+            user_id=user.id,
+            role="assistant",
+            content=final_text,
+            mode=mode,
+        )
+        session.add(ai_row)
+        session.commit()
+        session.refresh(ai_row)
+        yield f"data: {json.dumps({'done': True, 'mode': mode, 'message_id': ai_row.id}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(_event_stream(), media_type="text/event-stream")

@@ -24,6 +24,7 @@ from app.llm.providers import (
     PROVIDER_PRESETS,
     ResolvedLLMConfig,
     create_openai_client,
+    format_user_llm_error,
     get_effective_llm_config,
 )
 from app.llm.service import chat_tutor_with_llm, solve_image_with_llm
@@ -776,7 +777,10 @@ def chat_copilot(
         try:
             reply_text = chat_tutor_with_llm(cfg, sys_prompt, history)
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"AI 导师调用失败：{exc}") from exc
+            raise HTTPException(
+                status_code=502,
+                detail=format_user_llm_error(exc, "AI 导师调用失败，请稍后重试或切换其他模型"),
+            ) from exc
     else:
         unmastered_wrongs = len(
             session.exec(
@@ -1057,7 +1061,7 @@ async def stream_copilot(
                     push(
                         "error",
                         {
-                            "message": f"AI 导师调用失败：{exc}",
+                            "message": format_user_llm_error(exc, "AI 导师调用失败，请稍后重试或切换其他模型"),
                             "elapsed_s": elapsed(),
                         },
                     )
@@ -1118,6 +1122,14 @@ def solve_image_problem(
         .order_by(CurriculumChapter.chapter_no)
     ).all()
 
+    def _as_str_list(val: Any) -> list[str]:
+        if isinstance(val, str):
+            s = val.strip()
+            return [s] if s else []
+        if isinstance(val, list):
+            return [str(item).strip() for item in val if item is not None and str(item).strip()]
+        return []
+
     if cfg.source != "unconfigured":
         try:
             parsed = solve_image_with_llm(
@@ -1128,7 +1140,9 @@ def solve_image_problem(
                 problem_text=body.problem_text,
                 hint=body.hint,
             )
-            kps = [str(k) for k in parsed.get("knowledge_points", []) if str(k).strip()]
+            kps = _as_str_list(parsed.get("knowledge_points"))
+            steps = _as_str_list(parsed.get("steps"))
+            pitfalls = _as_str_list(parsed.get("pitfalls"))
             matched_ch = next(
                 (
                     ch
@@ -1138,24 +1152,47 @@ def solve_image_problem(
                 chapters[0] if chapters else None,
             )
             return SolveImageResponse(
-                recognized_stem=str(parsed.get("recognized_stem") or body.problem_text or "已识别上传题目图片"),
-                steps=[str(s) for s in parsed.get("steps", []) if str(s).strip()] or ["请检查题目清晰度后重试。"],
-                final_answer=str(parsed.get("final_answer") or "见上述推导步骤"),
+                recognized_stem=str(parsed.get("recognized_stem") or body.problem_text or "已识别上传题目图片").strip(),
+                steps=steps or ["请检查题目清晰度后重试。"],
+                final_answer=str(parsed.get("final_answer") or "见上述推导步骤").strip(),
                 knowledge_points=kps or ["综合应用"],
-                pitfalls=[str(p) for p in parsed.get("pitfalls", []) if str(p).strip()],
+                pitfalls=pitfalls,
                 recommended_chapter_id=matched_ch.id if matched_ch else None,
                 recommended_chapter_title=matched_ch.title if matched_ch else "",
                 mode=_model_mode(cfg),  # type: ignore[arg-type]
             )
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"多模态识题调用失败（请确认所选模型支持视觉或文本输入）：{exc}") from exc
+            raise HTTPException(
+                status_code=502,
+                detail=format_user_llm_error(
+                    exc,
+                    "多模态识题调用失败，请确认所选模型支持视觉或文本输入并重试",
+                ),
+            ) from exc
 
-    # Rich subject-specific Smart Demo Engine response when BYOK is not configured yet
+    # Built-in sample demo response is ONLY served for the 3 curated sample prompts;
+    # arbitrary user problems or uploaded photos NEVER receive an unrelated canned derivation.
+    sample_markers = {
+        "math": ("e^x-ax-1", "e^x - ax - 1"),
+        "physics": ("导体棒", "焦耳热"),
+        "chemistry": ("二氧化硫", "SO_2", "SO2"),
+    }
+    clean_text = body.problem_text.strip()
+    is_curated_sample = (
+        not body.image_data_url
+        and bool(clean_text)
+        and any(m in clean_text for m in sample_markers.get(body.subject, ()))
+    )
+    if not is_curated_sample:
+        raise HTTPException(
+            status_code=428,
+            detail="当前尚未配置大模型，无法真实识别或解答你提交的题目。请先点击右上角「模型设置」接入 DeepSeek / OpenAI / Gemini API 或 ChatGPT 订阅，或点击右侧示例题预览固定演示。",
+        )
+
     demo_bank = {
         "math": {
             "chapter_no": 9,
-            "stem": body.problem_text.strip()
-            or "已知函数 $f(x)=e^x - ax - 1$（$a\\in\\mathbb{R}$），讨论 $f(x)$ 在 $\\mathbb{R}$ 上的单调性，并求当 $a>0$ 时的最小值。",
+            "stem": "已知函数 $f(x)=e^x - ax - 1$（$a\\in\\mathbb{R}$），讨论 $f(x)$ 在 $\\mathbb{R}$ 上的单调性，并求当 $a>0$ 时的最小值。",
             "steps": [
                 "第一步（审定义域与求导）：函数定义域为 $\\mathbb{R}$，求导得 $f'(x) = e^x - a$。",
                 "第二步（按参数 $a$ 分类讨论）：① 当 $a \\le 0$ 时，$e^x > 0 \\ge a$ 恒成立，故 $f'(x)>0$，$f(x)$ 在 $\\mathbb{R}$ 上单调递增。",
@@ -1171,8 +1208,7 @@ def solve_image_problem(
         },
         "physics": {
             "chapter_no": 9,
-            "stem": body.problem_text.strip()
-            or "两根间距为 $L$ 的光滑平行金属导轨水平放置于磁感应强度为 $B$ 的竖直匀强磁场中，质量为 $m$、电阻为 $R$ 的导体棒以初速度 $v_0$ 滑入磁场（导轨左端接阻值为 $R$ 的定值电阻），求导体棒停下前滑行的总位移 $x$ 及定值电阻产生的焦耳热 $Q_R$。",
+            "stem": "两根间距为 $L$ 的光滑平行金属导轨水平放置于磁感应强度为 $B$ 的竖直匀强磁场中，质量为 $m$、电阻为 $R$ 的导体棒以初速度 $v_0$ 滑入磁场（导轨左端接阻值为 $R$ 的定值电阻），求导体棒停下前滑行的总位移 $x$ 及定值电阻产生的焦耳热 $Q_R$。",
             "steps": [
                 "第一步（建动力学与动量方程）：任意时刻感应电动势 $E=BLv$，回路电流 $I=\\frac{BLv}{2R}$，安培力 $F_{\\text{安}}=BIL=\\frac{B^2L^2v}{2R}$。",
                 "第二步（应用动量定理求电荷量与位移）：对全过程列动量定理 $-B\\bar{I}Lt = 0 - mv_0 \\Rightarrow BLq = mv_0$，又 $q=\\frac{\\Delta\\Phi}{R_{\\text{总}}}=\\frac{BLx}{2R}$，联立得 $x = \\frac{2mRv_0}{B^2L^2}$。",
@@ -1187,8 +1223,7 @@ def solve_image_problem(
         },
         "chemistry": {
             "chapter_no": 5,
-            "stem": body.problem_text.strip()
-            or "一定温度下，向容积恒为 $2\\,\\text{L}$ 的密闭容器中通入 $2\\,\\text{mol}\\,\\text{SO}_2(g)$ 和 $1\\,\\text{mol}\\,\\text{O}_2(g)$，发生反应 $2\\text{SO}_2(g)+\\text{O}_2(g)\\rightleftharpoons 2\\text{SO}_3(g)\\ \\Delta H<0$，达平衡时测得 $\\text{SO}_2$ 转化率为 $80\\%$，求该温度下浓度平衡常数 $K$。",
+            "stem": "一定温度下，向容积恒为 $2\\,\\text{L}$ 的密闭容器中通入 $2\\,\\text{mol}\\,\\text{SO}_2(g)$ 和 $1\\,\\text{mol}\\,\\text{O}_2(g)$，发生反应 $2\\text{SO}_2(g)+\\text{O}_2(g)\\rightleftharpoons 2\\text{SO}_3(g)\\ \\Delta H<0$，达平衡时测得 $\\text{SO}_2$ 转化率为 $80\\%$，求该温度下浓度平衡常数 $K$。",
             "steps": [
                 "第一步（列浓度三段式）：初始浓度 $c(\\text{SO}_2)=1.0\\,\\text{mol/L}$，$c(\\text{O}_2)=0.5\\,\\text{mol/L}$，$c(\\text{SO}_3)=0$。",
                 "第二步（算变化浓度）：$\\Delta c(\\text{SO}_2)=1.0\\times 80\\%=0.8\\,\\text{mol/L}$，按计量数比 $\\Delta c(\\text{O}_2)=0.4\\,\\text{mol/L}$，$\\Delta c(\\text{SO}_3)=0.8\\,\\text{mol/L}$。",

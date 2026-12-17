@@ -1,8 +1,12 @@
 from dataclasses import dataclass
+import json
+import logging
+import re
 import time
-from typing import Optional
+from typing import Any, Optional
 
-from openai import APIConnectionError, APITimeoutError, AuthenticationError, OpenAI, RateLimitError
+from openai import APIConnectionError, APITimeoutError, AuthenticationError, BadRequestError, OpenAI, RateLimitError
+from pydantic import ValidationError
 from sqlmodel import Session
 
 from app.config import settings
@@ -10,6 +14,121 @@ from app.llm.chatgpt_oauth import CHATGPT_RESPONSES_URL, test_chatgpt_oauth_conn
 from app.llm.codex_bridge import test_codex_cli_connection
 from app.models import UserLLMConfig
 from app.schemas import LLMProviderPreset
+
+logger = logging.getLogger(__name__)
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_TECH_ERR_MARKERS = (
+    "unterminated string",
+    "expecting ",
+    "extra data",
+    "invalid \\escape",
+    "invalid control character",
+    "line ",
+    "column ",
+    "char ",
+    "traceback",
+    "error code:",
+    "validation error",
+    "pydantic",
+    "status_code",
+    "http://",
+    "https://",
+    "connection error",
+    "read timed out",
+    "ssl:",
+    "nonetype",
+    "keyerror",
+    "attributeerror",
+    "typeerror",
+)
+
+
+def format_user_llm_error(exc: Exception, fallback: str = "模型调用失败，请稍后重试或切换其他模型") -> str:
+    """Log raw technical details server-side and return a clean Chinese user-facing message."""
+    logger.warning("LLM/service error (%s): %s", type(exc).__name__, exc)
+    if isinstance(exc, AuthenticationError):
+        return "模型鉴权失败（401）：API Key 无效、已过期或账号未授权，请检查模型设置。"
+    if isinstance(exc, RateLimitError):
+        return "模型触发限流或余额不足（429），请稍后重试或切换其他模型。"
+    if isinstance(exc, APITimeoutError):
+        return "模型响应超时，请稍后重试或切换响应更快的模型。"
+    if isinstance(exc, APIConnectionError):
+        return "无法连接到模型接口，请检查网络连通性或 Base URL 设置。"
+    if isinstance(exc, BadRequestError):
+        return "模型接口拒绝了本次请求参数，请确认所选模型支持当前功能（如识图或结构化输出）。"
+    if isinstance(exc, KeyError):
+        return "任务或请求缺少必要字段，请重新提交。"
+    if isinstance(exc, (json.JSONDecodeError, ValidationError)):
+        return "模型返回的数据格式不完整或未通过校验，请重试或切换其他模型。"
+
+    raw = str(exc or "").strip()
+    low = raw.lower()
+    if "401" in low or "unauthorized" in low or "invalid api key" in low or "authentication" in low:
+        return "模型鉴权失败（401）：API Key 无效或已过期，请检查模型设置。"
+    if "429" in low or "rate limit" in low or "insufficient" in low or "quota" in low:
+        return "模型触发限流或额度不足（429），请稍后重试或切换其他模型。"
+    if "timed out" in low or "timeout" in low:
+        return "模型响应超时，请稍后重试或切换其他模型。"
+    if isinstance(exc, ValueError) and raw and _CJK_RE.search(raw):
+        if not any(m in low for m in _TECH_ERR_MARKERS):
+            return raw[:260]
+    return fallback
+
+
+def create_chat_completion_compat(client: OpenAI, kwargs: dict[str, Any]) -> Any:
+    """
+    Bounded compatibility wrapper for OpenAI-compatible chat.completions.create():
+    independently adapts unsupported `max_tokens`, `max_completion_tokens`,
+    `response_format`, and `temperature` rejections across providers/reasoning models.
+    """
+    call_kwargs = dict(kwargs)
+    applied: set[str] = set()
+    for _ in range(5):
+        try:
+            return client.chat.completions.create(**call_kwargs)
+        except Exception as exc:
+            msg = str(exc).lower()
+            adjusted = False
+            if (
+                "max_tokens" in call_kwargs
+                and "max_tokens" in msg
+                and ("max_completion_tokens" in msg or "unsupported" in msg or "not supported" in msg or "unknown" in msg)
+                and "rename_max_tokens" not in applied
+            ):
+                val = call_kwargs.pop("max_tokens")
+                call_kwargs["max_completion_tokens"] = val
+                applied.add("rename_max_tokens")
+                adjusted = True
+            elif (
+                "max_completion_tokens" in call_kwargs
+                and "max_completion_tokens" in msg
+                and ("unsupported" in msg or "not supported" in msg or "unknown" in msg or "extra" in msg)
+                and "drop_max_completion_tokens" not in applied
+            ):
+                call_kwargs.pop("max_completion_tokens", None)
+                applied.add("drop_max_completion_tokens")
+                adjusted = True
+            elif (
+                "response_format" in call_kwargs
+                and ("response_format" in msg or "json_object" in msg)
+                and "drop_response_format" not in applied
+            ):
+                call_kwargs.pop("response_format", None)
+                applied.add("drop_response_format")
+                adjusted = True
+            elif (
+                "temperature" in call_kwargs
+                and "temperature" in msg
+                and "drop_temperature" not in applied
+            ):
+                call_kwargs.pop("temperature", None)
+                applied.add("drop_temperature")
+                adjusted = True
+
+            if not adjusted:
+                raise
+    return client.chat.completions.create(**call_kwargs)
 
 
 PROVIDER_PRESETS: dict[str, LLMProviderPreset] = {
@@ -197,18 +316,31 @@ def test_llm_connection(cfg: ResolvedLLMConfig) -> tuple[bool, int, str, Optiona
     t0 = time.perf_counter()
     try:
         client = create_openai_client(cfg, timeout=20)
-        resp = client.chat.completions.create(
-            model=cfg.model_name,
-            messages=[{"role": "user", "content": "请只回复 OK"}],
-            max_tokens=16,
-            temperature=0.0,
+        resp = create_chat_completion_compat(
+            client,
+            {
+                "model": cfg.model_name,
+                "messages": [{"role": "user", "content": "请只回复 OK"}],
+                "max_tokens": 16,
+                "temperature": 0.0,
+            },
         )
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        reply = (resp.choices[0].message.content or "").strip() if resp.choices else ""
-        return True, elapsed_ms, "模型接口连通正常", reply
+        if not resp.choices:
+            return False, elapsed_ms, "模型接口返回空响应（choices 为空），请检查模型名称或端点兼容性", None
+        msg_obj = resp.choices[0].message
+        reply = (getattr(msg_obj, "content", None) or "").strip()
+        reasoning = (
+            getattr(msg_obj, "reasoning_content", None)
+            or getattr(msg_obj, "reasoning", None)
+            or ""
+        ).strip()
+        if not reply and not reasoning:
+            return False, elapsed_ms, "模型接口返回空白内容，请检查所选模型或配额状态", None
+        return True, elapsed_ms, "模型接口连通正常", reply or "OK"
     except ValueError as exc:
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        return False, elapsed_ms, str(exc), None
+        return False, elapsed_ms, format_user_llm_error(exc, "模型配置有误，请检查设置"), None
     except AuthenticationError:
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
         return False, elapsed_ms, "鉴权失败（401）：API Key 无效或已过期", None
@@ -220,7 +352,8 @@ def test_llm_connection(cfg: ResolvedLLMConfig) -> tuple[bool, int, str, Optiona
         return False, elapsed_ms, "请求超时（20s）：请检查网络连通性或 Base URL", None
     except APIConnectionError as exc:
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        return False, elapsed_ms, f"无法连接到模型端点（{cfg.base_url}）：{exc}", None
+        logger.warning("LLM connection probe error (%s): %s", cfg.base_url, exc)
+        return False, elapsed_ms, f"无法连接到模型端点（{cfg.base_url}），请检查网络或代理设置", None
     except Exception as exc:
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        return False, elapsed_ms, f"调用失败：{exc}", None
+        return False, elapsed_ms, format_user_llm_error(exc, "模型连通性检测失败，请检查模型名与接口配置"), None

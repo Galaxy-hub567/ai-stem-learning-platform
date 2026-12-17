@@ -50,7 +50,7 @@ const LEVEL_HINTS: Record<number, string> = {
   3: '挑战综合应用与压轴变式',
 }
 
-export default function Adaptive() {
+export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
   const { user, provinces, notify, navigate } = useWorkspace()
   const generation = useRef(0)
   const [, setParams] = useSearchParams()
@@ -68,7 +68,7 @@ export default function Adaptive() {
   const [retryQuiz, setRetryQuiz] = useState<number>()
   const context = { subject, province_code: user.province_code }
   const answered = response?.answered_question_ids ?? session?.answered_question_ids ?? []
-  const next = extra || response?.next_question
+  const next = response?.next_question ?? extra
   const trajectory = session?.trajectory || []
   const chart = response && next ? [...trajectory, next.difficulty] : trajectory
   const q = session?.question
@@ -207,13 +207,14 @@ export default function Adaptive() {
 
   function advance() {
     if (!next || !response) return
+    const usingExtra = !response.next_question && Boolean(extra)
     setSession({
       question: next,
       current_difficulty: next.difficulty,
       answered_question_ids: answered,
-      trajectory: extra ? [...trajectory, next.difficulty] : response.trajectory,
+      trajectory: usingExtra ? [...trajectory, next.difficulty] : response.trajectory,
     })
-    setExtra(undefined)
+    if (usingExtra || extra?.id === next.id) setExtra(undefined)
     setResponse(undefined)
     setAnswer('')
     setTask('')
@@ -281,12 +282,21 @@ export default function Adaptive() {
 
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-2xl space-y-1.5">
-            <h1
-              className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[30px]"
-              style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
-            >
-              自适应刷题
-            </h1>
+            {embedded ? (
+              <h2
+                className="m-0 text-[24px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[28px]"
+                style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
+              >
+                自适应刷题
+              </h2>
+            ) : (
+              <h1
+                className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[30px]"
+                style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
+              >
+                自适应刷题
+              </h1>
+            )}
             <p className="m-0 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
               根据每题正误动态升降难度阶梯，答错题目自动沉淀至个人错题本。
             </p>

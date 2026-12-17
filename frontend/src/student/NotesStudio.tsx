@@ -960,7 +960,7 @@ export default function NotesStudio() {
       </SpatialDrawer>
 
       {/* Main reading & writing pane */}
-      <main className="notes-main" aria-label="笔记工作台">
+      <section className="notes-main" aria-label="笔记工作台">
         {activeMode === 'draft' && draftSession ? (
           <NoteEditor
             key={editorInstanceKey}
@@ -1054,7 +1054,7 @@ export default function NotesStudio() {
             onBrowseHandbooks={openFirstHandbook}
           />
         )}
-      </main>
+      </section>
     </div>
   )
 }

@@ -230,6 +230,17 @@ async def ocr_exam_upload(
             }
 
     fallback_md = (raw_out or "").strip()
+    if (
+        not fallback_md
+        or fallback_md.startswith("{")
+        or fallback_md.startswith("```json")
+        or '"question_md"' in fallback_md
+        or '"raw_markdown"' in fallback_md
+    ):
+        raise HTTPException(
+            status_code=502,
+            detail="识图模型返回的题目数据格式不完整，未能解析出可用题目，请重试或换用其他支持识图的模型。",
+        )
     return {
         "filename": filename,
         "engine": f"vision_llm:{cfg.model_name}",

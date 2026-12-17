@@ -83,6 +83,7 @@ def _shuffle_quiz_options(
     """Shuffle quiz options randomly and remap IDs to a/b/c... while preserving the true correct option."""
     target = str(correct_id or "").strip().lower()
     tagged: list[tuple[str, bool]] = []
+    matched_right = False
     for opt in options:
         if not isinstance(opt, dict):
             continue
@@ -90,7 +91,10 @@ def _shuffle_quiz_options(
         if not label:
             continue
         oid = str(opt.get("id") or "").strip().lower()
-        tagged.append((label, oid == target))
+        is_right = (not matched_right) and bool(oid) and oid == target
+        if is_right:
+            matched_right = True
+        tagged.append((label, is_right))
     if not tagged:
         return [], "a"
     if not any(is_right for _, is_right in tagged):
@@ -402,8 +406,13 @@ def _build_transfer_quiz(
                         if isinstance(o, dict) and str(o.get("label") or "").strip()
                     ]
                     unique_labels = {o["label"] for o in cleaned_opts}
-                    valid_ids = {o["id"] for o in cleaned_opts}
-                    if len(cleaned_opts) == 3 and len(unique_labels) == 3 and raw_cid in valid_ids:
+                    valid_ids = {o["id"] for o in cleaned_opts if o["id"]}
+                    if (
+                        len(cleaned_opts) == 3
+                        and len(unique_labels) == 3
+                        and len(valid_ids) == 3
+                        and raw_cid in valid_ids
+                    ):
                         shuffled_opts, new_correct_id = _shuffle_quiz_options(cleaned_opts, raw_cid)
                         return {
                             "kind": "quiz",
@@ -765,37 +774,53 @@ def execute_harness_turn(
                     source_excerpt=excerpt,
                     personal_context=personal.prompt,
                     image_data_url=opening_img,
+                    allow_offline_fallback=allow_offline_fallback,
                     on_event=emit,
                 )
                 usage.add_completion(lesson_md)
-                ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
-                first_node = (
-                    new_plan["nodes"][0]
-                    if new_plan.get("nodes")
-                    else {"id": "n1", "title": ls.title}
-                )
-                ls.current_node_id = first_node["id"]
-                widget = _bind_widget_node(
-                    widget,
-                    node_id=first_node["id"],
-                    node_title=first_node.get("title") or ls.title,
-                    shuffle_options=(mode == "demo_engine"),
-                )
-                ls.updated_at = utc_now()
-                db.add(ls)
-                db.add(
-                    LearningTurn(
-                        session_id=session_id,
-                        role="assistant",
-                        phase="teaching",
-                        content_md=lesson_md,
-                        widget_json=json.dumps(widget, ensure_ascii=False),
-                        usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
-                        mode=mode,
+                if mode in {"unconfigured", "llm_error"} or not new_plan.get("nodes"):
+                    ls.plan_json = json.dumps({"nodes": [], "edges": []}, ensure_ascii=False)
+                    demo_brief = None
+                    ls.updated_at = utc_now()
+                    db.add(ls)
+                    db.add(
+                        LearningTurn(
+                            session_id=session_id,
+                            role="assistant",
+                            phase="teaching",
+                            content_md=lesson_md,
+                            widget_json="",
+                            usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                            mode=mode,
+                        )
                     )
-                )
-                _commit_reply()
-                _emit_session_now()
+                    _commit_reply()
+                    _emit_session_now()
+                else:
+                    ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
+                    first_node = new_plan["nodes"][0]
+                    ls.current_node_id = first_node["id"]
+                    widget = _bind_widget_node(
+                        widget,
+                        node_id=first_node["id"],
+                        node_title=first_node.get("title") or ls.title,
+                        shuffle_options=(mode == "demo_engine"),
+                    )
+                    ls.updated_at = utc_now()
+                    db.add(ls)
+                    db.add(
+                        LearningTurn(
+                            session_id=session_id,
+                            role="assistant",
+                            phase="teaching",
+                            content_md=lesson_md,
+                            widget_json=json.dumps(widget, ensure_ascii=False) if widget else "",
+                            usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                            mode=mode,
+                        )
+                    )
+                    _commit_reply()
+                    _emit_session_now()
             else:
                 emit("status", {
                     "stage": "thinking",
@@ -850,6 +875,7 @@ def execute_harness_turn(
 
             if (
                 not casual_opening
+                and mode not in {"unconfigured", "llm_error"}
                 and (explicit_structured or inline_widget is None)
                 and (
                     demo_brief
@@ -879,16 +905,18 @@ def execute_harness_turn(
                 source_excerpt=excerpt,
                 personal_context=personal.prompt,
                 image_data_url=opening_img,
+                allow_offline_fallback=allow_offline_fallback,
                 on_event=emit if cfg.source != "unconfigured" else None,
             )
             if mode == "demo_engine":
                 intro_md = "先凭直觉选一个答案。你是根据哪个条件作出判断的？"
-            probe_widget = _bind_widget_node(
-                probe_widget,
-                node_id=str(current_node.get("id") or "baseline"),
-                node_title=str(current_node.get("title") or ls.title),
-                shuffle_options=(mode == "demo_engine"),
-            )
+            if probe_widget is not None:
+                probe_widget = _bind_widget_node(
+                    probe_widget,
+                    node_id=str(current_node.get("id") or "baseline"),
+                    node_title=str(current_node.get("title") or ls.title),
+                    shuffle_options=(mode == "demo_engine"),
+                )
             usage.add_completion(intro_md)
             db.add(
                 LearningTurn(
@@ -896,7 +924,7 @@ def execute_harness_turn(
                     role="assistant",
                     phase="probing",
                     content_md=intro_md,
-                    widget_json=json.dumps(probe_widget, ensure_ascii=False),
+                    widget_json=json.dumps(probe_widget, ensure_ascii=False) if probe_widget else "",
                     usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
                     mode=mode,
                 )
@@ -1166,47 +1194,61 @@ def execute_harness_turn(
             source_excerpt=excerpt,
             personal_context=personal.prompt,
             image_data_url=image_data_url,
+            allow_offline_fallback=allow_offline_fallback,
             on_event=emit,
         )
         usage.add_completion(lesson_md)
-        ls.phase = "teaching"
-        ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
-        first_node = (
-            new_plan["nodes"][0]
-            if new_plan.get("nodes")
-            else {"id": "n1", "title": ls.title}
-        )
-        ls.current_node_id = first_node["id"]
-        widget = _bind_widget_node(
-            widget,
-            node_id=first_node["id"],
-            node_title=first_node.get("title") or ls.title,
-            shuffle_options=(mode == "demo_engine"),
-        )
-        ls.updated_at = utc_now()
-        db.add(ls)
-        db.add(
-            LearningTurn(
-                session_id=session_id,
-                role="assistant",
-                phase="teaching",
-                content_md=lesson_md,
-                widget_json=json.dumps(widget, ensure_ascii=False),
-                usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
-                mode=mode,
+        if mode in {"unconfigured", "llm_error"} or not new_plan.get("nodes"):
+            ls.updated_at = utc_now()
+            db.add(ls)
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="assistant",
+                    phase=ls.phase,
+                    content_md=lesson_md,
+                    widget_json="",
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                    mode=mode,
+                )
             )
-        )
-        _commit_reply()
-        _emit_session_now()
+            _commit_reply()
+            _emit_session_now()
+        else:
+            ls.phase = "teaching"
+            ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
+            first_node = new_plan["nodes"][0]
+            ls.current_node_id = first_node["id"]
+            widget = _bind_widget_node(
+                widget,
+                node_id=first_node["id"],
+                node_title=first_node.get("title") or ls.title,
+                shuffle_options=(mode == "demo_engine"),
+            )
+            ls.updated_at = utc_now()
+            db.add(ls)
+            db.add(
+                LearningTurn(
+                    session_id=session_id,
+                    role="assistant",
+                    phase="teaching",
+                    content_md=lesson_md,
+                    widget_json=json.dumps(widget, ensure_ascii=False) if widget else "",
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
+                    mode=mode,
+                )
+            )
+            _commit_reply()
+            _emit_session_now()
 
-        if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title) or should_use_native_physics(ls.subject, ls.title) or should_use_native_chemistry(ls.subject, ls.title):
-            _attach_demo_or_native(
-                title=(demo_brief or {}).get("title") or ls.title,
-                brief=(demo_brief or {}).get("brief") or ls.title,
-                explanation_md=lesson_md,
-                img_url=image_data_url,
-                phase_name="teaching",
-            )
+            if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title) or should_use_native_physics(ls.subject, ls.title) or should_use_native_chemistry(ls.subject, ls.title):
+                _attach_demo_or_native(
+                    title=(demo_brief or {}).get("title") or ls.title,
+                    brief=(demo_brief or {}).get("brief") or ls.title,
+                    explanation_md=lesson_md,
+                    img_url=image_data_url,
+                    phase_name="teaching",
+                )
     else:
         prior_turns = _fetch_turns(db, session_id)
         recent_hist: list[dict] = []

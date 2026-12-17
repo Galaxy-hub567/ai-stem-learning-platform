@@ -263,7 +263,7 @@ export default function SnapSolve() {
           <ModelSwitcher align="down" compact />
         </div>
       </header>
-      {adaptive ? <Adaptive /> : (
+      {adaptive ? <Adaptive embedded /> : (
         <div className="solver">
           <fieldset disabled={!!busy} className="snap-input">
             <div className="row justify-between">

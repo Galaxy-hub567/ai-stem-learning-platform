@@ -13,7 +13,7 @@ from sqlmodel import Session, select
 from app.config import settings
 from app.database import get_session
 from app.deps import get_current_user
-from app.llm.providers import get_effective_llm_config
+from app.llm.providers import format_user_llm_error, get_effective_llm_config
 from app.models import (
     CurriculumChapter,
     ExtractedConceptEdge,
@@ -302,7 +302,10 @@ def respond_to_session(
         )
         return out
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400,
+            detail=format_user_llm_error(exc, "请求参数不完整或无效，请检查后重试"),
+        ) from exc
 
 
 @router.post("/sessions/{session_id}/stream", summary="统一教学状态机（带序号零缓冲 SSE 实时流）")
@@ -371,7 +374,10 @@ async def stream_session_response(
                         cancel_event=cancel_ev,
                     )
             except Exception as exc:
-                bus.emit("error", {"message": str(exc)})
+                bus.emit(
+                    "error",
+                    {"message": format_user_llm_error(exc, "实时讲解出现异常，请稍后重试或切换模型")},
+                )
             finally:
                 push("done", {"seq": bus.latest_seq + 1, "elapsed_s": round(time.monotonic() - t0, 1)})
 

@@ -8,7 +8,9 @@ from sqlmodel import Session, select
 from app.database import get_session
 from app.deps import get_current_user, require_teacher
 from app.llm.prompts import build_quiz_generation_prompts
+from app.llm.providers import format_user_llm_error
 from app.llm.validator import validate_generated_questions
+from app.services.grading import compute_submission_status, recalculate_submission_total
 from app.models import (
     Answer,
     AsyncTask,
@@ -202,7 +204,10 @@ def import_quiz_json(
     try:
         generated = validate_generated_questions(body.raw_json_text)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"题目 JSON 校验未通过：{exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail=format_user_llm_error(exc, "题目 JSON 校验未通过，请确认格式符合模板要求且所有括号引号完整"),
+        ) from exc
 
     quiz = Quiz(
         teacher_id=teacher.id,
@@ -553,9 +558,17 @@ def delete_question(
         session.delete(tm)
     for wq in session.exec(select(WrongQuestion).where(WrongQuestion.question_id == question_id)).all():
         session.delete(wq)
+    affected_sub_ids: set[int] = set()
     for ans in session.exec(select(Answer).where(Answer.question_id == question_id)).all():
+        affected_sub_ids.add(ans.submission_id)
         session.delete(ans)
     session.flush()
+    for sid in affected_sub_ids:
+        sub = session.get(Submission, sid)
+        if sub:
+            recalculate_submission_total(session, sub)
+            sub.status = compute_submission_status(session, sub)
+            session.add(sub)
     session.delete(q)
     session.flush()
 

@@ -152,9 +152,18 @@ const symbols = [
   ['下标', '_{}', 'x_{a}'],
 ]
 
-export function ShortAnswer({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function ShortAnswer({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string
+  onChange: (v: string) => void
+  disabled?: boolean
+}) {
   const editor = useRef<HTMLTextAreaElement>(null)
   function insert(code: string) {
+    if (disabled) return
     const field = editor.current
     if (!field) return
     const start = field.selectionStart,
@@ -182,7 +191,14 @@ export function ShortAnswer({ value, onChange }: { value: string; onChange: (v: 
     <div className="practice-editor">
       <div className="flex flex-wrap gap-1 border-b p-2" role="group" aria-label="插入数学符号">
         {symbols.map(([name, code, display]) => (
-          <button key={name} type="button" title={name} aria-label={name} onClick={() => insert(code)}>
+          <button
+            key={name}
+            type="button"
+            title={name}
+            aria-label={name}
+            disabled={disabled}
+            onClick={() => insert(code)}
+          >
             <MathText text={'$' + display + '$'} />
           </button>
         ))}
@@ -191,6 +207,7 @@ export function ShortAnswer({ value, onChange }: { value: string; onChange: (v: 
         ref={editor}
         rows={6}
         aria-label="简答题答案"
+        disabled={disabled}
         value={value}
         placeholder="写下思路与解题步骤，可使用上方工具插入公式。"
         onChange={(e) => onChange(e.target.value)}

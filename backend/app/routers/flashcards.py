@@ -152,14 +152,16 @@ def sync_flashcards_from_graph(
             except ValueError:
                 session_id = None
 
+        sub_label = {"math": "数学", "physics": "物理", "chemistry": "化学"}.get(n.subject, "数理化")
+        topic_label = (n.cluster_label or "").strip() or f"高中{sub_label}"
         front = f"**{clean_title}**\n\n核心机制是什么？适用边界或关键临界条件有哪些？"
         stmt = (n.statement or "").strip()
         back = (
             stmt
             if stmt and not stmt.startswith("在「") and "离线测试模式" not in stmt
-            else f"**{clean_title}**\n\n- 所属专题：{n.cluster_label or n.subject}\n- 复盘要点：结合物理/数学定义、临界约束条件与典型反例自行口述一遍，再对比讲堂原推导。"
+            else f"**{clean_title}**\n\n- 所属专题：{topic_label}\n- 复盘要点：结合{sub_label}核心定义、适用边界/临界条件与典型反例自行口述一遍，再对比讲堂原推导。"
         )
-        hint = f"{n.cluster_label or n.subject}"
+        hint = topic_label
 
         db.add(
             Flashcard(

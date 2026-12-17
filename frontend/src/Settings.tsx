@@ -468,10 +468,11 @@ function ModelSettingsContent({
     }
   }, [activeOAuth, oauthAccounts, selectedOAuthVal, view.kind])
 
-  // Poll pending browser OAuth session
+  // Poll pending browser OAuth session with bounded error handling
   useEffect(() => {
     if (!pendingSession) return
     let alive = true
+    let consecutiveErrors = 0
     const timer = window.setInterval(async () => {
       try {
         const { data } = await api.get<{
@@ -483,6 +484,7 @@ function ModelSettingsContent({
             encodeURIComponent(pendingSession.session_id),
         )
         if (!alive) return
+        consecutiveErrors = 0
         if (data.status === 'succeeded' && data.account) {
           window.clearInterval(timer)
           setPendingSession(null)
@@ -497,8 +499,21 @@ function ModelSettingsContent({
           setPendingSession(null)
           setErr(data.error || 'ChatGPT 浏览器授权未完成，请重试。')
         }
-      } catch {
-        /* keep polling softly */
+      } catch (e) {
+        if (!alive) return
+        consecutiveErrors += 1
+        const statusCode = (e as { response?: { status?: number } })?.response?.status
+        const isTerminal =
+          statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410
+        if (isTerminal || consecutiveErrors >= 5) {
+          window.clearInterval(timer)
+          setPendingSession(null)
+          setErr(
+            isTerminal
+              ? '授权会话已失效或无法验证，请重新点击下方按钮发起 ChatGPT 授权。'
+              : `授权状态查询多次失败（${errorMessage(e)}），已停止轮询。请检查网络后重试。`,
+          )
+        }
       }
     }, 1500)
     return () => {
@@ -1428,15 +1443,28 @@ function ModelSettingsContent({
               <p className="text-[var(--ink-2)] leading-5">
                 已在新标签页打开 OpenAI 登录页。登录并确认授权后，此处将自动完成绑定。
               </p>
-              <button
-                type="button"
-                className="link text-caption"
-                onClick={() => setShowManual((v) => !v)}
-              >
-                {showManual
-                  ? '收起手动回调输入'
-                  : '无法自动回跳？点此手动粘贴回调链接'}
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  className="link text-caption"
+                  onClick={() => setShowManual((v) => !v)}
+                >
+                  {showManual
+                    ? '收起手动回调输入'
+                    : '无法自动回跳？点此手动粘贴回调链接'}
+                </button>
+                <button
+                  type="button"
+                  className="link text-caption"
+                  onClick={() => {
+                    setPendingSession(null)
+                    setShowManual(false)
+                    setErr('')
+                  }}
+                >
+                  取消等待
+                </button>
+              </div>
               {showManual && (
                 <form className="flex gap-2 pt-1" onSubmit={submitManualCallback}>
                   <input

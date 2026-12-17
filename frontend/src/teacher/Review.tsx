@@ -194,13 +194,15 @@ export default function Review() {
 
   const paramSubId = Number(params.get('submission'))
   const activeSubId = useMemo(() => {
-    if (paramSubId > 0) {
-      if (!submissions.length || submissions.some((s) => s.submission_id === paramSubId)) {
-        return paramSubId
-      }
+    if (!submissions.length && submissionsReq.loading) {
+      return paramSubId > 0 ? paramSubId : 0
     }
-    return filteredSubmissions[0]?.submission_id ?? submissions[0]?.submission_id ?? 0
-  }, [paramSubId, submissions, filteredSubmissions])
+    if (!filteredSubmissions.length) return 0
+    if (paramSubId > 0 && filteredSubmissions.some((s) => s.submission_id === paramSubId)) {
+      return paramSubId
+    }
+    return filteredSubmissions[0].submission_id
+  }, [paramSubId, submissions.length, submissionsReq.loading, filteredSubmissions])
 
   const selectSubmission = useCallback(
     (subId: number) => {
@@ -228,7 +230,7 @@ export default function Review() {
   }, [activeSubId, detailReq.data, detailReq.loading])
 
   const paperMatchesActive = Boolean(paper && activeSubId > 0 && paper.submission_id === activeSubId)
-  const switchingPaper = detailReq.loading || (activeSubId > 0 && !paperMatchesActive)
+  const switchingPaper = detailReq.loading || (activeSubId > 0 && !detailReq.error && !paperMatchesActive)
   const activeAnswer = paperMatchesActive ? (paper?.answers[activeQIndex] ?? null) : null
   activeSubIdRef.current = activeSubId
   activePaperSubIdRef.current = paperMatchesActive ? (paper?.submission_id ?? 0) : 0
@@ -686,12 +688,12 @@ export default function Review() {
 
               {/* COLUMN 2: Original Student Paper + KaTeX */}
               <section className="tw-review-col" aria-label="学生作答与原题">
-                {switchingPaper ? (
-                  <Loading />
-                ) : detailReq.error ? (
+                {detailReq.error ? (
                   <div className="p-4">
                     <ErrorNotice error={detailReq.error} retry={detailReq.reload} />
                   </div>
+                ) : switchingPaper ? (
+                  <Loading />
                 ) : !paper || !activeAnswer ? (
                   <div className="p-6">
                     <Empty title="请从左侧选择一份答卷" />
@@ -925,7 +927,9 @@ export default function Review() {
                     ))}
                 </div>
 
-                {switchingPaper ? (
+                {detailReq.error ? (
+                  <div className="p-5 text-caption muted text-center">答卷详情加载失败，请在中栏点击重试</div>
+                ) : switchingPaper ? (
                   <Loading />
                 ) : !activeAnswer ? (
                   <div className="p-5 text-caption muted text-center">选择答卷后可在此核对采分点并调分</div>

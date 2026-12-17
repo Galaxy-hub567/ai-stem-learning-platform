@@ -14,7 +14,7 @@ from app.llm.prompts import (
     build_short_grading_prompts,
     build_study_guide_prompts,
 )
-from app.llm.providers import get_effective_llm_config
+from app.llm.providers import format_user_llm_error, get_effective_llm_config
 from app.llm.service import generate_markdown_with_llm, generate_questions_with_llm, grade_short_answer_with_llm
 from app.models import (
     Answer,
@@ -275,18 +275,26 @@ def _handle_generate_quiz(session: Session, task: AsyncTask, payload: dict) -> d
     if len(material_text.strip()) < 15:
         raise ValueError("出题参考文本过短（至少 15 字）")
 
+    mcq_count = int(payload.get("mcq_count", 3))
+    short_count = int(payload.get("short_count", 1))
     sys_p, user_p = build_quiz_generation_prompts(
         subject=subject,
         material_text=material_text,
         province=province,
-        mcq_count=int(payload.get("mcq_count", 3)),
-        short_count=int(payload.get("short_count", 1)),
+        mcq_count=mcq_count,
+        short_count=short_count,
         difficulty=int(payload.get("difficulty", 2)),
         knowledge_focus=payload.get("knowledge_focus", ""),
         prompt_version=payload.get("prompt_version", "v2"),
     )
 
-    generated = generate_questions_with_llm(cfg, sys_p, user_p)
+    generated = generate_questions_with_llm(
+        cfg,
+        sys_p,
+        user_p,
+        expected_mcq=mcq_count,
+        expected_short=short_count,
+    )
 
     quiz = Quiz(
         teacher_id=task.user_id,
@@ -374,7 +382,16 @@ def _handle_remediate_wrong(session: Session, task: AsyncTask, payload: dict) ->
         wrong_items=wrong_items,
         material_excerpt=material_excerpt,
     )
-    generated = generate_questions_with_llm(cfg, sys_p, user_p)
+    generated = generate_questions_with_llm(
+        cfg,
+        sys_p,
+        user_p,
+        expected_mcq=len(wrong_items),
+        expected_short=0,
+        require_mcq_only=True,
+    )
+    if any(gq.q_type != "mcq" or len(gq.options) != 4 for gq in generated):
+        raise ValueError("错题变式巩固仅支持标准 4 选 1 单选题，请重新生成")
 
     # Create a ready-to-take published remediation quiz
     owner_id = ensure_system_owner(session)
@@ -543,7 +560,16 @@ def _handle_adaptive_topup(session: Session, task: AsyncTask, payload: dict) -> 
         knowledge_focus=knowledge_focus,
         prompt_version="v2",
     )
-    generated = generate_questions_with_llm(cfg, sys_p, user_p)
+    generated = generate_questions_with_llm(
+        cfg,
+        sys_p,
+        user_p,
+        expected_mcq=count,
+        expected_short=0,
+        require_mcq_only=True,
+    )
+    if any(gq.q_type != "mcq" or len(gq.options) != 4 for gq in generated):
+        raise ValueError("自适应题池补充仅支持标准 4 选 1 单选题，请重新生成")
 
     owner_id = ensure_system_owner(session)
     quiz = Quiz(
@@ -706,7 +732,7 @@ def execute_task(
                 )
                 .values(
                     status="failed",
-                    error_msg=str(exc)[:1000],
+                    error_msg=format_user_llm_error(exc, "后台任务执行失败，请稍后重试或检查模型配置")[:1000],
                     finished_at=now,
                     lease_expires_at=None,
                 )

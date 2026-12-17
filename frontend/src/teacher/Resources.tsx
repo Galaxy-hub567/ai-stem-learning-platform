@@ -692,23 +692,25 @@ function OpenDirectoryPicker({
 
 function ResourcePreviewDrawer({
   id,
-  canEdit,
   onClose,
   onEdit,
   onCreateQuiz,
 }: {
   id: number
-  canEdit: boolean
   onClose: () => void
-  onEdit?: () => void
-  onCreateQuiz: () => void
+  onEdit: (resource: Resource) => void
+  onCreateQuiz: (resource: ResourceDetailOut) => void
 }) {
-  const { provinces, notify } = useWorkspace()
+  const { provinces, notify, user } = useWorkspace()
   const { data, loading, error, reload } = useLoad(
     async () => (await api.get<ResourceDetailOut>('/api/resources/' + id)).data,
     [id],
   )
   const [downloading, setDownloading] = useState(false)
+  const canEditItem = Boolean(data && data.teacher_id === user.id)
+  const hasQuizText = Boolean(
+    data && (data.text_length > 0 || (data.extracted_text && data.extracted_text.trim().length > 0)),
+  )
 
   const provinceLabel = useMemo(() => {
     if (!data) return ''
@@ -749,12 +751,12 @@ function ResourcePreviewDrawer({
         data ? (
           <div className="flex flex-wrap items-center justify-between gap-2 w-full">
             <div className="flex items-center gap-2">
-              {canEdit && onEdit && (
+              {canEditItem && (
                 <TactileButton
                   variant="outline"
                   size="sm"
                   iconLeft={<Pencil size={14} />}
-                  onClick={onEdit}
+                  onClick={() => onEdit(data)}
                 >
                   编辑信息
                 </TactileButton>
@@ -786,8 +788,10 @@ function ResourcePreviewDrawer({
               <TactileButton
                 variant="primary"
                 size="sm"
+                disabled={!hasQuizText}
+                title={hasQuizText ? '携带该资源前往 AI 自动出题' : '该资源尚未提取正文文本，暂不支持直接 AI 出题'}
                 iconLeft={<Bot size={14} />}
-                onClick={onCreateQuiz}
+                onClick={() => onCreateQuiz(data)}
               >
                 以此 AI 出题
               </TactileButton>
@@ -926,11 +930,6 @@ export default function Resources() {
     const map = new Map(provinces.map((p) => [p.code, p.name]))
     return (code: string) => map.get(code) ?? (code === 'ALL' ? '全国通用' : code)
   }, [provinces])
-
-  const previewResource = useMemo(
-    () => (preview ? data?.find((r) => r.id === preview) : undefined),
-    [data, preview],
-  )
 
   function closePreview() {
     setPreview(undefined)
@@ -1233,20 +1232,19 @@ export default function Resources() {
       {preview && (
         <ResourcePreviewDrawer
           id={preview}
-          canEdit={Boolean(previewResource && previewResource.teacher_id === user.id)}
           onClose={closePreview}
-          onEdit={
-            previewResource
-              ? () => {
-                  const target = previewResource
-                  closePreview()
-                  setEdit(target)
-                }
-              : undefined
-          }
-          onCreateQuiz={() => {
+          onEdit={(target) => {
             closePreview()
-            navigate('/teacher/studio?create=ai')
+            setEdit(target)
+          }}
+          onCreateQuiz={(target) => {
+            closePreview()
+            const q = new URLSearchParams({
+              create: 'ai',
+              resource: String(target.id),
+              subject: target.subject,
+            })
+            navigate('/teacher/studio?' + q.toString())
           }}
         />
       )}

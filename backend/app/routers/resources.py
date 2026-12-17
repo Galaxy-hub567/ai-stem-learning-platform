@@ -408,10 +408,10 @@ async def upload_file_resource(
 ):
     sub = subject.strip().lower()
     if sub not in VALID_SUBJECTS:
-        raise HTTPException(status_code=400, detail=f"无效学科：{subject}（仅支持 math/physics/chemistry）")
+        raise HTTPException(status_code=400, detail="无效学科：仅支持数学、物理或化学")
     rtype = resource_type.strip().lower()
     if rtype not in VALID_FILE_RESOURCE_TYPES:
-        raise HTTPException(status_code=400, detail=f"文件上传仅支持类型：{sorted(VALID_FILE_RESOURCE_TYPES)}")
+        raise HTTPException(status_code=400, detail="文件上传仅支持真题试卷、专题讲义、练习题库或教材章节类型")
     prov = _assert_province(session, province_code)
     joined_tags = _join_tags(_split_tags(knowledge_tags))
 

@@ -5,7 +5,7 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
-from app.llm.providers import get_effective_llm_config
+from app.llm.providers import format_user_llm_error, get_effective_llm_config
 from app.llm.service import generate_markdown_with_llm
 from app.models import CurriculumChapter, StudyNote, User, utc_now
 from app.schemas import (
@@ -173,7 +173,10 @@ def ai_assist_note(
                 mode=cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm",
             )
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"AI 笔记助手调用失败：{exc}") from exc
+            raise HTTPException(
+                status_code=502,
+                detail=format_user_llm_error(exc, "AI 笔记助手调用失败，请稍后重试或切换其他模型"),
+            ) from exc
 
     # Built-in Demo Engine fallback when user has not configured BYOK API key yet
     lines = [ln.strip(" -#•") for ln in body.content_md.splitlines() if ln.strip()][:5]

@@ -34,6 +34,10 @@ export default function Studio() {
   const quiz = Number.isInteger(rawQuiz) && rawQuiz > 0 ? rawQuiz : 0
   const taskId = params.get('task')
   const create = methods.find((m) => m.id === params.get('create'))
+  const rawCreateResource = Number(params.get('resource'))
+  const initialCreateResourceId =
+    Number.isInteger(rawCreateResource) && rawCreateResource > 0 ? rawCreateResource : undefined
+  const initialCreateSubject = params.get('subject') || undefined
 
   const { data, error, reload, loading } = useLoad(
     async () =>
@@ -340,6 +344,8 @@ export default function Studio() {
       {create && (
         <CreateQuiz
           initial={create.id}
+          initialResourceId={initialCreateResourceId}
+          initialSubject={initialCreateSubject}
           close={list}
           queued={(task) => setParams(buildParams({ task, create: undefined }), { replace: true })}
           created={(id, createdStatus) => {

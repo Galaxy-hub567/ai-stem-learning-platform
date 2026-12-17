@@ -47,18 +47,33 @@ type Method = (typeof methods)[number]['id']
 
 interface Props {
   initial: Method
+  initialResourceId?: number
+  initialSubject?: string
   close: () => void
   created: (id: number, status?: string) => void
   queued: (id: string) => void
 }
 
-export default function CreateQuiz({ initial, close, created, queued }: Props) {
+export default function CreateQuiz({
+  initial,
+  initialResourceId,
+  initialSubject,
+  close,
+  created,
+  queued,
+}: Props) {
   const [copied, setCopied] = useState(false)
   const [mode, setMode] = useState<Method>(initial)
   const [title, setTitle] = useState('')
-  const [subject, setSubject] = useState('math')
+  const [subject, setSubject] = useState(() =>
+    initialSubject && ['math', 'physics', 'chemistry'].includes(initialSubject)
+      ? initialSubject
+      : 'math',
+  )
   const [province, setProvince] = useState('ALL')
-  const [resource, setResource] = useState<number>()
+  const [resource, setResource] = useState<number | undefined>(() =>
+    initialResourceId && initialResourceId > 0 ? initialResourceId : undefined,
+  )
   const [manualCopy, setManualCopy] = useState(false)
   const [topic, setTopic] = useState('')
   const [focus, setFocus] = useState('')
@@ -79,6 +94,11 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
   const [downloadingTpl, setDownloadingTpl] = useState(false)
 
   const { busy, error, run, setError } = useAction()
+
+  function clearPrompt() {
+    setPrompt('')
+    setCopied(false)
+  }
 
   const materials = useLoad(
     async () =>
@@ -350,7 +370,10 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
               disabled={busy}
               placeholder={mode === 'ai' ? '留空将按学科与考点自动命名' : '填写试卷名称'}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value)
+                clearPrompt()
+              }}
             />
           </Field>
           <Field label="学科" as="div">
@@ -361,7 +384,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
                 setSubject(s)
                 setResource(undefined)
                 setBulkChapterId('')
-                setPrompt('')
+                clearPrompt()
               }}
             />
           </Field>
@@ -371,7 +394,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
               value={province}
               change={(s) => {
                 setProvince(s)
-                setPrompt('')
+                clearPrompt()
               }}
             />
           </Field>
@@ -511,7 +534,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
               </div>
             )}
 
-            <div className="teacher-form" onChange={() => setPrompt('')}>
+            <div className="teacher-form" onChange={clearPrompt}>
               <Field label="出题材料" as="div">
                 <SearchCombobox
                   disabled={busy}
@@ -519,7 +542,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
                   value={resource ? String(resource) : ''}
                   onChange={(nextVal) => {
                     setResource(nextVal ? Number(nextVal) : undefined)
-                    setPrompt('')
+                    clearPrompt()
                   }}
                   options={resourceOptions}
                   placeholder="直接输入出题主题或材料正文"
@@ -567,7 +590,14 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
                   />
                 </Field>
                 <Field label="难度梯度" as="div">
-                  <Difficulty disabled={busy} value={difficulty} change={setDifficulty} />
+                  <Difficulty
+                    disabled={busy}
+                    value={difficulty}
+                    change={(d) => {
+                      setDifficulty(d)
+                      clearPrompt()
+                    }}
+                  />
                 </Field>
                 <Field label="提示词版本" as="div">
                   <SegmentedControl<'v2' | 'v1'>
@@ -578,7 +608,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
                     value={version}
                     onChange={(next) => {
                       setVersion(next)
-                      setPrompt('')
+                      clearPrompt()
                     }}
                     options={[
                       { value: 'v2', label: 'v2' },

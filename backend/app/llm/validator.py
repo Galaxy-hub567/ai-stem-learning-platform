@@ -12,7 +12,7 @@ class RubricStep(BaseModel):
 class GeneratedQuestion(BaseModel):
     q_type: Literal["mcq", "short"] = "mcq"
     stem: str = Field(min_length=6)
-    options: list[str] = Field(default_factory=list)
+    options: list[str] = Field(default_factory=list, validate_default=True)
     answer: str = Field(min_length=1)
     rubric: list[RubricStep] = Field(default_factory=list)
     explanation: str = Field(min_length=4)
@@ -50,71 +50,123 @@ class GeneratedQuizPayload(BaseModel):
     questions: list[GeneratedQuestion] = Field(min_length=1)
 
 
-_LATEX_CMD_COLLISION_RE = re.compile(
-    r'(?<!\\)\\(?=(?:frac|forall|flat|theta|times|tan|text|tau|tilde|to\b|triangle|'
-    r'beta|begin|bar|binom|boxed|big|bot|rho|right|Rightarrow|rightarrow|rangle|'
-    r'nabla|neq|nu|natural|not\b))'
+_LATEX_COLLISION_WORDS = (
+    "frac", "forall", "flat", "theta", "times", "tan", "text", "tau", "tilde", "to", "triangle",
+    "beta", "begin", "bar", "binom", "boxed", "big", "bot", "rho", "right", "Rightarrow",
+    "rightarrow", "rangle", "nabla", "neq", "nu", "natural", "not",
 )
-_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+# Match ONLY complete LaTeX control words (next char must NOT be an ASCII letter) so
+# valid JSON escapes like `line\number` (\n + umber) are never mistakenly matched as `\nu`.
+_LATEX_CMD_COLLISION_RE = re.compile(
+    r"(?<!\\)\\(?=(?:" + "|".join(_LATEX_COLLISION_WORDS) + r")(?![A-Za-z]))"
+)
+_LATEX_PREFIX_BOUNDARY_RE = re.compile(
+    r"^(?:" + "|".join(_LATEX_COLLISION_WORDS) + r")(?![A-Za-z])"
+)
 
 
-def _extract_balanced_json(text: str) -> str:
-    """Extract the first balanced outermost `{...}` or `[...]` respecting JSON strings."""
-    start = -1
-    open_ch = ""
-    close_ch = ""
-    for i, ch in enumerate(text):
-        if ch == "{":
-            start, open_ch, close_ch = i, "{", "}"
+def _iter_balanced_json_candidates(text: str) -> list[str]:
+    """Yield outermost balanced `{...}` or `[...]` slices in order, skipping earlier non-JSON tags like `[OK]`."""
+    candidates: list[str] = []
+    n = len(text)
+    pos = 0
+    while pos < n:
+        start = -1
+        open_ch = ""
+        close_ch = ""
+        for i in range(pos, n):
+            ch = text[i]
+            if ch == "{":
+                start, open_ch, close_ch = i, "{", "}"
+                break
+            if ch == "[":
+                start, open_ch, close_ch = i, "[", "]"
+                break
+        if start == -1:
             break
-        if ch == "[":
-            start, open_ch, close_ch = i, "[", "]"
-            break
-    if start == -1:
-        return text
 
-    depth = 0
+        depth = 0
+        in_str = False
+        escaped = False
+        end_idx = -1
+        for i in range(start, n):
+            ch = text[i]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == open_ch:
+                    depth += 1
+                elif ch == close_ch:
+                    depth -= 1
+                    if depth == 0:
+                        end_idx = i
+                        break
+        if end_idx != -1:
+            candidates.append(text[start : end_idx + 1])
+            pos = end_idx + 1
+        else:
+            candidates.append(text[start:])
+            break
+    return candidates
+
+
+def _strip_trailing_commas_outside_strings(text: str) -> str:
+    """Remove trailing commas before `}` or `]` strictly outside JSON string literals."""
+    out: list[str] = []
+    n = len(text)
+    i = 0
     in_str = False
     escaped = False
-    for i in range(start, len(text)):
+    while i < n:
         ch = text[i]
         if in_str:
+            out.append(ch)
             if escaped:
                 escaped = False
             elif ch == "\\":
                 escaped = True
             elif ch == '"':
                 in_str = False
-        else:
-            if ch == '"':
-                in_str = True
-            elif ch == open_ch:
-                depth += 1
-            elif ch == close_ch:
-                depth -= 1
-                if depth == 0:
-                    return text[start : i + 1]
-    return text[start:]
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            k = i + 1
+            while k < n and text[k] in " \t\r\n":
+                k += 1
+            if k < n and text[k] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
-def _sanitize_json_strings(text: str) -> str:
+def _sanitize_json_strings(text: str, *, repair_dangling_quote_backslash: bool = False) -> str:
     """
     State-machine JSON sanitizer built for STEM LLM responses:
     - Escapes raw newlines/tabs/control chars inside strings
     - Repairs invalid single-backslash LaTeX escapes (\\Delta, \\sqrt, \\frac, etc.) inside strings
     - Escapes unescaped ASCII double quotes inside Chinese/STEM prose inside strings
-    - Removes trailing commas before `}` or `]`
+    - Removes trailing commas ONLY outside strings
+    - Optionally repairs dangling trailing backslash escaping a closing quote on a secondary pass
     """
     out: list[str] = []
     n = len(text)
     i = 0
     in_str = False
     valid_escapes = set('"\\/bfnrtu')
-    latex_collision_prefixes = (
-        "frac", "forall", "flat", "theta", "times", "tan", "text", "tau", "tilde", "triangle",
-        "beta", "begin", "bar", "binom", "boxed", "big", "bot", "rho", "right", "Rightarrow",
-        "rightarrow", "rangle", "nabla", "neq", "nu", "natural",
-    )
 
     while i < n:
         ch = text[i]
@@ -132,9 +184,9 @@ def _sanitize_json_strings(text: str) -> str:
                 i += 1
                 continue
             nxt = text[i + 1]
-            # Check for LaTeX command collisions starting with f/t/b/r/n (e.g. \frac, \theta, \beta, \rho, \neq)
-            rest = text[i + 1 : i + 16]
-            if any(rest.startswith(p) for p in latex_collision_prefixes) or re.match(r"(?:to|not)\b", rest):
+            # Check for complete LaTeX command collisions starting with f/t/b/r/n (e.g. \frac, \theta, \beta, \rho, \neq)
+            rest = text[i + 1 : i + 18]
+            if _LATEX_PREFIX_BOUNDARY_RE.match(rest):
                 out.append("\\\\")
                 i += 1
                 continue
@@ -148,15 +200,12 @@ def _sanitize_json_strings(text: str) -> str:
                     out.append("\\\\")
                     i += 1
                     continue
-                if nxt == '"':
-                    # Guard against trailing backslash accidentally escaping the closing quote of a value:
-                    # Look past whitespace after `\"`; if next token is a structural JSON delimiter,
-                    # treat `\` as a literal escaped backslash and `"` as the closing quote!
+                if nxt == '"' and repair_dangling_quote_backslash:
+                    # Secondary recovery pass: if a stray trailing backslash escaped the closing quote
                     k = i + 2
                     while k < n and text[k] in " \t\r\n":
                         k += 1
                     if k < n and text[k] in ",}]":
-                        # Only treat as closing quote if followed by key/value structure (e.g. `, "` or `}` or `]`)
                         m = k + 1
                         while m < n and text[m] in " \t\r\n":
                             m += 1
@@ -205,14 +254,14 @@ def _sanitize_json_strings(text: str) -> str:
         out.append(ch)
         i += 1
 
-    repaired = "".join(out)
-    return _TRAILING_COMMA_RE.sub(r"\1", repaired)
+    return _strip_trailing_commas_outside_strings("".join(out))
 
 
 def _recover_truncated_questions_payload(text: str) -> dict | None:
     """
     If an LLM response containing `{"questions": [...]}` was truncated mid-question,
-    salvage every complete, valid question object emitted before the cutoff.
+    salvage every complete, valid question object emitted before the cutoff
+    (supporting both quiz `stem` items and OCR `question_md` items).
     """
     q_match = re.search(r'"questions"\s*:\s*\[', text)
     if not q_match:
@@ -251,19 +300,44 @@ def _recover_truncated_questions_payload(text: str) -> dict | None:
         if end_idx == -1:
             break
         chunk = text[pos : end_idx + 1]
-        try:
-            obj = json.loads(chunk)
-            if isinstance(obj, dict) and obj.get("stem"):
-                recovered.append(obj)
-        except json.JSONDecodeError:
+        obj = None
+        for attempt_txt in (
+            _LATEX_CMD_COLLISION_RE.sub(r"\\\\", chunk),
+            _sanitize_json_strings(chunk, repair_dangling_quote_backslash=False),
+            _sanitize_json_strings(chunk, repair_dangling_quote_backslash=True),
+            chunk,
+        ):
             try:
-                obj = json.loads(_sanitize_json_strings(chunk))
-                if isinstance(obj, dict) and obj.get("stem"):
-                    recovered.append(obj)
+                parsed_chunk = json.loads(attempt_txt)
+                if isinstance(parsed_chunk, dict) and (parsed_chunk.get("stem") or parsed_chunk.get("question_md")):
+                    obj = parsed_chunk
+                    break
             except json.JSONDecodeError:
-                pass
+                continue
+        if obj is not None:
+            recovered.append(obj)
         pos = end_idx + 1
     return {"questions": recovered} if recovered else None
+
+
+def _try_parse_candidate(candidate: str) -> tuple[object | None, json.JSONDecodeError | None]:
+    """Attempt multi-stage STEM-safe JSON parsing on one candidate slice."""
+    first_err: json.JSONDecodeError | None = None
+    attempts = (
+        _LATEX_CMD_COLLISION_RE.sub(r"\\\\", candidate),
+        _sanitize_json_strings(candidate, repair_dangling_quote_backslash=False),
+        _sanitize_json_strings(candidate, repair_dangling_quote_backslash=True),
+        candidate,
+    )
+    for variant in attempts:
+        try:
+            parsed = json.loads(variant)
+            if isinstance(parsed, (dict, list)):
+                return parsed, None
+        except json.JSONDecodeError as exc:
+            if first_err is None:
+                first_err = exc
+    return None, first_err
 
 
 def extract_and_parse_json(raw_text: str) -> dict:
@@ -272,34 +346,53 @@ def extract_and_parse_json(raw_text: str) -> dict:
     backslashes, raw newlines, unescaped inner quotes, trailing commas, and truncated arrays.
     """
     text = (raw_text or "").strip()
-    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
-    if fence:
-        text = fence.group(1).strip()
-    elif text.startswith("```"):
-        # Unclosed code fence (truncated response)
-        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE).strip()
+    candidates: list[str] = []
+    seen: set[str] = set()
 
-    candidate = _extract_balanced_json(text)
+    def _add(cand: str) -> None:
+        c = cand.strip()
+        if c and c not in seen:
+            seen.add(c)
+            candidates.append(c)
 
-    # 1. Fast path with LaTeX collision protection only
-    protected = _LATEX_CMD_COLLISION_RE.sub(r"\\\\", candidate)
-    try:
-        return json.loads(protected)
-    except json.JSONDecodeError as first_err:
-        # 2. Full state-machine string repair (fixes unescaped newlines, quotes, LaTeX backslashes, trailing commas)
-        sanitized = _sanitize_json_strings(candidate)
-        try:
-            return json.loads(sanitized)
-        except json.JSONDecodeError:
-            # 3. Try raw JSON without LaTeX rewrite in case regex altered an already-valid string
-            try:
-                return json.loads(candidate)
-            except json.JSONDecodeError:
-                # 4. Salvage complete question items from truncated JSON payloads
-                salvaged = _recover_truncated_questions_payload(sanitized) or _recover_truncated_questions_payload(candidate)
-                if salvaged:
-                    return salvaged
-                raise first_err
+    # 1. Complete response first (preserves triple-backtick code fences inside valid JSON strings!)
+    if text.startswith("{") or text.startswith("["):
+        _add(text)
+
+    # 2. Fenced code blocks (and unclosed trailing fence if truncated)
+    for m in re.finditer(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE):
+        _add(m.group(1))
+    if text.startswith("```"):
+        _add(re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE))
+
+    # 3. Every balanced `{...}` / `[...]` slice in text (skips non-JSON prefixes like `[OK]`)
+    for slice_cand in _iter_balanced_json_candidates(text):
+        _add(slice_cand)
+
+    if not candidates:
+        _add(text)
+
+    first_err: json.JSONDecodeError | None = None
+    for cand in candidates:
+        parsed, err = _try_parse_candidate(cand)
+        if parsed is not None:
+            return parsed  # type: ignore[return-value]
+        if first_err is None and err is not None:
+            first_err = err
+
+    # 4. Last resort: salvage complete question/OCR items from truncated payloads
+    for cand in candidates:
+        for variant in (
+            _sanitize_json_strings(cand, repair_dangling_quote_backslash=False),
+            cand,
+        ):
+            salvaged = _recover_truncated_questions_payload(variant)
+            if salvaged:
+                return salvaged
+
+    if first_err is not None:
+        raise first_err
+    raise ValueError("未能从模型输出中提取有效 JSON 对象")
 
 
 def validate_generated_questions(raw_text: str) -> list[GeneratedQuestion]:
@@ -327,7 +420,9 @@ def validate_short_grade(raw_text: str, max_score: float) -> ShortAnswerGradeRes
     data = extract_and_parse_json(raw_text)
     res = ShortAnswerGradeResult.model_validate(data)
     if res.step_breakdown:
-        summed = sum(min(item.awarded, item.max_points) for item in res.step_breakdown)
+        for item in res.step_breakdown:
+            item.awarded = round(min(item.max_points, max(0.0, item.awarded)), 1)
+        summed = sum(item.awarded for item in res.step_breakdown)
         res.total_score = round(min(max_score, max(0.0, summed)), 1)
     else:
         res.total_score = round(min(max_score, max(0.0, res.total_score)), 1)

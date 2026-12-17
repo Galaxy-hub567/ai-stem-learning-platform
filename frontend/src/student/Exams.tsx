@@ -779,25 +779,27 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
 
   const setAnswer = useCallback(
     (value: string) => {
+      if (busy) return
       setDraft((d) => ({ ...d, answers: { ...d.answers, [q.id]: value } }))
     },
-    [q.id],
+    [busy, q.id],
   )
 
   const toggleFlag = useCallback(() => {
+    if (busy) return
     setDraft((d) => ({
       ...d,
       flagged: d.flagged.includes(q.id) ? d.flagged.filter((id) => id !== q.id) : [...d.flagged, q.id],
     }))
-  }, [q.id])
+  }, [busy, q.id])
 
   const jump = useCallback(
     (to: number) => {
-      if (to < 0 || to >= total) return
+      if (busy || to < 0 || to >= total) return
       setDraft((d) => ({ ...d, index: to }))
       window.scrollTo(0, 0)
     },
-    [total],
+    [busy, total],
   )
 
   useEffect(() => {
@@ -1000,6 +1002,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
                 <button
                   key={item.id}
                   type="button"
+                  disabled={busy}
                   className={(done ? 'done ' : '') + (flag ? 'flagged ' : '')}
                   aria-current={index === i ? 'step' : undefined}
                   aria-label={'第 ' + (i + 1) + ' 题，' + (done ? '已答' : '未答') + (flag ? '，存疑' : '')}
@@ -1051,6 +1054,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
               <button
                 type="button"
                 className="btn ghost"
+                disabled={busy}
                 aria-pressed={marked}
                 onClick={toggleFlag}
               >
@@ -1065,16 +1069,16 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
             <MathText text={q.stem} className="stem my-6 block" />
 
             {q.q_type === 'mcq' ? (
-              <ChoiceList options={q.options} value={answers[q.id]} onChange={setAnswer} />
+              <ChoiceList options={q.options} value={answers[q.id]} onChange={setAnswer} disabled={busy} />
             ) : (
-              <ShortAnswer key={q.id} value={answers[q.id] || ''} onChange={setAnswer} />
+              <ShortAnswer key={q.id} value={answers[q.id] || ''} onChange={setAnswer} disabled={busy} />
             )}
 
             <div className="mt-7 flex justify-between gap-3 border-t border-[var(--line)] pt-5">
               <TactileButton
                 variant="outline"
                 size="md"
-                disabled={!index}
+                disabled={busy || !index}
                 iconLeft={<ChevronLeft size={15} />}
                 onClick={() => jump(index - 1)}
               >
@@ -1084,6 +1088,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
                 <TactileButton
                   variant="primary"
                   size="md"
+                  disabled={busy}
                   iconRight={<ChevronRight size={15} />}
                   onClick={() => jump(index + 1)}
                 >
@@ -1150,16 +1155,22 @@ function Review({ id }: { id: number }) {
     // Submissions reopened in a new tab do not include the original grading task ID.
     if (!pending || task || error || loading) return
     let active = true
+    let failures = 0
     let timer = window.setTimeout(check, 10000)
     async function check() {
       try {
         const result = await api.get<Result>('/api/submissions/' + id)
         if (!active) return
+        failures = 0
         setPollError('')
         if (result.data.status !== 'pending_short_grading') reload()
         else timer = window.setTimeout(check, 10000)
       } catch (e) {
-        if (active) setPollError(errorMessage(e))
+        if (!active) return
+        failures += 1
+        setPollError(errorMessage(e))
+        const backoffMs = Math.min(30000, 10000 + failures * 5000)
+        timer = window.setTimeout(check, backoffMs)
       }
     }
     return () => {

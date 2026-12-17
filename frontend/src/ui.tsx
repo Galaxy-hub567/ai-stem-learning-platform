@@ -22,7 +22,9 @@ export interface Workspace {
   offline: boolean
   settings: (kind: 'province' | 'model' | 'tasks' | 'server') => void
 }
-export const WorkspaceContext = createContext<Workspace | null>(null)
+const _g = globalThis as { __orreryWorkspaceContext?: ReturnType<typeof createContext<Workspace | null>> }
+export const WorkspaceContext =
+  _g.__orreryWorkspaceContext ?? (_g.__orreryWorkspaceContext = createContext<Workspace | null>(null))
 export function useWorkspace() {
   const value = useContext(WorkspaceContext)
   if (!value) throw new Error('工作区尚未加载')
