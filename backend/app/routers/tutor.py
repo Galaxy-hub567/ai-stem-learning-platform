@@ -61,8 +61,6 @@ def ask_ai_tutor(
     prov = session.get(ProvinceProfile, student.province_code)
 
     cfg = get_effective_llm_config(session, student.id)
-    if cfg.source == "unconfigured" and qz:
-        cfg = get_effective_llm_config(session, qz.teacher_id)
 
     prior = session.exec(
         select(TutorMessage)

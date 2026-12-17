@@ -7,6 +7,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.database import get_session
@@ -131,15 +132,22 @@ def join_classroom(
     if not cls:
         raise HTTPException(status_code=404, detail=f"未找到邀请码为 {code} 的班级，请核对后重试")
 
+    cls_id = cls.id
     existing = session.exec(
         select(ClassroomMember).where(
-            ClassroomMember.classroom_id == cls.id,
+            ClassroomMember.classroom_id == cls_id,
             ClassroomMember.student_id == student.id,
         )
     ).first()
     if not existing:
-        session.add(ClassroomMember(classroom_id=cls.id, student_id=student.id))  # type: ignore[arg-type]
-        session.commit()
+        session.add(ClassroomMember(classroom_id=cls_id, student_id=student.id))  # type: ignore[arg-type]
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            cls = session.get(Classroom, cls_id)
+            if not cls:
+                raise HTTPException(status_code=404, detail="班级不存在")
     return _classroom_summary(session, cls)
 
 

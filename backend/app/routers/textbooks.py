@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import re
 from typing import Optional
 
@@ -6,6 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select
 
+from app.config import settings
 from app.database import get_session
 from app.deps import get_current_user
 from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses, stream_chatgpt_oauth_responses
@@ -99,6 +101,25 @@ def _safe_json(raw: str, default):
         return json.loads(raw) if raw else default
     except json.JSONDecodeError:
         return default
+
+
+def _resolve_owned_upload_path(file_rel: Optional[str]) -> Optional[Path]:
+    raw = (file_rel or "").strip()
+    if not raw:
+        return None
+    uploads_root = settings.upload_path.resolve()
+    rel = Path(raw)
+    if rel.is_absolute():
+        candidate = rel.resolve()
+    else:
+        parts = rel.parts
+        if parts and parts[0] == "uploads" and len(parts) > 1:
+            candidate = (uploads_root / Path(*parts[1:])).resolve()
+        else:
+            candidate = (uploads_root / rel).resolve()
+    if not candidate.is_relative_to(uploads_root) or candidate == uploads_root:
+        return None
+    return candidate
 
 
 def _to_summary(tb: Textbook) -> dict:
@@ -230,7 +251,7 @@ async def upload_textbook(
     title: str = Form(..., min_length=2, max_length=200),
     subject: str = Form(default="math"),
     province_code: str = Form(default="ALL"),
-    grade_hint: str = Form(default="高一至高三"),
+    grade_hint: str = Form(default="高一至高三", max_length=32),
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
@@ -311,11 +332,18 @@ def delete_textbook(
     tb = session.get(Textbook, textbook_id)
     if not tb or tb.owner_id != user.id:
         raise HTTPException(status_code=404, detail="仅可删除自己导入的课本")
+    file_rel = tb.file_path
     for m in session.exec(select(TextbookLectureMessage).where(TextbookLectureMessage.textbook_id == textbook_id)).all():
         session.delete(m)
     session.flush()
     session.delete(tb)
     session.commit()
+    if file_rel:
+        still_used = session.exec(select(Textbook.id).where(Textbook.file_path == file_rel).limit(1)).first()
+        if not still_used:
+            target = _resolve_owned_upload_path(file_rel)
+            if target and target.is_file():
+                target.unlink(missing_ok=True)
     return {"deleted": True, "id": textbook_id}
 
 
@@ -364,17 +392,19 @@ def analyze_whole_textbook(
             parsed = extract_and_parse_json(raw)
             if isinstance(parsed, dict) and parsed.get("overview"):
                 parsed["mode"] = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
-                tb.analysis_json = json.dumps(parsed, ensure_ascii=False)
-                session.add(tb)
-                session.commit()
+                if tb.owner_id == user.id:
+                    tb.analysis_json = json.dumps(parsed, ensure_ascii=False)
+                    session.add(tb)
+                    session.commit()
                 return parsed
         except Exception:
             pass  # Gracefully fall back to structured analyzer if model returns malformed JSON
 
     analysis = _build_local_book_analysis(tb, chapters, prov_name)
-    tb.analysis_json = json.dumps(analysis, ensure_ascii=False)
-    session.add(tb)
-    session.commit()
+    if tb.owner_id == user.id:
+        tb.analysis_json = json.dumps(analysis, ensure_ascii=False)
+        session.add(tb)
+        session.commit()
     return analysis
 
 

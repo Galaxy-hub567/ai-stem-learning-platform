@@ -456,6 +456,7 @@ class AsyncTask(SQLModel, table=True):
     error_msg: Optional[str] = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now)
     started_at: Optional[datetime] = Field(default=None)
+    lease_expires_at: Optional[datetime] = Field(default=None, index=True)
     finished_at: Optional[datetime] = Field(default=None)
 
 

@@ -568,6 +568,10 @@ function usePersonalVaultControl(initialPaused = false) {
     })
   }, [feedback, notify])
 
+  const resetPauseForTurn = useCallback(() => {
+    setPausedForTurn(false)
+  }, [])
+
   const vaultEnabled = Boolean(profile?.vault_context_enabled)
   const vaultActive = vaultEnabled && !pausedForTurn
 
@@ -582,6 +586,7 @@ function usePersonalVaultControl(initialPaused = false) {
     enableVault,
     disableVault,
     togglePauseForTurn,
+    resetPauseForTurn,
     refreshStats,
   }
 }
@@ -974,7 +979,9 @@ function FocusedLauncher({
   const [subject, setSubject] = useState<Subject>(initialSubject)
   const [topic, setTopic] = useState(initialTopic)
   const [pastedImg, setPastedImg] = useState<string | null>(null)
+  const hasVaultParam = Boolean(vaultChunkId || vaultItemId)
   const [attachedVaultRef, setAttachedVaultRef] = useState<AttachedVaultRef | null>(null)
+  const [vaultRefReady, setVaultRefReady] = useState(!hasVaultParam)
   const [skipProbe, setSkipProbe] = useState(true)
   const [busy, setBusy] = useState(false)
   const [sketchOpen, setSketchOpen] = useState(false)
@@ -986,85 +993,102 @@ function FocusedLauncher({
   const launchRequest = useRef<AbortController | null>(null)
   const autoLaunchedRef = useRef(false)
 
+  // Unconditional unmount abort cleanup for in-flight launch requests
+  useEffect(() => {
+    return () => {
+      launchRequest.current?.abort()
+    }
+  }, [])
+
   // Deep-link reference from Personal Vault (?vault_item=...&vault_chunk=...)
   useEffect(() => {
     if (!vaultChunkId && !vaultItemId) {
       setAttachedVaultRef(null)
+      setVaultRefReady(true)
       return
     }
+    setVaultRefReady(false)
     const ctrl = new AbortController()
     let active = true
 
     async function loadVaultRef() {
       let refObj: AttachedVaultRef | null = null
 
-      if (vaultChunkId) {
-        try {
-          const { data } = await api.get<PersonalVaultChunkOut>(
-            `/api/vault/chunks/${encodeURIComponent(vaultChunkId)}`,
-            { timeout: 10000, signal: ctrl.signal },
-          )
-          if (data && data.item_id) {
-            refObj = {
-              itemId: data.item_id,
-              chunkId: data.id,
-              title: data.item_title,
-              kind: data.item_kind,
-              subject: isSubject(data.subject) ? data.subject : null,
-              locatorLabel: buildVaultLocator(
-                data.section_title,
-                data.page_start,
-                data.page_end,
-                data.item_kind,
-              ),
-              excerpt: (data.text || '').trim(),
-              deepLink: `/me/vault?item=${encodeURIComponent(data.item_id)}&chunk=${encodeURIComponent(data.id)}`,
+      try {
+        if (vaultChunkId) {
+          try {
+            const { data } = await api.get<PersonalVaultChunkOut>(
+              `/api/vault/chunks/${encodeURIComponent(vaultChunkId)}`,
+              { timeout: 10000, signal: ctrl.signal },
+            )
+            if (data && data.item_id) {
+              refObj = {
+                itemId: data.item_id,
+                chunkId: data.id,
+                title: data.item_title,
+                kind: data.item_kind,
+                subject: isSubject(data.subject) ? data.subject : null,
+                locatorLabel: buildVaultLocator(
+                  data.section_title,
+                  data.page_start,
+                  data.page_end,
+                  data.item_kind,
+                ),
+                excerpt: (data.text || '').trim(),
+                deepLink: `/me/vault?item=${encodeURIComponent(data.item_id)}&chunk=${encodeURIComponent(data.id)}`,
+              }
             }
+          } catch {
+            // Fall through to item fetch if available
           }
-        } catch {
-          // Fall through to item fetch if available
         }
-      }
 
-      if (!refObj && vaultItemId && !ctrl.signal.aborted) {
-        try {
-          const { data } = await api.get<PersonalVaultItemDetailOut>(
-            `/api/vault/items/${encodeURIComponent(vaultItemId)}`,
-            { timeout: 10000, signal: ctrl.signal },
-          )
-          if (data && data.id) {
-            const firstChunk = Array.isArray(data.chunks) ? data.chunks[0] : undefined
-            refObj = {
-              itemId: data.id,
-              chunkId: firstChunk?.id,
-              title: data.title,
-              kind: data.kind,
-              subject: isSubject(data.subject) ? data.subject : null,
-              locatorLabel: buildVaultLocator(
-                firstChunk?.section_title ?? null,
-                firstChunk?.page_start ?? null,
-                firstChunk?.page_end ?? null,
-                data.kind,
-              ),
-              excerpt: (firstChunk?.text || data.snippet || '').trim(),
-              deepLink: `/me/vault?item=${encodeURIComponent(data.id)}`,
+        if (!refObj && vaultItemId && !ctrl.signal.aborted) {
+          try {
+            const { data } = await api.get<PersonalVaultItemDetailOut>(
+              `/api/vault/items/${encodeURIComponent(vaultItemId)}`,
+              { timeout: 10000, signal: ctrl.signal },
+            )
+            if (data && data.id) {
+              const firstChunk = Array.isArray(data.chunks) ? data.chunks[0] : undefined
+              refObj = {
+                itemId: data.id,
+                chunkId: firstChunk?.id,
+                title: data.title,
+                kind: data.kind,
+                subject: isSubject(data.subject) ? data.subject : null,
+                locatorLabel: buildVaultLocator(
+                  firstChunk?.section_title ?? null,
+                  firstChunk?.page_start ?? null,
+                  firstChunk?.page_end ?? null,
+                  data.kind,
+                ),
+                excerpt: (firstChunk?.text || data.snippet || '').trim(),
+                deepLink: `/me/vault?item=${encodeURIComponent(data.id)}`,
+              }
             }
+          } catch {
+            // Silent degradation when backend is unavailable
           }
-        } catch {
-          // Silent degradation when backend is unavailable
         }
-      }
 
-      if (!active || ctrl.signal.aborted || !refObj) return
-      setAttachedVaultRef(refObj)
-      if (!hasExplicitSubject && refObj.subject) {
-        setSubject(refObj.subject)
-      }
-      if (!initialTopic) {
-        const cleanTitle = plainMathLabel(refObj.title)
-        const loc = refObj.locatorLabel ? `（${refObj.locatorLabel}）` : ''
-        const starter = `请结合我引用的个人资料《${cleanTitle}》${loc}，带我梳理核心思路并分步推演`
-        setTopic((prev) => (prev.trim() ? prev : starter))
+        if (!active || ctrl.signal.aborted) return
+        if (refObj) {
+          setAttachedVaultRef(refObj)
+          if (!hasExplicitSubject && refObj.subject) {
+            setSubject(refObj.subject)
+          }
+          if (!initialTopic) {
+            const cleanTitle = plainMathLabel(refObj.title)
+            const loc = refObj.locatorLabel ? `（${refObj.locatorLabel}）` : ''
+            const starter = `请结合我引用的个人资料《${cleanTitle}》${loc}，带我梳理核心思路并分步推演`
+            setTopic((prev) => (prev.trim() ? prev : starter))
+          }
+        }
+      } finally {
+        if (active && !ctrl.signal.aborted) {
+          setVaultRefReady(true)
+        }
       }
     }
 
@@ -1076,19 +1100,21 @@ function FocusedLauncher({
   }, [hasExplicitSubject, initialTopic, vaultChunkId, vaultItemId])
 
   useEffect(() => {
-    if (initialTopic.length < 2 || !vault.loaded || autoLaunchedRef.current) return
+    if (initialTopic.length < 2 || !vault.loaded || !vaultRefReady || autoLaunchedRef.current) return
     // Defer one tick so Strict Mode's initial cleanup never creates a second lesson.
     const timer = window.setTimeout(() => {
       if (autoLaunchedRef.current) return
       autoLaunchedRef.current = true
-      void launch(initialTopic, initialSubject, true)
+      const effectiveSubject = hasExplicitSubject
+        ? initialSubject
+        : (attachedVaultRef?.subject ?? initialSubject)
+      void launch(initialTopic, effectiveSubject, true)
     }, 0)
     return () => {
       window.clearTimeout(timer)
-      launchRequest.current?.abort()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialTopic, initialSubject, vault.loaded])
+  }, [initialTopic, initialSubject, hasExplicitSubject, vault.loaded, vaultRefReady, attachedVaultRef])
 
   async function attachFile(file: File | null) {
     if (!file) return
@@ -1126,13 +1152,13 @@ function FocusedLauncher({
   }
 
   async function launch(customTopic?: string, customSubject?: Subject, fromLink = false) {
-    const refForLaunch = customTopic ? null : attachedVaultRef
-    const rawT = (customTopic ?? topic).trim()
+    const refForLaunch = customTopic && !fromLink ? null : attachedVaultRef
+    const rawT = (customTopic ?? topic).trim().slice(0, 2000)
     const t =
       rawT.length >= 2
         ? rawT
         : refForLaunch
-          ? `结合《${plainMathLabel(refForLaunch.title)}》展开分步推演`
+          ? `结合《${plainMathLabel(refForLaunch.title)}》展开分步推演`.slice(0, 2000)
           : rawT
     const img = customTopic ? null : pastedImg
     if ((t.length < 2 && !img) || launchRequest.current) return
@@ -1266,6 +1292,7 @@ function FocusedLauncher({
             autoFocus={scan && !initialTopic}
             aria-label="学习问题"
             rows={3}
+            maxLength={2000}
             value={topic}
             disabled={busy}
             onChange={(e) => setTopic(e.target.value)}
@@ -1731,6 +1758,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
       running: true,
     })
 
+    const wasPausedForTurn = vault.pausedForTurn
     const useVaultForTurn = payload.initial_run
       ? !vault.pausedForTurn &&
         (effectiveVaultActive || Boolean(navState?.initialVaultActive))
@@ -1859,6 +1887,9 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               setStreamDelta('')
               setStreamCitations([])
               streamCitationsRef.current = []
+              if (wasPausedForTurn) {
+                vault.resetPauseForTurn()
+              }
             } else if (ev === 'error') {
               notify(String(evData.message || '推演失败'), 'error')
             }
@@ -1866,7 +1897,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
         },
       )
     } catch (e) {
-      if ((e as { name?: string })?.name !== 'AbortError') {
+      if (!ctrl.signal.aborted && (e as { name?: string })?.name !== 'AbortError') {
         notify(errorMessage(e), 'error')
       }
     } finally {
@@ -2347,6 +2378,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
           <input
             ref={questionRef}
             aria-label="继续追问"
+            maxLength={3000}
             value={input}
             disabled={busy}
             onChange={(e) => setInput(e.target.value)}
@@ -2446,6 +2478,34 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
           artifact={activeArtifact.artifact}
           problemText={activeArtifact.problemText}
           allowRefine={activeArtifact.allowRefine}
+          onArtifactChange={(nextArtifact) => {
+            const turnId = activeArtifact.turnId
+            setActiveArtifact((prev) =>
+              prev && prev.kind === 'sandbox' && prev.turnId === turnId
+                ? { ...prev, title: nextArtifact.title || prev.title, artifact: nextArtifact }
+                : prev,
+            )
+            setSession((prev) => {
+              if (!prev?.turns) return prev
+              return {
+                ...prev,
+                turns: prev.turns.map((t) =>
+                  t.id === turnId &&
+                  t.widget &&
+                  (t.widget.kind === 'sandbox_demo' || t.widget.kind === 'sandbox_video')
+                    ? {
+                        ...t,
+                        widget: {
+                          ...t.widget,
+                          title: nextArtifact.title || t.widget.title,
+                          artifact: nextArtifact,
+                        },
+                      }
+                    : t,
+                ),
+              }
+            })
+          }}
         />
       )}
     </aside>

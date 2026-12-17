@@ -58,29 +58,92 @@ class _ArticleTextParser(HTMLParser):
                 self.text_parts.append(cleaned)
 
 
-def _validate_public_url(url: str) -> str:
+MAX_HTML_BYTES = 5 * 1024 * 1024  # Strict 5 MiB HTML byte cap regardless of MAX_UPLOAD_MB
+
+
+def _is_disallowed_ip(raw_ip: str) -> bool:
+    ip = ipaddress.ip_address(raw_ip.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+        or not ip.is_global
+    )
+
+
+def _resolve_and_validate_public_url(url: str) -> tuple[str, str, str, int]:
+    """
+    Validate a public http(s) URL and return `(clean_url, hostname, pinned_ip, port)`.
+    Every resolved address MUST be globally routable; the caller pins the connection
+    directly to `pinned_ip` while preserving `hostname` for `Host` and TLS SNI verification
+    so DNS rebinding between validation and connect is impossible.
+    """
     s = (url or "").strip()
-    parsed = urlparse(s)
+    try:
+        parsed = urlparse(s)
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="请输入合法的 http:// 或 https:// 网页链接（端口或格式无效）") from exc
+
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise HTTPException(status_code=400, detail="请输入合法的 http:// 或 https:// 网页链接")
+    if port is not None and (port < 1 or port > 65535):
+        raise HTTPException(status_code=400, detail="网页链接端口号无效")
 
     host = parsed.hostname.lower()
     if host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or host.endswith(".local"):
         raise HTTPException(status_code=400, detail="出于安全限制，不允许抓取本机或内网地址")
 
+    resolved_port = port or (443 if parsed.scheme == "https" else 80)
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+        infos = socket.getaddrinfo(host, resolved_port)
         if not infos:
             raise HTTPException(status_code=400, detail="无法解析该网页域名，请检查链接是否正确")
+        pinned_ip = ""
         for info in infos:
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raw_ip = str(info[4][0])
+            if _is_disallowed_ip(raw_ip):
                 raise HTTPException(status_code=400, detail="出于安全限制，不允许抓取私有或内网 IP 地址")
+            if not pinned_ip:
+                pinned_ip = raw_ip.split("%", 1)[0]
+        if not pinned_ip:
+            raise HTTPException(status_code=400, detail="无法解析该网页域名，请检查链接是否正确")
     except HTTPException:
         raise
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="无法解析该网页域名，请确认链接可公网访问") from exc
-    return s
+    return s, host, pinned_ip, resolved_port
+
+
+def _validate_public_url(url: str) -> str:
+    clean_url, _, _, _ = _resolve_and_validate_public_url(url)
+    return clean_url
+
+
+def _build_pinned_url(original_url: str, pinned_ip: str, port: int) -> tuple[str, str, dict[str, str]]:
+    """Rewrite URL authority to the validated `pinned_ip` while preserving Host header & TLS SNI."""
+    parsed = urlparse(original_url)
+    default_port = 443 if parsed.scheme == "https" else 80
+    ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+    netloc = f"{ip_host}:{port}" if port != default_port else ip_host
+    pinned_url = parsed._replace(netloc=netloc).geturl()
+
+    raw_host = (parsed.hostname or "").strip().lower()
+    host_display = f"[{raw_host}]" if ":" in raw_host else raw_host
+    host_header = f"{host_display}:{port}" if port != default_port else host_display
+
+    extensions: dict[str, str] = {}
+    if parsed.scheme == "https" and raw_host:
+        try:
+            extensions["sni_hostname"] = raw_host.encode("idna").decode("ascii")
+        except UnicodeError:
+            extensions["sni_hostname"] = raw_host
+    return pinned_url, host_header, extensions
 
 
 def extract_html_article(raw_html: str) -> tuple[str, str]:
@@ -96,34 +159,74 @@ def extract_html_article(raw_html: str) -> tuple[str, str]:
 
 
 def fetch_url_article(url: str) -> tuple[str, str]:
-    safe_url = _validate_public_url(url)
-    headers = {
+    current_url, _host, pinned_ip, resolved_port = _resolve_and_validate_public_url(url)
+    base_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
+    from app.config import settings as _settings
+    if _settings.max_upload_mb > 0:
+        byte_limit = min(MAX_HTML_BYTES, _settings.max_upload_mb * 1024 * 1024)
+    else:
+        byte_limit = MAX_HTML_BYTES
+    limit_mb_label = round(byte_limit / (1024 * 1024), 1)
+
     try:
-        with httpx.Client(timeout=15.0, follow_redirects=False) as client:
-            current_url = safe_url
-            resp = None
+        # Disable keepalive pooling across hops so pinned-IP TLS sockets are never reused for a different SNI host
+        with httpx.Client(
+            timeout=15.0,
+            follow_redirects=False,
+            limits=httpx.Limits(max_keepalive_connections=0),
+        ) as client:
+            content_type = ""
+            text_body = ""
             for _ in range(6):
-                resp = client.get(current_url, headers=headers)
-                if resp.is_redirect and resp.headers.get("location"):
-                    next_url = urljoin(current_url, resp.headers["location"])
-                    current_url = _validate_public_url(next_url)
-                    continue
-                break
+                pinned_url, host_header, extensions = _build_pinned_url(current_url, pinned_ip, resolved_port)
+                req_headers = {**base_headers, "Host": host_header}
+                stream_kwargs: dict[str, object] = {"headers": req_headers}
+                if extensions:
+                    stream_kwargs["extensions"] = extensions
+                with client.stream("GET", pinned_url, **stream_kwargs) as resp:
+                    if resp.is_redirect and resp.headers.get("location"):
+                        next_url = urljoin(current_url, resp.headers["location"])
+                        current_url, _host, pinned_ip, resolved_port = _resolve_and_validate_public_url(next_url)
+                        continue
+                    if resp.is_redirect:
+                        raise HTTPException(status_code=400, detail="目标网页重定向次数过多，已中止抓取")
+                    resp.raise_for_status()
+                    raw_cl = resp.headers.get("content-length")
+                    if raw_cl:
+                        try:
+                            if int(raw_cl) > byte_limit:
+                                raise HTTPException(
+                                    status_code=413,
+                                    detail=f"目标网页体积超过 {limit_mb_label:g} MB 限制，请精简后导入",
+                                )
+                        except ValueError:
+                            pass
+                    content_type = (resp.headers.get("content-type") or "").lower()
+                    encoding = resp.encoding or "utf-8"
+                    chunks: list[bytes] = []
+                    total_bytes = 0
+                    for chunk in resp.iter_bytes(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        total_bytes += len(chunk)
+                        if total_bytes > byte_limit:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"目标网页体积超过 {limit_mb_label:g} MB 限制，请精简后导入",
+                            )
+                        chunks.append(chunk)
+                    raw_bytes = b"".join(chunks)
+                    try:
+                        text_body = raw_bytes.decode(encoding, errors="replace")
+                    except LookupError:
+                        text_body = raw_bytes.decode("utf-8", errors="replace")
+                    break
             else:
                 raise HTTPException(status_code=400, detail="目标网页重定向次数过多，已中止抓取")
-            assert resp is not None
-            if resp.is_redirect:
-                raise HTTPException(status_code=400, detail="目标网页重定向次数过多，已中止抓取")
-            resp.raise_for_status()
-            from app.config import settings as _settings
-            if _settings.max_upload_mb > 0 and len(resp.content) > _settings.max_upload_mb * 1024 * 1024:
-                raise HTTPException(status_code=413, detail=f"目标网页体积超过 {_settings.max_upload_mb} MB，请精简后导入")
-            content_type = (resp.headers.get("content-type") or "").lower()
-            text_body = resp.text
     except HTTPException:
         raise
     except httpx.TimeoutException as exc:

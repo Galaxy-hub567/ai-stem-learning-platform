@@ -243,6 +243,8 @@ function sortByRecent(list: ReadonlyArray<StudyNoteOut>): StudyNoteOut[] {
   })
 }
 
+const inFlightDraftKeys = new Set<string>()
+
 function draftStorageKey(userId: string): string {
   return `zhixu.note.draft.${userId}`
 }
@@ -251,11 +253,72 @@ function noteStorageKey(userId: string, noteId: number): string {
   return `zhixu.note.${userId}.${noteId}`
 }
 
+function writeLocalNewDraft(userId: string, draft: NoteDraftFields, draftKey?: string): void {
+  sessionStorage.setItem(
+    draftStorageKey(userId),
+    JSON.stringify(draftKey ? { ...draft, _draftKey: draftKey } : draft),
+  )
+}
+
+function clearLocalNewDraftIfOwned(userId: string, draftKey?: string): void {
+  try {
+    const key = draftStorageKey(userId)
+    const raw = sessionStorage.getItem(key)
+    if (!raw) return
+    if (draftKey) {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed._draftKey === 'string' && parsed._draftKey !== draftKey) {
+        return
+      }
+    }
+    sessionStorage.removeItem(key)
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function clearLocalNoteDraftIfMatches(
+  userId: string,
+  noteId: number,
+  expectedSerialized: string,
+): void {
+  try {
+    const key = noteStorageKey(userId, noteId)
+    const raw = sessionStorage.getItem(key)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (
+      parsed?.draft &&
+      typeof parsed.draft.title === 'string' &&
+      typeof parsed.draft.content_md === 'string' &&
+      typeof parsed.draft.tags === 'string' &&
+      isValidSubject(parsed.draft.subject)
+    ) {
+      const storedSerialized = serializeDraft({
+        title: parsed.draft.title,
+        subject: parsed.draft.subject,
+        tags: parsed.draft.tags,
+        pinned: Boolean(parsed.draft.pinned),
+        content_md: parsed.draft.content_md,
+      })
+      if (storedSerialized !== expectedSerialized) {
+        return
+      }
+    }
+    sessionStorage.removeItem(key)
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 function readLocalNewDraft(userId: string): NoteDraftFields | null {
   try {
     const raw = sessionStorage.getItem(draftStorageKey(userId))
     if (!raw) return null
     const parsed = JSON.parse(raw)
+    if (typeof parsed?._draftKey === 'string' && inFlightDraftKeys.has(parsed._draftKey)) {
+      return null
+    }
     if (
       parsed &&
       typeof parsed.title === 'string' &&
@@ -321,6 +384,10 @@ export default function NotesStudio() {
   // Local draft session (NO immediate POST /api/notes on "+ 新建笔记")
   const draftCounterRef = useRef(0)
   const [draftSession, setDraftSession] = useState<DraftSession | null>(null)
+  const draftSessionRef = useRef<DraftSession | null>(draftSession)
+  draftSessionRef.current = draftSession
+  const discardedDraftKeysRef = useRef<Set<string>>(new Set())
+  const deletedNoteIdsRef = useRef<Set<number>>(new Set())
   // Maps promoted note IDs to their original draft instance key so NoteEditor never remounts mid-typing
   const stableKeysRef = useRef<Map<number, string>>(new Map())
 
@@ -502,7 +569,7 @@ export default function NotesStudio() {
         : isValidSubject(activeChapter?.subject)
           ? activeChapter.subject
           : 'math'
-    const nextKey = `draft-${++draftCounterRef.current}`
+    const nextKey = `draft-${Date.now()}-${++draftCounterRef.current}`
     setDraftSession({ key: nextKey, subject: defaultSubject })
     setDrawerOpen(false)
     if (urlNoteId > 0 || urlHandbookId > 0) {
@@ -528,11 +595,24 @@ export default function NotesStudio() {
 
   const handleNoteCreated = useCallback(
     (created: StudyNoteOut, originKey?: string) => {
-      if (originKey) {
-        stableKeysRef.current.set(created.id, originKey)
+      if (originKey && discardedDraftKeysRef.current.has(originKey)) {
+        deletedNoteIdsRef.current.add(created.id)
+        void api.delete('/api/notes/' + created.id).catch(() => {})
+        return
+      }
+      if (deletedNoteIdsRef.current.has(created.id)) {
+        return
       }
       setNotesList((prev) => [created, ...prev.filter((n) => n.id !== created.id)])
       setNotesReady(true)
+
+      const isOriginStillActive = !originKey || draftSessionRef.current?.key === originKey
+      if (!isOriginStillActive) {
+        return
+      }
+      if (originKey) {
+        stableKeysRef.current.set(created.id, originKey)
+      }
       setDraftSession(null)
       updateUrlSelection({ note: created.id, handbook: null }, true)
     },
@@ -540,6 +620,7 @@ export default function NotesStudio() {
   )
 
   const handleNoteUpdated = useCallback((updated: StudyNoteOut) => {
+    if (deletedNoteIdsRef.current.has(updated.id)) return
     setNotesList((prev) => {
       const exists = prev.some((n) => n.id === updated.id)
       if (!exists) return [updated, ...prev]
@@ -548,34 +629,46 @@ export default function NotesStudio() {
   }, [])
 
   const handleNoteDeleted = useCallback(
-    (deletedId: number) => {
+    (deletedId: number, opts?: { silent?: boolean }) => {
+      deletedNoteIdsRef.current.add(deletedId)
       const remaining = notesListRef.current.filter((n) => n.id !== deletedId)
+      notesListRef.current = remaining
       setNotesList(remaining)
       stableKeysRef.current.delete(deletedId)
-      const nextNote = sortByRecent(remaining)[0]
-      if (nextNote) {
-        updateUrlSelection({ note: nextNote.id, handbook: null }, true)
-      } else {
-        updateUrlSelection({ note: null, handbook: null }, true)
+      if (!draftSessionRef.current) {
+        const nextNote = sortByRecent(remaining)[0]
+        if (nextNote) {
+          updateUrlSelection({ note: nextNote.id, handbook: null }, true)
+        } else {
+          updateUrlSelection({ note: null, handbook: null }, true)
+        }
       }
-      notify('笔记已删除')
+      if (!opts?.silent) {
+        notify('笔记已删除')
+      }
     },
     [notify, updateUrlSelection],
   )
 
-  const handleDiscardDraft = useCallback(() => {
-    try {
-      sessionStorage.removeItem(draftStorageKey(user.id))
-    } catch {
-      /* ignore */
-    }
-    setDraftSession(null)
-    if (mostRecentNote) {
-      updateUrlSelection({ note: mostRecentNote.id, handbook: null }, true)
-    } else {
-      updateUrlSelection({ note: null, handbook: null }, true)
-    }
-  }, [mostRecentNote, updateUrlSelection, user.id])
+  const handleDiscardDraft = useCallback(
+    (originKey?: string) => {
+      if (originKey) {
+        discardedDraftKeysRef.current.add(originKey)
+      }
+      clearLocalNewDraftIfOwned(user.id, originKey)
+      if (originKey && draftSessionRef.current?.key !== originKey) {
+        return
+      }
+      setDraftSession(null)
+      const latestNote = sortByRecent(notesListRef.current)[0] ?? null
+      if (latestNote) {
+        updateUrlSelection({ note: latestNote.id, handbook: null }, true)
+      } else {
+        updateUrlSelection({ note: null, handbook: null }, true)
+      }
+    },
+    [updateUrlSelection, user.id],
+  )
 
   const cloneHandbookToNote = useCallback(async () => {
     if (!handbookDoc || copyingHandbook) return
@@ -873,12 +966,13 @@ export default function NotesStudio() {
             key={editorInstanceKey}
             userId={user.id}
             note={null}
+            draftKey={draftSession.key}
             defaultSubject={draftSession.subject}
             onOpenDrawer={() => setDrawerOpen(true)}
             onCreated={(created) => handleNoteCreated(created, draftSession.key)}
             onUpdated={handleNoteUpdated}
             onDeleted={handleNoteDeleted}
-            onDiscardDraft={handleDiscardDraft}
+            onDiscardDraft={() => handleDiscardDraft(draftSession.key)}
           />
         ) : activeMode === 'note' ? (
           activeNote ? (
@@ -891,7 +985,7 @@ export default function NotesStudio() {
               onCreated={(created) => handleNoteCreated(created)}
               onUpdated={handleNoteUpdated}
               onDeleted={handleNoteDeleted}
-              onDiscardDraft={handleDiscardDraft}
+              onDiscardDraft={() => handleDiscardDraft()}
             />
           ) : notesQuery.loading && !notesReady ? (
             <div className="notes-state-pane">
@@ -1218,6 +1312,7 @@ function HandbookReader({
 function NoteEditor({
   userId,
   note,
+  draftKey,
   defaultSubject,
   onOpenDrawer,
   onCreated,
@@ -1227,11 +1322,12 @@ function NoteEditor({
 }: {
   userId: string
   note: StudyNoteOut | null
+  draftKey?: string
   defaultSubject: Subject
   onOpenDrawer: () => void
   onCreated: (created: StudyNoteOut) => void
   onUpdated: (updated: StudyNoteOut) => void
-  onDeleted: (deletedId: number) => void
+  onDeleted: (deletedId: number, opts?: { silent?: boolean }) => void
   onDiscardDraft: () => void
 }) {
   const { notify } = useWorkspace()
@@ -1300,8 +1396,11 @@ function NoteEditor({
   const savedSnapshotRef = useRef(savedSnapshot)
   savedSnapshotRef.current = savedSnapshot
 
+  const originDraftKeyRef = useRef<string | undefined>(draftKey)
   const saveInFlightRef = useRef(false)
-  const requeueSaveRef = useRef(false)
+  const queuedSaveReasonRef = useRef<'auto' | 'manual' | 'pin' | null>(null)
+  const flushOnSettleRef = useRef(false)
+  const confirmingDeleteRef = useRef(false)
   const deletedRef = useRef(false)
   const mountedRef = useRef(true)
 
@@ -1332,6 +1431,7 @@ function NoteEditor({
 
   // Persist unsaved edits into sessionStorage for crash/refresh recovery
   useEffect(() => {
+    if (deletedRef.current) return
     const activePersisted = persistedNoteRef.current
     try {
       if (activePersisted) {
@@ -1345,11 +1445,10 @@ function NoteEditor({
           sessionStorage.removeItem(key)
         }
       } else {
-        const key = draftStorageKey(userId)
         if (hasRealContent) {
-          sessionStorage.setItem(key, JSON.stringify(draft))
+          writeLocalNewDraft(userId, draft, originDraftKeyRef.current)
         } else {
-          sessionStorage.removeItem(key)
+          clearLocalNewDraftIfOwned(userId, originDraftKeyRef.current)
         }
       }
     } catch {
@@ -1360,8 +1459,16 @@ function NoteEditor({
   const saveNote = useCallback(
     async (reason: 'auto' | 'manual' | 'pin') => {
       if (deletedRef.current) return
+      if (reason === 'auto' && confirmingDeleteRef.current) return
       if (saveInFlightRef.current) {
-        requeueSaveRef.current = true
+        // Queue latest edits so they flush right after the in-flight save settles
+        if (
+          reason === 'manual' ||
+          queuedSaveReasonRef.current === null ||
+          (reason === 'pin' && queuedSaveReasonRef.current === 'auto')
+        ) {
+          queuedSaveReasonRef.current = reason
+        }
         return
       }
 
@@ -1390,12 +1497,17 @@ function NoteEditor({
         return
       }
 
+      const originKey = originDraftKeyRef.current
       saveInFlightRef.current = true
+      if (!currentPersisted && originKey) {
+        inFlightDraftKeys.add(originKey)
+      }
       if (mountedRef.current) {
         setSaveState('saving')
         setError('')
       }
 
+      let succeeded = false
       try {
         const resolvedTitle =
           payloadDraft.title.trim() || deriveNoteTitle(payloadDraft.content_md, payloadDraft.subject)
@@ -1410,11 +1522,45 @@ function NoteEditor({
             pinned: payloadDraft.pinned,
           }
           const { data } = await api.post<StudyNoteOut>('/api/notes', createBody)
-          try {
-            sessionStorage.removeItem(draftStorageKey(userId))
-          } catch {
-            /* ignore */
+          if (originKey) {
+            inFlightDraftKeys.delete(originKey)
           }
+
+          // Reconcile if user discarded this draft while the auto-create POST was in-flight
+          if (deletedRef.current) {
+            clearLocalNewDraftIfOwned(userId, originKey)
+            void api.delete('/api/notes/' + data.id).catch(() => {})
+            return
+          }
+
+          // Preserve derived title in latestDraftRef for any follow-up queued flush
+          const hasNewerCreateEdits = serializeDraft(latestDraftRef.current) !== payloadSerialized
+          if (hasNewerCreateEdits && !latestDraftRef.current.title.trim()) {
+            latestDraftRef.current = { ...latestDraftRef.current, title: data.title }
+          }
+
+          // Transfer newer edits into the persisted note's recovery key BEFORE clearing the new draft.
+          // Only delete the original draft if the recovery-key transfer actually succeeds!
+          let transferredRecovery = true
+          if (hasNewerCreateEdits) {
+            try {
+              sessionStorage.setItem(
+                noteStorageKey(data.user_id, data.id),
+                JSON.stringify({ updated_at: data.updated_at, draft: latestDraftRef.current }),
+              )
+            } catch {
+              transferredRecovery = false
+            }
+          }
+          if (transferredRecovery) {
+            clearLocalNewDraftIfOwned(userId, originKey)
+          } else {
+            callbacksRef.current.notify(
+              '浏览器本地暂存空间不足，正在继续尝试将最新编辑同步到云端，请暂勿关闭页面',
+              'error',
+            )
+          }
+
           persistedNoteRef.current = data
           const serverSnap: NoteDraftFields = {
             title: data.title,
@@ -1424,10 +1570,15 @@ function NoteEditor({
             content_md: data.content_md,
           }
           const nextSaved = serializeDraft(serverSnap)
+          savedSnapshotRef.current = nextSaved
+          succeeded = true
+
+          if (!hasNewerCreateEdits) {
+            latestDraftRef.current = serverSnap
+          }
 
           if (mountedRef.current) {
             setSavedSnapshot(nextSaved)
-            savedSnapshotRef.current = nextSaved
             setUpdatedAt(data.updated_at)
             setRecoveredNotice(false)
             // Keep user's in-flight edits intact; only fill auto-derived title if title is still blank
@@ -1439,7 +1590,9 @@ function NoteEditor({
             setSaveState('saved')
           }
           callbacksRef.current.onCreated(data)
-          if (reason === 'manual') callbacksRef.current.notify('已保存新笔记')
+          if (reason === 'manual' && mountedRef.current) {
+            callbacksRef.current.notify('已保存新笔记')
+          }
         } else {
           const updateBody: StudyNoteUpdate = {
             title: resolvedTitle,
@@ -1451,6 +1604,11 @@ function NoteEditor({
             pinned: payloadDraft.pinned,
           }
           const { data } = await api.put<StudyNoteOut>('/api/notes/' + currentPersisted.id, updateBody)
+
+          if (deletedRef.current) {
+            return
+          }
+
           persistedNoteRef.current = data
           const serverSnap: NoteDraftFields = {
             title: data.title,
@@ -1460,35 +1618,105 @@ function NoteEditor({
             content_md: data.content_md,
           }
           const nextSaved = serializeDraft(serverSnap)
+          savedSnapshotRef.current = nextSaved
+          succeeded = true
+
+          const noNewerEdits = serializeDraft(latestDraftRef.current) === payloadSerialized
+          if (noNewerEdits) {
+            latestDraftRef.current = serverSnap
+            clearLocalNoteDraftIfMatches(data.user_id, data.id, payloadSerialized)
+          }
 
           if (mountedRef.current) {
             setSavedSnapshot(nextSaved)
-            savedSnapshotRef.current = nextSaved
             setUpdatedAt(data.updated_at)
             setRecoveredNotice(false)
-            if (serializeDraft(latestDraftRef.current) === payloadSerialized) {
+            if (noNewerEdits) {
               setDraft(serverSnap)
-              try {
-                sessionStorage.removeItem(noteStorageKey(data.user_id, data.id))
-              } catch {
-                /* ignore */
-              }
             }
             setSaveState('saved')
           }
           callbacksRef.current.onUpdated(data)
-          if (reason === 'manual') callbacksRef.current.notify('笔记已保存')
+          if (reason === 'manual' && mountedRef.current) {
+            callbacksRef.current.notify('笔记已保存')
+          }
         }
       } catch (e) {
+        if (!currentPersisted && originKey) {
+          inFlightDraftKeys.delete(originKey)
+        }
         if (mountedRef.current) {
           setSaveState('error')
           setError(errorMessage(e))
+        } else if (!deletedRef.current) {
+          const target = persistedNoteRef.current
+          const expectedSerialized = serializeDraft(latestDraftRef.current)
+          let hasRecoveryBackup = false
+          try {
+            if (target) {
+              const recovered = readLocalNoteDraft(target)
+              if (recovered && serializeDraft(recovered) === expectedSerialized) {
+                hasRecoveryBackup = true
+              }
+            }
+            if (!hasRecoveryBackup && originKey) {
+              const rawNew = sessionStorage.getItem(draftStorageKey(userId))
+              if (rawNew) {
+                const parsed = JSON.parse(rawNew)
+                if (
+                  parsed &&
+                  parsed._draftKey === originKey &&
+                  typeof parsed.title === 'string' &&
+                  typeof parsed.content_md === 'string' &&
+                  typeof parsed.tags === 'string' &&
+                  isValidSubject(parsed.subject)
+                ) {
+                  const candidate: NoteDraftFields = {
+                    title: parsed.title,
+                    subject: parsed.subject,
+                    tags: parsed.tags,
+                    pinned: Boolean(parsed.pinned),
+                    content_md: parsed.content_md,
+                  }
+                  if (serializeDraft(candidate) === expectedSerialized) {
+                    hasRecoveryBackup = true
+                  }
+                }
+              }
+            }
+          } catch {
+            hasRecoveryBackup = false
+          }
+          callbacksRef.current.notify(
+            hasRecoveryBackup
+              ? `刚离开的笔记未能同步至云端（${errorMessage(e)}），未保存修改已暂存在本地，重新打开即可恢复`
+              : `刚离开的笔记未能同步至云端且本地暂存不可用（${errorMessage(e)}），请重新核对笔记内容`,
+            'error',
+          )
         }
       } finally {
         saveInFlightRef.current = false
-        if (requeueSaveRef.current && mountedRef.current && !deletedRef.current) {
-          requeueSaveRef.current = false
-          void saveNote('auto')
+        const pendingReason = queuedSaveReasonRef.current
+        const shouldFlushOnUnmount = flushOnSettleRef.current
+        queuedSaveReasonRef.current = null
+        flushOnSettleRef.current = false
+
+        if (succeeded && !deletedRef.current) {
+          const currentSerialized = serializeDraft(latestDraftRef.current)
+          const hasUnflushedEdits =
+            currentSerialized !== payloadSerialized &&
+            currentSerialized !== savedSnapshotRef.current
+
+          if (mountedRef.current && !confirmingDeleteRef.current && (pendingReason || hasUnflushedEdits)) {
+            void saveNote(pendingReason ?? 'auto')
+          } else if (
+            !mountedRef.current &&
+            persistedNoteRef.current &&
+            (shouldFlushOnUnmount || pendingReason || hasUnflushedEdits) &&
+            hasUnflushedEdits
+          ) {
+            void saveNote('auto')
+          }
         }
       }
     },
@@ -1506,13 +1734,20 @@ function NoteEditor({
     return () => window.clearTimeout(timer)
   }, [busyAction, isDirty, isPersisted, readyForAutoCreate, saveNote, serializedDraft])
 
-  // Flush dirty persisted note quietly if user switches notes before debounce fires
+  // Flush dirty persisted note quietly if user switches notes before debounce fires,
+  // or queue an unmount flush if a save is already in-flight.
   useEffect(() => {
     return () => {
+      if (deletedRef.current) return
+      if (saveInFlightRef.current) {
+        flushOnSettleRef.current = true
+        return
+      }
       const target = persistedNoteRef.current
-      if (!target || deletedRef.current || saveInFlightRef.current) return
+      if (!target) return
       const cur = latestDraftRef.current
-      if (serializeDraft(cur) === savedSnapshotRef.current) return
+      const curSerialized = serializeDraft(cur)
+      if (curSerialized === savedSnapshotRef.current) return
       const resolvedTitle = cur.title.trim() || deriveNoteTitle(cur.content_md, cur.subject)
       const body: StudyNoteUpdate = {
         title: resolvedTitle,
@@ -1525,11 +1760,8 @@ function NoteEditor({
       api
         .put<StudyNoteOut>('/api/notes/' + target.id, body)
         .then(({ data }) => {
-          try {
-            sessionStorage.removeItem(noteStorageKey(data.user_id, data.id))
-          } catch {
-            /* ignore */
-          }
+          if (deletedRef.current) return
+          clearLocalNoteDraftIfMatches(data.user_id, data.id, curSerialized)
           callbacksRef.current.onUpdated(data)
         })
         .catch(() => {
@@ -1643,14 +1875,17 @@ function NoteEditor({
   }
 
   async function handleDelete() {
-    if (busyAction) return
+    if (busyAction || confirmingDeleteRef.current) return
     const target = persistedNoteRef.current
 
     if (!target) {
-      if (!hasRealContent) {
+      if (!hasRealContent && !saveInFlightRef.current) {
+        deletedRef.current = true
+        clearLocalNewDraftIfOwned(userId, originDraftKeyRef.current)
         onDiscardDraft()
         return
       }
+      confirmingDeleteRef.current = true
       const ok = await confirmAction({
         title: '放弃这份草稿？',
         description: '当前草稿尚未保存到云端，放弃后内容将被清空且无法恢复。',
@@ -1658,13 +1893,52 @@ function NoteEditor({
         cancelLabel: '继续编辑',
         tone: 'danger',
       })
-      if (ok) {
-        deletedRef.current = true
-        onDiscardDraft()
+      confirmingDeleteRef.current = false
+      if (!ok) {
+        // Resume pending auto-save if edits remain dirty after canceling discard
+        if (
+          mountedRef.current &&
+          !deletedRef.current &&
+          serializeDraft(latestDraftRef.current) !== savedSnapshotRef.current &&
+          (persistedNoteRef.current || readyForAutoCreate)
+        ) {
+          void saveNote('auto')
+        }
+        return
       }
+      deletedRef.current = true
+      clearLocalNewDraftIfOwned(userId, originDraftKeyRef.current)
+
+      // Reconcile if auto-creation POST resolved while the confirm dialog was open
+      const promoted = persistedNoteRef.current
+      if (promoted) {
+        setBusyAction('delete')
+        setError('')
+        try {
+          await api.delete('/api/notes/' + promoted.id)
+          try {
+            sessionStorage.removeItem(noteStorageKey(promoted.user_id, promoted.id))
+          } catch {
+            /* ignore */
+          }
+          onDeleted(promoted.id, { silent: true })
+          notify('已放弃草稿')
+        } catch (e) {
+          deletedRef.current = false
+          if (mountedRef.current) {
+            setError(errorMessage(e))
+            setBusyAction('')
+          }
+        }
+        return
+      }
+
+      // If auto-create POST is still in-flight, saveNote sees deletedRef.current and cleans it up on settle
+      onDiscardDraft()
       return
     }
 
+    confirmingDeleteRef.current = true
     const ok = await confirmAction({
       title: '删除这篇笔记？',
       description: `「${draft.title.trim() || target.title}」将被永久移除，此操作无法撤销。`,
@@ -1672,6 +1946,7 @@ function NoteEditor({
       cancelLabel: '取消',
       tone: 'danger',
     })
+    confirmingDeleteRef.current = false
     if (!ok) return
 
     setBusyAction('delete')

@@ -1,15 +1,52 @@
 import json
 import uuid
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user, require_student, require_teacher
-from app.models import Answer, AsyncTask, Question, Quiz, Submission, User, utc_now
+from app.models import Answer, AsyncTask, Classroom, ClassroomMember, Question, Quiz, Submission, User, utc_now
 from app.schemas import AnswerOverrideRequest, QuizSubmitRequest
-from app.services.grading import grade_mcq_answer, recalculate_submission_total, record_wrong_or_master
+from app.services.grading import (
+    compute_submission_status,
+    grade_mcq_answer,
+    recalculate_submission_total,
+    record_wrong_or_master,
+)
 
 router = APIRouter(prefix="/api", tags=["Submissions & Grading"])
+
+
+SYSTEM_QUIZ_ORIGINS = frozenset({"AI 错题变式巩固", "AI 自适应题池"})
+
+
+def _teacher_can_access_submission(
+    session: Session,
+    teacher: User,
+    sub: Submission,
+    qz: Optional[Quiz],
+) -> bool:
+    if not qz:
+        return False
+    if qz.teacher_id == teacher.id:
+        return True
+    is_system_quiz = (
+        qz.teacher_id == "system_ai"
+        or (qz.source_origin or "").strip() in SYSTEM_QUIZ_ORIGINS
+    )
+    if is_system_quiz:
+        enrolled = session.exec(
+            select(ClassroomMember.id)
+            .join(Classroom, ClassroomMember.classroom_id == Classroom.id)
+            .where(
+                Classroom.teacher_id == teacher.id,
+                ClassroomMember.student_id == sub.student_id,
+            )
+            .limit(1)
+        ).first()
+        return enrolled is not None
+    return False
 
 
 def _safe_json_list(raw: str) -> list:
@@ -103,8 +140,7 @@ def submit_quiz(
         submitted_at=utc_now(),
     )
     session.add(sub)
-    session.commit()
-    session.refresh(sub)
+    session.flush()
 
     for q in questions:
         raw_ans = ans_map.get(q.id, "")  # type: ignore[arg-type]
@@ -152,6 +188,7 @@ def submit_quiz(
         )
 
     session.commit()
+    session.refresh(sub)
     detail = _format_submission_detail(session, sub)
     detail["grading_task_id"] = grading_task_id
     return detail
@@ -226,8 +263,13 @@ def get_submission_detail(
     sub = session.get(Submission, submission_id)
     if not sub:
         raise HTTPException(status_code=404, detail="测验提交记录不存在")
-    if user.role == "student" and sub.student_id != user.id:
-        raise HTTPException(status_code=403, detail="无权查看其他学生的答题记录")
+    if user.role == "student":
+        if sub.student_id != user.id:
+            raise HTTPException(status_code=403, detail="无权查看其他学生的答题记录")
+    else:
+        qz = session.get(Quiz, sub.quiz_id)
+        if not _teacher_can_access_submission(session, user, sub, qz):
+            raise HTTPException(status_code=403, detail="无权查看其他教师试卷的学生提交记录")
     return _format_submission_detail(session, sub)
 
 
@@ -245,29 +287,35 @@ def override_answer_score(
     if not sub:
         raise HTTPException(status_code=404, detail="所属提交记录不存在")
     qz = session.get(Quiz, sub.quiz_id)
-    if not qz or qz.teacher_id != teacher.id:
+    if not _teacher_can_access_submission(session, teacher, sub, qz):
         raise HTTPException(status_code=403, detail="无权修改其他教师试卷的分数")
 
     if body.override_score > ans.max_score:
         raise HTTPException(status_code=400, detail=f"复核分数不能超过该题满分 {ans.max_score}")
 
-    ans.teacher_override_score = round(body.override_score, 1)
-    ans.is_correct = ans.teacher_override_score >= ans.max_score * 0.6
+    prev_is_correct = ans.is_correct
+    new_score = round(body.override_score, 1)
+    new_is_correct = new_score >= ans.max_score * 0.6
+    ans.teacher_override_score = new_score
+    ans.is_correct = new_is_correct
     if body.teacher_comment:
         ans.ai_feedback = (ans.ai_feedback + "\n" if ans.ai_feedback else "") + f"【教师复核】{body.teacher_comment.strip()}"
     session.add(ans)
 
-    q = session.get(Question, ans.question_id)
-    if q:
-        record_wrong_or_master(session, student_id=sub.student_id, question=q, is_correct=bool(ans.is_correct))
+    if prev_is_correct != new_is_correct:
+        q = session.get(Question, ans.question_id)
+        if q:
+            record_wrong_or_master(session, student_id=sub.student_id, question=q, is_correct=bool(new_is_correct))
 
-    sub.status = "graded"
+    session.flush()
+    sub.status = compute_submission_status(session, sub)
     recalculate_submission_total(session, sub)
     session.commit()
     return {
         "answer_id": ans.id,
         "teacher_override_score": ans.teacher_override_score,
         "submission_id": sub.id,
+        "submission_status": sub.status,
         "new_total_score": sub.total_score,
         "max_score": sub.max_score,
     }

@@ -707,11 +707,13 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                       if (flipped) return
                       const sel = window.getSelection()?.toString()
                       if (sel) return
-                      if ((e.target as HTMLElement).closest('button, a')) return
+                      if ((e.target as HTMLElement | null)?.closest('button, a, input, textarea, select')) return
                       setFlipped(true)
                     }}
                     onKeyDown={(e) => {
-                      if (!flipped && (e.key === 'Enter' || e.key === ' ')) {
+                      if (flipped) return
+                      if ((e.target as HTMLElement | null)?.closest('button, a, input, textarea, select')) return
+                      if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
                         setFlipped(true)
                       }

@@ -1,11 +1,12 @@
 import json
+from pathlib import Path
 import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 
-from app.config import PROJECT_ROOT
+from app.config import settings
 from app.database import get_session
 from app.deps import get_current_user, require_teacher
 from app.llm.providers import get_effective_llm_config
@@ -49,7 +50,29 @@ def _join_tags(tags: list[str]) -> str:
         s = t.strip()
         if s and s not in seen:
             seen.append(s)
-    return ",".join(seen)
+    joined = ",".join(seen)
+    if len(joined) > 500:
+        raise HTTPException(status_code=422, detail="知识点标签总长度不能超过 500 个字符")
+    return joined
+
+
+def _resolve_upload_file(file_rel: Optional[str]) -> Optional[Path]:
+    raw = (file_rel or "").strip()
+    if not raw:
+        return None
+    uploads_root = settings.upload_path.resolve()
+    rel = Path(raw)
+    if rel.is_absolute():
+        candidate = rel.resolve()
+    else:
+        parts = rel.parts
+        if parts and parts[0] == "uploads" and len(parts) > 1:
+            candidate = (uploads_root / Path(*parts[1:])).resolve()
+        else:
+            candidate = (uploads_root / rel).resolve()
+    if not candidate.is_relative_to(uploads_root) or candidate == uploads_root:
+        return None
+    return candidate
 
 
 def _to_summary(r: Resource) -> ResourceSummaryOut:
@@ -84,6 +107,11 @@ def _assert_province(session: Session, code: str) -> str:
     if not session.get(ProvinceProfile, upper):
         raise HTTPException(status_code=400, detail=f"无效的省份代码：{code}")
     return upper
+
+
+def _assert_chapter(session: Session, chapter_id: Optional[int]) -> None:
+    if chapter_id is not None and not session.get(CurriculumChapter, chapter_id):
+        raise HTTPException(status_code=404, detail=f"指定的教材章节不存在：{chapter_id}")
 
 
 @router.get("", response_model=list[ResourceSummaryOut], summary="按省份/学科/类型/知识点筛选学习资源")
@@ -270,6 +298,8 @@ def fetch_url_resource(
     session: Session = Depends(get_session),
 ):
     prov = _assert_province(session, body.province_code)
+    _assert_chapter(session, body.chapter_id)
+    joined_tags = _join_tags(body.knowledge_tags)
     page_title, extracted = fetch_url_article(body.url)
     final_title = (body.title or page_title or "网页抓取学习资料").strip()[:200]
     rec = Resource(
@@ -280,7 +310,7 @@ def fetch_url_resource(
         province_code=prov,
         chapter_id=body.chapter_id,
         source_origin="公开网页一键抓取",
-        knowledge_tags=_join_tags(body.knowledge_tags),
+        knowledge_tags=joined_tags,
         description=body.description.strip() or f"抓取自公开网页：{body.url}",
         source_url=body.url.strip(),
         extracted_text=extracted,
@@ -302,8 +332,7 @@ def generate_ai_study_guide(
     session: Session = Depends(get_session),
 ):
     prov = _assert_province(session, body.province_code)
-    if body.chapter_id is not None and not session.get(CurriculumChapter, body.chapter_id):
-        raise HTTPException(status_code=400, detail=f"指定的教材章节不存在：{body.chapter_id}")
+    _assert_chapter(session, body.chapter_id)
 
     task_id = uuid.uuid4().hex
     payload = body.model_dump()
@@ -349,9 +378,8 @@ def download_resource_file(
     if not row.file_path:
         raise HTTPException(status_code=404, detail="该资源为外链或纯文本录入，无可供下载的物理原文件")
 
-    target = (PROJECT_ROOT / row.file_path).resolve()
-    uploads_root = (PROJECT_ROOT / "uploads").resolve()
-    if uploads_root not in target.parents or not target.exists():
+    target = _resolve_upload_file(row.file_path)
+    if not target or not target.exists():
         raise HTTPException(status_code=404, detail="原文件不存在或已被清理")
 
     return FileResponse(
@@ -385,6 +413,7 @@ async def upload_file_resource(
     if rtype not in VALID_FILE_RESOURCE_TYPES:
         raise HTTPException(status_code=400, detail=f"文件上传仅支持类型：{sorted(VALID_FILE_RESOURCE_TYPES)}")
     prov = _assert_province(session, province_code)
+    joined_tags = _join_tags(_split_tags(knowledge_tags))
 
     cfg = get_effective_llm_config(session, teacher.id)
     rel_path, orig_name, extracted = await save_and_extract_upload(file, cfg=cfg)
@@ -394,7 +423,7 @@ async def upload_file_resource(
         resource_type=rtype,
         subject=sub,
         province_code=prov,
-        knowledge_tags=_join_tags(_split_tags(knowledge_tags)),
+        knowledge_tags=joined_tags,
         description=description.strip(),
         file_path=rel_path,
         original_filename=orig_name,
@@ -418,6 +447,7 @@ def create_text_resource(
     session: Session = Depends(get_session),
 ):
     prov = _assert_province(session, body.province_code)
+    _assert_chapter(session, body.chapter_id)
     rec = Resource(
         teacher_id=teacher.id,
         title=body.title.strip(),
@@ -448,6 +478,7 @@ def create_link_resource(
     session: Session = Depends(get_session),
 ):
     prov = _assert_province(session, body.province_code)
+    _assert_chapter(session, body.chapter_id)
     rec = Resource(
         teacher_id=teacher.id,
         title=body.title.strip(),
@@ -514,13 +545,20 @@ def delete_resource(
         raise HTTPException(status_code=403, detail="仅资源创建者可删除该资源")
 
     file_rel = rec.file_path
+    referencing_quizzes = session.exec(select(Quiz).where(Quiz.resource_id == resource_id)).all()
+    for qz in referencing_quizzes:
+        qz.resource_id = None
+        session.add(qz)
+    session.flush()
+
     session.delete(rec)
     session.commit()
 
     if file_rel:
-        target = (PROJECT_ROOT / file_rel).resolve()
-        uploads_root = (PROJECT_ROOT / "uploads").resolve()
-        if uploads_root in target.parents and target.exists():
-            target.unlink(missing_ok=True)
+        still_used = session.exec(select(Resource.id).where(Resource.file_path == file_rel).limit(1)).first()
+        if not still_used:
+            target = _resolve_upload_file(file_rel)
+            if target and target.is_file():
+                target.unlink(missing_ok=True)
 
     return {"deleted": True, "resource_id": resource_id}

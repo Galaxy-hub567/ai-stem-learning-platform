@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import axios from 'axios'
 import {
   AlertTriangle,
   ArchiveRestore,
@@ -229,6 +230,25 @@ const CONFLICT_RESOLUTION_LABELS: Record<string, string> = {
 }
 
 const VAULT_PAGE_SIZE = 12
+const VAULT_FETCH_BATCH = 200
+
+function isNetworkOrOfflineError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
+  if (axios.isAxiosError(err)) {
+    if (err.response) return false
+    return err.code === 'ERR_NETWORK' || err.code === 'ECONNABORTED' || !err.response
+  }
+  return err instanceof TypeError
+}
+
+function getStatsCountForFilter(stats: VaultStatsOut | null, filter: VaultFilterKind): number | null {
+  if (!stats) return null
+  if (filter === 'all') return stats.total_items
+  if (filter === 'document') {
+    return (stats.by_kind?.document ?? 0) + (stats.by_kind?.textbook_excerpt ?? 0)
+  }
+  return stats.by_kind?.[filter] ?? 0
+}
 
 function isProjectedItem(item: Pick<PersonalVaultItemOut, 'kind' | 'source_type'>): boolean {
   if (item.source_type === 'upload' || item.source_type === 'excerpt') return false
@@ -399,6 +419,11 @@ export default function PersonalVaultPage() {
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const searchComposingRef = useRef(false)
   const searchSeqRef = useRef(0)
+  const drawerReqSeqRef = useRef(0)
+  const vaultLoadSeqRef = useRef(0)
+  const serverOffsetRef = useRef(0)
+  const uploadTitleManualRef = useRef(false)
+  const lastAutoUploadTitleRef = useRef('')
   const uploadFileInputRef = useRef<HTMLInputElement | null>(null)
   const importFileInputRef = useRef<HTMLInputElement | null>(null)
   const itemsRef = useRef<PersonalVaultItemOut[]>([])
@@ -415,6 +440,8 @@ export default function PersonalVaultPage() {
   })
   const [profile, setProfile] = useState<LearnerProfileOut | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadingMoreItems, setLoadingMoreItems] = useState(false)
+  const [hasMoreFromServer, setHasMoreFromServer] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [usingOfflineData, setUsingOfflineData] = useState(false)
 
@@ -494,11 +521,11 @@ export default function PersonalVaultPage() {
       setMirrorSyncError('')
       try {
         const res = await syncOfflineMirror(user.id)
-        setMirrorSyncedAt(res.syncedAt)
-        setMirrorSyncError('')
         const snap = await readOfflineVault(user.id)
+        setMirrorSyncedAt(res.cancelled ? snap.syncedAt : (snap.syncedAt ?? res.syncedAt))
         setMirrorCachedCount(snap.items.length + snap.memories.length)
-        if (!silent) {
+        setMirrorSyncError('')
+        if (!silent && !res.cancelled) {
           notify(`离线镜像已同步（更新 ${res.syncedCount} 条）`)
         }
       } catch (err) {
@@ -516,6 +543,7 @@ export default function PersonalVaultPage() {
 
   const loadVaultAll = useCallback(
     async (opts?: { silent?: boolean }) => {
+      const seq = ++vaultLoadSeqRef.current
       if (!opts?.silent) {
         setLoading(true)
       }
@@ -524,12 +552,13 @@ export default function PersonalVaultPage() {
       try {
         const [itemsRes, statsRes, memRes, profRes] = await Promise.all([
           api.get<PersonalVaultItemOut[] | { items: PersonalVaultItemOut[] }>('/api/vault/items', {
-            params: { limit: 200 },
+            params: { limit: VAULT_FETCH_BATCH, offset: 0 },
           }),
           api.get<VaultStatsOut>('/api/vault/stats').catch(() => null),
           api.get<PersonalMemoryListOut>('/api/personal/memories'),
           api.get<LearnerProfileOut>('/api/personal/profile'),
         ])
+        if (seq !== vaultLoadSeqRef.current) return
 
         const nextItems = Array.isArray(itemsRes.data)
           ? itemsRes.data
@@ -537,8 +566,14 @@ export default function PersonalVaultPage() {
             ? itemsRes.data.items
             : []
 
+        const nextStats = statsRes?.data ?? null
+        serverOffsetRef.current = nextItems.length
+        setHasMoreFromServer(
+          nextItems.length >= VAULT_FETCH_BATCH &&
+            (!nextStats || nextItems.length < nextStats.total_items),
+        )
         setItems(nextItems)
-        setStats(statsRes?.data ?? null)
+        setStats(nextStats)
         setMemories({
           active: Array.isArray(memRes.data?.active) ? memRes.data.active : [],
           candidates: Array.isArray(memRes.data?.candidates) ? memRes.data.candidates : [],
@@ -556,8 +591,12 @@ export default function PersonalVaultPage() {
           setMirrorSyncError('')
         }
       } catch (err) {
+        if (seq !== vaultLoadSeqRef.current) return
         const fallback = await readOfflineVault(user.id)
+        if (seq !== vaultLoadSeqRef.current) return
         if (fallback.items.length > 0 || fallback.memories.length > 0 || fallback.profile) {
+          serverOffsetRef.current = fallback.items.length
+          setHasMoreFromServer(false)
           setItems(fallback.items)
           setMemories(partitionMemories(fallback.memories))
           setProfile(fallback.profile)
@@ -569,7 +608,9 @@ export default function PersonalVaultPage() {
           setLoadError(errorMessage(err))
         }
       } finally {
-        setLoading(false)
+        if (seq === vaultLoadSeqRef.current) {
+          setLoading(false)
+        }
       }
     },
     [triggerMirrorSync, user.id],
@@ -583,6 +624,7 @@ export default function PersonalVaultPage() {
   // Open chunk inspector when deep-linked via /me/vault?item=<id>
   const openItemDrawer = useCallback(
     async (itemId: string, highlightChunkId?: string | null) => {
+      const seq = ++drawerReqSeqRef.current
       setDrawerOpen(true)
       setDrawerLoading(true)
       setDrawerError('')
@@ -592,8 +634,10 @@ export default function PersonalVaultPage() {
         const { data } = await api.get<PersonalVaultItemDetailOut>(
           `/api/vault/items/${encodeURIComponent(itemId)}`,
         )
+        if (seq !== drawerReqSeqRef.current) return
         setDrawerItem(data)
       } catch (err) {
+        if (seq !== drawerReqSeqRef.current) return
         const fallbackItem = itemsRef.current.find((it) => it.id === itemId)
         if (fallbackItem) {
           setDrawerItem({
@@ -620,7 +664,9 @@ export default function PersonalVaultPage() {
           setDrawerError(errorMessage(err))
         }
       } finally {
-        setDrawerLoading(false)
+        if (seq === drawerReqSeqRef.current) {
+          setDrawerLoading(false)
+        }
       }
     },
     [],
@@ -713,13 +759,20 @@ export default function PersonalVaultPage() {
         setSearchOfflineFallback(false)
         setSearching(false)
       } catch (err) {
-        try {
-          await runOfflineFallback()
-        } catch {
-          if (seq !== searchSeqRef.current) return
-          setSearchError(errorMessage(err))
-          setSearching(false)
+        if (seq !== searchSeqRef.current) return
+        if (isNetworkOrOfflineError(err)) {
+          try {
+            await runOfflineFallback()
+            return
+          } catch {
+            if (seq !== searchSeqRef.current) return
+          }
         }
+        setSearchOfflineFallback(false)
+        setSearchHits([])
+        setSearchTotal(0)
+        setSearchError(errorMessage(err))
+        setSearching(false)
       }
     },
     [offline, user.id, usingOfflineData],
@@ -766,6 +819,86 @@ export default function PersonalVaultPage() {
   const offlineMirrorEnabled = profile?.offline_mirror_enabled ?? true
   const readOnlyMode = offline || usingOfflineData
 
+  const expectedFilterTotal = useMemo(() => {
+    const statsCount = !readOnlyMode ? getStatsCountForFilter(stats, filterKind) : null
+    if (statsCount !== null) return Math.max(filteredItems.length, statsCount)
+    return filteredItems.length
+  }, [filteredItems.length, filterKind, readOnlyMode, stats])
+
+  const canLoadMore =
+    filteredItems.length > visibleLimit ||
+    (!readOnlyMode && hasMoreFromServer && (!stats || expectedFilterTotal > visibleItems.length))
+
+  const remainingItemsCount = Math.max(0, expectedFilterTotal - visibleItems.length)
+
+  const handleLoadMoreItems = useCallback(async () => {
+    const nextVisible = visibleLimit + VAULT_PAGE_SIZE
+    setVisibleLimit(nextVisible)
+
+    if (readOnlyMode || !hasMoreFromServer || loadingMoreItems) return
+    if (filteredItems.length >= nextVisible) return
+
+    const loadSeq = vaultLoadSeqRef.current
+    setLoadingMoreItems(true)
+    try {
+      let currentItems = itemsRef.current
+      let nextOffset = serverOffsetRef.current
+      let serverHasMore = true
+      let matchingCount = currentItems.filter((it) => matchesFilterKind(it.kind, filterKind)).length
+
+      // Fetch subsequent backend pages via offset until we satisfy nextVisible or exhaust server items
+      while (matchingCount < nextVisible && serverHasMore) {
+        const { data } = await api.get<PersonalVaultItemOut[] | { items: PersonalVaultItemOut[] }>(
+          '/api/vault/items',
+          {
+            params: { limit: VAULT_FETCH_BATCH, offset: nextOffset },
+          },
+        )
+        if (loadSeq !== vaultLoadSeqRef.current) return
+        const batch = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : []
+        nextOffset += batch.length
+        serverHasMore = batch.length >= VAULT_FETCH_BATCH
+
+        if (batch.length > 0) {
+          const seen = new Set(currentItems.map((it) => it.id))
+          const uniqueAdded = batch.filter((it) => !seen.has(it.id))
+          if (uniqueAdded.length === 0) {
+            serverHasMore = false
+            break
+          }
+          currentItems = [...currentItems, ...uniqueAdded]
+          matchingCount = currentItems.filter((it) => matchesFilterKind(it.kind, filterKind)).length
+        } else {
+          serverHasMore = false
+        }
+      }
+
+      if (loadSeq !== vaultLoadSeqRef.current) return
+      serverOffsetRef.current = nextOffset
+      setItems(currentItems)
+      setHasMoreFromServer(
+        serverHasMore && (!stats || currentItems.length !== stats.total_items),
+      )
+    } catch (err) {
+      if (loadSeq === vaultLoadSeqRef.current) {
+        notify(errorMessage(err), 'error')
+      }
+    } finally {
+      if (loadSeq === vaultLoadSeqRef.current) {
+        setLoadingMoreItems(false)
+      }
+    }
+  }, [
+    filteredItems.length,
+    filterKind,
+    hasMoreFromServer,
+    loadingMoreItems,
+    notify,
+    readOnlyMode,
+    stats,
+    visibleLimit,
+  ])
+
   // Actions: Vault item toggle allow_ai
   const handleToggleItemAllowAi = async (item: PersonalVaultItemOut) => {
     if (readOnlyMode) {
@@ -808,7 +941,26 @@ export default function PersonalVaultPage() {
 
     try {
       await api.delete(`/api/vault/items/${encodeURIComponent(item.id)}`)
+      serverOffsetRef.current = Math.max(0, serverOffsetRef.current - 1)
       setItems((prev) => prev.filter((it) => it.id !== item.id))
+      setSearchHits((prev) => prev.filter((h) => h.item_id !== item.id))
+      setStats((prev) => {
+        if (!prev) return prev
+        const prevKindCount = prev.by_kind?.[item.kind] ?? 0
+        return {
+          ...prev,
+          total_items: Math.max(0, prev.total_items - 1),
+          total_chunks: Math.max(0, prev.total_chunks - (item.chunk_count || 0)),
+          by_kind: {
+            ...prev.by_kind,
+            [item.kind]: Math.max(0, prevKindCount - 1),
+          },
+        }
+      })
+      void api
+        .get<VaultStatsOut>('/api/vault/stats')
+        .then(({ data }) => setStats(data))
+        .catch(() => {})
       if (drawerItem?.id === item.id) {
         setDrawerOpen(false)
         setDrawerItem(null)
@@ -838,10 +990,26 @@ export default function PersonalVaultPage() {
   const resetAddForm = () => {
     setUploadFile(null)
     setUploadTitle('')
+    uploadTitleManualRef.current = false
+    lastAutoUploadTitleRef.current = ''
     setExcerptTitle('')
     setExcerptContent('')
     setAddSubject('none')
     setAddAllowAi(true)
+  }
+
+  const applySelectedUploadFile = (file: File) => {
+    const nextAutoTitle = file.name.replace(/\.[^.]+$/, '')
+    setUploadFile(file)
+    if (
+      !uploadTitleManualRef.current ||
+      !uploadTitle.trim() ||
+      uploadTitle === lastAutoUploadTitleRef.current
+    ) {
+      setUploadTitle(nextAutoTitle)
+      lastAutoUploadTitleRef.current = nextAutoTitle
+      uploadTitleManualRef.current = false
+    }
   }
 
   const handleDropFile = (e: DragEvent<HTMLDivElement>) => {
@@ -849,20 +1017,14 @@ export default function PersonalVaultPage() {
     setUploadDragging(false)
     const file = e.dataTransfer.files?.[0]
     if (file) {
-      setUploadFile(file)
-      if (!uploadTitle.trim()) {
-        setUploadTitle(file.name.replace(/\.[^.]+$/, ''))
-      }
+      applySelectedUploadFile(file)
     }
   }
 
   const handleSelectUploadFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (file) {
-      setUploadFile(file)
-      if (!uploadTitle.trim()) {
-        setUploadTitle(file.name.replace(/\.[^.]+$/, ''))
-      }
+      applySelectedUploadFile(file)
     }
     e.target.value = ''
   }
@@ -1181,6 +1343,7 @@ export default function PersonalVaultPage() {
           <input
             ref={searchInputRef}
             type="search"
+            maxLength={300}
             value={query}
             aria-label="检索个人知识库与 AI 记忆"
             placeholder="检索我的私有资料、笔记、错题与 AI 记忆…"
@@ -1377,7 +1540,7 @@ export default function PersonalVaultPage() {
                   记忆与画像 ↓
                 </a>
                 <span className="vault-section-meta">
-                  {items.length} 份资料 · {totalChunks} 片段
+                  {!readOnlyMode && stats ? Math.max(stats.total_items, items.length) : items.length} 份资料 · {totalChunks} 片段
                 </span>
               </div>
             </div>
@@ -1526,15 +1689,27 @@ export default function PersonalVaultPage() {
                     ? '上传讲义、试卷、公式摘录，或者平时记的笔记与错题，都会自动收进这里。'
                     : '可以切换其他分类，或直接导入一份新的学习资料。'}
                 </span>
-                {!readOnlyMode && (filterKind === 'all' || filterKind === 'document') && (
+                {!readOnlyMode && hasMoreFromServer && expectedFilterTotal > 0 ? (
                   <TactileButton
-                    variant="primary"
+                    variant="outline"
                     size="sm"
-                    iconLeft={<Plus size={14} />}
-                    onClick={() => setAddOpen(true)}
+                    loading={loadingMoreItems}
+                    onClick={() => void handleLoadMoreItems()}
                   >
-                    导入私有资料
+                    加载更多条目（还有 {expectedFilterTotal} 条）
                   </TactileButton>
+                ) : (
+                  !readOnlyMode &&
+                  (filterKind === 'all' || filterKind === 'document') && (
+                    <TactileButton
+                      variant="primary"
+                      size="sm"
+                      iconLeft={<Plus size={14} />}
+                      onClick={() => setAddOpen(true)}
+                    >
+                      导入私有资料
+                    </TactileButton>
+                  )
                 )}
               </div>
             ) : (
@@ -1626,14 +1801,17 @@ export default function PersonalVaultPage() {
                     </article>
                   )
                 })}
-                {filteredItems.length > visibleLimit && (
+                {canLoadMore && (
                   <div className="vault-load-more">
                     <TactileButton
                       variant="outline"
                       size="sm"
-                      onClick={() => setVisibleLimit((prev) => prev + VAULT_PAGE_SIZE)}
+                      loading={loadingMoreItems}
+                      onClick={() => void handleLoadMoreItems()}
                     >
-                      展开更多条目（还有 {filteredItems.length - visibleLimit} 条）
+                      {remainingItemsCount > 0
+                        ? `展开更多条目（还有 ${remainingItemsCount} 条）`
+                        : '加载更多条目'}
                     </TactileButton>
                   </div>
                 )}
@@ -2165,7 +2343,13 @@ export default function PersonalVaultPage() {
       {/* Chunk Inspector SpatialDrawer */}
       <SpatialDrawer
         open={drawerOpen}
-        onOpenChange={setDrawerOpen}
+        onOpenChange={(next) => {
+          setDrawerOpen(next)
+          if (!next) {
+            drawerReqSeqRef.current += 1
+            setDrawerLoading(false)
+          }
+        }}
         direction="right"
         title={drawerItem ? <MathText text={drawerItem.title} /> : '查看资料片段'}
         description={
@@ -2361,7 +2545,12 @@ export default function PersonalVaultPage() {
                   className="vault-input"
                   placeholder="留空则默认使用文件名"
                   value={uploadTitle}
-                  onChange={(e) => setUploadTitle(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    setUploadTitle(next)
+                    uploadTitleManualRef.current =
+                      next.trim().length > 0 && next !== lastAutoUploadTitleRef.current
+                  }}
                 />
               </div>
             </div>

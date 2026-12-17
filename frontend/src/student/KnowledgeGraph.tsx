@@ -250,8 +250,8 @@ function ExtractFilesModal({
   function pickFile(next?: File | null) {
     if (!next) return
     setErr('')
-    const prevBase = selectedFile?.name.replace(/\.[^.]+$/, '') || ''
-    const nextBase = next.name.replace(/\.[^.]+$/, '')
+    const prevBase = selectedFile?.name.replace(/\.[^.]+$/, '').slice(0, 120) || ''
+    const nextBase = next.name.replace(/\.[^.]+$/, '').slice(0, 120)
     if (!title || title === prevBase) {
       setTitle(nextBase)
     }
@@ -292,15 +292,35 @@ function ExtractFilesModal({
     }
   }
 
+  const EXTRACT_TITLE_MIN = 2
+  const EXTRACT_TITLE_MAX = 120
+  const EXTRACT_CONTENT_MIN = 20
+  const EXTRACT_CONTENT_MAX = 200_000
+
+  const trimmedTitle = title.trim()
+  const trimmedContent = content.trim()
+  const textExtractInvalid =
+    trimmedTitle.length < EXTRACT_TITLE_MIN ||
+    trimmedTitle.length > EXTRACT_TITLE_MAX ||
+    trimmedContent.length < EXTRACT_CONTENT_MIN ||
+    trimmedContent.length > EXTRACT_CONTENT_MAX
+
   async function submitText(e: React.FormEvent) {
     e.preventDefault()
-    if (!title.trim() || content.trim().length < 20) return
+    if (trimmedTitle.length < EXTRACT_TITLE_MIN || trimmedTitle.length > EXTRACT_TITLE_MAX) {
+      setErr(`专题标题需为 ${EXTRACT_TITLE_MIN}–${EXTRACT_TITLE_MAX} 个字符`)
+      return
+    }
+    if (trimmedContent.length < EXTRACT_CONTENT_MIN || trimmedContent.length > EXTRACT_CONTENT_MAX) {
+      setErr(`正文内容需为 ${EXTRACT_CONTENT_MIN}–${EXTRACT_CONTENT_MAX.toLocaleString()} 个字符`)
+      return
+    }
     setBusy(true)
     setErr('')
     try {
       const { data } = await api.post<{ added_nodes: number; added_edges: number }>(
         '/api/harness/extract-text',
-        { title: title.trim(), subject, content: content.trim() },
+        { title: trimmedTitle, subject, content: trimmedContent },
         { timeout: 180000 },
       )
       notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条关联，已收录到知识图谱`)
@@ -410,6 +430,7 @@ function ExtractFilesModal({
             </label>
             <input
               className="field w-full text-[14.5px]"
+              maxLength={EXTRACT_TITLE_MAX}
               placeholder="专题名称（选填，默认取文件名）"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -436,18 +457,27 @@ function ExtractFilesModal({
             <input
               className="field w-full text-sm"
               required
-              placeholder="专题标题（如：电磁感应双杆模型笔记）"
+              minLength={EXTRACT_TITLE_MIN}
+              maxLength={EXTRACT_TITLE_MAX}
+              placeholder="专题标题（2–120 字，如：电磁感应双杆模型笔记）"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value)
+                if (err) setErr('')
+              }}
             />
             <textarea
               className="field w-full text-sm"
               rows={6}
               required
-              minLength={20}
-              placeholder="粘贴你的笔记、公式总结或错题复盘（至少 20 字）…"
+              minLength={EXTRACT_CONTENT_MIN}
+              maxLength={EXTRACT_CONTENT_MAX}
+              placeholder="粘贴你的笔记、公式总结或错题复盘（20–200,000 字）…"
               value={content}
-              onChange={(e) => setContent(e.target.value)}
+              onChange={(e) => {
+                setContent(e.target.value)
+                if (err) setErr('')
+              }}
             />
             {err && <ErrorNotice error={err} />}
             <div className="flex justify-end gap-2 pt-1">
@@ -459,7 +489,7 @@ function ExtractFilesModal({
                 variant="primary"
                 size="sm"
                 loading={busy}
-                disabled={content.trim().length < 20 || !title.trim()}
+                disabled={textExtractInvalid}
                 iconLeft={<Sparkles size={14} />}
               >
                 {busy ? '正在提炼脉络…' : '提炼并收录到图谱'}

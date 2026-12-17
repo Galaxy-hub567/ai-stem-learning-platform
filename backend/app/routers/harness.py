@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 import threading
 import time
 from typing import Literal, Optional
@@ -9,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
+from app.config import settings
 from app.database import get_session
 from app.deps import get_current_user
 from app.llm.providers import get_effective_llm_config
@@ -503,18 +505,24 @@ async def extract_file_to_graph(
     if sub not in {"math", "physics", "chemistry"}:
         sub = "physics"
     cfg = get_effective_llm_config(db, user.id)
-    _, orig_name, extracted_text = await save_and_extract_upload(file, cfg=cfg)
-    cluster_title = title.strip() or orig_name.rsplit(".", 1)[0]
-    return run_extraction_pipeline(
-        db,
-        cfg,
-        user_id=user.id,
-        subject=sub,
-        cluster_label=cluster_title,
-        source_type="file",
-        source_ref=orig_name,
-        prose_text=extracted_text,
-    )
+    rel_path, orig_name, extracted_text = await save_and_extract_upload(file, cfg=cfg)
+    try:
+        cluster_title = title.strip() or orig_name.rsplit(".", 1)[0]
+        return run_extraction_pipeline(
+            db,
+            cfg,
+            user_id=user.id,
+            subject=sub,
+            cluster_label=cluster_title,
+            source_type="file",
+            source_ref=orig_name,
+            prose_text=extracted_text,
+        )
+    finally:
+        if rel_path:
+            (settings.upload_path.parent / rel_path).unlink(missing_ok=True)
+            alt_path = settings.upload_path / Path(rel_path).name
+            alt_path.unlink(missing_ok=True)
 
 
 @router.post("/extract-text", summary="粘贴文本/讲义直接抽取命题推理链到个人星图")

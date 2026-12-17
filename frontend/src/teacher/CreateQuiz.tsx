@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bot,
   ClipboardCopy,
@@ -196,10 +196,20 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
     }
   }
 
+  const fileReadSeqRef = useRef(0)
+
+  useEffect(() => {
+    return () => {
+      fileReadSeqRef.current += 1
+    }
+  }, [])
+
   async function loadLocalFile(file?: File) {
     if (!file || busy) return
+    const seq = ++fileReadSeqRef.current
     try {
       const text = await file.text()
+      if (seq !== fileReadSeqRef.current) return
       if (text.length > 200000) {
         setError('文件内容超过 200,000 字符上限，请拆分后分批导入。')
         return
@@ -210,6 +220,7 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
       if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 200))
       setError('')
     } catch (e) {
+      if (seq !== fileReadSeqRef.current) return
       setError('读取本地文件失败：' + errorMessage(e))
     }
   }
@@ -468,7 +479,10 @@ export default function CreateQuiz({ initial, close, created, queued }: Props) {
                 disabled={busy}
                 className="field font-mono text-caption"
                 value={bulkContent}
-                onChange={(e) => setBulkContent(e.target.value)}
+                onChange={(e) => {
+                  fileReadSeqRef.current += 1
+                  setBulkContent(e.target.value)
+                }}
                 placeholder={
                   bulkFormat === 'csv'
                     ? 'q_type,stem,option_a,option_b,option_c,option_d,answer,explanation,knowledge_point,difficulty,max_score,rubric'

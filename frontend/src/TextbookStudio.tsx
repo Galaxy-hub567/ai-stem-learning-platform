@@ -25,7 +25,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { api, errorMessage } from './api'
+import { api, canonicalServerKey, errorMessage, getActiveBaseUrl } from './api'
 import {
   ErrorNotice,
   Empty,
@@ -323,11 +323,12 @@ function ImportChatGPTModal({
 }
 
 type ReadingPlace = { bookId: number; index: number; chapter: string }
-const readingKey = (userId: string) => 'orrery:textbooks:last:' + userId
+const readingKey = (userId: string, baseUrl: string = getActiveBaseUrl()) =>
+  `orrery:textbooks:last:${canonicalServerKey(baseUrl)}:${userId}`
 
-function lastRead(userId: string): ReadingPlace | null {
+function lastRead(userId: string, baseUrl: string = getActiveBaseUrl()): ReadingPlace | null {
   try {
-    const place = JSON.parse(localStorage.getItem(readingKey(userId)) || 'null')
+    const place = JSON.parse(localStorage.getItem(readingKey(userId, baseUrl)) || 'null')
     return Number.isInteger(place?.bookId) && Number.isInteger(place.index) && typeof place.chapter === 'string'
       ? place : null
   } catch {
@@ -418,9 +419,12 @@ export default function TextbookStudio() {
     set({ ...shelf, book: String(b.id), chapter: String(index) })
   }
 
-  if (id > 0) return <Reader key={user.id + ':' + id} id={id} back={() => set(shelf)} />
+  const activeBaseUrl = getActiveBaseUrl()
+  if (id > 0) {
+    return <Reader key={`${canonicalServerKey(activeBaseUrl)}:${user.id}:${id}`} id={id} back={() => set(shelf)} />
+  }
 
-  const place = lastRead(user.id)
+  const place = lastRead(user.id, activeBaseUrl)
   const recent = place && books.data?.find((b) => b.id === place.bookId && place.index < b.chapter_count)
   return (
     <div className="textbook-library stack">
@@ -485,15 +489,16 @@ function Reader({ id, back }: { id: number; back: () => void }) {
   const chapter = b?.chapters.find((c) => c.index === Number(params.get('chapter'))) ?? b?.chapters[0]
   const provName = provinces.find((p) => p.code === user.province_code)?.name || user.province_code
 
+  const activeBaseUrl = getActiveBaseUrl()
   useEffect(() => {
     if (!chapter || analyzing) return
     const place: ReadingPlace = { bookId: id, index: chapter.index, chapter: chapter.title }
     try {
-      localStorage.setItem(readingKey(user.id), JSON.stringify(place))
+      localStorage.setItem(readingKey(user.id, activeBaseUrl), JSON.stringify(place))
     } catch {
       // Private browsing may disallow persistent bookmarks.
     }
-  }, [id, user.id, chapter, analyzing])
+  }, [id, user.id, activeBaseUrl, chapter, analyzing])
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {

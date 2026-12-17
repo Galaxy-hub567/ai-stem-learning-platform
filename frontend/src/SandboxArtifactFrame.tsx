@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
   ChevronDown,
@@ -58,6 +58,7 @@ export default function SandboxArtifactFrame({
   allowRefine = true,
   onClose,
   onShare,
+  onArtifactChange,
   bare = false,
   embedded = false,
 }: {
@@ -66,11 +67,14 @@ export default function SandboxArtifactFrame({
   allowRefine?: boolean
   onClose?: () => void
   onShare?: () => void | Promise<void>
+  onArtifactChange?: (next: SandboxArtifact) => void
   bare?: boolean
   embedded?: boolean
 }) {
   const { notify } = useWorkspace()
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const recordAckTimerRef = useRef<number | null>(null)
+  const recordTimeoutRef = useRef<number | null>(null)
   const isFrameless = bare || embedded
   const [artifact, setArtifact] = useState<SandboxArtifact>(initialArtifact)
   const [height, setHeight] = useState(isFrameless ? 440 : 500)
@@ -82,10 +86,36 @@ export default function SandboxArtifactFrame({
   const [refining, setRefining] = useState(false)
 
   const hardenedHtml = useMemo(() => hardenSandboxHtml(artifact.html), [artifact.html])
+  const browserSupportsRecording =
+    typeof window !== 'undefined' &&
+    typeof MediaRecorder !== 'undefined' &&
+    typeof HTMLCanvasElement !== 'undefined' &&
+    typeof HTMLCanvasElement.prototype.captureStream === 'function'
+  const hasRecordBridge = /zhixu:record_video|__zhixuBridgeReady/.test(artifact.html || '')
+  const canRecordVideo = browserSupportsRecording && hasRecordBridge
+
+  const clearRecordTimers = useCallback(() => {
+    if (recordAckTimerRef.current !== null) {
+      window.clearTimeout(recordAckTimerRef.current)
+      recordAckTimerRef.current = null
+    }
+    if (recordTimeoutRef.current !== null) {
+      window.clearTimeout(recordTimeoutRef.current)
+      recordTimeoutRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
     setArtifact(initialArtifact)
   }, [initialArtifact])
+
+  useEffect(() => {
+    clearRecordTimers()
+    setRecording(false)
+    return () => {
+      clearRecordTimers()
+    }
+  }, [artifact.html, clearRecordTimers])
 
   useEffect(() => {
     function onMessage(ev: MessageEvent) {
@@ -96,7 +126,13 @@ export default function SandboxArtifactFrame({
         const minH = isFrameless ? 340 : 400
         const maxH = isFrameless ? 560 : 780
         setHeight(Math.max(minH, Math.min(maxH, Math.round(msg.height + 8))))
+      } else if (msg.type === 'zhixu:record_started') {
+        if (recordAckTimerRef.current !== null) {
+          window.clearTimeout(recordAckTimerRef.current)
+          recordAckTimerRef.current = null
+        }
       } else if (msg.type === 'zhixu:record_done' && typeof msg.dataUrl === 'string') {
+        clearRecordTimers()
         setRecording(false)
         const a = document.createElement('a')
         a.href = msg.dataUrl
@@ -106,20 +142,42 @@ export default function SandboxArtifactFrame({
         a.remove()
         notify('WebM 讲解视频已录制并开始下载')
       } else if (msg.type === 'zhixu:record_error') {
+        clearRecordTimers()
         setRecording(false)
         notify(String(msg.error || '视频录制失败'), 'error')
       }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [artifact.title, isFrameless, notify])
+  }, [artifact.title, clearRecordTimers, isFrameless, notify])
 
   function triggerRecordVideo() {
     if (recording || !iframeRef.current?.contentWindow) return
+    if (!browserSupportsRecording) {
+      notify('当前浏览器不支持 WebM 画布视频录制', 'error')
+      return
+    }
+    if (!hasRecordBridge) {
+      notify('当前演示模型未提供画布录制支持，可改为导出源码', 'error')
+      return
+    }
+    clearRecordTimers()
     setRecording(true)
     const duration = Math.max(5, Math.min(18, artifact.duration || 9))
     notify(`正在实时录制 ${duration} 秒 WebM 视频，请稍候…`)
     iframeRef.current.contentWindow.postMessage({ type: 'zhixu:record_video', duration }, '*')
+
+    recordAckTimerRef.current = window.setTimeout(() => {
+      clearRecordTimers()
+      setRecording(false)
+      notify('当前演示未响应录制请求，请确认画布已加载或改为导出源码', 'error')
+    }, 3000)
+
+    recordTimeoutRef.current = window.setTimeout(() => {
+      clearRecordTimers()
+      setRecording(false)
+      notify('视频录制超时，请重试或导出源码查看', 'error')
+    }, (duration + 12) * 1000)
   }
 
   function downloadSourceFile() {
@@ -159,6 +217,7 @@ export default function SandboxArtifactFrame({
         { timeout: 180000 },
       )
       setArtifact(data)
+      onArtifactChange?.(data)
       setShowCode(false)
       setRefineText('')
       notify('已根据你的建议更新实验模型')
@@ -237,9 +296,15 @@ export default function SandboxArtifactFrame({
             <button
               type="button"
               className={action}
-              disabled={recording || refining}
+              disabled={recording || refining || !canRecordVideo}
               onClick={triggerRecordVideo}
-              title="录制并下载 WebM 演示视频"
+              title={
+                !browserSupportsRecording
+                  ? '当前浏览器不支持 WebM 视频录制'
+                  : !hasRecordBridge
+                    ? '当前演示不支持画布视频录制'
+                    : '录制并下载 WebM 演示视频'
+              }
             >
               <Film size={13} />
               <span>{recording ? '录制中…' : '导出视频'}</span>

@@ -27,6 +27,7 @@ from app.llm.validator import extract_and_parse_json
 from app.services.file_parser import (
     _extract_pdf_text,
     _ocr_images_waterfall,
+    _raw_text_len,
     _render_pdf_pages_to_jpeg,
 )
 
@@ -111,14 +112,23 @@ async def ocr_exam_upload(
     """
     from pathlib import Path
 
+    from app.config import settings as _settings
+
     filename = Path(file.filename or "exam.png").name
     ext = Path(filename).suffix.lower()
-    raw = await file.read()
+    max_bytes = _settings.max_upload_mb * 1024 * 1024 if _settings.max_upload_mb > 0 else None
+    buf = bytearray()
+    chunk_size = 1024 * 1024  # 1 MiB chunks
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        if max_bytes is not None and len(buf) + len(chunk) > max_bytes:
+            raise HTTPException(status_code=413, detail=f"文件体积超过 {_settings.max_upload_mb} MB 限制")
+        buf.extend(chunk)
+    raw = bytes(buf)
     if not raw:
         raise HTTPException(status_code=400, detail="上传文件为空")
-    from app.config import settings as _settings
-    if _settings.max_upload_mb > 0 and len(raw) > _settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(status_code=413, detail=f"文件体积超过 {_settings.max_upload_mb} MB 限制")
 
     # Path A: PDF upload (native pypdf -> optional external MinerU adapter)
     if ext == ".pdf":
@@ -132,7 +142,7 @@ async def ocr_exam_upload(
                 "questions": qs,
             }
         extracted = _extract_pdf_text(raw)
-        if len(extracted) >= 40:
+        if _raw_text_len(extracted) >= 40:
             qs = split_exam_questions(extracted)
             return {
                 "filename": filename,
@@ -143,7 +153,7 @@ async def ocr_exam_upload(
         page_imgs = _render_pdf_pages_to_jpeg(raw)
         if page_imgs:
             ocr_text = _ocr_images_waterfall(page_imgs, cfg=cfg)
-            if len(ocr_text) >= 20:
+            if _raw_text_len(ocr_text) >= 20:
                 qs = split_exam_questions(ocr_text)
                 return {
                     "filename": filename,
@@ -199,13 +209,15 @@ async def ocr_exam_upload(
             subj = str(q.get("subject") or "").strip().lower()
             if subj not in {"math", "physics", "chemistry"}:
                 subj = subject_hint if subject_hint in {"math", "physics", "chemistry"} else guess_stem_subject(q_md)
+            raw_formulas = q.get("formulas")
+            formulas = [str(f) for f in raw_formulas[:8]] if isinstance(raw_formulas, list) else []
             norm_qs.append(
                 {
                     "index": idx,
                     "subject": subj,
                     "title": str(q.get("title") or q_md.splitlines()[0][:50]).strip(),
                     "question_md": q_md,
-                    "formulas": [str(f) for f in (q.get("formulas") or [])[:8]],
+                    "formulas": formulas,
                 }
             )
         if norm_qs:

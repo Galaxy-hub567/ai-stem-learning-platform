@@ -115,10 +115,13 @@ def update_note(
         note.title = body.title.strip()
     if body.subject is not None:
         note.subject = body.subject
-    if body.chapter_id is not None:
-        if not session.get(CurriculumChapter, body.chapter_id):
-            raise HTTPException(status_code=400, detail="关联的教材章节不存在")
-        note.chapter_id = body.chapter_id
+    if "chapter_id" in body.model_fields_set:
+        if body.chapter_id is None:
+            note.chapter_id = None
+        else:
+            if not session.get(CurriculumChapter, body.chapter_id):
+                raise HTTPException(status_code=400, detail="关联的教材章节不存在")
+            note.chapter_id = body.chapter_id
     if body.content_md is not None:
         note.content_md = body.content_md
     if body.tags is not None:

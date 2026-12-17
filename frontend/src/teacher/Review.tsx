@@ -116,10 +116,14 @@ export default function Review() {
   const [comment, setComment] = useState('')
   const [checkedSteps, setCheckedSteps] = useState<number[]>([])
   const [allowMcqOverride, setAllowMcqOverride] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [savingKey, setSavingKey] = useState<string | null>(null)
   const [saveError, setSaveError] = useState('')
 
   const scoreFieldRef = useRef<HTMLInputElement | null>(null)
+  const activeSubIdRef = useRef(0)
+  const activePaperSubIdRef = useRef(0)
+  const activeAnswerIdRef = useRef(0)
+  const inFlightKeysRef = useRef<Set<string>>(new Set())
 
   const quizzesReq = useLoad(
     async () =>
@@ -216,11 +220,24 @@ export default function Review() {
       if (!detailReq.loading) setPaper(null)
       return
     }
+    if (activeSubId > 0 && detailReq.data.submission_id !== activeSubId) {
+      return
+    }
     setPaper(detailReq.data)
     setActiveQIndex(defaultQuestionIndex(detailReq.data.answers))
-  }, [detailReq.data, detailReq.loading])
+  }, [activeSubId, detailReq.data, detailReq.loading])
 
-  const activeAnswer = paper?.answers[activeQIndex] ?? null
+  const paperMatchesActive = Boolean(paper && activeSubId > 0 && paper.submission_id === activeSubId)
+  const switchingPaper = detailReq.loading || (activeSubId > 0 && !paperMatchesActive)
+  const activeAnswer = paperMatchesActive ? (paper?.answers[activeQIndex] ?? null) : null
+  activeSubIdRef.current = activeSubId
+  activePaperSubIdRef.current = paperMatchesActive ? (paper?.submission_id ?? 0) : 0
+  activeAnswerIdRef.current = activeAnswer?.answer_id ?? 0
+  const activeSaveKey =
+    paperMatchesActive && paper && activeAnswer
+      ? `${paper.submission_id}:${activeAnswer.answer_id}`
+      : null
+  const saving = Boolean(activeSaveKey && savingKey === activeSaveKey)
 
   // Sync grading form whenever the active question changes
   useEffect(() => {
@@ -277,7 +294,8 @@ export default function Review() {
   const nudgeScore = useCallback(
     (delta: number) => {
       if (!activeAnswer) return
-      const current = Number(scoreInput)
+      const trimmed = scoreInput.trim()
+      const current = trimmed === '' ? NaN : Number(trimmed)
       const base = Number.isFinite(current) ? current : activeAnswer.score
       const next = Math.min(activeAnswer.max_score, Math.max(0, Number((base + delta).toFixed(1))))
       setScoreInput(String(next))
@@ -287,17 +305,31 @@ export default function Review() {
 
   const submitOverride = useCallback(
     async (advanceNext: boolean) => {
-      if (!activeAnswer || !paper || saving) return
-      const parsed = Number(scoreInput)
-      if (!Number.isFinite(parsed) || parsed < 0 || parsed > activeAnswer.max_score) {
-        setSaveError(`复核分数需在 0 至 ${activeAnswer.max_score} 分之间。`)
+      if (detailReq.loading || !activeAnswer || !paper || paper.submission_id !== activeSubId) return
+      const targetSubmissionId = paper.submission_id
+      const targetAnswerId = activeAnswer.answer_id
+      const reqKey = `${targetSubmissionId}:${targetAnswerId}`
+      if (inFlightKeysRef.current.has(reqKey)) return
+
+      const rawScore = scoreInput.trim()
+      if (!rawScore) {
+        setSaveError(`请输入 0 至 ${activeAnswer.max_score} 之间的复核分数。`)
+        scoreFieldRef.current?.focus()
         return
       }
-      setSaving(true)
+      const parsed = Number(rawScore)
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > activeAnswer.max_score) {
+        setSaveError(`复核分数需在 0 至 ${activeAnswer.max_score} 分之间。`)
+        scoreFieldRef.current?.focus()
+        return
+      }
+
+      inFlightKeysRef.current.add(reqKey)
+      setSavingKey(reqKey)
       setSaveError('')
       try {
         const trimmedComment = comment.trim()
-        const { data } = await api.put<ScoreUpdate>('/api/answers/' + activeAnswer.answer_id + '/override', {
+        const { data } = await api.put<ScoreUpdate>('/api/answers/' + targetAnswerId + '/override', {
           override_score: parsed,
           teacher_comment: trimmedComment || null,
         })
@@ -306,36 +338,9 @@ export default function Review() {
           ? Math.round((data.new_total_score / data.max_score) * 1000) / 10
           : 0
 
-        setPaper((prev) =>
-          prev
-            ? {
-                ...prev,
-                total_score: data.new_total_score,
-                status: 'graded',
-                accuracy_pct: newPct,
-                answers: prev.answers.map((a) =>
-                  a.answer_id === data.answer_id
-                    ? {
-                        ...a,
-                        score: data.teacher_override_score,
-                        teacher_override_score: data.teacher_override_score,
-                        is_correct: data.teacher_override_score >= a.max_score * 0.6,
-                        ai_feedback: [
-                          a.ai_feedback,
-                          trimmedComment ? '【教师复核】' + trimmedComment : '',
-                        ]
-                          .filter(Boolean)
-                          .join('\n'),
-                      }
-                    : a,
-                ),
-              }
-            : prev,
-        )
-
         setSubmissions((prev) =>
           prev.map((s) =>
-            s.submission_id === paper.submission_id
+            s.submission_id === targetSubmissionId
               ? {
                   ...s,
                   total_score: data.new_total_score,
@@ -346,11 +351,48 @@ export default function Review() {
           ),
         )
 
-        setScoreInput(String(data.teacher_override_score))
-        setComment('')
+        const stillSameSubmission =
+          activeSubIdRef.current === targetSubmissionId &&
+          activePaperSubIdRef.current === targetSubmissionId
+        const stillSameAnswer = stillSameSubmission && activeAnswerIdRef.current === targetAnswerId
+
+        if (stillSameSubmission) {
+          setPaper((prev) =>
+            prev && prev.submission_id === targetSubmissionId
+              ? {
+                  ...prev,
+                  total_score: data.new_total_score,
+                  status: 'graded',
+                  accuracy_pct: newPct,
+                  answers: prev.answers.map((a) =>
+                    a.answer_id === data.answer_id
+                      ? {
+                          ...a,
+                          score: data.teacher_override_score,
+                          teacher_override_score: data.teacher_override_score,
+                          is_correct: data.teacher_override_score >= a.max_score * 0.6,
+                          ai_feedback: [
+                            a.ai_feedback,
+                            trimmedComment ? '【教师复核】' + trimmedComment : '',
+                          ]
+                            .filter(Boolean)
+                            .join('\n'),
+                        }
+                      : a,
+                  ),
+                }
+              : prev,
+          )
+        }
+
+        if (stillSameAnswer) {
+          setScoreInput(String(data.teacher_override_score))
+          setComment('')
+        }
+
         notify(`已复核，总分更新为 ${data.new_total_score} / ${data.max_score} 分`)
 
-        if (advanceNext) {
+        if (advanceNext && stillSameSubmission) {
           if (hasNextSub) {
             const nextItem = filteredSubmissions[activeSubIndex + 1]
             if (nextItem) selectSubmission(nextItem.submission_id)
@@ -359,9 +401,18 @@ export default function Review() {
           }
         }
       } catch (e) {
-        setSaveError(errorMessage(e))
+        const msg = errorMessage(e)
+        if (
+          activeSubIdRef.current === targetSubmissionId &&
+          activeAnswerIdRef.current === targetAnswerId
+        ) {
+          setSaveError(msg)
+        } else {
+          notify(msg, 'error')
+        }
       } finally {
-        setSaving(false)
+        inFlightKeysRef.current.delete(reqKey)
+        setSavingKey((cur) => (cur === reqKey ? null : cur))
       }
     },
     [
@@ -370,9 +421,10 @@ export default function Review() {
       comment,
       filteredSubmissions,
       hasNextSub,
+      activeSubId,
+      detailReq.loading,
       notify,
       paper,
-      saving,
       scoreInput,
       selectSubmission,
     ],
@@ -390,7 +442,7 @@ export default function Review() {
       )
 
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-        if (activeAnswer && (activeAnswer.q_type === 'short' || allowMcqOverride)) {
+        if (!switchingPaper && activeAnswer && (activeAnswer.q_type === 'short' || allowMcqOverride)) {
           event.preventDefault()
           void submitOverride(true)
         }
@@ -410,12 +462,12 @@ export default function Review() {
           goPrevSub()
         }
       } else if (event.key === ']') {
-        if (paper && activeQIndex < paper.answers.length - 1) {
+        if (!switchingPaper && paper && activeQIndex < paper.answers.length - 1) {
           event.preventDefault()
           setActiveQIndex((i) => Math.min(paper.answers.length - 1, i + 1))
         }
       } else if (event.key === '[') {
-        if (paper && activeQIndex > 0) {
+        if (!switchingPaper && paper && activeQIndex > 0) {
           event.preventDefault()
           setActiveQIndex((i) => Math.max(0, i - 1))
         }
@@ -434,6 +486,7 @@ export default function Review() {
     hasPrevSub,
     paper,
     submitOverride,
+    switchingPaper,
   ])
 
   const activeIsShort = activeAnswer?.q_type === 'short'
@@ -633,7 +686,7 @@ export default function Review() {
 
               {/* COLUMN 2: Original Student Paper + KaTeX */}
               <section className="tw-review-col" aria-label="学生作答与原题">
-                {detailReq.loading && !paper ? (
+                {switchingPaper ? (
                   <Loading />
                 ) : detailReq.error ? (
                   <div className="p-4">
@@ -872,7 +925,9 @@ export default function Review() {
                     ))}
                 </div>
 
-                {!activeAnswer ? (
+                {switchingPaper ? (
+                  <Loading />
+                ) : !activeAnswer ? (
                   <div className="p-5 text-caption muted text-center">选择答卷后可在此核对采分点并调分</div>
                 ) : (
                   <>
@@ -966,12 +1021,12 @@ export default function Review() {
                                   快速核分（满分 {activeAnswer.max_score}）
                                 </span>
                                 <span className="font-mono text-caption text-[var(--indigo)]">
-                                  当前 {scoreInput || '0'} 分
+                                  {scoreInput.trim() !== '' ? `当前 ${scoreInput.trim()} 分` : '请填写分数'}
                                 </span>
                               </div>
                               <div className="tw-score-presets">
                                 {presets.map((val) => {
-                                  const isMatch = Number(scoreInput) === val
+                                  const isMatch = scoreInput.trim() !== '' && Number(scoreInput.trim()) === val
                                   return (
                                     <button
                                       key={val}

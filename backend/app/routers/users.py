@@ -4,7 +4,7 @@ from sqlmodel import Session, select
 from app.config import settings
 from app.database import get_session
 from app.deps import get_current_user
-from app.models import ProvinceProfile, User
+from app.models import Classroom, ClassroomMember, ProvinceProfile, User
 from app.schemas import UserOut, UserProfileUpdate
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
@@ -27,7 +27,28 @@ def list_users(request: Request, session: Session = Depends(get_session)):
         user = get_current_user(request.headers.get("Authorization"), None, session)
         if user.role != "teacher":
             return [_to_user_out(user)]
-    users = session.exec(select(User).order_by(User.role.desc(), User.id)).all()
+        student_ids = list(
+            dict.fromkeys(
+                session.exec(
+                    select(ClassroomMember.student_id)
+                    .join(Classroom, ClassroomMember.classroom_id == Classroom.id)
+                    .where(Classroom.teacher_id == user.id)
+                ).all()
+            )
+        )
+        students = (
+            session.exec(
+                select(User)
+                .where(User.id.in_(student_ids), User.id != user.id)
+                .order_by(User.id)
+            ).all()
+            if student_ids
+            else []
+        )
+        return [_to_user_out(user), *(_to_user_out(s) for s in students)]
+    users = session.exec(
+        select(User).where(User.id != "system_ai").order_by(User.role.desc(), User.id)
+    ).all()
     return [_to_user_out(u) for u in users]
 
 

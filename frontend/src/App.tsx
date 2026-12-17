@@ -57,6 +57,7 @@ import {
   selectUser,
   setAuthToken,
   setStoredUserId,
+  tokenStorageKey,
   type ServerHealthInfo,
 } from './api'
 import {
@@ -322,6 +323,7 @@ function resolveStudentSpace(pathname: string): StudentSpace {
 function resolvePageTitle(pathname: string, isTeacher: boolean): string {
   if (pathname.startsWith('/share/')) return '实验标本'
   if (pathname === '/auth') return '登录 / 注册'
+  if (pathname === '/textbooks' || pathname.startsWith('/textbooks/')) return 'AI 课本精讲'
   if (isTeacher) {
     const matched = [...teacherNav]
       .reverse()
@@ -362,7 +364,11 @@ function ThemeLampIcon({ isNightLamp }: { isNightLamp: boolean }) {
 }
 
 export default function App({ initialUser }: { initialUser: string }) {
-  const [{ id, revision }, setSession] = useState({ id: initialUser, revision: 0 })
+  const [{ id, revision, initialUserData }, setSession] = useState<{
+    id: string
+    revision: number
+    initialUserData?: UserOut
+  }>({ id: initialUser, revision: 0 })
   const go = useNavigate()
 
   function switchUser(user: UserOut, token?: string) {
@@ -370,20 +376,59 @@ export default function App({ initialUser }: { initialUser: string }) {
     else clearAuthToken()
     setStoredUserId(user.id)
     selectUser(user.id)
-    setSession((prev) => ({ id: user.id, revision: prev.revision + 1 }))
+    setSession((prev) => ({
+      id: user.id,
+      revision: prev.revision + 1,
+      initialUserData: user,
+    }))
     go(user.role === 'teacher' ? '/teacher' : '/learn', { replace: true })
   }
 
   function resetForServerChange() {
     const nextScopedId = getStoredUserId()
     selectUser(nextScopedId)
-    setSession((prev) => ({ id: nextScopedId, revision: prev.revision + 1 }))
+    setSession((prev) => ({
+      id: nextScopedId,
+      revision: prev.revision + 1,
+      initialUserData: undefined,
+    }))
   }
+
+  // Cross-tab auth synchronization for the active server's scoped token key
+  useEffect(() => {
+    function handleStorage(event: StorageEvent) {
+      if (event.storageArea && event.storageArea !== window.localStorage) return
+      const activeBase = getActiveBaseUrl()
+      const activeTokenKey = tokenStorageKey(activeBase)
+      if (event.key !== null && event.key !== activeTokenKey) return
+      if (event.key !== null && event.oldValue === event.newValue) return
+
+      const nextToken = getAuthToken(activeBase)
+      const nextScopedId = nextToken ? getStoredUserId(activeBase) : ''
+      selectUser(nextScopedId)
+      setSession((prev) => ({
+        id: nextScopedId,
+        revision: prev.revision + 1,
+        initialUserData: undefined,
+      }))
+      if (!nextToken && !window.location.pathname.startsWith('/share/')) {
+        go('/', { replace: true })
+      }
+      toast.info(
+        nextToken
+          ? '检测到其他标签页切换了账号，已同步最新登录状态'
+          : '检测到其他标签页已退出登录，已同步退出',
+      )
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
+  }, [go])
 
   return (
     <Session
       key={revision}
       id={id}
+      initialUserData={initialUserData}
       switchUser={switchUser}
       onServerChanged={resetForServerChange}
     />
@@ -392,15 +437,17 @@ export default function App({ initialUser }: { initialUser: string }) {
 
 function Session({
   id,
+  initialUserData,
   switchUser,
   onServerChanged,
 }: {
   id: string
+  initialUserData?: UserOut
   switchUser: (user: UserOut, token?: string) => void
   onServerChanged: () => void
 }) {
   const [user, setUser] = useState<UserOut>(
-    () => fallbackUsers.find((u) => u.id === id) ?? fallbackUsers[0],
+    () => initialUserData ?? fallbackUsers.find((u) => u.id === id) ?? fallbackUsers[0],
   )
   const [auth, showAuth] = useState(false)
   const [needsLogin, setNeedsLogin] = useState(false)
@@ -1002,12 +1049,23 @@ function Session({
           className="orrery-account-pop__item"
           onClick={() => {
             closeAccounts()
-            void api.post('/api/auth/logout').catch(() => {})
+            const currentToken = getAuthToken()
+            const activeBase = getActiveBaseUrl()
+            if (currentToken) {
+              void fetch(`${activeBase}/api/auth/logout`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${currentToken}` },
+                keepalive: true,
+              }).catch(() => {})
+            } else {
+              void api.post('/api/auth/logout').catch(() => {})
+            }
             if (!allowDemoAuth) {
               clearAuthToken()
               setStoredUserId(null)
               selectUser('')
               setNeedsLogin(true)
+              navigate('/', { replace: true })
               notify('已安全退出登录')
             } else {
               switchUser(fallbackUsers[0])
@@ -1196,7 +1254,10 @@ function Session({
     <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline }}>
       {isTeacher ? (
         /* ==================== ISOLATED TEACHER WORKSPACE ==================== */
-        <div className={'shell' + (teacherMobileNav ? ' show-nav' : '') + (focused ? ' focus-mode' : '')}>
+        <div
+          key="teacher-shell"
+          className={'shell' + (teacherMobileNav ? ' show-nav' : '') + (focused ? ' focus-mode' : '')}
+        >
           {!focused && (
             <>
               {teacherMobileNav && (
@@ -1276,7 +1337,11 @@ function Session({
                   </button>
                 </div>
               </aside>
+            </>
+          )}
 
+          <div className="shell-body">
+            {!focused && (
               <header className="topbar">
                 <button
                   type="button"
@@ -1354,14 +1419,15 @@ function Session({
                   </div>
                 </div>
               </header>
-            </>
-          )}
+            )}
 
-          <main className="orrery-main">{mainBody}</main>
+            <main className="orrery-main">{mainBody}</main>
+          </div>
         </div>
       ) : (
         /* ==================== STUDENT 3-SPACE ARCHIVAL SHELL ==================== */
         <div
+          key="student-shell"
           className={
             'orrery-shell' +
             (focused ? ' is-focused' : '') +

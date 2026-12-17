@@ -137,6 +137,7 @@ def stream_events_with_llm(
             messages=[{"role": "user", "content": user_prompt}],
             reasoning_effort=cfg.reasoning_effort,
             image_data_url=image_data_url,
+            cancel_event=cancel_event,
         )
         return
 

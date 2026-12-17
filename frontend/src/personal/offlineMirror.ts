@@ -1,4 +1,9 @@
-import { api } from '../api'
+import {
+  api,
+  canonicalServerKey,
+  getActiveBaseUrl,
+  getAuthSessionGeneration,
+} from '../api'
 import type {
   LearnerProfileOut,
   PersonalMemoryOut,
@@ -38,12 +43,38 @@ interface StoredMetaRecord {
   user_id: string
   latest_seq: number
   synced_at: string
+  clear_gen?: number
 }
 
 export interface OfflineSyncResult {
   syncedCount: number
   latestSeq: number
   syncedAt: string
+  cancelled?: boolean
+}
+
+const userOpQueue = new Map<string, Promise<void>>()
+const userClearEpoch = new Map<string, number>()
+const activeSyncControllers = new Map<string, AbortController>()
+
+function getUserEpoch(userId: string): number {
+  return userClearEpoch.get(userId) ?? 0
+}
+
+function enqueueUserOp<T>(userId: string, op: () => Promise<T>): Promise<T> {
+  const prev = userOpQueue.get(userId) ?? Promise.resolve()
+  const run = prev.catch(() => undefined).then(op)
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  userOpQueue.set(userId, tail)
+  void tail.finally(() => {
+    if (userOpQueue.get(userId) === tail) {
+      userOpQueue.delete(userId)
+    }
+  })
+  return run
 }
 
 export interface OfflineVaultSnapshot {
@@ -53,8 +84,15 @@ export interface OfflineVaultSnapshot {
   syncedAt: string | null
 }
 
-function makePk(userId: string, entityId: string): string {
-  return `${userId}::${entityId}`
+function partitionKey(
+  userId: string,
+  serverKey: string = canonicalServerKey(getActiveBaseUrl()),
+): string {
+  return `${serverKey}::${userId}`
+}
+
+function makePk(scopeKey: string, entityId: string): string {
+  return `${scopeKey}::${entityId}`
 }
 
 function hasIndexedDB(): boolean {
@@ -152,8 +190,8 @@ export function deriveVaultDeepLink(
   }
 }
 
-export async function clearOfflineMirror(userId: string): Promise<void> {
-  if (!userId || !hasIndexedDB()) return
+async function clearOfflineMirrorUnlocked(scopeKey: string): Promise<void> {
+  if (!scopeKey || !hasIndexedDB()) return
   let db: IDBDatabase | null = null
   try {
     db = await openVaultDB()
@@ -162,127 +200,229 @@ export async function clearOfflineMirror(userId: string): Promise<void> {
       'readwrite',
     )
     const done = txDone(tx)
-    await deleteByUser(tx.objectStore(STORE_ITEMS), userId)
-    await deleteByUser(tx.objectStore(STORE_MEMORIES), userId)
-    tx.objectStore(STORE_PROFILES).delete(userId)
-    tx.objectStore(STORE_META).delete(userId)
+    const metaStore = tx.objectStore(STORE_META)
+    const existingMeta = await requestToPromise<StoredMetaRecord | undefined>(
+      metaStore.get(scopeKey),
+    )
+    const nextClearGen = (existingMeta?.clear_gen ?? 0) + 1
+    await deleteByUser(tx.objectStore(STORE_ITEMS), scopeKey)
+    await deleteByUser(tx.objectStore(STORE_MEMORIES), scopeKey)
+    tx.objectStore(STORE_PROFILES).delete(scopeKey)
+    // Persist incremented clear_gen in IndexedDB so concurrent syncs in other tabs cannot repopulate
+    metaStore.put({
+      user_id: scopeKey,
+      latest_seq: 0,
+      synced_at: '',
+      clear_gen: nextClearGen,
+    } satisfies StoredMetaRecord)
     await done
   } finally {
     db?.close()
   }
+}
+
+export async function clearOfflineMirror(userId: string): Promise<void> {
+  if (!userId) return
+  const scopeKey = partitionKey(userId)
+  // Increment per-server/per-user epoch and abort any in-flight sync so it can never repopulate IndexedDB
+  userClearEpoch.set(scopeKey, getUserEpoch(scopeKey) + 1)
+  const activeCtrl = activeSyncControllers.get(scopeKey)
+  if (activeCtrl) {
+    activeCtrl.abort()
+    activeSyncControllers.delete(scopeKey)
+  }
+  await enqueueUserOp(scopeKey, () => clearOfflineMirrorUnlocked(scopeKey))
 }
 
 export async function syncOfflineMirror(userId: string): Promise<OfflineSyncResult> {
   if (!userId) {
     throw new Error('缺少用户标识，无法同步离线镜像')
   }
-  const syncedAt = new Date().toISOString()
+  const originServer = canonicalServerKey(getActiveBaseUrl())
+  const scopeKey = partitionKey(userId, originServer)
+  const myEpoch = getUserEpoch(scopeKey)
+  const originGen = getAuthSessionGeneration()
 
-  let sinceSeq = 0
-  if (hasIndexedDB()) {
-    let readDb: IDBDatabase | null = null
+  const isStaleSession = (): boolean =>
+    getUserEpoch(scopeKey) !== myEpoch ||
+    canonicalServerKey(getActiveBaseUrl()) !== originServer ||
+    getAuthSessionGeneration() !== originGen
+
+  return enqueueUserOp(scopeKey, async () => {
+    if (isStaleSession()) {
+      return { syncedCount: 0, latestSeq: 0, syncedAt: '', cancelled: true }
+    }
+
+    const syncedAt = new Date().toISOString()
+
+    let sinceSeq = 0
+    let observedClearGen = 0
+    if (hasIndexedDB()) {
+      let readDb: IDBDatabase | null = null
+      try {
+        readDb = await openVaultDB()
+        const readTx = readDb.transaction([STORE_META], 'readonly')
+        const meta = await requestToPromise<StoredMetaRecord | undefined>(
+          readTx.objectStore(STORE_META).get(scopeKey),
+        )
+        sinceSeq = meta?.latest_seq ?? 0
+        observedClearGen = meta?.clear_gen ?? 0
+      } catch {
+        sinceSeq = 0
+        observedClearGen = 0
+      } finally {
+        readDb?.close()
+      }
+    }
+
+    if (isStaleSession()) {
+      return { syncedCount: 0, latestSeq: 0, syncedAt: '', cancelled: true }
+    }
+
+    const ctrl = new AbortController()
+    activeSyncControllers.set(scopeKey, ctrl)
+    let data: VaultChangesResponseOut
     try {
-      readDb = await openVaultDB()
-      const readTx = readDb.transaction([STORE_META], 'readonly')
-      const meta = await requestToPromise<StoredMetaRecord | undefined>(
-        readTx.objectStore(STORE_META).get(userId),
-      )
-      sinceSeq = meta?.latest_seq ?? 0
-    } catch {
-      sinceSeq = 0
+      const res = await api.get<VaultChangesResponseOut>('/api/vault/changes', {
+        params: { since_seq: sinceSeq },
+        signal: ctrl.signal,
+      })
+      data = res.data
+    } catch (err) {
+      if (isStaleSession() || ctrl.signal.aborted) {
+        return { syncedCount: 0, latestSeq: 0, syncedAt: '', cancelled: true }
+      }
+      throw err
     } finally {
-      readDb?.close()
+      if (activeSyncControllers.get(scopeKey) === ctrl) {
+        activeSyncControllers.delete(scopeKey)
+      }
     }
-  }
 
-  const { data } = await api.get<VaultChangesResponseOut>('/api/vault/changes', {
-    params: { since_seq: sinceSeq },
+    if (isStaleSession()) {
+      return { syncedCount: 0, latestSeq: 0, syncedAt: '', cancelled: true }
+    }
+
+    // Never commit another account's response under this server+user IndexedDB partition
+    if (data.profile && data.profile.user_id && data.profile.user_id !== userId) {
+      return { syncedCount: 0, latestSeq: 0, syncedAt: '', cancelled: true }
+    }
+
+    if (data.profile && data.profile.offline_mirror_enabled === false) {
+      userClearEpoch.set(scopeKey, getUserEpoch(scopeKey) + 1)
+      await clearOfflineMirrorUnlocked(scopeKey)
+      return {
+        syncedCount: 0,
+        latestSeq: data.latest_seq ?? sinceSeq,
+        syncedAt: '',
+        cancelled: true,
+      }
+    }
+
+    if (!hasIndexedDB()) {
+      throw new Error('当前浏览器不支持或禁用了本地 IndexedDB 存储，无法写入离线镜像')
+    }
+
+    let db: IDBDatabase | null = null
+    try {
+      db = await openVaultDB()
+      if (isStaleSession()) {
+        return { syncedCount: 0, latestSeq: 0, syncedAt: '', cancelled: true }
+      }
+      const tx = db.transaction(
+        [STORE_ITEMS, STORE_MEMORIES, STORE_PROFILES, STORE_META],
+        'readwrite',
+      )
+      const done = txDone(tx)
+      const abortStaleTx = async (): Promise<OfflineSyncResult> => {
+        try {
+          tx.abort()
+        } catch {
+          /* ignore if already finished */
+        }
+        await done.catch(() => undefined)
+        return { syncedCount: 0, latestSeq: 0, syncedAt: '', cancelled: true }
+      }
+
+      const itemsStore = tx.objectStore(STORE_ITEMS)
+      const memoriesStore = tx.objectStore(STORE_MEMORIES)
+      const profilesStore = tx.objectStore(STORE_PROFILES)
+      const metaStore = tx.objectStore(STORE_META)
+
+      // Validate persisted cross-tab clear_gen atomically inside the SAME readwrite transaction
+      const currentMeta = await requestToPromise<StoredMetaRecord | undefined>(
+        metaStore.get(scopeKey),
+      )
+      if ((currentMeta?.clear_gen ?? 0) !== observedClearGen || isStaleSession()) {
+        return abortStaleTx()
+      }
+
+      // Perform async cursor cleanup BEFORE mutating any store, then recheck session validity
+      await deleteByUser(memoriesStore, scopeKey)
+      if (isStaleSession()) {
+        return abortStaleTx()
+      }
+
+      const upserted = Array.isArray(data.upserted) ? data.upserted : []
+      for (const item of upserted) {
+        const pk = makePk(scopeKey, item.id)
+        if (item.offline_allowed === false) {
+          itemsStore.delete(pk)
+        } else {
+          const record: StoredItemRecord = { pk, user_id: scopeKey, item }
+          itemsStore.put(record)
+        }
+      }
+
+      const deletedIds = Array.isArray(data.deleted_ids) ? data.deleted_ids : []
+      for (const deletedId of deletedIds) {
+        itemsStore.delete(makePk(scopeKey, deletedId))
+      }
+
+      const memories = Array.isArray(data.memories) ? data.memories : []
+      for (const memory of memories) {
+        const record: StoredMemoryRecord = {
+          pk: makePk(scopeKey, memory.id),
+          user_id: scopeKey,
+          memory,
+        }
+        memoriesStore.put(record)
+      }
+
+      if (data.profile) {
+        const profileRecord: StoredProfileRecord = {
+          user_id: scopeKey,
+          profile: data.profile,
+        }
+        profilesStore.put(profileRecord)
+      }
+
+      const latestSeq = typeof data.latest_seq === 'number' ? data.latest_seq : sinceSeq
+      const metaRecord: StoredMetaRecord = {
+        user_id: scopeKey,
+        latest_seq: latestSeq,
+        synced_at: syncedAt,
+        clear_gen: observedClearGen,
+      }
+      metaStore.put(metaRecord)
+
+      await done
+      return {
+        syncedCount: upserted.length + memories.length,
+        latestSeq,
+        syncedAt,
+      }
+    } finally {
+      db?.close()
+    }
   })
-
-  if (data.profile && data.profile.offline_mirror_enabled === false) {
-    await clearOfflineMirror(userId)
-    return {
-      syncedCount: 0,
-      latestSeq: data.latest_seq ?? sinceSeq,
-      syncedAt,
-    }
-  }
-
-  if (!hasIndexedDB()) {
-    throw new Error('当前浏览器不支持或禁用了本地 IndexedDB 存储，无法写入离线镜像')
-  }
-
-  let db: IDBDatabase | null = null
-  try {
-    db = await openVaultDB()
-    const tx = db.transaction(
-      [STORE_ITEMS, STORE_MEMORIES, STORE_PROFILES, STORE_META],
-      'readwrite',
-    )
-    const done = txDone(tx)
-    const itemsStore = tx.objectStore(STORE_ITEMS)
-    const memoriesStore = tx.objectStore(STORE_MEMORIES)
-    const profilesStore = tx.objectStore(STORE_PROFILES)
-    const metaStore = tx.objectStore(STORE_META)
-
-    const upserted = Array.isArray(data.upserted) ? data.upserted : []
-    for (const item of upserted) {
-      const pk = makePk(userId, item.id)
-      if (item.offline_allowed === false) {
-        itemsStore.delete(pk)
-      } else {
-        const record: StoredItemRecord = { pk, user_id: userId, item }
-        itemsStore.put(record)
-      }
-    }
-
-    const deletedIds = Array.isArray(data.deleted_ids) ? data.deleted_ids : []
-    for (const deletedId of deletedIds) {
-      itemsStore.delete(makePk(userId, deletedId))
-    }
-
-    const memories = Array.isArray(data.memories) ? data.memories : []
-    await deleteByUser(memoriesStore, userId)
-    for (const memory of memories) {
-      const record: StoredMemoryRecord = {
-        pk: makePk(userId, memory.id),
-        user_id: userId,
-        memory,
-      }
-      memoriesStore.put(record)
-    }
-
-    if (data.profile) {
-      const profileRecord: StoredProfileRecord = {
-        user_id: userId,
-        profile: data.profile,
-      }
-      profilesStore.put(profileRecord)
-    }
-
-    const latestSeq = typeof data.latest_seq === 'number' ? data.latest_seq : sinceSeq
-    const metaRecord: StoredMetaRecord = {
-      user_id: userId,
-      latest_seq: latestSeq,
-      synced_at: syncedAt,
-    }
-    metaStore.put(metaRecord)
-
-    await done
-    return {
-      syncedCount: upserted.length + memories.length,
-      latestSeq,
-      syncedAt,
-    }
-  } finally {
-    db?.close()
-  }
 }
 
 export async function readOfflineVault(userId: string): Promise<OfflineVaultSnapshot> {
   if (!userId || !hasIndexedDB()) {
     return { items: [], memories: [], profile: null, syncedAt: null }
   }
+  const scopeKey = partitionKey(userId)
 
   let db: IDBDatabase | null = null
   try {
@@ -293,16 +433,16 @@ export async function readOfflineVault(userId: string): Promise<OfflineVaultSnap
     )
     const [itemRecords, memoryRecords, profileRecord, metaRecord] = await Promise.all([
       requestToPromise<StoredItemRecord[]>(
-        tx.objectStore(STORE_ITEMS).index(INDEX_USER).getAll(IDBKeyRange.only(userId)),
+        tx.objectStore(STORE_ITEMS).index(INDEX_USER).getAll(IDBKeyRange.only(scopeKey)),
       ),
       requestToPromise<StoredMemoryRecord[]>(
-        tx.objectStore(STORE_MEMORIES).index(INDEX_USER).getAll(IDBKeyRange.only(userId)),
+        tx.objectStore(STORE_MEMORIES).index(INDEX_USER).getAll(IDBKeyRange.only(scopeKey)),
       ),
       requestToPromise<StoredProfileRecord | undefined>(
-        tx.objectStore(STORE_PROFILES).get(userId),
+        tx.objectStore(STORE_PROFILES).get(scopeKey),
       ),
       requestToPromise<StoredMetaRecord | undefined>(
-        tx.objectStore(STORE_META).get(userId),
+        tx.objectStore(STORE_META).get(scopeKey),
       ),
     ])
 
@@ -324,7 +464,7 @@ export async function readOfflineVault(userId: string): Promise<OfflineVaultSnap
       items,
       memories,
       profile,
-      syncedAt: metaRecord?.synced_at ?? null,
+      syncedAt: metaRecord?.synced_at ? metaRecord.synced_at : null,
     }
   } catch {
     return { items: [], memories: [], profile: null, syncedAt: null }

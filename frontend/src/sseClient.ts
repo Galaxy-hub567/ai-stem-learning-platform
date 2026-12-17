@@ -51,12 +51,13 @@ export async function postSSE(
     }
     if (!dataLines.length) return
     const payloadStr = dataLines.join('\n')
+    let parsed: Record<string, unknown>
     try {
-      const parsed = JSON.parse(payloadStr) as Record<string, unknown>
-      onEvent(eventName, parsed)
+      parsed = JSON.parse(payloadStr) as Record<string, unknown>
     } catch {
-      onEvent(eventName, { raw: payloadStr })
+      parsed = { raw: payloadStr }
     }
+    onEvent(eventName, parsed)
   }
 
   while (true) {

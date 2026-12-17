@@ -39,11 +39,15 @@ export function getStoredServerUrl(): string {
   }
 }
 
+export function getDefaultServerUrl(): string {
+  const envBase = (import.meta.env.VITE_API_BASE_URL || '').trim()
+  return envBase.replace(/\/+$/, '')
+}
+
 export function getServerUrl(): string {
   const stored = getStoredServerUrl()
   if (stored) return stored
-  const envBase = (import.meta.env.VITE_API_BASE_URL || '').trim()
-  return envBase.replace(/\/+$/, '')
+  return getDefaultServerUrl()
 }
 
 export const api = axios.create({
@@ -64,11 +68,11 @@ export function getActiveBaseUrl(): string {
 
 export function isCustomRemoteServer(): boolean {
   const active = getActiveBaseUrl()
-  const envBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
+  const envBase = getDefaultServerUrl()
   return Boolean(active && active !== envBase)
 }
 
-function canonicalServerKey(baseUrl: string): string {
+export function canonicalServerKey(baseUrl: string): string {
   const normalized = (baseUrl || '').trim().replace(/\/+$/, '')
   if (!normalized) return 'same-origin'
   try {
@@ -99,10 +103,17 @@ export function getAuthToken(baseUrl: string = getActiveBaseUrl()): string | nul
   }
 }
 
+let authSessionGeneration = 0
+
+export function getAuthSessionGeneration(): number {
+  return authSessionGeneration
+}
+
 export function setAuthToken(
   token: string | null,
   baseUrl: string = getActiveBaseUrl(),
 ): void {
+  authSessionGeneration += 1
   try {
     const serverKey = canonicalServerKey(baseUrl)
     const scopedKey = `${LEGACY_TOKEN_KEY}::${serverKey}`
@@ -133,6 +144,7 @@ export function setServerUrl(raw: string): string {
   const nextBase = getServerUrl()
   api.defaults.baseURL = nextBase
   if (prevBase !== nextBase) {
+    authSessionGeneration += 1
     // Drop cached default headers and active demo user ID so no identity leaks across servers.
     activeUserId = ''
     const headers = api.defaults.headers.common
@@ -219,6 +231,7 @@ export function identityHeaders(
 
 let controller = new AbortController()
 export function selectUser(id: string) {
+  authSessionGeneration += 1
   activeUserId = id || ''
   controller.abort()
   controller = new AbortController()
@@ -309,13 +322,26 @@ function detail(value: unknown): string {
   return ''
 }
 
+const RAW_FETCH_NETWORK_RE =
+  /\b(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource)\b/i
+
 export function errorMessage(e: unknown): string {
   if (axios.isAxiosError(e)) {
     if (e.code === 'ECONNABORTED') return '请求超时，请检查网络后重试。'
     if (!e.response) return '未能连接服务，请检查网络或稍后重试。'
     return detail(e.response.data) || '请求失败（' + e.response.status + '），请稍后重试。'
   }
-  return (e instanceof Error ? e.message : detail(e)) || '操作未完成，请稍后重试。'
+  const isAbort =
+    (typeof DOMException !== 'undefined' && e instanceof DOMException && e.name === 'AbortError') ||
+    (e instanceof Error && e.name === 'AbortError')
+  if (isAbort) {
+    return (e as { message?: string }).message || '请求已取消'
+  }
+  const msg = e instanceof Error ? e.message : detail(e)
+  if (msg && RAW_FETCH_NETWORK_RE.test(msg)) {
+    return '网络连接中断，请检查网络或服务状态后重试'
+  }
+  return msg || '操作未完成，请稍后重试。'
 }
 
 api.interceptors.response.use(

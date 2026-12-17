@@ -53,6 +53,6 @@ def get_task_status(
     task = session.get(AsyncTask, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="异步任务不存在")
-    if task.user_id != user.id and user.role != "teacher":
+    if task.user_id != user.id:
         raise HTTPException(status_code=403, detail="无权查看其他用户的任务状态")
     return _to_task_out(task)

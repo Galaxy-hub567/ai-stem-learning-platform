@@ -1,4 +1,5 @@
 import json
+from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select
@@ -608,6 +609,26 @@ def delete_llm_config(
     return {"deleted": True, "message": "已清除自定义模型配置"}
 
 
+def _url_origin(url: str) -> tuple[str, str, int | None] | None:
+    raw = (url or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = urlparse(raw)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if not scheme or not host:
+            return None
+        if parsed.username is not None or parsed.password is not None:
+            return None
+        port = parsed.port
+        if port is None:
+            port = 443 if scheme == "https" else (80 if scheme == "http" else None)
+        return (scheme, host, port)
+    except ValueError:
+        return None
+
+
 @router.post("/test", response_model=LLMTestResponse, summary="测试当前配置或表单中模型 API 的连通性")
 def test_llm(
     body: LLMTestRequest | None = None,
@@ -623,18 +644,39 @@ def test_llm(
                 UserProviderCredential.provider == provider,
             )
         ).first()
-        resolved_key = (
-            body.api_key.strip()
-            if body.api_key and body.api_key.strip()
-            else (cred.api_key if cred and cred.api_key else (eff.api_key if provider == eff.provider else ""))
+        body_key = (body.api_key or "").strip()
+        cred_key = cred.api_key if cred and cred.api_key else ""
+        using_server_env_key = (
+            not body_key
+            and not cred_key
+            and eff.source == "server_env"
+            and provider == eff.provider
+            and bool(eff.api_key)
         )
+        resolved_key = (
+            body_key
+            if body_key
+            else (cred_key if cred_key else (eff.api_key if provider == eff.provider else ""))
+        )
+        resolved_base_url = resolve_base_url(
+            provider,
+            body.base_url
+            or (cred.base_url if cred and cred.base_url else (eff.base_url if provider == eff.provider else None)),
+        )
+        if using_server_env_key:
+            trusted_base_url = eff.base_url or resolve_base_url(provider, None)
+            if resolved_base_url != trusted_base_url:
+                trusted_origin = _url_origin(trusted_base_url)
+                target_origin = _url_origin(resolved_base_url)
+                if not trusted_origin or not target_origin or target_origin != trusted_origin:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="使用自定义接口地址时请填写你自己的 API Key，不允许向自定义地址转发服务端默认密钥",
+                    )
         cfg = ResolvedLLMConfig(
-            source="user_byok",
+            source="server_env" if using_server_env_key else "user_byok",
             provider=provider,
-            base_url=resolve_base_url(
-                provider,
-                body.base_url or (cred.base_url if cred and cred.base_url else (None if body.provider else eff.base_url)),
-            ),
+            base_url=resolved_base_url,
             model_name=(body.model_name or eff.model_name).strip(),
             api_key=resolved_key,
             temperature=eff.temperature,

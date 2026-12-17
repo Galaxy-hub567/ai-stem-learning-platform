@@ -1,8 +1,13 @@
+from datetime import datetime, timedelta, timezone
 import json
+import threading
 from typing import Optional
-from sqlalchemy import update
+import uuid
+from sqlalchemy import and_, or_, update
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from app.config import settings
 from app.llm.prompts import (
     build_quiz_generation_prompts,
     build_remediation_prompts,
@@ -20,30 +25,217 @@ from app.models import (
     Quiz,
     Resource,
     Submission,
+    User,
     WrongQuestion,
     utc_now,
 )
-from app.services.grading import recalculate_submission_total, record_wrong_or_master
+from app.services.grading import compute_submission_status, recalculate_submission_total, record_wrong_or_master
+
+SYSTEM_OWNER_ID = "system_ai"
+SYSTEM_OWNER_USERNAME = "__orrery_system__"
+TASK_LEASE_SECONDS = 180
+TASK_HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 
-def recover_interrupted_tasks(session: Session) -> int:
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def ensure_system_owner(session: Session) -> str:
     """
-    On worker startup, mark any leftover status='running' tasks as failed so clients
-    never stay stuck forever after a process crash/restart. Queued tasks remain queued.
+    Idempotently create and return the dedicated non-login system owner ('system_ai')
+    for system-generated quizzes (remediation & adaptive top-up), keeping ownership
+    strictly separate from ordinary teacher accounts (including seeded 'teacher_1').
     """
-    stale = session.exec(select(AsyncTask).where(AsyncTask.status == "running")).all()
-    for task in stale:
-        task.status = "failed"
-        task.error_msg = "Worker 进程意外中断，任务未完成，请重新提交"
-        task.finished_at = utc_now()
-        session.add(task)
-    if stale:
+    if session.get(User, SYSTEM_OWNER_ID):
+        return SYSTEM_OWNER_ID
+
+    prov_code = "ALL"
+    if not session.get(ProvinceProfile, prov_code):
+        fallback_prov = session.exec(select(ProvinceProfile)).first()
+        if fallback_prov:
+            prov_code = fallback_prov.code
+        else:
+            try:
+                with session.begin_nested():
+                    session.add(
+                        ProvinceProfile(
+                            code="ALL",
+                            name="全国通用（新课标）",
+                            exam_region="全国通用",
+                            exam_mode="新高考通用",
+                            textbook_version="人教版新课标",
+                        )
+                    )
+                    session.flush()
+            except IntegrityError:
+                pass
+
+    candidate_usernames = (
+        SYSTEM_OWNER_USERNAME,
+        f"{SYSTEM_OWNER_USERNAME}_{uuid.uuid4().hex[:8]}",
+    )
+    for uname in candidate_usernames:
+        if session.get(User, SYSTEM_OWNER_ID):
+            return SYSTEM_OWNER_ID
+        owner = User(
+            id=SYSTEM_OWNER_ID,
+            username=uname,
+            display_name="Orrery AI 教研助手",
+            role="teacher",
+            province_code=prov_code,
+            grade="高三",
+            password_hash="",
+        )
+        try:
+            with session.begin_nested():
+                session.add(owner)
+                session.flush()
+            break
+        except IntegrityError:
+            if session.get(User, SYSTEM_OWNER_ID):
+                return SYSTEM_OWNER_ID
+            continue
+
+    if not session.get(User, SYSTEM_OWNER_ID):
+        raise RuntimeError("无法初始化系统教研所有者账号（system_ai）")
+    return SYSTEM_OWNER_ID
+
+
+def _mark_submission_grading_failed(session: Session, task: AsyncTask) -> None:
+    try:
+        payload = json.loads(task.payload_json or "{}")
+        submission_id = payload.get("submission_id")
+    except (TypeError, ValueError, AttributeError):
+        return
+    if not submission_id:
+        return
+    sub = session.get(Submission, submission_id)
+    if not sub:
+        return
+    has_ungraded = session.exec(
+        select(Answer.id)
+        .where(
+            Answer.submission_id == sub.id,
+            Answer.is_correct.is_(None),  # type: ignore[union-attr]
+            Answer.teacher_override_score.is_(None),  # type: ignore[union-attr]
+        )
+        .limit(1)
+    ).first()
+    if has_ungraded is not None:
+        sub.status = "grading_failed"
+        session.add(sub)
+    elif sub.status == "pending_short_grading":
+        sub.status = "graded"
+        session.add(sub)
+
+
+def recover_interrupted_tasks(
+    session: Session,
+    *,
+    now: Optional[datetime] = None,
+    legacy_lease_seconds: int = TASK_LEASE_SECONDS,
+) -> int:
+    """
+    Recover ONLY running tasks whose lease has expired so starting a second worker
+    never interrupts an active sibling worker's in-flight task.
+    Uses atomic conditional UPDATE per expired task so concurrent recoveries are safe.
+    """
+    current = _as_utc(now) if now is not None else utc_now()
+    legacy_cutoff = current - timedelta(seconds=max(1, int(legacy_lease_seconds)))
+    expired_pred = or_(
+        and_(
+            AsyncTask.lease_expires_at.is_not(None),  # type: ignore[union-attr]
+            AsyncTask.lease_expires_at <= current,  # type: ignore[operator]
+        ),
+        and_(
+            AsyncTask.lease_expires_at.is_(None),  # type: ignore[union-attr]
+            AsyncTask.started_at.is_not(None),  # type: ignore[union-attr]
+            AsyncTask.started_at <= legacy_cutoff,  # type: ignore[operator]
+        ),
+        and_(
+            AsyncTask.lease_expires_at.is_(None),  # type: ignore[union-attr]
+            AsyncTask.started_at.is_(None),  # type: ignore[union-attr]
+            AsyncTask.created_at <= legacy_cutoff,  # type: ignore[operator]
+        ),
+    )
+
+    candidates = session.exec(
+        select(AsyncTask).where(AsyncTask.status == "running", expired_pred)
+    ).all()
+    recovered = 0
+    for task in candidates:
+        res = session.exec(
+            update(AsyncTask)
+            .where(AsyncTask.id == task.id, AsyncTask.status == "running", expired_pred)
+            .values(
+                status="failed",
+                error_msg="Worker 进程超时或意外中断，任务未完成，请重新提交",
+                finished_at=current,
+                lease_expires_at=None,
+            )
+        )
+        if res.rowcount != 1:
+            continue
+        recovered += 1
+        if task.task_type == "grade_short":
+            _mark_submission_grading_failed(session, task)
+    if recovered:
         session.commit()
-    return len(stale)
+    return recovered
 
 
-def claim_next_queued_task(session: Session) -> Optional[AsyncTask]:
-    """Atomically claim the oldest queued task."""
+def renew_task_lease(bind, task_id: str, lease_seconds: int = TASK_LEASE_SECONDS) -> bool:
+    """Extend lease_expires_at for an actively running task via an atomic conditional UPDATE."""
+    next_expiry = utc_now() + timedelta(seconds=max(1, int(lease_seconds)))
+    with Session(bind) as hb_session:
+        res = hb_session.exec(
+            update(AsyncTask)
+            .where(AsyncTask.id == task_id, AsyncTask.status == "running")
+            .values(lease_expires_at=next_expiry)
+        )
+        hb_session.commit()
+        return res.rowcount == 1
+
+
+def _start_task_heartbeat(
+    bind,
+    task_id: str,
+    *,
+    lease_seconds: int = TASK_LEASE_SECONDS,
+    interval_seconds: float = TASK_HEARTBEAT_INTERVAL_SECONDS,
+) -> tuple[threading.Event, Optional[threading.Thread]]:
+    stop_event = threading.Event()
+    if bind is None or interval_seconds <= 0:
+        return stop_event, None
+
+    def _beat() -> None:
+        while not stop_event.wait(interval_seconds):
+            try:
+                if not renew_task_lease(bind, task_id, lease_seconds=lease_seconds):
+                    break
+            except Exception:
+                # Transient DB errors during heartbeat shouldn't crash worker execution;
+                # next beat will retry before lease expiry.
+                continue
+
+    thread = threading.Thread(
+        target=_beat,
+        name=f"orrery-lease-hb-{task_id[:8]}",
+        daemon=True,
+    )
+    thread.start()
+    return stop_event, thread
+
+
+def claim_next_queued_task(
+    session: Session,
+    *,
+    lease_seconds: int = TASK_LEASE_SECONDS,
+) -> Optional[AsyncTask]:
+    """Atomically claim the oldest queued task and assign a finite execution lease."""
     candidate = session.exec(
         select(AsyncTask)
         .where(AsyncTask.status == "queued")
@@ -53,10 +245,12 @@ def claim_next_queued_task(session: Session) -> Optional[AsyncTask]:
     if not candidate:
         return None
 
+    now = utc_now()
+    lease_until = now + timedelta(seconds=max(1, int(lease_seconds)))
     res = session.exec(
         update(AsyncTask)
         .where(AsyncTask.id == candidate.id, AsyncTask.status == "queued")
-        .values(status="running", started_at=utc_now())
+        .values(status="running", started_at=now, lease_expires_at=lease_until)
     )
     session.commit()
     if res.rowcount != 1:
@@ -105,8 +299,7 @@ def _handle_generate_quiz(session: Session, task: AsyncTask, payload: dict) -> d
         status="draft",
     )
     session.add(quiz)
-    session.commit()
-    session.refresh(quiz)
+    session.flush()
 
     for gq in generated:
         session.add(
@@ -123,7 +316,7 @@ def _handle_generate_quiz(session: Session, task: AsyncTask, payload: dict) -> d
                 max_score=gq.max_score,
             )
         )
-    session.commit()
+    session.flush()
     return {
         "quiz_id": quiz.id,
         "title": quiz.title,
@@ -184,16 +377,17 @@ def _handle_remediate_wrong(session: Session, task: AsyncTask, payload: dict) ->
     generated = generate_questions_with_llm(cfg, sys_p, user_p)
 
     # Create a ready-to-take published remediation quiz
+    owner_id = ensure_system_owner(session)
     quiz = Quiz(
-        teacher_id="teacher_1",
+        teacher_id=owner_id,
         title=f"错题变式巩固专项（{len(generated)}题）",
         subject=subject,
         province_code=province_code,
+        source_origin="AI 错题变式巩固",
         status="published",
     )
     session.add(quiz)
-    session.commit()
-    session.refresh(quiz)
+    session.flush()
 
     for idx, gq in enumerate(generated):
         src_wid = source_wrong_map[idx] if idx < len(source_wrong_map) else source_wrong_map[0]
@@ -212,7 +406,7 @@ def _handle_remediate_wrong(session: Session, task: AsyncTask, payload: dict) ->
                 source_wrong_id=src_wid,
             )
         )
-    session.commit()
+    session.flush()
     return {
         "quiz_id": quiz.id,
         "title": quiz.title,
@@ -242,6 +436,18 @@ def _handle_grade_short(session: Session, task: AsyncTask, payload: dict) -> dic
 
     graded_items = []
     for ans, q in answers:
+        # Preserve already teacher-overridden answers before invoking LLM
+        if ans.teacher_override_score is not None:
+            graded_items.append(
+                {
+                    "answer_id": ans.id,
+                    "score": ans.teacher_override_score,
+                    "max_score": ans.max_score,
+                    "preserved_teacher_override": True,
+                }
+            )
+            continue
+
         try:
             rubric = json.loads(q.rubric_json or "[]")
         except json.JSONDecodeError:
@@ -255,20 +461,45 @@ def _handle_grade_short(session: Session, task: AsyncTask, payload: dict) -> dic
             student_answer=ans.student_answer,
         )
         res = grade_short_answer_with_llm(cfg, sys_p, user_p, max_score=q.max_score)
-        ans.score = res.total_score
-        ans.is_correct = res.total_score >= q.max_score * 0.6
+
+        # Atomically apply AI grading ONLY if no teacher override was committed concurrently
+        is_correct_val = bool(res.total_score >= q.max_score * 0.6)
         step_lines = [
             f"- {s.step}：{s.awarded}/{s.max_points}分（{s.comment}）"
             for s in res.step_breakdown
         ]
-        ans.ai_feedback = (("\n".join(step_lines) + "\n") if step_lines else "") + f"总评：{res.feedback}"
-        session.add(ans)
-        record_wrong_or_master(session, student_id=sub.student_id, question=q, is_correct=bool(ans.is_correct))
+        ai_feedback_text = (("\n".join(step_lines) + "\n") if step_lines else "") + f"总评：{res.feedback}"
+        upd = session.exec(
+            update(Answer)
+            .where(
+                Answer.id == ans.id,
+                Answer.teacher_override_score.is_(None),  # type: ignore[union-attr]
+            )
+            .values(
+                score=res.total_score,
+                is_correct=is_correct_val,
+                ai_feedback=ai_feedback_text,
+            )
+        )
+        session.refresh(ans)
+        if upd.rowcount != 1:
+            graded_items.append(
+                {
+                    "answer_id": ans.id,
+                    "score": ans.teacher_override_score if ans.teacher_override_score is not None else ans.score,
+                    "max_score": ans.max_score,
+                    "preserved_teacher_override": True,
+                }
+            )
+            continue
+
+        record_wrong_or_master(session, student_id=sub.student_id, question=q, is_correct=is_correct_val)
         graded_items.append({"answer_id": ans.id, "score": ans.score, "max_score": ans.max_score})
 
-    sub.status = "graded"
+    session.flush()
+    sub.status = compute_submission_status(session, sub)
     recalculate_submission_total(session, sub)
-    session.commit()
+    session.flush()
     return {
         "submission_id": sub.id,
         "total_score": sub.total_score,
@@ -286,7 +517,7 @@ def _handle_adaptive_topup(session: Session, task: AsyncTask, payload: dict) -> 
     knowledge_focus = payload.get("knowledge_focus", "")
 
     cfg = get_effective_llm_config(session, task.user_id)
-    if cfg.source == "unconfigured":
+    if cfg.source == "unconfigured" and settings.allow_demo_auth:
         cfg = get_effective_llm_config(session, "teacher_1")
 
     province = session.get(ProvinceProfile, province_code)
@@ -314,17 +545,18 @@ def _handle_adaptive_topup(session: Session, task: AsyncTask, payload: dict) -> 
     )
     generated = generate_questions_with_llm(cfg, sys_p, user_p)
 
+    owner_id = ensure_system_owner(session)
     quiz = Quiz(
-        teacher_id="teacher_1",
+        teacher_id=owner_id,
         resource_id=res_row.id if res_row else None,
         title=f"{province_code}·自适应补充题池（Level {target_difficulty}）",
         subject=subject,
         province_code=province_code,
+        source_origin="AI 自适应题池",
         status="published",
     )
     session.add(quiz)
-    session.commit()
-    session.refresh(quiz)
+    session.flush()
 
     created_qids = []
     for gq in generated:
@@ -343,7 +575,7 @@ def _handle_adaptive_topup(session: Session, task: AsyncTask, payload: dict) -> 
         session.add(q)
         session.flush()
         created_qids.append(q.id)
-    session.commit()
+    session.flush()
     return {
         "quiz_id": quiz.id,
         "added_count": len(created_qids),
@@ -390,8 +622,7 @@ def _handle_generate_guide(session: Session, task: AsyncTask, payload: dict) -> 
         extracted_text=guide_md,
     )
     session.add(res)
-    session.commit()
-    session.refresh(res)
+    session.flush()
     return {
         "resource_id": res.id,
         "title": res.title,
@@ -401,37 +632,94 @@ def _handle_generate_guide(session: Session, task: AsyncTask, payload: dict) -> 
     }
 
 
-def execute_task(session: Session, task: AsyncTask) -> AsyncTask:
+def execute_task(
+    session: Session,
+    task: AsyncTask,
+    *,
+    lease_seconds: int = TASK_LEASE_SECONDS,
+    heartbeat_interval: float = TASK_HEARTBEAT_INTERVAL_SECONDS,
+) -> AsyncTask:
+    bind = session.get_bind()
+    stop_event, hb_thread = _start_task_heartbeat(
+        bind,
+        task.id,
+        lease_seconds=lease_seconds,
+        interval_seconds=heartbeat_interval,
+    )
     try:
-        payload = json.loads(task.payload_json or "{}")
-        if task.task_type == "generate_quiz":
-            result = _handle_generate_quiz(session, task, payload)
-        elif task.task_type == "remediate_wrong":
-            result = _handle_remediate_wrong(session, task, payload)
-        elif task.task_type == "grade_short":
-            result = _handle_grade_short(session, task, payload)
-        elif task.task_type == "adaptive_topup":
-            result = _handle_adaptive_topup(session, task, payload)
-        elif task.task_type == "generate_guide":
-            result = _handle_generate_guide(session, task, payload)
-        else:
-            raise ValueError(f"未知的异步任务类型：{task.task_type}")
+        try:
+            payload = json.loads(task.payload_json or "{}")
+            if task.task_type == "generate_quiz":
+                result = _handle_generate_quiz(session, task, payload)
+            elif task.task_type == "remediate_wrong":
+                result = _handle_remediate_wrong(session, task, payload)
+            elif task.task_type == "grade_short":
+                result = _handle_grade_short(session, task, payload)
+            elif task.task_type == "adaptive_topup":
+                result = _handle_adaptive_topup(session, task, payload)
+            elif task.task_type == "generate_guide":
+                result = _handle_generate_guide(session, task, payload)
+            else:
+                raise ValueError(f"未知的异步任务类型：{task.task_type}")
 
-        task.status = "succeeded"
-        task.result_json = json.dumps(result, ensure_ascii=False)
-        task.error_msg = None
-        task.finished_at = utc_now()
-    except Exception as exc:
-        session.rollback()
-        task = session.get(AsyncTask, task.id) or task
-        task.status = "failed"
-        task.error_msg = str(exc)[:1000]
-        task.finished_at = utc_now()
-
-    session.add(task)
-    session.commit()
-    session.refresh(task)
-    return task
+            # Atomically fence & commit handler outputs + succeeded status ONLY if this task is still running with a valid lease
+            now = utc_now()
+            valid_lease_pred = or_(
+                AsyncTask.lease_expires_at.is_(None),  # type: ignore[union-attr]
+                AsyncTask.lease_expires_at > now,  # type: ignore[operator]
+            )
+            upd = session.exec(
+                update(AsyncTask)
+                .where(
+                    AsyncTask.id == task.id,
+                    AsyncTask.status == "running",
+                    valid_lease_pred,
+                )
+                .values(
+                    status="succeeded",
+                    result_json=json.dumps(result, ensure_ascii=False),
+                    error_msg=None,
+                    finished_at=now,
+                    lease_expires_at=None,
+                )
+            )
+            if upd.rowcount != 1:
+                session.rollback()
+                fresh = session.get(AsyncTask, task.id)
+                return fresh or task
+            session.commit()
+            fresh = session.get(AsyncTask, task.id)
+            return fresh or task
+        except Exception as exc:
+            session.rollback()
+            now = utc_now()
+            valid_lease_pred = or_(
+                AsyncTask.lease_expires_at.is_(None),  # type: ignore[union-attr]
+                AsyncTask.lease_expires_at > now,  # type: ignore[operator]
+            )
+            upd = session.exec(
+                update(AsyncTask)
+                .where(
+                    AsyncTask.id == task.id,
+                    AsyncTask.status == "running",
+                    valid_lease_pred,
+                )
+                .values(
+                    status="failed",
+                    error_msg=str(exc)[:1000],
+                    finished_at=now,
+                    lease_expires_at=None,
+                )
+            )
+            if upd.rowcount == 1 and task.task_type == "grade_short":
+                _mark_submission_grading_failed(session, task)
+            session.commit()
+            fresh = session.get(AsyncTask, task.id)
+            return fresh or task
+    finally:
+        stop_event.set()
+        if hb_thread is not None and hb_thread.is_alive():
+            hb_thread.join(timeout=1.0)
 
 
 def process_next_task(session: Session) -> Optional[AsyncTask]:

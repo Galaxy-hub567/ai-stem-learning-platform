@@ -1011,8 +1011,9 @@ def execute_harness_turn(
                             w["is_fallback_template"] = is_fallback
                         new_widget_json = json.dumps(w, ensure_ascii=False)
 
-                        # P0 Integrity: Atomic CAS update ensures overlapping concurrent submissions
-                        # never double-grade, overwrite the first answer, or emit duplicate evidence.
+                        # P0 Integrity: Atomic CAS update + POE-T evidence + graph update in ONE transaction.
+                        # Flush after CAS UPDATE to verify rowcount == 1, record evidence, then commit once
+                        # so a mid-flight error can never leave a quiz answered without evidence.
                         cas_res = db.exec(
                             update(LearningTurn)
                             .where(
@@ -1022,44 +1023,53 @@ def execute_harness_turn(
                             )
                             .values(widget_json=new_widget_json)
                         )
-                        db.commit()
+                        db.flush()
                         if (cas_res.rowcount or 0) != 1:
+                            if obs_clean:
+                                db.commit()
+                            else:
+                                db.rollback()
                             db.refresh(target_turn)
                             duplicate_answer_ignored = True
                         else:
+                            # CRITICAL GUARD: fallback / legacy template transfer quiz NEVER certifies mastery
+                            effective_transfer_passed = (not is_fallback) and is_correct
+                            effective_verified = effective_transfer_passed if poe_stage == "transfer" else is_correct
+                            try:
+                                record_poe_evidence(
+                                    db,
+                                    session_id=session_id,
+                                    user_id=user_id,
+                                    node_id=quiz_node_id,
+                                    stage=poe_stage,
+                                    prompt_text=str(w.get("question") or ""),
+                                    learner_response=f"choice={cid}; thinking={thinking_txt}",
+                                    is_verified=effective_verified,
+                                    source_turn_id=target_turn.id,
+                                )
+                                if poe_stage == "transfer":
+                                    apply_evidence_to_graph(
+                                        db,
+                                        session=ls,
+                                        user_id=user_id,
+                                        node_id=quiz_node_id,
+                                        node_title=quiz_node_title,
+                                        statement=str(w.get("explanation") or ""),
+                                        transfer_passed=effective_transfer_passed,
+                                        source_turn_id=target_turn.id,
+                                    )
+                                db.commit()
+                            except Exception:
+                                db.rollback()
+                                raise
                             db.refresh(target_turn)
                             answered_turn_id = target_turn.id
                             answered_is_fallback_template = is_fallback
                             answered_node_id = quiz_node_id
                             answered_node_title = quiz_node_title
                             answered_role = role_val
-
-                            # CRITICAL GUARD: fallback / legacy template transfer quiz NEVER certifies mastery
-                            effective_transfer_passed = (not is_fallback) and is_correct
-                            effective_verified = effective_transfer_passed if poe_stage == "transfer" else is_correct
-                            record_poe_evidence(
-                                db,
-                                session_id=session_id,
-                                user_id=user_id,
-                                node_id=quiz_node_id,
-                                stage=poe_stage,
-                                prompt_text=str(w.get("question") or ""),
-                                learner_response=f"choice={cid}; thinking={thinking_txt}",
-                                is_verified=effective_verified,
-                                source_turn_id=target_turn.id,
-                            )
                             if poe_stage == "transfer":
                                 transfer_verified_this_turn = effective_transfer_passed
-                                apply_evidence_to_graph(
-                                    db,
-                                    session=ls,
-                                    user_id=user_id,
-                                    node_id=quiz_node_id,
-                                    node_title=quiz_node_title,
-                                    statement=str(w.get("explanation") or ""),
-                                    transfer_passed=effective_transfer_passed,
-                                    source_turn_id=target_turn.id,
-                                )
                             learner_summary = (
                                 "我选择了「不太确定」，请从直觉起点帮我搭建。"
                                 if is_idk

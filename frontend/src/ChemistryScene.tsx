@@ -2354,7 +2354,7 @@ function Experiment({
                 )}
               </div>
             ) : (
-              <div className="orrery-mol-tabs">
+              <div className="orrery-mol-tabs min-w-0 !overflow-x-visible">
                 <FolioTabs
                   items={moleculeTabItems}
                   value={mol.id}
@@ -2363,6 +2363,7 @@ function Experiment({
                   accent="vermilion"
                   size="sm"
                   ariaLabel="选择三维分子标本"
+                  className="!flex flex-wrap w-full"
                 />
               </div>
             )}

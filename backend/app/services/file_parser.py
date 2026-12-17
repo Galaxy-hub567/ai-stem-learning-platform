@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import io
 import json
 import os
@@ -10,7 +11,9 @@ import re
 import subprocess
 import sys
 import tempfile
-from typing import Any, Optional
+import threading
+import time
+from typing import Any, Iterator, Optional
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
@@ -51,6 +54,117 @@ _IMAGE_MIME = {
 _MAX_OCR_PAGES = 16
 _MAX_VISION_LLM_PAGES = 6
 _OCR_SUBPROCESS_TIMEOUT = 120
+_MAX_ZIP_ENTRY_BYTES = 20 * 1024 * 1024
+_MAX_ZIP_TOTAL_BYTES = 50 * 1024 * 1024
+
+_PAGE_HEADER_RE = re.compile(r"\[第\s*\d+\s*页\]")
+_OCR_THREAD_LOCK = threading.Lock()
+
+
+class _ZipLimitExceededError(ValueError):
+    pass
+
+
+def _raw_text_len(text: str) -> int:
+    """Measure extracted text length excluding synthetic `[第 N 页]` headers and blank newlines."""
+    if not text:
+        return 0
+    cleaned = _PAGE_HEADER_RE.sub("", text)
+    cleaned = re.sub(r"[\r\n]+", "", cleaned).strip()
+    return len(cleaned)
+
+
+def _read_zip_entry_bounded(
+    zf: zipfile.ZipFile,
+    name: str,
+    total_state: list[int],
+    *,
+    max_entry_bytes: int = _MAX_ZIP_ENTRY_BYTES,
+    max_total_bytes: int = _MAX_ZIP_TOTAL_BYTES,
+) -> bytes:
+    """Stream-read a ZIP entry enforcing strict per-entry and archive-wide decompressed byte caps."""
+    info = zf.getinfo(name)
+    if info.file_size > max_entry_bytes:
+        raise _ZipLimitExceededError(f"压缩包内单文件体积超限（上限 {max_entry_bytes // (1024 * 1024)} MB）")
+    if total_state[0] + info.file_size > max_total_bytes:
+        raise _ZipLimitExceededError(f"压缩包解压总体积超限（上限 {max_total_bytes // (1024 * 1024)} MB）")
+
+    buf = bytearray()
+    entry_read = 0
+    with zf.open(info, "r") as stream:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            entry_read += len(chunk)
+            total_state[0] += len(chunk)
+            if entry_read > max_entry_bytes:
+                raise _ZipLimitExceededError(
+                    f"压缩包内单文件解压体积超限（上限 {max_entry_bytes // (1024 * 1024)} MB）"
+                )
+            if total_state[0] > max_total_bytes:
+                raise _ZipLimitExceededError(
+                    f"压缩包解压总体积超限（上限 {max_total_bytes // (1024 * 1024)} MB）"
+                )
+            buf.extend(chunk)
+    return bytes(buf)
+
+
+@contextlib.contextmanager
+def _ocr_process_lock(timeout_s: float = _OCR_SUBPROCESS_TIMEOUT + 30.0) -> Iterator[None]:
+    """Serialize local RapidOCR subprocess execution across threads AND Uvicorn worker processes."""
+    lock_dir = settings.upload_path.parent
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / ".ocr_worker.lock"
+    with _OCR_THREAD_LOCK:
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
+        locked = False
+        try:
+            deadline = time.monotonic() + timeout_s
+            if os.name == "nt":
+                import msvcrt
+
+                while True:
+                    try:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                        locked = True
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("等待 OCR 进程锁超时")
+                        time.sleep(0.05)
+            else:
+                import fcntl
+
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        locked = True
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("等待 OCR 进程锁超时")
+                        time.sleep(0.05)
+            yield
+        finally:
+            if locked:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def _decode_text_bytes(raw: bytes) -> str:
@@ -134,13 +248,24 @@ def _extract_docx_text(raw: bytes | Path) -> str:
             if not xml_parts:
                 return ""
             paras: list[str] = []
+            total_bytes = [0]
             for part in xml_parts:
                 try:
-                    root = ET.fromstring(zf.read(part))
+                    part_bytes = _read_zip_entry_bounded(zf, part, total_bytes)
+                    root = ET.fromstring(part_bytes)
+                except _ZipLimitExceededError:
+                    raise
                 except Exception:
                     continue
                 paras.extend(_collect_docx_paragraphs(root))
             return "\n".join(paras).strip()
+    except _ZipLimitExceededError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=f"DOCX 文件解压体积超限（疑似异常压缩包）：{exc}",
+        ) from exc
+    except HTTPException:
+        raise
     except zipfile.BadZipFile as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -168,10 +293,18 @@ def _extract_zip_embedded_images(
                 for n in zf.namelist()
                 if n.startswith(media_prefix) and Path(n).suffix.lower() in IMAGE_NOTE_EXTENSIONS
             )
+            total_bytes = [0]
             for name in media_files[:max_images]:
-                blob = zf.read(name)
+                blob = _read_zip_entry_bounded(zf, name, total_bytes)
                 if len(blob) >= 512:
                     images.append((Path(name).suffix.lower(), blob))
+    except _ZipLimitExceededError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=f"文档内嵌媒体解压体积超限：{exc}",
+        ) from exc
+    except HTTPException:
+        raise
     except Exception:
         return []
     return images
@@ -191,9 +324,13 @@ def _extract_pptx_text(raw: bytes | Path) -> str:
                     notes_map[int(m.group(1))] = n
 
             pages: list[str] = []
+            total_bytes = [0]
             for idx, slide_name in enumerate(slide_files, start=1):
                 try:
-                    root = ET.fromstring(zf.read(slide_name))
+                    slide_bytes = _read_zip_entry_bounded(zf, slide_name, total_bytes)
+                    root = ET.fromstring(slide_bytes)
+                except _ZipLimitExceededError:
+                    raise
                 except Exception:
                     continue
                 slide_lines: list[str] = []
@@ -207,7 +344,8 @@ def _extract_pptx_text(raw: bytes | Path) -> str:
                 note_path = notes_map.get(idx)
                 if note_path:
                     try:
-                        nroot = ET.fromstring(zf.read(note_path))
+                        note_bytes = _read_zip_entry_bounded(zf, note_path, total_bytes)
+                        nroot = ET.fromstring(note_bytes)
                         note_runs = [
                             t.text.strip()
                             for t in nroot.iter()
@@ -216,11 +354,20 @@ def _extract_pptx_text(raw: bytes | Path) -> str:
                         note_txt = " ".join(note_runs).strip()
                         if note_txt and len(note_txt) > 3:
                             slide_lines.append(f"【备注】{note_txt}")
+                    except _ZipLimitExceededError:
+                        raise
                     except Exception:
                         pass
                 if slide_lines:
                     pages.append(f"[第 {idx} 页]\n" + "\n".join(slide_lines))
             return "\n\n".join(pages).strip()
+    except _ZipLimitExceededError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail=f"PPTX 文件解压体积超限（疑似异常压缩包）：{exc}",
+        ) from exc
+    except HTTPException:
+        raise
     except zipfile.BadZipFile as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -280,12 +427,12 @@ def _render_pdf_pages_to_jpeg(
             total = min(len(doc), max_pages)
             for idx in range(total):
                 page = doc[idx]
-                # Cap longest pixel edge to ~1800px so OCR stays crisp & fast on 2GiB servers
+                # Strictly cap longest pixel edge to 1800px so oversized PDFs never OOM 2GiB servers
                 rect = page.rect
                 longest_pt = max(rect.width, rect.height, 1.0)
-                eff_dpi = min(dpi, int(1800.0 * 72.0 / longest_pt))
-                eff_dpi = max(96, eff_dpi)
-                pix = page.get_pixmap(dpi=eff_dpi, alpha=False)
+                scale = min(dpi / 72.0, 1800.0 / longest_pt)
+                scale = max(scale, 1.0 / longest_pt)
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
                 images.append((".jpg", pix.tobytes("jpeg", jpg_quality=84)))
         finally:
             doc.close()
@@ -308,12 +455,13 @@ def _extract_pdf_text(raw: bytes | Path) -> str:
     except Exception as exc:
         pypdf_err = exc
 
-    if len(pypdf_text) >= 20:
+    pypdf_raw_len = _raw_text_len(pypdf_text)
+    if pypdf_raw_len >= 20:
         return pypdf_text
 
     # Fallback to PyMuPDF native text layer (recovers broken CIDFont/ToUnicode Chinese PDFs)
     mupdf_text = _extract_pdf_text_pymupdf(raw)
-    if len(mupdf_text) >= len(pypdf_text):
+    if _raw_text_len(mupdf_text) >= pypdf_raw_len:
         return mupdf_text
 
     if pypdf_err is not None and not pypdf_text:
@@ -361,15 +509,16 @@ def run_local_rapidocr_on_images(images: list[tuple[str, bytes]]) -> str:
             paths.append(str(p))
 
         try:
-            proc = subprocess.run(
-                [sys.executable, "-m", "app.services.ocr_worker", *paths],
-                cwd=str(backend_root),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=_OCR_SUBPROCESS_TIMEOUT,
-            )
+            with _ocr_process_lock():
+                proc = subprocess.run(
+                    [sys.executable, "-m", "app.services.ocr_worker", *paths],
+                    cwd=str(backend_root),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=_OCR_SUBPROCESS_TIMEOUT,
+                )
         except Exception:
             return ""
 
@@ -440,10 +589,10 @@ def _ocr_images_waterfall(
     if not images:
         return ""
     local_text = run_local_rapidocr_on_images(images)
-    if len(local_text) >= 20:
+    if _raw_text_len(local_text) >= 20:
         return local_text
     vision_text = _run_vision_llm_ocr_on_images(images, cfg)
-    if len(vision_text) > len(local_text):
+    if _raw_text_len(vision_text) > _raw_text_len(local_text):
         return vision_text
     return local_text
 
@@ -484,26 +633,26 @@ def extract_file_text_sync(
 
     if norm_ext == ".pptx":
         extracted = _extract_pptx_text(file_path)
-        if len(extracted) >= 20:
+        if _raw_text_len(extracted) >= 20:
             return extracted
         emb = _extract_zip_embedded_images(file_path, "ppt/media/")
         if emb:
             ocr_txt = _ocr_images_waterfall(emb, cfg=cfg)
-            if len(ocr_txt) > len(extracted):
+            if _raw_text_len(ocr_txt) > _raw_text_len(extracted):
                 return ocr_txt
         return extracted
 
     if norm_ext == ".pdf":
         extracted = _extract_pdf_text(file_path)
-        if len(extracted) >= 20:
+        if _raw_text_len(extracted) >= 20:
             return extracted
         mineru_txt = _try_mineru_pdf_ocr(file_path.read_bytes(), original_name or file_path.name)
-        if len(mineru_txt) >= 20:
+        if _raw_text_len(mineru_txt) >= 20:
             return mineru_txt
         page_imgs = _render_pdf_pages_to_jpeg(file_path)
         if page_imgs:
             ocr_txt = _ocr_images_waterfall(page_imgs, cfg=cfg)
-            if len(ocr_txt) > len(extracted):
+            if _raw_text_len(ocr_txt) > _raw_text_len(extracted):
                 return ocr_txt
         return extracted
 
@@ -700,7 +849,7 @@ async def save_and_extract_upload(
             cfg=cfg,
         )
 
-        if len(extracted) < 20:
+        if _raw_text_len(extracted) < 20:
             raise HTTPException(
                 status_code=400,
                 detail="未能从文件中识别出足够的有效文字（至少 20 字）。如果是手写字迹较浅或加密 PDF，请切换清晰版本，或改用「粘贴笔记正文」直接提炼。",

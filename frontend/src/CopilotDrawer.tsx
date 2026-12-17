@@ -558,6 +558,8 @@ export default function CopilotDrawer({ page }: { page: string }) {
   const [expandedMetaIds, setExpandedMetaIds] = useState<Record<number, boolean>>({})
 
   const lockRef = useRef(false)
+  const historyFetchSeqRef = useRef(0)
+  const conversationGenRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   const feedRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -582,6 +584,8 @@ export default function CopilotDrawer({ page }: { page: string }) {
   }, [contextAttached, pageLabel, region, location.pathname, location.search])
 
   const syncCatalogAndHistory = useCallback(async () => {
+    const fetchSeq = ++historyFetchSeqRef.current
+    const reqGen = ++conversationGenRef.current
     setLoadingHistory(true)
     setError('')
     try {
@@ -591,12 +595,16 @@ export default function CopilotDrawer({ page }: { page: string }) {
       ])
       if (histRes.status === 'fulfilled') {
         const fetched = histRes.value.data
-        setMessages((prev) => {
-          if (!lockRef.current) return fetched
-          const optimistic = prev.filter((m) => m.id < 0)
-          return [...fetched, ...optimistic]
-        })
-      } else {
+        if (reqGen === conversationGenRef.current) {
+          setMessages((prev) => {
+            if (reqGen !== conversationGenRef.current) return prev
+            if (!lockRef.current) return fetched
+            const fetchedIds = new Set(fetched.map((m) => m.id))
+            const preserved = prev.filter((m) => m.id < 0 || !fetchedIds.has(m.id))
+            return [...fetched, ...preserved]
+          })
+        }
+      } else if (reqGen === conversationGenRef.current) {
         setError(errorMessage(histRes.reason))
       }
       if (catRes.status === 'fulfilled') {
@@ -621,7 +629,9 @@ export default function CopilotDrawer({ page }: { page: string }) {
         }
       }
     } finally {
-      setLoadingHistory(false)
+      if (fetchSeq === historyFetchSeqRef.current) {
+        setLoadingHistory(false)
+      }
     }
   }, [hasManualOverride])
 
@@ -645,6 +655,7 @@ export default function CopilotDrawer({ page }: { page: string }) {
       if (!trimmed || lockRef.current) return
 
       lockRef.current = true
+      conversationGenRef.current += 1
       setError('')
       setStreaming(true)
       setStreamText('')
@@ -820,6 +831,7 @@ export default function CopilotDrawer({ page }: { page: string }) {
 
         if (completedMessage) {
           const doneMsg: CopilotMessageOut = completedMessage
+          conversationGenRef.current += 1
           setMessages((prev) => [...prev, doneMsg])
           setModelLabelsById((prev) => ({
             ...prev,
@@ -852,6 +864,7 @@ export default function CopilotDrawer({ page }: { page: string }) {
             mode: sessionModel?.provider || 'live_llm',
             created_at: new Date().toISOString(),
           }
+          conversationGenRef.current += 1
           setMessages((prev) => [...prev, fallbackMsg])
           setModelLabelsById((prev) => ({
             ...prev,
@@ -879,6 +892,7 @@ export default function CopilotDrawer({ page }: { page: string }) {
           )
           if (accumulatedText.trim()) {
             const stoppedId = -(Date.now() + 2)
+            conversationGenRef.current += 1
             setMessages((prev) => [
               ...prev,
               {
@@ -1027,6 +1041,7 @@ export default function CopilotDrawer({ page }: { page: string }) {
     setError('')
     try {
       await api.delete('/api/copilot/history')
+      conversationGenRef.current += 1
       setMessages([])
       setModelLabelsById({})
       setWebResultsById({})

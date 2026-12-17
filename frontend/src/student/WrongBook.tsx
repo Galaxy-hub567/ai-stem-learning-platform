@@ -243,6 +243,9 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
   const [selected, setSelected] = useState<number[]>([])
   const [saving, setSaving] = useState<number>()
   const [redoById, setRedoById] = useState<Record<number, RedoState>>({})
+  const [reconciledById, setReconciledById] = useState<
+    Record<number, { mastered: boolean; wrong_count: number }>
+  >({})
   const [rem, setRem] = useState<RemediationState>(EMPTY_REMEDIATION)
 
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -301,7 +304,18 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
     [subject, status, knowledge, user.province_code],
   )
 
-  const items = data?.items ?? []
+  useEffect(() => {
+    setReconciledById({})
+  }, [data])
+
+  const items = useMemo(
+    () =>
+      (data?.items ?? []).map((it) => {
+        const patch = reconciledById[it.wrong_id]
+        return patch ? { ...it, mastered: patch.mastered, wrong_count: patch.wrong_count } : it
+      }),
+    [data?.items, reconciledById],
+  )
 
   // Scroll ONLY the left index viewport when stepping via J/K or deep-linking — never jumps window scroll!
   const scrollIndexRowIntoView = useCallback((wrongId: number) => {
@@ -500,12 +514,25 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
           attemptResult: res,
           memoryDecision: res.memory_candidate ? 'pending' : undefined,
         })
+        if (!res.is_correct || res.mastered !== item.mastered) {
+          setReconciledById((prev) => ({
+            ...prev,
+            [item.wrong_id]: {
+              mastered: res.mastered,
+              wrong_count: !res.is_correct ? item.wrong_count + 1 : item.wrong_count,
+            },
+          }))
+          if (item.mastered && !res.mastered) {
+            notify('重做有误，已自动移回待巩固并计入错题次数')
+          }
+          reload()
+        }
       } catch (e) {
         updateRedo(item.wrong_id, { submitting: false })
         notify(errorMessage(e), 'error')
       }
     },
-    [redoById, updateRedo, notify],
+    [redoById, updateRedo, notify, reload],
   )
 
   const decideMemoryCandidate = useCallback(

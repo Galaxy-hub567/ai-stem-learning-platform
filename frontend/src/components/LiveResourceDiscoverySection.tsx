@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   BookmarkCheck,
   BookmarkPlus,
@@ -67,11 +67,34 @@ const SUBJECT_FILTER_OPTIONS: ReadonlyArray<SelectFieldOption> = [
   { value: 'chemistry', label: '化学' },
 ]
 
+function formatDuration(raw?: string | null): string {
+  const s = (raw || '').trim()
+  if (!s) return ''
+  if (/^\d+$/.test(s)) {
+    const total = Number(s)
+    const mins = Math.floor(total / 60)
+    const secs = total % 60
+    return `${mins}:${String(secs).padStart(2, '0')}`
+  }
+  const parts = s.split(':')
+  if (parts.length === 2 && parts.every((p) => /^\d+$/.test(p))) {
+    return `${Number(parts[0])}:${String(Number(parts[1])).padStart(2, '0')}`
+  }
+  if (parts.length === 3 && parts.every((p) => /^\d+$/.test(p))) {
+    return `${Number(parts[0])}:${String(Number(parts[1])).padStart(2, '0')}:${String(Number(parts[2])).padStart(2, '0')}`
+  }
+  return s
+}
+
 const SUBJECT_BADGE: Record<string, { label: string; cls: string }> = {
   math: { label: '数学', cls: 'badge blue' },
   physics: { label: '物理', cls: 'badge teal' },
   chemistry: { label: '化学', cls: 'badge amber' },
 }
+
+type LastFailedOp =
+  | { kind: 'recommended'; refresh: boolean; subject: string }
+  | { kind: 'search'; query: string; subject: string }
 
 export function LiveResourceDiscoverySection({
   onSavedToVault,
@@ -88,21 +111,36 @@ export function LiveResourceDiscoverySection({
   const [refreshing, setRefreshing] = useState(false)
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState('')
+  const [lastFailedOp, setLastFailedOp] = useState<LastFailedOp | null>(null)
   const [savingUrls, setSavingUrls] = useState<Record<string, boolean>>({})
   const [savedUrls, setSavedUrls] = useState<Record<string, boolean>>({})
 
-  async function loadRecommended(
-    refresh = false,
-    subjectOverride?: string,
-    signal?: AbortSignal,
-  ) {
+  const reqSeqRef = useRef(0)
+  const abortCtrlRef = useRef<AbortController | null>(null)
+
+  function beginRequest(): { seq: number; signal: AbortSignal } {
+    abortCtrlRef.current?.abort()
+    const ctrl = new AbortController()
+    abortCtrlRef.current = ctrl
+    const seq = ++reqSeqRef.current
+    return { seq, signal: ctrl.signal }
+  }
+
+  async function loadRecommended(refresh = false, subjectOverride?: string) {
     const activeSubject = subjectOverride !== undefined ? subjectOverride : searchSubject
+    const { seq, signal } = beginRequest()
+    setSearching(false)
     if (refresh) {
       setRefreshing(true)
+      setLoading(false)
     } else if (!recData) {
       setLoading(true)
+      setRefreshing(false)
+    } else {
+      setRefreshing(false)
     }
     setError('')
+    setLastFailedOp(null)
     try {
       const { data } = await api.get<DiscoverRecommendedResponse>('/api/discover/recommended', {
         params: {
@@ -112,17 +150,22 @@ export function LiveResourceDiscoverySection({
         },
         signal,
       })
-      if (signal?.aborted) return
+      if (seq !== reqSeqRef.current || signal.aborted) return
       setRecData(data)
       setViewMode('recommended')
+      setLastFailedOp(null)
       if (refresh) {
         notify('已根据你的学习记录刷新推荐资料')
       }
     } catch (e) {
-      if (signal?.aborted) return
+      if (seq !== reqSeqRef.current || signal.aborted) return
       setError(errorMessage(e))
+      setLastFailedOp({ kind: 'recommended', refresh, subject: activeSubject })
     } finally {
-      if (!signal?.aborted) {
+      if (seq === reqSeqRef.current) {
+        if (abortCtrlRef.current?.signal === signal) {
+          abortCtrlRef.current = null
+        }
         setLoading(false)
         setRefreshing(false)
       }
@@ -130,9 +173,12 @@ export function LiveResourceDiscoverySection({
   }
 
   useEffect(() => {
-    const ctrl = new AbortController()
-    void loadRecommended(false, '', ctrl.signal)
-    return () => ctrl.abort()
+    void loadRecommended(false, '')
+    return () => {
+      reqSeqRef.current += 1
+      abortCtrlRef.current?.abort()
+      abortCtrlRef.current = null
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -141,22 +187,54 @@ export function LiveResourceDiscoverySection({
     const sub = explicitSubject !== undefined ? explicitSubject : searchSubject
     if (!q) {
       setError('请输入你想查找的知识点或题型关键词。')
+      setLastFailedOp(null)
       return
     }
+    const { seq, signal } = beginRequest()
+    setLoading(false)
+    setRefreshing(false)
     setSearching(true)
     setError('')
+    setLastFailedOp(null)
     try {
-      const { data } = await api.post<DiscoverSearchResponse>('/api/discover/search', {
-        query: q,
-        subject: sub || '',
-        limit: 6,
-      })
+      const { data } = await api.post<DiscoverSearchResponse>(
+        '/api/discover/search',
+        {
+          query: q,
+          subject: sub || '',
+          limit: 6,
+        },
+        { signal },
+      )
+      if (seq !== reqSeqRef.current || signal.aborted) return
       setSearchData(data)
       setViewMode('search')
+      setLastFailedOp(null)
     } catch (e) {
+      if (seq !== reqSeqRef.current || signal.aborted) return
       setError(errorMessage(e))
+      setLastFailedOp({ kind: 'search', query: q, subject: sub })
     } finally {
-      setSearching(false)
+      if (seq === reqSeqRef.current) {
+        if (abortCtrlRef.current?.signal === signal) {
+          abortCtrlRef.current = null
+        }
+        setSearching(false)
+      }
+    }
+  }
+
+  function retryLastFailed() {
+    if (!lastFailedOp) {
+      void loadRecommended(false)
+      return
+    }
+    if (lastFailedOp.kind === 'search') {
+      setSearchInput(lastFailedOp.query)
+      setSearchSubject(lastFailedOp.subject)
+      void handleLiveSearch(lastFailedOp.query, lastFailedOp.subject)
+    } else {
+      void loadRecommended(lastFailedOp.refresh, lastFailedOp.subject)
     }
   }
 
@@ -219,7 +297,15 @@ export function LiveResourceDiscoverySection({
               variant="ghost"
               size="sm"
               className="!text-[13.5px]"
-              onClick={() => setViewMode('recommended')}
+              onClick={() => {
+                reqSeqRef.current += 1
+                abortCtrlRef.current?.abort()
+                abortCtrlRef.current = null
+                setSearching(false)
+                setError('')
+                setLastFailedOp(null)
+                setViewMode('recommended')
+              }}
             >
               返回学习记录推荐
             </TactileButton>
@@ -316,7 +402,7 @@ export function LiveResourceDiscoverySection({
           </div>
         )}
 
-        {error && <ErrorNotice error={error} retry={() => void loadRecommended(false)} />}
+        {error && <ErrorNotice error={error} retry={lastFailedOp ? retryLastFailed : undefined} />}
 
         {isBusy && !displayedItems.length ? (
           <Loading />
@@ -391,7 +477,7 @@ export function LiveResourceDiscoverySection({
                         {item.duration && (
                           <span className="inline-flex items-center gap-1 font-mono">
                             <Clock size={14} />
-                            <span>{item.duration}</span>
+                            <span>{formatDuration(item.duration)}</span>
                           </span>
                         )}
                       </div>

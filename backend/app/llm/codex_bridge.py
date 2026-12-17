@@ -189,6 +189,10 @@ def run_codex_cli_chat(
         return reply
 
 
+def _effective_stream_timeout(timeout: int, reasoning_effort: str) -> int:
+    return max(timeout, 300) if reasoning_effort == "high" else max(timeout, 210)
+
+
 def stream_codex_cli_events(
     model_name: str,
     system_prompt: str,
@@ -250,8 +254,9 @@ def stream_codex_cli_events(
             except Exception:
                 pass
 
+        eff_timeout = _effective_stream_timeout(timeout, reasoning_effort)
+
         def _watchdog() -> None:
-            eff_timeout = max(timeout, 300) if reasoning_effort == "high" else max(timeout, 210)
             deadline = time.monotonic() + eff_timeout
             while not done_flag.is_set():
                 if cancel_event is not None and cancel_event.is_set():
@@ -308,6 +313,11 @@ def stream_codex_cli_events(
                     delta = evt.get("delta") or evt.get("text") or ""
                     if isinstance(delta, str) and delta:
                         emitted_text = True
+                        delta_item_id = str(evt.get("item_id") or (evt.get("item") or {}).get("id") or "")
+                        if delta_item_id:
+                            seen_msg_len[delta_item_id] = seen_msg_len.get(delta_item_id, 0) + len(delta)
+                        else:
+                            seen_msg_len["__delta__"] = seen_msg_len.get("__delta__", 0) + len(delta)
                         yield ("text", delta)
                     continue
 
@@ -326,27 +336,28 @@ def stream_codex_cli_events(
                     elif itype == "agent_message":
                         text = str(item.get("text") or "")
                         prev_len = seen_msg_len.get(item_id, 0)
-                        if evt_type == "item.updated" and len(text) > prev_len:
+                        if prev_len == 0 and item_id == itype and "__delta__" in seen_msg_len:
+                            prev_len = seen_msg_len["__delta__"]
+                        if len(text) > prev_len:
                             delta = text[prev_len:]
                             seen_msg_len[item_id] = len(text)
                             emitted_text = True
-                            yield ("text", delta)
-                        elif evt_type == "item.completed" and text and not emitted_text:
-                            emitted_text = True
-                            seen_msg_len[item_id] = len(text)
-                            step = 16
-                            for i in range(0, len(text), step):
-                                if cancel_event is not None and cancel_event.is_set():
-                                    break
-                                yield ("text", text[i : i + step])
-                                time.sleep(0.01)
+                            if evt_type == "item.completed" and prev_len == 0:
+                                step = 16
+                                for i in range(0, len(delta), step):
+                                    if cancel_event is not None and cancel_event.is_set():
+                                        break
+                                    yield ("text", delta[i : i + step])
+                                    time.sleep(0.01)
+                            else:
+                                yield ("text", delta)
 
                 if evt_type == "turn.completed":
                     # Stop immediately once the turn finishes (avoids ~10s Codex CLI background shutdown lag)
                     break
 
             if timed_out_flag.is_set():
-                raise TimeoutError(f"Codex CLI 流式响应超时（{timeout}s）。建议把左下角思考深度调为 low 或 medium，或切至直连 API。")
+                raise TimeoutError(f"Codex CLI 流式响应超时（{eff_timeout}s）。建议把左下角思考深度调为 low 或 medium，或切至直连 API。")
             if cancel_event is not None and cancel_event.is_set():
                 return
 

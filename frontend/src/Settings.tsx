@@ -643,14 +643,19 @@ function ModelSettingsContent({
   }
 
   async function toggleBackground(next: boolean) {
+    const prev = allowBg
     setAllowBg(next)
+    setErr('')
     if (selectedOAuthAccount) {
       try {
         await api.patch(`/api/oauth/chatgpt/accounts/${selectedOAuthAccount.id}`, {
           allow_background: next,
         })
-      } catch {
-        /* non-blocking */
+      } catch (e) {
+        setAllowBg(prev)
+        const msg = errorMessage(e)
+        setErr(msg)
+        notify(msg, 'error')
       }
     }
   }
@@ -700,13 +705,23 @@ function ModelSettingsContent({
     setErr('')
     setTestRes(null)
     const shortName = shortProviderName(provider.name)
+    const trimmedModel = customModel.trim()
+    const extraCustom = Array.isArray((provider as { custom_models?: unknown }).custom_models)
+      ? ((provider as { custom_models?: string[] }).custom_models ?? [])
+      : []
+    const existingModels = [...extraCustom, ...(Array.isArray(provider.models) ? provider.models : [])]
+      .map((m) => (typeof m === 'string' ? m.trim() : ''))
+      .filter(Boolean)
+    const mergedCustomModels = Array.from(
+      new Set([...(trimmedModel ? [trimmedModel] : []), ...existingModels]),
+    )
     try {
       await api.put('/api/llm/credentials/' + provider.id, {
         base_url: baseUrl.trim() || undefined,
         api_key: apiKey.trim() || undefined,
-        custom_models: customModel.trim() ? [customModel.trim()] : [],
+        custom_models: mergedCustomModels,
         activate,
-        model_name: customModel.trim() || provider.models[0] || undefined,
+        model_name: trimmedModel || existingModels[0] || undefined,
       })
       if (isTauriDesktop() && apiKey.trim()) {
         await saveKeychainSecret(provider.id, apiKey.trim())

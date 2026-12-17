@@ -390,6 +390,35 @@ def _parse_duration_seconds(raw: Any) -> int:
     return 0
 
 
+def _normalize_duration_str(raw: Any) -> str:
+    """Normalize Bilibili duration strings with zero-padded seconds (e.g. `166:0` -> `166:00`, `77:5` -> `77:05`)."""
+    if raw is None:
+        return ""
+    if isinstance(raw, (int, float)):
+        total = max(0, int(raw))
+        mins, secs = divmod(total, 60)
+        return f"{mins}:{secs:02d}"
+    text = str(raw).strip()
+    if not text:
+        return ""
+    if text.isdigit():
+        total = int(text)
+        mins, secs = divmod(total, 60)
+        return f"{mins}:{secs:02d}"
+    parts = text.split(":")
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return text
+    if any(n < 0 for n in nums):
+        return text
+    if len(nums) == 2:
+        return f"{nums[0]}:{nums[1]:02d}"
+    if len(nums) == 3:
+        return f"{nums[0]}:{nums[1]:02d}:{nums[2]:02d}"
+    return text
+
+
 def _format_pubdate(raw: Any) -> str:
     try:
         ts = int(raw)
@@ -532,6 +561,7 @@ def search_bilibili_videos_sync(query: str, *, limit: int = 6) -> list[dict[str,
         dur_sec = _parse_duration_seconds(dur_raw)
         if dur_sec < 120:
             continue
+        dur_norm = _normalize_duration_str(row.get("duration"))
         bvid = str(row.get("bvid") or "").strip()
         arcurl = str(row.get("arcurl") or "").strip()
         if bvid:
@@ -547,7 +577,7 @@ def search_bilibili_videos_sync(query: str, *, limit: int = 6) -> list[dict[str,
             continue
         author = _strip_html(str(row.get("author") or ""))
         desc = _strip_html(str(row.get("description") or ""))
-        snippet = desc[:220] if desc else (f"UP主：{author} · 时长 {dur_raw}" if author else f"时长 {dur_raw}")
+        snippet = desc[:220] if desc else (f"UP主：{author} · 时长 {dur_norm}" if author else f"时长 {dur_norm}")
         seen_urls.add(url)
         items.append(
             {
@@ -556,7 +586,7 @@ def search_bilibili_videos_sync(query: str, *, limit: int = 6) -> list[dict[str,
                 "source": "哔哩哔哩",
                 "kind": "video",
                 "author": author[:80],
-                "duration": dur_raw,
+                "duration": dur_norm,
                 "snippet": snippet,
                 "published_at": _format_pubdate(row.get("pubdate")),
                 "source_type": "bilibili_wbi",
@@ -890,7 +920,15 @@ def _read_cache(db: Session, query_hash: str) -> Optional[list[dict[str, Any]]]:
     try:
         parsed = json.loads(row.results_json)
         if isinstance(parsed, list) and parsed:
-            return parsed
+            normalized: list[dict[str, Any]] = []
+            for entry in parsed:
+                if not isinstance(entry, dict):
+                    continue
+                item = dict(entry)
+                if item.get("duration"):
+                    item["duration"] = _normalize_duration_str(item["duration"])
+                normalized.append(item)
+            return normalized or None
     except Exception:
         return None
     return None
@@ -947,6 +985,7 @@ def search_stem_resources_sync(
     24-hour public anonymized `WebSearchCache`. Safe to call from routers and `copilot.py`.
     """
     safe_limit = max(1, min(int(limit or 5), 12))
+    fetch_limit = max(safe_limit, 8)
     clean_query = sanitize_search_query(query, subject=subject)
     q_hash = compute_query_hash(clean_query, subject=subject)
 
@@ -977,32 +1016,32 @@ def search_stem_resources_sync(
         (_search_aliyun_sync, "aliyun_web_search"),
         (_search_tavily_sync, "tavily"),
     ):
-        if len(collected) >= safe_limit:
+        if len(collected) >= fetch_limit:
             break
-        hits = fn(clean_query, limit=safe_limit)
+        hits = fn(clean_query, limit=fetch_limit)
         if hits:
             _extend(hits, name)
             break  # One configured Tier-1 provider is sufficient
 
     # Tier 2: Zero-key live Bilibili STEM video search (works natively in Mainland China)
-    if len(collected) < safe_limit:
-        bili_hits = search_bilibili_videos_sync(clean_query, limit=safe_limit - len(collected))
+    if len(collected) < fetch_limit:
+        bili_hits = search_bilibili_videos_sync(clean_query, limit=fetch_limit - len(collected))
         if bili_hits:
             _extend(bili_hits, "bilibili_wbi")
 
     # Tier 3: Curated authoritative CN STEM fallback (transparently marked)
     if not collected:
-        fallback_hits = _build_curated_fallback(clean_query, subject=subject, limit=safe_limit)
+        fallback_hits = _build_curated_fallback(clean_query, subject=subject, limit=fetch_limit)
         _extend(fallback_hits, "curated_fallback")
 
-    final_items = collected[:safe_limit]
-    if db is not None and final_items:
+    cached_items = collected[:fetch_limit]
+    if db is not None and cached_items:
         _write_cache(
             db,
             query_hash=q_hash,
             subject=subject,
             query_text=clean_query,
             provider=provider_used or "curated_fallback",
-            results=final_items,
+            results=cached_items,
         )
-    return [dict(item) for item in final_items]
+    return [dict(item) for item in cached_items[:safe_limit]]

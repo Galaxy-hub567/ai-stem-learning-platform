@@ -16,23 +16,46 @@ function tableCells(line: string) {
   return cells
 }
 
+function unwrapOuterMarkdownFence(raw: string): string {
+  const match = raw.match(
+    /^\s*\x60{3}(?:markdown|md)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\x60{3}\s*$/i,
+  )
+  if (!match) return raw
+  const inner = match[1]
+  let inInnerFence = false
+  for (const ln of inner.split(/\r?\n/)) {
+    if (!inInnerFence) {
+      if (/^[ \t]*\x60{3}[a-zA-Z0-9_+#.-]+[ \t]*$/.test(ln)) {
+        inInnerFence = true
+      } else if (/^[ \t]*\x60{3}[ \t]*$/.test(ln)) {
+        return raw
+      }
+    } else if (/^[ \t]*\x60{3}[ \t]*$/.test(ln)) {
+      inInnerFence = false
+    }
+  }
+  return inInnerFence ? raw : inner
+}
+
 export function renderMarkdownBlocks(markdown: string) {
-  const lines = markdown
+  const lines = unwrapOuterMarkdownFence(markdown)
     .replace(/\\\\\[/g, '\\[')
     .replace(/\\\\\]/g, '\\]')
     .replace(/\\\\\(/g, '\\(')
     .replace(/\\\\\)/g, '\\)')
     .replace(/^[ \t]*(?:- +)?(?=\|)/gm, '')
-    .replace(/^\x60{3}(?:math|latex)\s*\n([\s\S]*?)\n\x60{3}/gm, (_, tex: string) => '$$\n' + tex + '\n$$')
+    .replace(
+      /^[ \t]*\x60{3}(?:math|latex)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\x60{3}[ \t]*$/gim,
+      (_, tex: string) => '$$\n' + tex + '\n$$',
+    )
     .replace(/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]/g, (block) => block.replace(/\r?\n/g, ' '))
-    .replace(/^[ \t]*\x60{3}(?:markdown|md|latex)?[ \t]*$/gim, '')
     .split(/\r?\n/)
     .map((line) => line.trimEnd())
   const blocks = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if (!line.trim()) continue
-    const fenceOpen = line.match(/^[ \t]*\x60{3}([a-zA-Z0-9_-]*)[ \t]*$/)
+    const fenceOpen = line.match(/^[ \t]*\x60{3}([a-zA-Z0-9_+#.-]*)[ \t]*$/)
     if (fenceOpen) {
       const lang = fenceOpen[1] || ''
       const codeLines: string[] = []

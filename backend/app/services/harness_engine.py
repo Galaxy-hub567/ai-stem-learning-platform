@@ -569,6 +569,25 @@ def _default_probe_for(topic: str, subject: str, prov_name: str) -> tuple[str, d
     return intro, widget
 
 
+def _parse_quiz_options(raw_opts: object) -> list[dict[str, str]]:
+    """Safely normalize LLM quiz options (dicts or plain strings) without AttributeError."""
+    if not isinstance(raw_opts, list):
+        return []
+    out: list[dict[str, str]] = []
+    for i, o in enumerate(raw_opts[:4]):
+        default_id = chr(97 + i)
+        if isinstance(o, dict):
+            opt_id = str(o.get("id") or default_id).strip() or default_id
+            label = str(o.get("label") or o.get("text") or "").strip()
+            if label:
+                out.append({"id": opt_id, "label": label})
+        elif isinstance(o, str):
+            label = o.strip()
+            if label:
+                out.append({"id": default_id, "label": label})
+    return out
+
+
 def generate_prober_opening(
     cfg: ResolvedLLMConfig,
     *,
@@ -596,8 +615,8 @@ def generate_prober_opening(
     parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
     if parsed and isinstance(parsed.get("probe"), dict):
         pr = parsed["probe"]
-        opts = pr.get("options") or []
-        if pr.get("question") and isinstance(opts, list) and len(opts) >= 2:
+        parsed_opts = _parse_quiz_options(pr.get("options"))
+        if pr.get("question") and len(parsed_opts) >= 2:
             mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
             return (
                 str(parsed.get("intro_md") or f"在开始 **「{topic}」** 之前，我们先测一下你的直觉起点："),
@@ -606,7 +625,7 @@ def generate_prober_opening(
                     "role": "probe",
                     "node_id": "baseline",
                     "question": str(pr["question"]),
-                    "options": [{"id": str(o.get("id", chr(97 + i))), "label": str(o.get("label", ""))} for i, o in enumerate(opts[:4])],
+                    "options": parsed_opts,
                     "correct_id": str(pr.get("correct_id") or "a"),
                     "explanation": str(pr.get("explanation") or ""),
                     "allow_dont_know": True,
@@ -701,17 +720,17 @@ def generate_plan_and_first_lesson(
             plan = _default_plan_for(topic, subject)
 
         lesson_md = str(parsed["lesson_md"]).strip()
-        cc = parsed.get("check_card") or {}
+        raw_cc = parsed.get("check_card")
+        cc = raw_cc if isinstance(raw_cc, dict) else {}
+        cc_opts = _parse_quiz_options(cc.get("options"))
         widget = {
             "kind": "quiz",
             "role": str(cc.get("role") or "check"),
             "node_id": plan["nodes"][0]["id"],
             "question": str(cc.get("question") or f"针对「{plan['nodes'][0]['title']}」，你认为下一步最关键的切入点是？"),
-            "options": [
-                {"id": str(o.get("id", chr(97 + i))), "label": str(o.get("label", ""))}
-                for i, o in enumerate((cc.get("options") or [])[:4])
-            ]
-            or [
+            "options": cc_opts
+            if len(cc_opts) >= 2
+            else [
                 {"id": "a", "label": "先明确研究对象、定义域与边界条件，再列主干方程"},
                 {"id": "b", "label": "直接背诵二级结论代数值"},
                 {"id": "c", "label": "忽略初末状态直接套特例"},
@@ -897,11 +916,21 @@ def generate_teacher_next_step(
             nw = parsed.get("next_widget")
             widget = None
             if isinstance(nw, dict) and nw.get("kind") in {"quiz", "explain"}:
-                widget = {
-                    **nw,
-                    "node_id": str(nw.get("node_id") or (target_node["id"] if advance else current_node["id"])),
-                    "allow_dont_know": True,
-                }
+                if nw.get("kind") == "quiz":
+                    nw_opts = _parse_quiz_options(nw.get("options"))
+                    if len(nw_opts) >= 2:
+                        widget = {
+                            **nw,
+                            "options": nw_opts,
+                            "node_id": str(nw.get("node_id") or (target_node["id"] if advance else current_node["id"])),
+                            "allow_dont_know": True,
+                        }
+                else:
+                    widget = {
+                        **nw,
+                        "node_id": str(nw.get("node_id") or (target_node["id"] if advance else current_node["id"])),
+                        "allow_dont_know": True,
+                    }
             demo_brief = parsed.get("dispatch_demo") if isinstance(parsed.get("dispatch_demo"), dict) else None
             if request_demo and not demo_brief:
                 demo_brief = {"title": f"{current_node['title']} · 动态交互演示", "brief": f"{topic}：{learner_input}"}

@@ -535,29 +535,58 @@ function ResourceForm({
   )
 }
 
-function OpenDirectoryPicker({ close, onImported }: { close: () => void; onImported: () => void }) {
+function OpenDirectoryPicker({
+  open,
+  close,
+  onImported,
+}: {
+  open: boolean
+  close: () => void
+  onImported: () => void
+}) {
   const { notify } = useWorkspace()
   const [subject, setSubject] = useState('')
   const [importingIds, setImportingIds] = useState<string[]>([])
   const [importedUrls, setImportedUrls] = useState<string[]>([])
   const [error, setError] = useState('')
 
+  useEffect(() => {
+    if (!open) return
+    setError('')
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) {
+        return
+      }
+      if (document.querySelector('[role="listbox"], [data-orrery-confirm-dialog="true"]')) {
+        return
+      }
+      event.preventDefault()
+      close()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [open, close])
+
   const existing = useLoad(
     async () =>
-      (await api.get<Resource[]>('/api/resources', { params: { province_code: 'ALL' } })).data
-        .map((r) => r.source_url)
-        .filter((u): u is string => Boolean(u)),
-    [],
+      open
+        ? (await api.get<Resource[]>('/api/resources', { params: { province_code: 'ALL' } })).data
+            .map((r) => r.source_url)
+            .filter((u): u is string => Boolean(u))
+        : [],
+    [open],
   )
 
   const dir = useLoad(
     async () =>
-      (
-        await api.get<OpenDirectoryItem[]>('/api/resources/open-directory', {
-          params: { subject: subject || undefined },
-        })
-      ).data,
-    [subject],
+      open
+        ? (
+            await api.get<OpenDirectoryItem[]>('/api/resources/open-directory', {
+              params: { subject: subject || undefined },
+            })
+          ).data
+        : undefined,
+    [open, subject],
   )
 
   const existingSet = useMemo(
@@ -593,7 +622,7 @@ function OpenDirectoryPicker({ close, onImported }: { close: () => void; onImpor
 
   return (
     <SpatialModal
-      open
+      open={open}
       onOpenChange={(next) => {
         if (!next) close()
       }}
@@ -1195,7 +1224,11 @@ export default function Resources() {
         />
       )}
 
-      {openPicker && <OpenDirectoryPicker close={() => setOpenPicker(false)} onImported={reload} />}
+      <OpenDirectoryPicker
+        open={openPicker}
+        close={() => setOpenPicker(false)}
+        onImported={reload}
+      />
 
       {preview && (
         <ResourcePreviewDrawer

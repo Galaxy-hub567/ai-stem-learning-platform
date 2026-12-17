@@ -389,9 +389,12 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
   }
 
   async function handleDeleteQuestion(q: Question, idx: number) {
+    const isLastPublishedQuestion = published && questions.length === 1
     const ok = await confirmAction({
       title: `删除第 ${idx + 1} 题？`,
-      description: '学生对该题的作答记录与错题本条目也会一并删除，操作无法恢复。',
+      description: isLastPublishedQuestion
+        ? '这是该已发布试卷的最后一道题目。删除后试卷将自动撤回为草稿状态（暂停向学生开放），且学生对该题的作答记录与错题本条目也会一并删除，操作无法恢复。'
+        : '学生对该题的作答记录与错题本条目也会一并删除，操作无法恢复。',
       confirmLabel: '确认删除',
       cancelLabel: '取消',
       tone: 'danger',
@@ -400,9 +403,25 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
     if (!ok) return
     setDeletingId(q.id)
     try {
-      await api.delete('/api/quizzes/' + quiz.id + '/questions/' + q.id)
-      setQuestions((prev) => prev.filter((item) => item.id !== q.id))
-      notify('题目已删除')
+      const { data } = await api.delete<{
+        deleted?: boolean
+        question_id?: number
+        quiz_status?: QuizSummaryOut['status']
+      }>('/api/quizzes/' + quiz.id + '/questions/' + q.id)
+      const nextQuestions = questions.filter((item) => item.id !== q.id)
+      setQuestions(nextQuestions)
+      const nextStatus: QuizSummaryOut['status'] =
+        data?.quiz_status ?? (nextQuestions.length === 0 && published ? 'draft' : meta.status)
+      setMeta((prev) => ({
+        ...prev,
+        status: nextStatus,
+        question_count: nextQuestions.length,
+      }))
+      notify(
+        published && nextStatus === 'draft'
+          ? '题目已删除，试卷已因无剩余题目自动撤回至草稿'
+          : '题目已删除',
+      )
     } catch (e) {
       notify(errorMessage(e), 'error')
     } finally {

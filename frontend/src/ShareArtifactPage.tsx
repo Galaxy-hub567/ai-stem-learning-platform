@@ -71,6 +71,11 @@ export default function ShareArtifactPage() {
   const [forking, setForking] = useState(false)
   const [copied, setCopied] = useState(false)
 
+  const normalizedSlug = slug.trim().toLowerCase()
+  const slugMatches = Boolean(
+    item && item.slug.trim().toLowerCase() === normalizedSlug,
+  )
+
   useEffect(() => {
     let live = true
     setLoading(true)
@@ -79,7 +84,7 @@ export default function ShareArtifactPage() {
     setError("")
     setLiveState(null)
     api
-      .get<SharedArtifactDetail>(`/api/shares/${encodeURIComponent(slug)}`)
+      .get<SharedArtifactDetail>(`/api/shares/${encodeURIComponent(slug.trim())}`)
       .then((res) => {
         if (live) {
           setItem(res.data)
@@ -134,7 +139,7 @@ export default function ShareArtifactPage() {
   }
 
   async function forkToStudio() {
-    if (!item || item.slug !== slug || forking) return
+    if (!item || !slugMatches || forking) return
     setForking(true)
     try {
       const body = liveState
@@ -196,7 +201,7 @@ export default function ShareArtifactPage() {
               variant="primary"
               size="sm"
               loading={forking}
-              disabled={!item || loading || item.slug !== slug}
+              disabled={!item || loading || !slugMatches}
               onClick={() => void forkToStudio()}
               iconLeft={<GitFork size={14} />}
               iconRight={<ArrowRight size={13} />}

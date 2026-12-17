@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from pydantic import BaseModel, Field
@@ -26,12 +27,17 @@ def _user_out(u: User) -> UserOut:
     )
 
 
+RESERVED_USERNAMES = frozenset({"__orrery_system__", "system_ai"})
+
+
 @router.post("/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED, summary="注册新账号（学生或教师角色）")
 def register_user(
     body: AuthRegisterRequest,
     session: Session = Depends(get_session),
 ):
     uname = body.username.strip().lower()
+    if uname in RESERVED_USERNAMES:
+        raise HTTPException(status_code=409, detail="该系统保留用户名不可注册，请更换其他登录账号")
     exists = session.exec(select(User).where(User.username == uname)).first()
     if exists:
         raise HTTPException(status_code=409, detail="该用户名已被注册，请更换用户名或直接登录")
@@ -51,7 +57,14 @@ def register_user(
         password_hash=hash_password(body.password),
     )
     session.add(user)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="该用户名已被注册，请更换用户名或直接登录",
+        ) from exc
     session.refresh(user)
     token = create_access_token(user.id, user.role)
     return AuthTokenResponse(access_token=token, user=_user_out(user))

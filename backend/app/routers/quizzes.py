@@ -12,11 +12,13 @@ from app.llm.validator import validate_generated_questions
 from app.models import (
     Answer,
     AsyncTask,
+    CurriculumChapter,
     ProvinceProfile,
     Question,
     Quiz,
     Resource,
     Submission,
+    TutorMessage,
     User,
     WrongQuestion,
     utc_now,
@@ -94,6 +96,16 @@ def _assert_province(session: Session, code: str) -> str:
     if not session.get(ProvinceProfile, upper):
         raise HTTPException(status_code=400, detail=f"无效省份代码：{code}")
     return upper
+
+
+def _assert_resource(session: Session, resource_id: Optional[int]) -> None:
+    if resource_id is not None and not session.get(Resource, resource_id):
+        raise HTTPException(status_code=404, detail=f"关联的教学资料不存在：{resource_id}")
+
+
+def _assert_chapter(session: Session, chapter_id: Optional[int]) -> None:
+    if chapter_id is not None and not session.get(CurriculumChapter, chapter_id):
+        raise HTTPException(status_code=404, detail=f"关联的教材章节不存在：{chapter_id}")
 
 
 @router.post(
@@ -186,6 +198,7 @@ def import_quiz_json(
     session: Session = Depends(get_session),
 ):
     prov = _assert_province(session, body.province_code)
+    _assert_resource(session, body.resource_id)
     try:
         generated = validate_generated_questions(body.raw_json_text)
     except Exception as exc:
@@ -200,8 +213,7 @@ def import_quiz_json(
         status="draft",
     )
     session.add(quiz)
-    session.commit()
-    session.refresh(quiz)
+    session.flush()
 
     for gq in generated:
         session.add(
@@ -219,6 +231,7 @@ def import_quiz_json(
             )
         )
     session.commit()
+    session.refresh(quiz)
     return _quiz_to_summary(session, quiz)
 
 
@@ -251,6 +264,7 @@ def import_quiz_bulk(
     session: Session = Depends(get_session),
 ):
     prov = _assert_province(session, body.province_code)
+    _assert_chapter(session, body.chapter_id)
     parsed_questions = (
         parse_bulk_csv(body.content) if body.format == "csv" else parse_bulk_markdown(body.content)
     )
@@ -265,8 +279,7 @@ def import_quiz_bulk(
         status="published" if body.publish_immediately else "draft",
     )
     session.add(quiz)
-    session.commit()
-    session.refresh(quiz)
+    session.flush()
 
     for gq in parsed_questions:
         session.add(
@@ -284,6 +297,7 @@ def import_quiz_bulk(
             )
         )
     session.commit()
+    session.refresh(quiz)
     return _quiz_to_summary(session, quiz)
 
 
@@ -294,6 +308,7 @@ def create_quiz(
     session: Session = Depends(get_session),
 ):
     prov = _assert_province(session, body.province_code)
+    _assert_resource(session, body.resource_id)
     qz = Quiz(
         teacher_id=teacher.id,
         resource_id=body.resource_id,
@@ -303,8 +318,7 @@ def create_quiz(
         status=body.status,
     )
     session.add(qz)
-    session.commit()
-    session.refresh(qz)
+    session.flush()
 
     for q in body.questions:
         session.add(
@@ -322,6 +336,7 @@ def create_quiz(
             )
         )
     session.commit()
+    session.refresh(qz)
     return _quiz_to_summary(session, qz)
 
 
@@ -361,8 +376,9 @@ def get_quiz_detail(
     qz = session.get(Quiz, quiz_id)
     if not qz:
         raise HTTPException(status_code=404, detail="试卷不存在")
-    if user.role == "student" and qz.status != "published":
-        raise HTTPException(status_code=403, detail="该试卷尚未发布，无法作答")
+    if qz.status != "published":
+        if user.role != "teacher" or qz.teacher_id != user.id:
+            raise HTTPException(status_code=403, detail="该试卷尚未发布，无权查看")
 
     qs = session.exec(select(Question).where(Question.quiz_id == quiz_id).order_by(Question.id)).all()
     summary = _quiz_to_summary(session, qz).model_dump()
@@ -418,20 +434,29 @@ def delete_quiz(
     if qz.teacher_id != teacher.id:
         raise HTTPException(status_code=403, detail="仅试卷创建者可删除")
 
-    # Cascade cleanup manually for SQLite FK cleanliness
+    # Cascade cleanup manually in strict child-before-parent order for SQLite/PostgreSQL FK cleanliness
     sub_ids = session.exec(select(Submission.id).where(Submission.quiz_id == quiz_id)).all()
+    q_ids = session.exec(select(Question.id).where(Question.quiz_id == quiz_id)).all()
+
     if sub_ids:
         for ans in session.exec(select(Answer).where(Answer.submission_id.in_(sub_ids))).all():
             session.delete(ans)
+        session.flush()
         for sub in session.exec(select(Submission).where(Submission.id.in_(sub_ids))).all():
             session.delete(sub)
+        session.flush()
 
-    q_ids = session.exec(select(Question.id).where(Question.quiz_id == quiz_id)).all()
     if q_ids:
+        for ans in session.exec(select(Answer).where(Answer.question_id.in_(q_ids))).all():
+            session.delete(ans)
+        for tm in session.exec(select(TutorMessage).where(TutorMessage.question_id.in_(q_ids))).all():
+            session.delete(tm)
         for wq in session.exec(select(WrongQuestion).where(WrongQuestion.question_id.in_(q_ids))).all():
             session.delete(wq)
+        session.flush()
         for q in session.exec(select(Question).where(Question.id.in_(q_ids))).all():
             session.delete(q)
+        session.flush()
 
     session.delete(qz)
     session.commit()
@@ -524,10 +549,20 @@ def delete_question(
     if not q or q.quiz_id != quiz_id:
         raise HTTPException(status_code=404, detail="题目不存在")
 
+    for tm in session.exec(select(TutorMessage).where(TutorMessage.question_id == question_id)).all():
+        session.delete(tm)
     for wq in session.exec(select(WrongQuestion).where(WrongQuestion.question_id == question_id)).all():
         session.delete(wq)
     for ans in session.exec(select(Answer).where(Answer.question_id == question_id)).all():
         session.delete(ans)
+    session.flush()
     session.delete(q)
+    session.flush()
+
+    remaining = session.exec(select(Question.id).where(Question.quiz_id == quiz_id).limit(1)).first()
+    if remaining is None and qz.status == "published":
+        qz.status = "draft"
+    qz.updated_at = utc_now()
+    session.add(qz)
     session.commit()
-    return {"deleted": True, "question_id": question_id}
+    return {"deleted": True, "question_id": question_id, "quiz_status": qz.status}

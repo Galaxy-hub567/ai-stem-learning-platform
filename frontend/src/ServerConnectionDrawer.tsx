@@ -15,6 +15,8 @@ import {
   api,
   errorMessage,
   getActiveBaseUrl,
+  getDefaultServerUrl,
+  isCustomRemoteServer,
   probeServerHealth,
   setServerUrl,
   type ServerHealthInfo,
@@ -108,6 +110,7 @@ export default function ServerConnectionDrawer({
   }, [])
 
   const activeStoredUrl = getActiveBaseUrl()
+  const hasCustomServer = isCustomRemoteServer()
   const isCloudProd = health?.mode === 'production' || health?.database === 'postgresql'
 
   async function handleTest() {
@@ -116,7 +119,8 @@ export default function ServerConnectionDrawer({
     setProbeError('')
     setProbeResult(null)
     try {
-      const res = await probeServerHealth(draftUrl)
+      const probeTarget = draftUrl.trim() || getDefaultServerUrl()
+      const res = await probeServerHealth(probeTarget)
       setProbeResult(res)
       notify(`连接成功（${res.latencyMs} ms）`)
     } catch (err) {
@@ -130,9 +134,16 @@ export default function ServerConnectionDrawer({
     setTesting(true)
     setProbeError('')
     try {
-      const res = await probeServerHealth(targetUrl)
-      setServerUrl(res.url)
-      notify(res.url ? `已切换至远程服务器：${res.url}` : '已切回当前默认 / 本机便携服务')
+      const trimmed = targetUrl.trim()
+      const isResetToDefault = !trimmed
+      const probeTarget = isResetToDefault ? getDefaultServerUrl() : trimmed
+      const res = await probeServerHealth(probeTarget)
+      setServerUrl(isResetToDefault ? '' : res.url)
+      notify(
+        isResetToDefault
+          ? '已切回当前默认 / 本机便携服务'
+          : `已切换至远程服务器：${res.url}`,
+      )
       onOpenChange(false)
       onServerChanged()
     } catch (err) {
@@ -315,7 +326,7 @@ export default function ServerConnectionDrawer({
             >
               保存并切换
             </TactileButton>
-            {activeStoredUrl && (
+            {hasCustomServer && (
               <TactileButton
                 type="button"
                 variant="ghost"

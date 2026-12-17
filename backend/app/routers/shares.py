@@ -15,6 +15,7 @@ from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func, update
 from sqlmodel import Session, select
 
 from app.database import get_session
@@ -180,13 +181,19 @@ def _new_slug(db: Session) -> str:
 def _extract_preview(kind: str, payload: Any, title: str = "") -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {"kind": kind}
-    params = {
-        p.get("name"): p.get("value")
-        for p in (payload.get("params") or [])
-        if isinstance(p, dict) and p.get("name")
-    }
+    raw_params = payload.get("params")
+    params = (
+        {
+            p.get("name"): p.get("value")
+            for p in raw_params
+            if isinstance(p, dict) and p.get("name")
+        }
+        if isinstance(raw_params, list)
+        else {}
+    )
     if kind == "chemistry_scene":
-        mol = payload.get("molecule") or {}
+        raw_mol = payload.get("molecule")
+        mol = raw_mol if isinstance(raw_mol, dict) else {}
         return {
             "kind": "chemistry_scene",
             "model_kind": payload.get("model_kind", "equilibrium_shift"),
@@ -196,7 +203,8 @@ def _extract_preview(kind: str, payload: Any, title: str = "") -> dict[str, Any]
         }
     if kind == "physics_scene":
         mk = str(payload.get("model_kind") or "charged_particle_em")
-        if ("类平抛" in title or ("电场" in title and "磁场" not in title)) and "斜面" not in title and "滑块" not in title:
+        safe_title = str(title or "")
+        if ("类平抛" in safe_title or ("电场" in safe_title and "磁场" not in safe_title)) and "斜面" not in safe_title and "滑块" not in safe_title:
             mk = "electric_parabola"
         return {
             "kind": "physics_scene",
@@ -205,7 +213,8 @@ def _extract_preview(kind: str, payload: Any, title: str = "") -> dict[str, Any]
             "params": params,
         }
     if kind == "stem_scene":
-        fns = payload.get("functions") or []
+        raw_fns = payload.get("functions")
+        fns = raw_fns if isinstance(raw_fns, list) else []
         first_expr = (fns[0].get("expr") if fns and isinstance(fns[0], dict) else "") or payload.get("expr") or ""
         return {
             "kind": "stem_scene",
@@ -269,10 +278,16 @@ def list_public_gallery(
 
     items = []
     for r in rows[:60]:
-        ser = _serialize_share(r)
-        raw_payload = ser.pop("payload", None)
-        ser["preview"] = _extract_preview(r.artifact_kind, raw_payload, r.title)
-        items.append(ser)
+        try:
+            ser = _serialize_share(r)
+            raw_payload = ser.pop("payload", None)
+            try:
+                ser["preview"] = _extract_preview(r.artifact_kind, raw_payload, r.title)
+            except Exception:
+                ser["preview"] = {"kind": r.artifact_kind}
+            items.append(ser)
+        except Exception:
+            continue
     return {
         "items": items,
         "stats": {
@@ -320,6 +335,13 @@ def create_share(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
+    if body.source_session_id is not None:
+        ls = db.get(LearningSession, body.source_session_id)
+        if not ls:
+            raise HTTPException(status_code=404, detail="关联的学习会话不存在")
+        if ls.user_id != user.id:
+            raise HTTPException(status_code=403, detail="无权关联其他用户的学习会话")
+
     # Compute version increment if the same user shares updates to the same session+title
     prev_rows = db.exec(
         select(SharedArtifact).where(
@@ -413,8 +435,11 @@ def get_public_share(
     row = db.exec(select(SharedArtifact).where(SharedArtifact.slug == slug.strip().lower())).first()
     if not row:
         raise HTTPException(status_code=404, detail="该实验分享链接不存在或已失效")
-    row.view_count = (row.view_count or 0) + 1
-    db.add(row)
+    db.exec(
+        update(SharedArtifact)
+        .where(SharedArtifact.id == row.id)
+        .values(view_count=func.coalesce(SharedArtifact.view_count, 0) + 1)
+    )
     db.commit()
     db.refresh(row)
     return _serialize_share(row)
@@ -512,9 +537,13 @@ def fork_share_to_session(
             mode=mode_tag,
         )
     )
-    row.fork_count = (row.fork_count or 0) + 1
-    db.add(row)
+    db.exec(
+        update(SharedArtifact)
+        .where(SharedArtifact.id == row.id)
+        .values(fork_count=func.coalesce(SharedArtifact.fork_count, 0) + 1)
+    )
     db.commit()
+    db.refresh(row)
 
     return {
         "session_id": ls.id,

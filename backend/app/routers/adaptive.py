@@ -5,7 +5,7 @@ from sqlmodel import Session
 
 from app.database import get_session
 from app.deps import require_student
-from app.models import AsyncTask, ProvinceProfile, Question, User
+from app.models import AsyncTask, ProvinceProfile, Question, Quiz, User
 from app.schemas import AdaptiveAnswerRequest, AdaptiveStartRequest, AdaptiveTopupRequest, QuestionStudentOut
 from app.services.adaptive import compute_next_difficulty, pick_adaptive_question
 from app.services.grading import grade_mcq_answer, record_wrong_or_master
@@ -65,6 +65,11 @@ def answer_adaptive_and_next(
     q = session.get(Question, body.question_id)
     if not q or q.q_type != "mcq":
         raise HTTPException(status_code=404, detail="题目不存在或非选择题")
+    qz = session.get(Quiz, q.quiz_id)
+    if not qz:
+        raise HTTPException(status_code=404, detail="所属试卷不存在")
+    if qz.status != "published":
+        raise HTTPException(status_code=403, detail="该题目所属试卷尚未发布，无法作答")
 
     is_correct, score, feedback = grade_mcq_answer(q, body.student_answer)
     record_wrong_or_master(session, student_id=student.id, question=q, is_correct=is_correct)

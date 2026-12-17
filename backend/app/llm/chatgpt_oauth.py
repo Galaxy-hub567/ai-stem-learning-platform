@@ -16,11 +16,15 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable, Iterator
+import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
+import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
+import re
 import secrets
 import threading
 import time
@@ -31,7 +35,7 @@ import uuid
 import httpx
 from sqlmodel import Session, select
 
-from app.config import PROJECT_ROOT
+from app.config import PROJECT_ROOT, settings
 from app.database import engine
 from app.models import ChatGPTAccount, UserLLMConfig, utc_now
 
@@ -61,10 +65,227 @@ DEFAULT_SUBSCRIPTION_MODELS = [
     {"id": "o4-mini", "label": "o4-mini", "tier": "ChatGPT 订阅"},
 ]
 
-_FLOW_LOCK = threading.Lock()
-_PENDING_FLOWS: dict[str, dict] = {}
-_FLOW_BY_STATE: dict[str, str] = {}
+_FLOW_TTL_SECONDS = 600
+_VALID_FLOW_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+
+# Process-local registry ONLY for loopback callback HTTP servers + TTL timers owned by this worker.
+# All OAuth flow state lives on disk under `settings.upload_path.parent / ".oauth_flows"` so
+# multi-worker deployments (`uvicorn --workers 2`) share pending flows & status seamlessly.
+_LOCAL_SERVERS_LOCK = threading.Lock()
+_LOCAL_SERVERS: dict[str, tuple[ThreadingHTTPServer, threading.Timer]] = {}
+
+# Per-account refresh locks to serialize rotating OAuth refresh_token calls
+_REFRESH_LOCKS_GUARD = threading.Lock()
+_REFRESH_LOCKS: dict[str, threading.Lock] = {}
+
 _HOST_ID_FILE = PROJECT_ROOT / ".zhixu_oauth_host_id"
+
+
+def _oauth_flows_dir() -> Path:
+    d = settings.upload_path.parent / ".oauth_flows"
+    d.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        try:
+            os.chmod(d, 0o700)
+        except OSError:
+            pass
+    return d
+
+
+def _is_valid_flow_token(token: str) -> bool:
+    return isinstance(token, str) and bool(_VALID_FLOW_TOKEN_RE.fullmatch(token))
+
+
+def _safe_flow_path(filename: str) -> Optional[Path]:
+    flow_dir = _oauth_flows_dir()
+    candidate = (flow_dir / filename).resolve()
+    try:
+        if candidate.parent != flow_dir.resolve():
+            return None
+    except OSError:
+        return None
+    return candidate
+
+
+def _state_flow_path(state: str) -> Optional[Path]:
+    if not _is_valid_flow_token(state):
+        return None
+    return _safe_flow_path(f"{state}.json")
+
+
+def _session_status_path(session_id: str) -> Optional[Path]:
+    if not _is_valid_flow_token(session_id):
+        return None
+    return _safe_flow_path(f"session_{session_id}.json")
+
+
+def _atomic_write_json(path: Path, data: dict) -> None:
+    tmp_path = path.parent / f".tmp.{path.name}.{uuid.uuid4().hex}"
+    payload = json.dumps(data, ensure_ascii=False)
+    tmp_path.write_text(payload, encoding="utf-8")
+    if os.name != "nt":
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+    os.replace(tmp_path, path)
+
+
+def _write_pending_flow(state: str, flow: dict) -> None:
+    path = _state_flow_path(state)
+    if path is None:
+        raise ValueError("非法的 OAuth state 标识")
+    _atomic_write_json(path, flow)
+
+
+def _write_session_status(session_id: str, status_data: dict) -> None:
+    path = _session_status_path(session_id)
+    if path is None:
+        return
+    _atomic_write_json(path, status_data)
+
+
+def _read_session_status(session_id: str) -> Optional[dict]:
+    path = _session_status_path(session_id)
+    if path is None or not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if time.time() - float(data.get("created_ts", 0)) > _FLOW_TTL_SECONDS:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None
+    return data
+
+
+def _consume_pending_flow(state: str) -> Optional[dict]:
+    """Atomically claim and unlink `{state}.json` so a state token can only be consumed once across workers."""
+    src = _state_flow_path(state)
+    if src is None:
+        return None
+    claim = src.parent / f".claim.{state}.{uuid.uuid4().hex}"
+    try:
+        os.replace(src, claim)
+    except OSError:
+        return None
+    try:
+        data = json.loads(claim.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    finally:
+        try:
+            claim.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if not isinstance(data, dict):
+        return None
+    if time.time() - float(data.get("created_ts", 0)) > _FLOW_TTL_SECONDS:
+        return None
+    return data
+
+
+def _prune_expired_flow_files() -> None:
+    flow_dir = _oauth_flows_dir()
+    now = time.time()
+    try:
+        entries = list(flow_dir.iterdir())
+    except OSError:
+        return
+    for p in entries:
+        if not p.is_file():
+            continue
+        name = p.name
+        if name.endswith(".lock"):
+            continue
+        if name.startswith((".tmp.", ".claim.")):
+            try:
+                if now - p.stat().st_mtime > _FLOW_TTL_SECONDS:
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
+            continue
+        if not name.endswith(".json"):
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            created = float(data.get("created_ts", 0)) if isinstance(data, dict) else 0.0
+            if now - created > _FLOW_TTL_SECONDS:
+                p.unlink(missing_ok=True)
+        except Exception:
+            try:
+                if now - p.stat().st_mtime > _FLOW_TTL_SECONDS:
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _get_account_refresh_lock(acct_key: str) -> threading.Lock:
+    with _REFRESH_LOCKS_GUARD:
+        lock = _REFRESH_LOCKS.get(acct_key)
+        if lock is None:
+            lock = threading.Lock()
+            _REFRESH_LOCKS[acct_key] = lock
+        return lock
+
+
+@contextlib.contextmanager
+def _account_refresh_file_lock(acct_key: str, timeout_s: float = 30.0) -> Iterator[None]:
+    safe_key = re.sub(r"[^A-Za-z0-9_-]", "_", acct_key)[:80] or "default"
+    lock_path = _oauth_flows_dir() / f".refresh_{safe_key}.lock"
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
+    locked = False
+    try:
+        deadline = time.monotonic() + timeout_s
+        if os.name == "nt":
+            import msvcrt
+
+            while True:
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    locked = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("等待 ChatGPT 令牌刷新锁超时，请稍后重试。")
+                    time.sleep(0.05)
+        else:
+            import fcntl
+
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("等待 ChatGPT 令牌刷新锁超时，请稍后重试。")
+                    time.sleep(0.05)
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def _get_host_id() -> str:
@@ -114,13 +335,19 @@ def _extract_account_claims(id_token: str, access_token: str) -> tuple[str, str,
     return email, subject, plan
 
 
-def _utc_now_naive() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _utc_now_aware() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _normalize_expires(expires_in: int | float | None) -> datetime:
     secs = int(expires_in or 3600)
-    return _utc_now_naive() + timedelta(seconds=max(60, secs))
+    return _utc_now_aware() + timedelta(seconds=max(60, secs))
 
 
 def _safe_models_list(raw: str) -> list[dict]:
@@ -321,22 +548,78 @@ def _exchange_code(client_id: str, code: str, code_verifier: str, redirect_uri: 
     return resp.json()
 
 
-def _shutdown_flow_server(flow: dict) -> None:
-    srv = flow.pop("server", None)
-    if srv is not None:
-        threading.Thread(target=lambda: (srv.shutdown(), srv.server_close()), daemon=True).start()
+def _shutdown_local_server(state: str) -> None:
+    with _LOCAL_SERVERS_LOCK:
+        entry = _LOCAL_SERVERS.pop(state, None)
+    if entry is None:
+        return
+    srv, timer = entry
+    try:
+        timer.cancel()
+    except Exception:
+        pass
+
+    def _close() -> None:
+        try:
+            srv.shutdown()
+        except Exception:
+            pass
+        try:
+            srv.server_close()
+        except Exception:
+            pass
+
+    threading.Thread(target=_close, daemon=True).start()
+
+
+def _expire_local_flow(state: str, session_id: str) -> None:
+    _shutdown_local_server(state)
+    # Clean up expired flow file on TTL expiration if still untouched
+    flow_path = _state_flow_path(state)
+    if flow_path is not None and flow_path.exists():
+        try:
+            data = json.loads(flow_path.read_text(encoding="utf-8"))
+            if time.time() - float(data.get("created_ts", 0)) >= _FLOW_TTL_SECONDS:
+                flow_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    sess_path = _session_status_path(session_id)
+    if sess_path is not None and sess_path.exists():
+        try:
+            data = json.loads(sess_path.read_text(encoding="utf-8"))
+            if data.get("status") == "pending" and time.time() - float(data.get("created_ts", 0)) >= _FLOW_TTL_SECONDS:
+                sess_path.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 def _complete_flow_with_code(state: str, code: str, returned_client_id: str = "") -> dict:
-    with _FLOW_LOCK:
-        sid = _FLOW_BY_STATE.get(state)
-        flow = _PENDING_FLOWS.get(sid) if sid else None
+    flow = _consume_pending_flow(state)
     if not flow:
+        _shutdown_local_server(state)
         raise ValueError("授权会话不存在或已过期，请回到 Orrery 重新点击「Continue with ChatGPT」。")
 
+    session_id = str(flow.get("session_id") or "")
+    created_ts = float(flow.get("created_ts") or time.time())
     client_id = (returned_client_id or flow.get("selected_client_id") or "").strip()
     if not client_id or client_id == "dynamic_agent_client":
-        raise ValueError("OpenAI 回调中未返回有效的动态 client_id，请重试授权。")
+        err_msg = "OpenAI 回调中未返回有效的动态 client_id，请重试授权。"
+        if session_id:
+            _write_session_status(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "user_id": flow["user_id"],
+                    "state": state,
+                    "selected_client_id": flow.get("selected_client_id", ""),
+                    "status": "failed",
+                    "account": None,
+                    "error": err_msg,
+                    "created_ts": created_ts,
+                },
+            )
+        _shutdown_local_server(state)
+        raise ValueError(err_msg)
 
     try:
         token_data = _exchange_code(client_id, code, flow["code_verifier"], flow["redirect_uri"])
@@ -347,17 +630,38 @@ def _complete_flow_with_code(state: str, code: str, returned_client_id: str = ""
             allow_background=bool(flow.get("allow_background", False)),
             expected_nonce=flow.get("nonce"),
         )
-        with _FLOW_LOCK:
-            flow["status"] = "succeeded"
-            flow["account"] = acct_pub
-            flow["error"] = ""
-            _shutdown_flow_server(flow)
+        if session_id:
+            _write_session_status(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "user_id": flow["user_id"],
+                    "state": state,
+                    "selected_client_id": client_id,
+                    "status": "succeeded",
+                    "account": acct_pub,
+                    "error": "",
+                    "created_ts": created_ts,
+                },
+            )
+        _shutdown_local_server(state)
         return acct_pub
     except Exception as exc:
-        with _FLOW_LOCK:
-            flow["status"] = "failed"
-            flow["error"] = str(exc)
-            _shutdown_flow_server(flow)
+        if session_id:
+            _write_session_status(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "user_id": flow["user_id"],
+                    "state": state,
+                    "selected_client_id": flow.get("selected_client_id", ""),
+                    "status": "failed",
+                    "account": None,
+                    "error": str(exc),
+                    "created_ts": created_ts,
+                },
+            )
+        _shutdown_local_server(state)
         raise
 
 
@@ -384,12 +688,22 @@ def _make_callback_handler(expected_state: str):
                 return
 
             if err:
-                with _FLOW_LOCK:
-                    sid = _FLOW_BY_STATE.get(state)
-                    if sid and sid in _PENDING_FLOWS:
-                        _PENDING_FLOWS[sid]["status"] = "failed"
-                        _PENDING_FLOWS[sid]["error"] = f"OpenAI 授权取消或失败：{err}"
-                        _shutdown_flow_server(_PENDING_FLOWS[sid])
+                flow = _consume_pending_flow(state)
+                if flow and flow.get("session_id"):
+                    _write_session_status(
+                        str(flow["session_id"]),
+                        {
+                            "session_id": str(flow["session_id"]),
+                            "user_id": flow.get("user_id", ""),
+                            "state": state,
+                            "selected_client_id": flow.get("selected_client_id", ""),
+                            "status": "failed",
+                            "account": None,
+                            "error": f"OpenAI 授权取消或失败：{err}",
+                            "created_ts": float(flow.get("created_ts") or time.time()),
+                        },
+                    )
+                _shutdown_local_server(state)
                 self._send_html(400, "授权未完成", f"OpenAI 返回错误：{err}", ok=False)
                 return
 
@@ -399,19 +713,32 @@ def _make_callback_handler(expected_state: str):
 
             try:
                 acct = _complete_flow_with_code(state, code, client_id)
+                safe_email = html.escape(str(acct.get("email") or ""), quote=True)
+                safe_plan = html.escape(str(acct.get("plan_type") or "").upper(), quote=True)
                 self._send_html(
                     200,
                     "ChatGPT 授权成功",
-                    f"已连接账号 <b>{acct['email']}</b>（{acct['plan_type'].upper()}），可以直接关闭此标签页返回 Orrery。",
+                    f"已连接账号 <b>{safe_email}</b>（{safe_plan}），可以直接关闭此标签页返回 Orrery。",
                     ok=True,
+                    message_is_html=True,
                 )
             except Exception as exc:
                 self._send_html(500, "授权交换失败", str(exc), ok=False)
 
-        def _send_html(self, status_code: int, title: str, message: str, ok: bool):
+        def _send_html(
+            self,
+            status_code: int,
+            title: str,
+            message: str,
+            ok: bool,
+            *,
+            message_is_html: bool = False,
+        ):
             accent = "#10b981" if ok else "#fb7185"
+            safe_title = html.escape(str(title), quote=True)
+            safe_message = message if message_is_html else html.escape(str(message), quote=True)
             body = f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>{title} · Orrery</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>{safe_title} · Orrery</title>
 <style>
 body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#070b14;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif}}
 .card{{max-width:460px;padding:30px 28px;border-radius:16px;background:#0e1629;border:1px solid rgba(148,163,184,0.2);text-align:center;box-shadow:0 24px 60px rgba(0,0,0,0.45)}}
@@ -419,7 +746,7 @@ h1{{margin:0 0 12px;font-size:21px;color:{accent}}}
 p{{margin:0 0 18px;font-size:14px;line-height:1.7;color:#cbd5e1}}
 button{{padding:9px 18px;border-radius:9px;border:0;background:#2563d3;color:#fff;font-size:13.5px;font-weight:600;cursor:pointer}}
 </style></head>
-<body><div class="card"><h1>{title}</h1><p>{message}</p>
+<body><div class="card"><h1>{safe_title}</h1><p>{safe_message}</p>
 <button onclick="window.close()">关闭此窗口</button>
 <script>{'setTimeout(() => window.close(), 1800);' if ok else ''}</script>
 </div></body></html>""".encode("utf-8")
@@ -489,30 +816,44 @@ def start_chatgpt_oauth_flow(
 
     auth_url = f"{OAUTH_AUTHORIZE_URL}?{urlencode(params)}"
 
-    with _FLOW_LOCK:
-        cutoff = time.time() - 600
-        for old_sid in [k for k, v in _PENDING_FLOWS.items() if v.get("created_ts", 0) < cutoff]:
-            old_flow = _PENDING_FLOWS.pop(old_sid, None)
-            if old_flow:
-                _shutdown_flow_server(old_flow)
-                _FLOW_BY_STATE.pop(old_flow.get("state", ""), None)
+    _prune_expired_flow_files()
+    now_ts = time.time()
+    selected_client_id = selected_acct.oauth_client_id if selected_acct else ""
 
-        _PENDING_FLOWS[session_id] = {
+    _write_pending_flow(
+        state,
+        {
             "session_id": session_id,
             "user_id": user_id,
             "state": state,
             "nonce": nonce,
             "code_verifier": code_verifier,
             "redirect_uri": redirect_uri,
-            "selected_client_id": selected_acct.oauth_client_id if selected_acct else "",
+            "selected_client_id": selected_client_id,
             "allow_background": allow_background,
-            "server": srv,
+            "created_ts": now_ts,
+        },
+    )
+    _write_session_status(
+        session_id,
+        {
+            "session_id": session_id,
+            "user_id": user_id,
+            "state": state,
+            "selected_client_id": selected_client_id,
             "status": "pending",
             "account": None,
             "error": "",
-            "created_ts": time.time(),
-        }
-        _FLOW_BY_STATE[state] = session_id
+            "created_ts": now_ts,
+        },
+    )
+
+    if srv is not None:
+        timer = threading.Timer(_FLOW_TTL_SECONDS, _expire_local_flow, args=(state, session_id))
+        timer.daemon = True
+        with _LOCAL_SERVERS_LOCK:
+            _LOCAL_SERVERS[state] = (srv, timer)
+        timer.start()
 
     return {
         "session_id": session_id,
@@ -523,37 +864,36 @@ def start_chatgpt_oauth_flow(
 
 
 def get_chatgpt_oauth_status(session_id: str, user_id: str) -> dict:
-    with _FLOW_LOCK:
-        flow = _PENDING_FLOWS.get(session_id)
-        if not flow or flow.get("user_id") != user_id:
-            return {"status": "expired", "account": None, "error": "授权会话已过期，请重新点击 Continue with ChatGPT"}
-        return {
-            "status": flow["status"],
-            "account": flow["account"],
-            "error": flow["error"],
-        }
+    flow = _read_session_status(session_id)
+    if not flow or flow.get("user_id") != user_id:
+        return {"status": "expired", "account": None, "error": "授权会话已过期，请重新点击 Continue with ChatGPT"}
+    return {
+        "status": flow.get("status", "expired"),
+        "account": flow.get("account"),
+        "error": flow.get("error", ""),
+    }
 
 
 def complete_manual_oauth_callback(user_id: str, session_id: str, callback_input: str) -> dict:
-    with _FLOW_LOCK:
-        flow = _PENDING_FLOWS.get(session_id)
-    if not flow or flow.get("user_id") != user_id:
+    flow = _read_session_status(session_id)
+    if not flow or flow.get("user_id") != user_id or flow.get("status") != "pending":
         raise ValueError("授权会话无效或已过期，请重新发起授权。")
 
+    expected_state = str(flow.get("state") or "")
     text = callback_input.strip()
     if "code=" in text:
         qs = parse_qs(urlparse(text).query)
         code = (qs.get("code") or [""])[0]
-        state = (qs.get("state") or [flow["state"]])[0]
+        state = (qs.get("state") or [expected_state])[0]
         client_id = (qs.get("client_id") or [""])[0]
     else:
         code = text
-        state = flow["state"]
-        client_id = flow.get("selected_client_id") or ""
+        state = expected_state
+        client_id = str(flow.get("selected_client_id") or "")
 
     if not code:
         raise ValueError("未在输入中找到授权 code，请完整粘贴浏览器跳转后的地址栏链接。")
-    if state != flow["state"]:
+    if state != expected_state:
         raise ValueError("state 校验不匹配，请使用本次授权跳转后的链接。")
     return _complete_flow_with_code(state, code, client_id)
 
@@ -598,38 +938,64 @@ def get_active_chatgpt_account(session: Session, user_id: str) -> Optional[ChatG
 
 
 def ensure_fresh_chatgpt_token(session: Session, acct: ChatGPTAccount) -> ChatGPTAccount:
-    if acct.expires_at > _utc_now_naive() + timedelta(seconds=60):
+    if _ensure_utc(acct.expires_at) > _utc_now_aware() + timedelta(seconds=60):
         return acct
-    if not acct.refresh_token or not acct.oauth_client_id:
-        raise RuntimeError("ChatGPT 授权令牌已过期，请在模型设置中重新点击 Continue with ChatGPT 授权。")
 
-    resp = httpx.post(
-        OAUTH_TOKEN_URL,
-        data={
-            "grant_type": "refresh_token",
-            "client_id": acct.oauth_client_id,
-            "refresh_token": acct.refresh_token,
-            "resource": RESOURCE,
-        },
-        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-        timeout=20,
-    )
-    if resp.status_code >= 400:
-        raise RuntimeError(
-            f"ChatGPT 授权刷新失败（HTTP {resp.status_code}），请在模型设置中重新点击 Continue with ChatGPT 授权。"
+    acct_key = str(acct.id) if acct.id is not None else f"{acct.user_id}:{acct.oauth_client_id or acct.email}"
+    thread_lock = _get_account_refresh_lock(acct_key)
+    with thread_lock, _account_refresh_file_lock(acct_key):
+        # Reload latest committed state from a fresh DB snapshot so a concurrent request
+        # waiting on the lock reuses the rotated token instead of double-refreshing.
+        bind = session.get_bind()
+        if acct.id is not None and bind is not None:
+            with Session(bind) as fresh_db:
+                fresh_acct = fresh_db.get(ChatGPTAccount, acct.id)
+                if fresh_acct is not None:
+                    if _ensure_utc(fresh_acct.expires_at) > _utc_now_aware() + timedelta(seconds=60):
+                        if not session.dirty and not session.new and not session.deleted:
+                            session.rollback()
+                            reloaded = session.get(ChatGPTAccount, acct.id)
+                            if reloaded is not None:
+                                return reloaded
+                        acct.access_token = fresh_acct.access_token
+                        acct.refresh_token = fresh_acct.refresh_token
+                        acct.id_token = fresh_acct.id_token
+                        acct.expires_at = fresh_acct.expires_at
+                        acct.updated_at = fresh_acct.updated_at
+                        return acct
+                    acct.refresh_token = fresh_acct.refresh_token
+                    acct.oauth_client_id = fresh_acct.oauth_client_id
+
+        if not acct.refresh_token or not acct.oauth_client_id:
+            raise RuntimeError("ChatGPT 授权令牌已过期，请在模型设置中重新点击 Continue with ChatGPT 授权。")
+
+        resp = httpx.post(
+            OAUTH_TOKEN_URL,
+            data={
+                "grant_type": "refresh_token",
+                "client_id": acct.oauth_client_id,
+                "refresh_token": acct.refresh_token,
+                "resource": RESOURCE,
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+            timeout=20,
         )
-    data = resp.json()
-    acct.access_token = str(data.get("access_token") or acct.access_token)
-    if data.get("refresh_token"):
-        acct.refresh_token = str(data["refresh_token"])
-    if data.get("id_token"):
-        acct.id_token = str(data["id_token"])
-    acct.expires_at = _normalize_expires(data.get("expires_in"))
-    acct.updated_at = utc_now()
-    session.add(acct)
-    session.commit()
-    session.refresh(acct)
-    return acct
+        if resp.status_code >= 400:
+            raise RuntimeError(
+                f"ChatGPT 授权刷新失败（HTTP {resp.status_code}），请在模型设置中重新点击 Continue with ChatGPT 授权。"
+            )
+        data = resp.json()
+        acct.access_token = str(data.get("access_token") or acct.access_token)
+        if data.get("refresh_token"):
+            acct.refresh_token = str(data["refresh_token"])
+        if data.get("id_token"):
+            acct.id_token = str(data["id_token"])
+        acct.expires_at = _normalize_expires(data.get("expires_in"))
+        acct.updated_at = utc_now()
+        session.add(acct)
+        session.commit()
+        session.refresh(acct)
+        return acct
 
 
 def _to_responses_input(messages: list[dict], image_data_url: Optional[str] = None) -> list[dict]:
@@ -696,6 +1062,7 @@ def stream_chatgpt_oauth_events(
     }
 
     emitted = False
+    completed = False
     client = httpx.Client(timeout=httpx.Timeout(timeout, connect=20.0))
     if callable(on_register_closer):
         on_register_closer(client.close)
@@ -722,7 +1089,11 @@ def stream_chatgpt_oauth_events(
                 if not line.startswith("data:"):
                     continue
                 data_str = line[5:].strip()
-                if not data_str or data_str == "[DONE]":
+                if not data_str:
+                    continue
+                if data_str == "[DONE]":
+                    if emitted:
+                        completed = True
                     continue
                 try:
                     evt = json.loads(data_str)
@@ -738,6 +1109,13 @@ def stream_chatgpt_oauth_events(
                     if isinstance(delta, str) and delta:
                         emitted = True
                         yield ("text", delta)
+                elif etype == "response.completed":
+                    completed = True
+                elif etype == "response.incomplete":
+                    details = (evt.get("response") or {}).get("incomplete_details") or {}
+                    reason = details.get("reason") if isinstance(details, dict) else details
+                    suffix = f"：{reason}" if reason else ""
+                    raise RuntimeError(f"ChatGPT 响应未完整结束（incomplete{suffix}），请重试或缩短输入。")
                 elif etype == "response.failed":
                     err_obj = (evt.get("response") or {}).get("error") or {}
                     raise RuntimeError(f"ChatGPT 响应失败：{err_obj.get('message') or err_obj or '未知错误'}")
@@ -753,8 +1131,12 @@ def stream_chatgpt_oauth_events(
         except Exception:
             pass
 
-    if not emitted and not (cancel_event is not None and cancel_event.is_set()):
+    if cancel_event is not None and cancel_event.is_set():
+        return
+    if not emitted:
         raise ValueError("ChatGPT 未返回有效文本内容，请确认当前模型名受您的订阅计划支持。")
+    if not completed:
+        raise RuntimeError("ChatGPT 流式响应在完成前意外中断（未收到完成信号），请重试。")
 
 
 def stream_chatgpt_oauth_responses(
