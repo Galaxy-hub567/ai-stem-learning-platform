@@ -241,7 +241,8 @@ async def upload_textbook(
     if not session.get(ProvinceProfile, prov):
         prov = "ALL"
 
-    rel_path, orig_name, extracted = await save_and_extract_upload(file)
+    cfg = get_effective_llm_config(session, user.id)
+    rel_path, orig_name, extracted = await save_and_extract_upload(file, cfg=cfg)
     chapters = parse_textbook_chapters(extracted)
     tb = Textbook(
         owner_id=user.id,

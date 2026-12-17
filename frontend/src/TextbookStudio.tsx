@@ -180,12 +180,12 @@ function ImportBook({
             />
           ) : (
             <label>
-              PDF、DOCX、TXT 或 MD
+              PDF（含扫描版）、DOCX、PPTX、TXT/MD 或笔记图片
               <input
                 type="file"
                 required
                 name="file"
-                accept=".pdf,.docx,.txt,.md"
+                accept=".pdf,.docx,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.c,.h,.cpp,.py,.java,.js,.ts,.tex"
                 className="field w-full"
                 onChange={(e) => {
                   if (!title) name(e.target.files?.[0]?.name.replace(/\.[^.]+$/, '') || '')

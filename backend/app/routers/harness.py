@@ -491,7 +491,7 @@ def extract_session_to_graph(
     return res
 
 
-@router.post("/extract-file", summary="Extract files: 上传任意 PDF/DOCX/TXT/MD 课本或笔记，自动抽取命题推理链长进星图")
+@router.post("/extract-file", summary="上传课本或笔记（支持 PDF 含扫描版、DOCX、PPTX、TXT/MD/代码与图片）自动提炼知识图谱")
 async def extract_file_to_graph(
     file: UploadFile = File(...),
     subject: str = Form(default="physics"),
@@ -502,9 +502,9 @@ async def extract_file_to_graph(
     sub = subject.strip().lower()
     if sub not in {"math", "physics", "chemistry"}:
         sub = "physics"
-    _, orig_name, extracted_text = await save_and_extract_upload(file)
-    cluster_title = title.strip() or orig_name.rsplit(".", 1)[0]
     cfg = get_effective_llm_config(db, user.id)
+    _, orig_name, extracted_text = await save_and_extract_upload(file, cfg=cfg)
+    cluster_title = title.strip() or orig_name.rsplit(".", 1)[0]
     return run_extraction_pipeline(
         db,
         cfg,

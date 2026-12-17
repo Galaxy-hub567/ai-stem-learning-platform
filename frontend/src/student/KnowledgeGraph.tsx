@@ -233,6 +233,8 @@ function ExtractFilesModal({
   const { notify } = useWorkspace()
   const [tab, setTab] = useState<'file' | 'text'>('file')
   const [subject, setSubject] = useState<SubjectKey>(defaultSubject)
+  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [dragging, setDragging] = useState(false)
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
   const [busy, setBusy] = useState(false)
@@ -245,8 +247,30 @@ function ExtractFilesModal({
     }
   }, [open, defaultSubject])
 
-  async function submitFile(form: HTMLFormElement) {
-    const fd = new FormData(form)
+  function pickFile(next?: File | null) {
+    if (!next) return
+    setErr('')
+    const prevBase = selectedFile?.name.replace(/\.[^.]+$/, '') || ''
+    const nextBase = next.name.replace(/\.[^.]+$/, '')
+    if (!title || title === prevBase) {
+      setTitle(nextBase)
+    }
+    setSelectedFile(next)
+  }
+
+  function formatFileSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  }
+
+  async function submitFile() {
+    if (!selectedFile) {
+      setErr('请先选择要提炼的课本、课件、笔记文档或照片')
+      return
+    }
+    const fd = new FormData()
+    fd.append('file', selectedFile)
     fd.set('subject', subject)
     if (title.trim()) fd.set('title', title.trim())
     setBusy(true)
@@ -259,6 +283,7 @@ function ExtractFilesModal({
       )
       notify(`已提炼 ${data.added_nodes} 个核心概念与 ${data.added_edges} 条关联，已收录到知识图谱`)
       setTitle('')
+      setSelectedFile(null)
       onDone()
     } catch (e) {
       setErr(errorMessage(e))
@@ -324,24 +349,67 @@ function ExtractFilesModal({
 
         {tab === 'file' ? (
           <form
-            className="space-y-3"
+            className="space-y-3.5"
             onSubmit={(e) => {
               e.preventDefault()
-              void submitFile(e.currentTarget)
+              void submitFile()
             }}
           >
-            <input
-              type="file"
-              name="file"
-              required
-              accept=".pdf,.docx,.txt,.md"
-              className="field w-full text-sm"
-              onChange={(e) => {
-                if (!title) setTitle(e.target.files?.[0]?.name.replace(/\.[^.]+$/, '') || '')
+            <label
+              className={
+                'flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-5 text-center transition-colors cursor-pointer ' +
+                (dragging
+                  ? 'border-[var(--indigo)] bg-[var(--indigo-soft)]'
+                  : 'border-[var(--line-strong)] bg-[var(--bg)] hover:border-[var(--indigo)]')
+              }
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDragging(true)
               }}
-            />
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault()
+                setDragging(false)
+                pickFile(e.dataTransfer.files?.[0])
+              }}
+            >
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--surface-2)] text-[var(--indigo)]">
+                <FileUp size={19} />
+              </span>
+              {selectedFile ? (
+                <div className="space-y-1 max-w-full">
+                  <div className="text-[14.5px] font-medium text-[var(--ink)] break-all">
+                    {selectedFile.name}
+                  </div>
+                  <div className="text-[13px] text-[var(--muted)]">
+                    {formatFileSize(selectedFile.size)} · 点击可更换文件
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <div className="text-[14.5px] font-medium text-[var(--ink)]">
+                    点击选择或拖拽课本 / 笔记文件到此处
+                  </div>
+                  <div className="text-[13px] text-[var(--muted)]">
+                    支持 PDF（含扫描版自动 OCR）、Word、PPT、Markdown/代码文件及笔记照片
+                  </div>
+                </div>
+              )}
+              <input
+                type="file"
+                name="file"
+                aria-label="选择课本或笔记文件"
+                disabled={busy}
+                accept=".pdf,.docx,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.bmp,.c,.h,.cpp,.py,.java,.js,.ts,.tex,.csv"
+                className="sr-only"
+                onChange={(e) => {
+                  pickFile(e.target.files?.[0])
+                  e.target.value = ''
+                }}
+              />
+            </label>
             <input
-              className="field w-full text-sm"
+              className="field w-full text-[14.5px]"
               placeholder="专题名称（选填，默认取文件名）"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -356,9 +424,10 @@ function ExtractFilesModal({
                 variant="primary"
                 size="sm"
                 loading={busy}
+                disabled={!selectedFile}
                 iconLeft={<FileUp size={14} />}
               >
-                {busy ? '正在提炼脉络…' : '开始提炼并收录'}
+                {busy ? '正在解析并提炼脉络…' : '开始提炼并收录'}
               </TactileButton>
             </div>
           </form>

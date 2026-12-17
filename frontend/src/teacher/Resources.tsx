@@ -166,9 +166,9 @@ function ResourceForm({
 
   function choose(next?: File) {
     if (!next) return
-    if (!/\.(pdf|docx|txt|md)$/i.test(next.name)) {
+    if (!/\.(pdf|docx|pptx|txt|md|markdown|png|jpg|jpeg|webp|bmp|c|h|cpp|py|java|js|ts|tex|csv)$/i.test(next.name)) {
       setFile(undefined)
-      setError('仅支持 TXT、MD、PDF 或 DOCX 文件。')
+      setError('支持 PDF（含扫描版）、DOCX、PPTX、TXT/MD/代码文件及常见图片格式。')
       return
     }
     setError('')
@@ -359,14 +359,14 @@ function ResourceForm({
               {file ? file.name : '点击选择本地文件，或直接拖放到此处'}
             </span>
             <span className="muted text-caption">
-              支持 TXT、MD、PDF、DOCX；入库后自动抽取全文与公式供 AI 出题调用
+              支持 PDF（含扫描版自动 OCR）、DOCX、PPTX、TXT/MD/代码与图片；入库后自动抽取全文供 AI 调用
             </span>
             <input
               type="file"
               aria-label="选择资料文件"
               className="sr-only"
               disabled={busy}
-              accept=".txt,.md,.pdf,.docx"
+              accept=".pdf,.docx,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.bmp,.c,.h,.cpp,.py,.java,.js,.ts,.tex,.csv"
               onChange={(e) => {
                 choose(e.target.files?.[0])
                 e.target.value = ''

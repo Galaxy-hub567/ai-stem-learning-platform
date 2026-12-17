@@ -1173,3 +1173,92 @@ def test_copilot_stream_abort_closes_stalled_upstream_stream(monkeypatch):
     asyncio.run(_exercise_real_disconnect())
     assert accepted_ev.is_set(), "Client never connected to stalled upstream TCP server"
     assert peer_closed_ev.wait(timeout=3.0), "Real stalled upstream TCP socket was NOT closed promptly on disconnect"
+
+
+# ── 4. Universal Document & Scanned PDF/Image OCR Extraction Tests ──
+
+def test_docx_tables_textboxes_and_pptx_extraction():
+    """DOCX text inside tables/textboxes and PPTX slides/speaker notes must be extracted cleanly."""
+    import io
+    import zipfile
+    from pathlib import Path
+    import tempfile
+    from app.services.file_parser import extract_file_text_sync
+
+    # Build a minimal valid DOCX where ALL text lives inside a table and a textbox (zero top-level body/p!)
+    docx_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+      <w:body>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>C语言第三次课笔记：指针变量与数组首地址</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        <w:sdt><w:sdtContent><w:p><w:r><w:t>重点掌握 int *p = a 与 *(p + i) 等价关系</w:t></w:r></w:p></w:sdtContent></w:sdt>
+      </w:body>
+    </w:document>"""
+
+    pptx_slide1 = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+           xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <p:cSld><p:spTree><p:sp><p:txBody>
+        <a:p><a:r><a:t>第三讲：函数递归与栈帧内存布局</a:t></a:r></a:p>
+        <a:p><a:r><a:t>每次调用压入返回地址与局部变量</a:t></a:r></a:p>
+      </p:txBody></p:sp></p:spTree></p:cSld>
+    </p:sld>"""
+
+    with tempfile.TemporaryDirectory() as td:
+        docx_path = Path(td) / "c_note.docx"
+        with zipfile.ZipFile(docx_path, "w") as zf:
+            zf.writestr("word/document.xml", docx_xml.encode("utf-8"))
+        docx_txt = extract_file_text_sync(docx_path, ".docx")
+        assert "指针变量与数组首地址" in docx_txt
+        assert "*(p + i)" in docx_txt
+
+        pptx_path = Path(td) / "c_slides.pptx"
+        with zipfile.ZipFile(pptx_path, "w") as zf:
+            zf.writestr("ppt/slides/slide1.xml", pptx_slide1.encode("utf-8"))
+        pptx_txt = extract_file_text_sync(pptx_path, ".pptx")
+        assert "[第 1 页]" in pptx_txt
+        assert "函数递归与栈帧内存布局" in pptx_txt
+
+
+def test_scanned_image_pdf_auto_ocr_extracts_chinese_and_c_code():
+    """A pure image-only scanned PDF (zero text layer) must be automatically OCR-extracted via PyMuPDF + RapidOCR."""
+    import io
+    from pathlib import Path
+    import tempfile
+    import pymupdf
+    from PIL import Image, ImageDraw, ImageFont
+    from app.services.file_parser import extract_file_text_sync
+
+    # Draw a real Chinese + C-language note image and embed it as a 1-page image-only PDF
+    img = Image.new("RGB", (920, 320), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    font = None
+    for candidate in (
+        r"C:\Windows\Fonts\msyh.ttc",
+        r"C:\Windows\Fonts\simhei.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ):
+        if Path(candidate).exists():
+            font = ImageFont.truetype(candidate, 28)
+            break
+    draw.text((30, 30), "C语言第三次课笔记：指针与数组", fill=(15, 15, 15), font=font)
+    draw.text((30, 95), "int a[5] = {1, 2, 3, 4, 5};", fill=(15, 15, 15), font=font)
+    draw.text((30, 160), "int *p = a; // 指针指向数组首地址", fill=(15, 15, 15), font=font)
+    draw.text((30, 225), "核心结论：*(p + i) 等价于 a[i]", fill=(15, 15, 15), font=font)
+
+    img_buf = io.BytesIO()
+    img.save(img_buf, format="PNG")
+    img_bytes = img_buf.getvalue()
+
+    with tempfile.TemporaryDirectory() as td:
+        pdf_path = Path(td) / "scanned_c_note.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page(width=595, height=220)
+        page.insert_image(page.rect, stream=img_bytes)
+        doc.save(str(pdf_path))
+        doc.close()
+
+        extracted = extract_file_text_sync(pdf_path, ".pdf", original_name="c语言第三次课笔记.pdf")
+        assert len(extracted) >= 20, f"Expected OCR text >= 20 chars, got: {extracted!r}"
+        assert "a[5]" in extracted or "a[i]" in extracted or "指针" in extracted
+

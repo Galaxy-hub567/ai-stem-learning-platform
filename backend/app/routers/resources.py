@@ -8,6 +8,7 @@ from sqlmodel import Session, select
 from app.config import PROJECT_ROOT
 from app.database import get_session
 from app.deps import get_current_user, require_teacher
+from app.llm.providers import get_effective_llm_config
 from app.models import (
     AsyncTask,
     CurriculumChapter,
@@ -385,7 +386,8 @@ async def upload_file_resource(
         raise HTTPException(status_code=400, detail=f"文件上传仅支持类型：{sorted(VALID_FILE_RESOURCE_TYPES)}")
     prov = _assert_province(session, province_code)
 
-    rel_path, orig_name, extracted = await save_and_extract_upload(file)
+    cfg = get_effective_llm_config(session, teacher.id)
+    rel_path, orig_name, extracted = await save_and_extract_upload(file, cfg=cfg)
     rec = Resource(
         teacher_id=teacher.id,
         title=title.strip(),

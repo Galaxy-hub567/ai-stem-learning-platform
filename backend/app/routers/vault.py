@@ -14,6 +14,7 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
+from app.llm.providers import get_effective_llm_config
 from app.models import PersonalVaultChunk as Chunk, PersonalVaultItem as Item, User, VaultChange, new_id, utc_now
 from app.personal_schemas import (
     PersonalVaultItemOut, PersonalVaultItemDetailOut, PersonalVaultChunkOut, VaultChangesResponseOut,
@@ -122,10 +123,18 @@ def upload(file: UploadFile, title: str = Form(""), subject: str | None = Form(N
             return vault.item_out(db, prior)
         if ext in vault.IMAGE_EXTENSIONS:
             text = ""
-        elif ext == ".pdf":
-            text = file_parser._extract_pdf_text(dest)
-        elif ext == ".docx":
-            text = file_parser._extract_docx_text(dest)
+            if size_bytes <= 10 * 1024 * 1024:
+                try:
+                    from PIL import Image
+                    with Image.open(dest) as im:
+                        im.verify()
+                    cfg = get_effective_llm_config(db, user.id)
+                    text = file_parser.extract_file_text_sync(dest, ext, original_name=name, cfg=cfg)
+                except Exception:
+                    text = ""
+        elif ext in {".pdf", ".docx", ".pptx"}:
+            cfg = get_effective_llm_config(db, user.id)
+            text = file_parser.extract_file_text_sync(dest, ext, original_name=name, cfg=cfg)
         else:
             text = file_parser._decode_text_bytes(dest.read_bytes()).strip()
         item = Item(user_id=user.id, kind="document", source_type="upload", source_key=key,

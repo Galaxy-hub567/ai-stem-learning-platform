@@ -2311,7 +2311,7 @@ export default function PersonalVaultPage() {
               <input
                 ref={uploadFileInputRef}
                 type="file"
-                accept=".pdf,.docx,.doc,.md,.markdown,.txt,.png,.jpg,.jpeg,.webp"
+                accept=".pdf,.docx,.pptx,.md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.bmp,.c,.h,.cpp,.py,.java,.js,.ts,.tex,.csv"
                 className="sr-only"
                 onChange={handleSelectUploadFile}
               />

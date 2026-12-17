@@ -24,7 +24,11 @@ from fastapi import HTTPException, UploadFile
 from app.llm.providers import ResolvedLLMConfig
 from app.llm.service import generate_markdown_with_llm
 from app.llm.validator import extract_and_parse_json
-from app.services.file_parser import _extract_pdf_text
+from app.services.file_parser import (
+    _extract_pdf_text,
+    _ocr_images_waterfall,
+    _render_pdf_pages_to_jpeg,
+)
 
 IMAGE_MIME_BY_EXT = {
     ".png": "image/png",
@@ -136,9 +140,20 @@ async def ocr_exam_upload(
                 "raw_markdown": extracted,
                 "questions": qs,
             }
+        page_imgs = _render_pdf_pages_to_jpeg(raw)
+        if page_imgs:
+            ocr_text = _ocr_images_waterfall(page_imgs, cfg=cfg)
+            if len(ocr_text) >= 20:
+                qs = split_exam_questions(ocr_text)
+                return {
+                    "filename": filename,
+                    "engine": "rapidocr_pdf",
+                    "raw_markdown": ocr_text,
+                    "questions": qs,
+                }
         raise HTTPException(
             status_code=400,
-            detail="该 PDF 为纯扫描图片，请截图单页后上传图片（PNG/JPG）使用多模态视觉识题，或配置外部 MINERU_API_URL 服务。",
+            detail="未能从该 PDF 中识别出有效题目文字，请上传更清晰的 PDF 或截图图片（PNG/JPG）。",
         )
 
     # Path B: Image upload (PNG / JPG / WEBP) -> Vision LLM structured LaTeX OCR
