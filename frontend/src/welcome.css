@@ -592,6 +592,15 @@
     margin-bottom: 8px;
   }
 
+  .orrery-welcome__folio-tab {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .orrery-welcome__folio-next {
+    display: none;
+  }
+
   .orrery-welcome__folio-title {
     font-size: 15px;
     margin-bottom: 4px;
