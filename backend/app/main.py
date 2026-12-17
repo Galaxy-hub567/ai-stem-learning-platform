@@ -102,6 +102,17 @@ app.include_router(copilot.router)
 app.include_router(stats_reports.router)
 
 
+@app.get("/downloads/{filename}", include_in_schema=False)
+def download_public_installer(filename: str):
+    target = health.resolve_public_download(filename)
+    return FileResponse(
+        target,
+        media_type="application/octet-stream",
+        filename=target.name,
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
 def mount_frontend_spa(app: FastAPI, dist_dir: str | Path) -> None:
     root = Path(dist_dir).resolve()
     assets = root / "assets"

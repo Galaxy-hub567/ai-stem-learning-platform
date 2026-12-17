@@ -49,3 +49,10 @@ Thumbs.db
 人工智能-大作业-选题F精简版.docx
 选题F-技术架构与两人分工方案.docx
 选题F-技术架构与分工方案_正式版.docx
+
+# Compiled desktop binaries & downloaded SDK DLLs (built via desktop/windows-native/build-windows-installer.ps1)
+desktop/dist/
+desktop/windows-native/vendor/
+desktop/windows-native/stage/
+desktop/windows-native/portable_stage/
+desktop/windows-native/payload.zip

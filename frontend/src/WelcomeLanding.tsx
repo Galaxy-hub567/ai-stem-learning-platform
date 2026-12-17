@@ -5,10 +5,13 @@ import {
   ArrowRight,
   BookOpen,
   Cloud,
+  Download,
   GraduationCap,
   HardDrive,
   LampDesk,
   LogIn,
+  MonitorDown,
+  Package,
   Server,
   ShieldCheck,
   Sparkles,
@@ -123,6 +126,21 @@ const FALLBACK_PROVINCES: ProvinceOut[] = [
   },
 ]
 
+interface DownloadAsset {
+  filename: string
+  url: string
+  size_bytes: number
+  kind: 'installer' | 'portable' | string
+  platform: string
+  version: string
+}
+
+function formatDownloadSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return ''
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
 export default function WelcomeLanding({
   provinces,
   isNightLamp,
@@ -153,6 +171,38 @@ export default function WelcomeLanding({
   const [confirmPassword, setConfirmPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [downloads, setDownloads] = useState<DownloadAsset[]>([])
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false)
+
+  const isDesktopClient =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { __ORRERY_DESKTOP_CLIENT__?: unknown }).__ORRERY_DESKTOP_CLIENT__ ||
+        (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__,
+    )
+
+  useEffect(() => {
+    if (isDesktopClient) return
+    let cancelled = false
+    api
+      .get<{ items?: DownloadAsset[] }>('/api/downloads/manifest')
+      .then(({ data }) => {
+        if (!cancelled && Array.isArray(data?.items)) {
+          setDownloads(data.items)
+        }
+      })
+      .catch(() => {
+        /* silently ignore when server does not host desktop installers */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isDesktopClient])
+
+  const resolveDownloadHref = (item: DownloadAsset): string => {
+    const base = getActiveBaseUrl()
+    return base ? `${base}${item.url}` : item.url
+  }
 
   const availableProvinces = provinces.length > 0 ? provinces : FALLBACK_PROVINCES
 
@@ -279,6 +329,21 @@ export default function WelcomeLanding({
         </div>
 
         <div className="orrery-welcome__nav-actions">
+          {!isDesktopClient && downloads.length > 0 && (
+            <button
+              type="button"
+              className="orrery-welcome__ghost-btn"
+              onClick={() => {
+                feedback.click()
+                setDownloadModalOpen(true)
+              }}
+              title="下载 Orrery Windows 64位桌面客户端"
+            >
+              <Download size={14} />
+              <span className="hide-xs">下载桌面版</span>
+            </button>
+          )}
+
           <button
             type="button"
             className="orrery-welcome__ghost-btn"
@@ -781,6 +846,62 @@ export default function WelcomeLanding({
             </div>
           </form>
         )}
+      </SpatialModal>
+
+      <SpatialModal
+        open={downloadModalOpen}
+        onOpenChange={(open) => setDownloadModalOpen(open)}
+        size="sm"
+        className="orrery-welcome__modal"
+        title="下载 Orrery 桌面客户端"
+        description="Windows 10 / 11（64位）原生客户端，无需安装 Python，安装后自动同步云端学习记录。"
+      >
+        <div className="space-y-3">
+          {downloads.map((item) => {
+            const isInstaller = item.kind === 'installer'
+            return (
+              <a
+                key={item.filename}
+                href={resolveDownloadHref(item)}
+                download={item.filename}
+                onClick={() => feedback.click()}
+                className="flex items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-[var(--line)] bg-[var(--bg)] px-4 py-3.5 text-left no-underline transition-colors hover:border-[var(--ink-2)]"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]">
+                    {isInstaller ? <MonitorDown size={18} /> : <Package size={18} />}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-[14.5px] font-semibold text-[var(--ink)]">
+                      <span>{isInstaller ? 'Windows 安装包（推荐）' : '绿色免安装便携版'}</span>
+                      {isInstaller && (
+                        <span className="rounded px-1.5 py-0.5 text-[12px] font-medium bg-[var(--vermilion-soft)] text-[var(--vermilion)]">
+                          推荐
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[13px] text-[var(--muted)]">
+                      {isInstaller
+                        ? '免管理员权限，自动创建桌面与开始菜单快捷方式'
+                        : '解压后直接双击 Orrery.exe 运行，U盘随身携带'}
+                    </div>
+                    <div className="mt-1 font-mono text-[12.5px] text-[var(--muted)] truncate">
+                      {item.filename} · {formatDownloadSize(item.size_bytes)}
+                    </div>
+                  </div>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--ink)] px-3 py-1.5 text-[13px] font-medium text-[var(--surface)]">
+                  <Download size={14} />
+                  <span>下载</span>
+                </span>
+              </a>
+            )
+          })}
+
+          <p className="m-0 pt-1 text-[13px] leading-relaxed text-[var(--muted)]">
+            若 Windows SmartScreen 提示未知发布者，点击「更多信息」→「仍要运行」即可安装。
+          </p>
+        </div>
       </SpatialModal>
     </div>
   )

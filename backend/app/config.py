@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     orrery_data_dir: str = ""
     serve_frontend: bool = False
     frontend_dist_dir: str = str(PROJECT_ROOT / "frontend" / "dist")
+    downloads_dir: str = str(PROJECT_ROOT / "desktop" / "dist")
+    public_canonical_url: str = ""
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -72,6 +74,11 @@ class Settings(BaseSettings):
     @property
     def export_path(self) -> Path:
         p = Path(self.export_dir)
+        return p if p.is_absolute() else (PROJECT_ROOT / p).resolve()
+
+    @property
+    def downloads_path(self) -> Path:
+        p = Path(self.downloads_dir)
         return p if p.is_absolute() else (PROJECT_ROOT / p).resolve()
 
 
