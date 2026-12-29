@@ -330,7 +330,11 @@ def test_chatgpt_browser_oauth_pkce_flow_endpoints(env):
     assert r_st.json()["status"] == "pending"
 
 
-def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
+def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "llm_api_key", "")
+    monkeypatch.setattr(settings, "llm_provider", "deepseek")
     client, _ = env
     h = {"X-User-Id": "student_a"}
 
@@ -340,22 +344,42 @@ def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
     assert r_g0.json()["stats"]["total_nodes"] == 0
     assert r_g0.json()["nodes"] == []
 
-    # 1) Create session -> enters probing phase with 1 diagnostic probe card
-    r_s = client.post(
-        "/api/harness/sessions",
-        headers=h,
-        json={"topic": "带电粒子在匀强磁场中的圆周运动", "subject": "physics", "mode": "teach"},
-    )
+    # 1) Normal opening persists the prompt, then discloses an unconfigured model.
+    lesson = {"topic": "带电粒子在匀强磁场中的圆周运动", "subject": "physics", "mode": "teach"}
+    r_s = client.post("/api/harness/sessions", headers=h, json=lesson)
     assert r_s.status_code == 201
     sdata = r_s.json()
-    sid = sdata["id"]
     assert sdata["phase"] == "probing"
-    assert len(sdata["turns"]) == 1
-    probe_turn = sdata["turns"][0]
+    assert [t["role"] for t in sdata["turns"]] == ["user", "assistant"]
+    opening, reply = sdata["turns"]
+    assert opening["content_md"] == lesson["topic"]
+    assert reply["mode"] == "unconfigured" and reply["widget"] is None
+    assert "尚未连接大模型" in reply["content_md"]
+    history = client.get(f"/api/harness/sessions/{sdata['id']}", headers=h)
+    assert history.status_code == 200
+    assert history.json()["turns"] == sdata["turns"]
+
+    # Only an explicit offline run should generate a demo probe.
+    deferred = client.post("/api/harness/sessions", headers=h, json={**lesson, "defer_run": True})
+    assert deferred.status_code == 201
+    sid = deferred.json()["id"]
+    assert [t["role"] for t in deferred.json()["turns"]] == ["user"]
+    initial = client.post(
+        f"/api/harness/sessions/{sid}/respond",
+        headers=h,
+        json={"initial_run": True, "allow_offline_fallback": True},
+    )
+    assert initial.status_code == 200
+    turns = initial.json()["turns"]
+    assert [t["role"] for t in turns] == ["user", "assistant"]
+    assert turns[0]["id"] == deferred.json()["turns"][0]["id"]
+    probe_turn = turns[1]
+    assert probe_turn["mode"] == "demo_engine"
     assert probe_turn["widget"]["kind"] == "quiz"
+    assert probe_turn["widget"]["role"] == "probe"
     assert probe_turn["widget"]["allow_dont_know"] is True
 
-    # 2) Answer probe -> transitions to teaching, builds plan_init map + dispatches interactive-sim-builder Skill!
+    # 2) A magnetic-field lesson opens a verified native physics lab.
     r_r1 = client.post(
         f"/api/harness/sessions/{sid}/respond",
         headers=h,
@@ -370,23 +394,29 @@ def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
     assert len(s2["plan"]["nodes"]) >= 4
     demo_turn = next((t for t in s2["turns"] if t["role"] == "demo_artifact"), None)
     assert demo_turn is not None
-    assert demo_turn["widget"]["kind"] == "sandbox_demo"
-    assert demo_turn["widget"]["skill"] == "interactive-sim-builder"
-    assert demo_turn["widget"]["artifact"]["verified"] is True
+    assert demo_turn["widget"]["kind"] == "physics_scene"
+    scene = demo_turn["widget"]["scene"]
+    assert scene["model_kind"] == "charged_particle_em"
+    assert scene["verification"]["verified"] is True
+    assert scene["verification"]["metrics"]["radius_m"] > 0
 
-    # 2b) Honesty invariant: without a real model, asking "你是什么模型" MUST NOT fake praise or advance!
+    # 2b) A local greeting cannot advance the lesson. A subject question requires a model.
+    greeting = client.post(f"/api/harness/sessions/{sid}/respond", headers=h, json={"message": "你是什么模型"})
+    assert greeting.status_code == 200
+    assert greeting.json()["turns"][-1]["mode"] == "demo_engine"
+    assert greeting.json()["plan"] == s2["plan"]
     r_honest = client.post(
         f"/api/harness/sessions/{sid}/respond",
         headers=h,
-        json={"message": "你是什么模型"},
+        json={"message": "磁场中的洛伦兹力为什么不做功？"},
     )
     assert r_honest.status_code == 200
     last_ai = r_honest.json()["turns"][-1]
     assert last_ai["mode"] == "unconfigured"
-    assert "尚未连接真实大模型" in last_ai["content_md"]
+    assert "尚未连接大模型" in last_ai["content_md"]
     assert r_honest.json()["plan"]["nodes"][0]["status"] == "current"
 
-    # 3) Continue teacher step (with explicit offline fallback for CI) -> advances plan node and auto-extracts concepts
+    # 3) An explanation triggers a transfer check. It cannot certify mastery on its own.
     teach_turn = next(t for t in reversed(s2["turns"]) if t["role"] == "assistant" and t["widget"])
     r_r2 = client.post(
         f"/api/harness/sessions/{sid}/respond",
@@ -398,7 +428,13 @@ def test_learnharness_prober_plan_teacher_demo_and_extraction_graph(env):
     )
     assert r_r2.status_code == 200
     s3 = r_r2.json()
-    assert s3["plan"]["nodes"][0]["status"] == "mastered"
+    assert s3["plan"]["nodes"][0]["status"] == "current"
+    assert s3["evidence"]["stages_done"]["explain"] is True
+    assert s3["evidence"]["transfer_passed"] is False
+    transfer = s3["turns"][-1]["widget"]
+    assert transfer["kind"] == "quiz" and transfer["role"] == "transfer"
+    assert transfer["is_fallback_template"] is True
+    assert "correct_id" not in transfer
 
     # 4) Extract text/notes directly into personal constellation graph ("Extract files...")
     r_ext = client.post(
