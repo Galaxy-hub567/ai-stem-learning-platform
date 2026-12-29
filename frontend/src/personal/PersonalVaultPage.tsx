@@ -21,7 +21,7 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
+  BookMarked,
   Trash2,
   Upload,
   X,
@@ -1766,7 +1766,7 @@ export default function PersonalVaultPage() {
                             title={item.allow_ai ? '点击关闭 AI 导师检索' : '点击允许 AI 导师检索'}
                             onClick={() => void handleToggleItemAllowAi(item)}
                           >
-                            <Sparkles size={11} aria-hidden="true" />
+                            <BookMarked size={11} aria-hidden="true" />
                             <span>{item.allow_ai ? 'AI 可读' : '仅自留'}</span>
                           </button>
 
@@ -1850,7 +1850,7 @@ export default function PersonalVaultPage() {
                 <div className="vault-candidates-box" aria-label="待确认的记忆候选">
                   <div className="vault-candidates-box__head">
                     <span className="vault-candidates-box__title">
-                      <Sparkles size={14} className="text-[var(--brass)]" aria-hidden="true" />
+                      <BookMarked size={14} className="text-[var(--brass)]" aria-hidden="true" />
                       待确认的记忆候选（{memories.candidates.length}）
                     </span>
                     <span className="vault-section-meta">逐条把关</span>

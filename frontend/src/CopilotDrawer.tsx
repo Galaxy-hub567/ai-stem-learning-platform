@@ -10,7 +10,7 @@ import {
   PlayCircle,
   Quote,
   Send,
-  Sparkles,
+  MessageCircle,
   Square,
   Trash2,
   X,
@@ -1109,7 +1109,7 @@ export default function CopilotDrawer({ page }: { page: string }) {
 
           {!loadingHistory && !messages.length && !streaming && (
             <div className="empty-state py-8">
-              <Sparkles size={24} className="text-[var(--indigo)]" />
+              <MessageCircle size={24} className="text-[var(--indigo)]" />
               <strong className="text-[16px] font-semibold text-[var(--ink)]">
                 随时问我任何数理化问题
               </strong>

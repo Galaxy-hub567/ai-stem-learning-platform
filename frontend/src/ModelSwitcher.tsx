@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Search, Settings2, Sparkles } from 'lucide-react'
+import { Check, ChevronDown, Search, Settings2, SlidersHorizontal } from 'lucide-react'
 import { api, errorMessage } from './api'
 import {
   OriginPopover,
@@ -321,7 +321,7 @@ export default function ModelSwitcher({
                 : `当前模型：${effectiveDisplayName}（${EFFORT_LABEL[effort]}）`
             }
           >
-            <Sparkles
+            <SlidersHorizontal
               size={13}
               style={{
                 color: isUnconfigured ? 'var(--brass)' : 'var(--indigo)',

@@ -119,7 +119,7 @@ export default function MyStudyHub() {
   return (
     <div className="mx-auto w-full max-w-[1280px]">
       <header className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[var(--line)] pb-3">
-        <h1 className="m-0 min-w-0 max-w-[70%] truncate font-serif text-[22px] font-semibold tracking-tight text-[var(--ink)] sm:max-w-[42%] sm:text-[25px]">
+        <h1 className="m-0 min-w-0 max-w-[70%] truncate font-sans text-[22px] font-medium tracking-tight text-[var(--ink)] sm:max-w-[42%] sm:text-[25px]">
           {(user?.display_name || '我').split(/[（(]/)[0]}的学习
         </h1>
         <div className="order-last w-full sm:order-none sm:w-auto">

@@ -13,15 +13,13 @@ import {
   FlaskConical,
   GraduationCap,
   HardDrive,
-  LampDesk,
-  LogIn,
+  Moon,
   MonitorDown,
   Orbit,
   Package,
   Server,
-  ShieldCheck,
   Sigma,
-  Sparkles,
+  ArrowUpRight,
   Sun,
 } from 'lucide-react'
 import {
@@ -30,6 +28,7 @@ import {
   getActiveBaseUrl,
   type ServerHealthInfo,
 } from './api'
+import { OrreryPlate, SubjectPrint } from './design/OrreryPlate'
 import BrandMark from './BrandMark'
 import {
   SearchCombobox,
@@ -78,23 +77,11 @@ const SPECIMENS: readonly SpecimenMeta[] = [
   },
 ] as const
 
-const CAPABILITIES = [
-  {
-    code: '01',
-    title: '考纲与课本对齐',
-    detail: '31 省考区与教材版本自动匹配，支持整本 PDF 课本与试卷导入拆题。',
-  },
-  {
-    code: '02',
-    title: '笔记与错题闭环',
-    detail: '答疑推导沉淀为结构化笔记，结合错题重做与间隔记忆安排每日复习。',
-  },
-  {
-    code: '03',
-    title: '本机与云端自选',
-    detail: '数据按账号独立保存，可本机离线使用，也可随时接入班级云服务器。',
-  },
-] as const
+const QUESTIONS = {
+  math: '改变参数，函数的极值点会怎样移动？',
+  physics: '用相同的初速度，怎样才能抛得更远？',
+  chemistry: '恒温压缩容器，合成氨的平衡向哪边移动？',
+}
 
 const GRADES = ['高一', '高二', '高三'] as const
 
@@ -906,9 +893,10 @@ export default function WelcomeLanding({
   onToggleTheme: () => void
   serverHealth: ServerHealthInfo | null
   onOpenServerSettings: () => void
-  onAuthenticated: (user: UserOut, token: string, isNewAccount: boolean) => void
+  onAuthenticated: (user: UserOut, token: string) => void
 }) {
   const feedback = useTactileFeedback()
+  const [demoOpen, setDemoOpen] = useState(false)
   const [activeSpecimen, setActiveSpecimen] = useState<SpecimenId>('math')
   const [mathParamA, setMathParamA] = useState(1.0)
   const [physicsAngle, setPhysicsAngle] = useState(45)
@@ -1044,7 +1032,7 @@ export default function WelcomeLanding({
         province_code: provinceCode,
         grade,
       })
-      onAuthenticated(data.user, data.access_token, true)
+      onAuthenticated(data.user, data.access_token)
     } catch (err) {
       setError(errorMessage(err))
       setSheetMode('login')
@@ -1104,7 +1092,7 @@ export default function WelcomeLanding({
           },
         )
         setSheetMode(null)
-        onAuthenticated(data.user, data.access_token, true)
+        onAuthenticated(data.user, data.access_token)
       } else {
         const { data } = await api.post<{ access_token: string; user: UserOut }>(
           '/api/auth/login',
@@ -1114,7 +1102,7 @@ export default function WelcomeLanding({
           },
         )
         setSheetMode(null)
-        onAuthenticated(data.user, data.access_token, false)
+        onAuthenticated(data.user, data.access_token)
       }
     } catch (err) {
       setError(errorMessage(err))
@@ -1129,43 +1117,11 @@ export default function WelcomeLanding({
         跳至主要内容
       </a>
 
-      {/* Subtle engraved geometric orbital background — pure lightweight SVG */}
-      <div className="orrery-welcome__backdrop" aria-hidden="true">
-        <svg viewBox="0 0 1200 900" fill="none" className="orrery-welcome__backdrop-svg">
-          <circle cx="940" cy="430" r="340" stroke="currentColor" strokeWidth="1" strokeDasharray="3 7" />
-          <circle cx="940" cy="430" r="235" stroke="currentColor" strokeWidth="0.9" opacity="0.7" />
-          <ellipse
-            cx="940"
-            cy="430"
-            rx="430"
-            ry="150"
-            transform="rotate(-24 940 430)"
-            stroke="currentColor"
-            strokeWidth="0.9"
-            opacity="0.55"
-          />
-        </svg>
-      </div>
-
-      {/* Top Editorial Header */}
-      <header className="orrery-welcome__header">
-        <div className="orrery-welcome__brand">
-          <BrandMark size={26} className="orrery-welcome__brand-mark" />
-          <span className="orrery-welcome__wordmark">Orrery</span>
-          <span className="orrery-welcome__mode-tag" title={isRemoteOrCloud ? '当前连接云端服务器' : '当前运行于本机离线库'}>
-            <span className="orrery-welcome__mode-icon" aria-hidden="true">
-              {isRemoteOrCloud ? <Cloud size={13} /> : <HardDrive size={13} />}
-            </span>
-            <span className="orrery-welcome__mode-full">
-              {isRemoteOrCloud ? '云端版' : '本机离线版'}
-            </span>
-            <span className="orrery-welcome__mode-short" aria-hidden="true">
-              {isRemoteOrCloud ? '云端' : '离线'}
-            </span>
-          </span>
-        </div>
-
-        <nav className="orrery-welcome__nav-actions" aria-label="快捷工具">
+      <header className="edition-nav">
+        <div className="edition-logo"><BrandMark size={29} />Orrery</div>
+        <nav aria-label="产品导航">
+          <a href="#experiments">互动实验</a>
+          <a href="#guide">学习方式</a>
           {!isDesktopClient && downloads.length > 0 && (
             <button
               type="button"
@@ -1196,106 +1152,76 @@ export default function WelcomeLanding({
             <span className="hide-xs">{activeRemoteUrl ? '远程服务器' : '连接服务器'}</span>
           </button>
 
-          <button
-            type="button"
-            className="orrery-welcome__ghost-btn orrery-welcome__icon-btn"
-            onClick={onToggleTheme}
-            aria-label={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
-            title={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
-          >
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.span
-                key={isNightLamp ? 'sun' : 'lamp'}
-                initial={{ opacity: 0, rotate: -20, scale: 0.85 }}
-                animate={{ opacity: 1, rotate: 0, scale: 1 }}
-                exit={{ opacity: 0, rotate: 20, scale: 0.85 }}
-                transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-                className="inline-flex"
-              >
-                {isNightLamp ? <Sun size={16} aria-hidden="true" /> : <LampDesk size={16} aria-hidden="true" />}
-              </motion.span>
-            </AnimatePresence>
-          </button>
-
-          <button
-            type="button"
-            className="orrery-welcome__ghost-btn orrery-welcome__nav-login"
-            onClick={openLogin}
-          >
-            <LogIn size={15} aria-hidden="true" />
-            <span>登录</span>
-          </button>
         </nav>
+        <div className="edition-actions">
+          <button type="button" className="edition-theme" onClick={onToggleTheme}
+            aria-label={isNightLamp ? '切换到浅色模式' : '切换到深色模式'}
+            title={isNightLamp ? '切换到浅色模式' : '切换到深色模式'}>
+            {isNightLamp ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+          <button type="button" onClick={openLogin}>登录</button>
+          <button type="button" className="edition-signup" onClick={openRegister}>注册</button>
+        </div>
       </header>
-
-      {/* Main Two-Column Editorial + Interactive STEM Stage */}
-      <main id="welcome-main-content" className="orrery-welcome__main" tabIndex={-1}>
-        <motion.section
-          className="orrery-welcome__spine"
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.42, ease: [0.23, 1, 0.32, 1] }}
-        >
-          <div className="orrery-welcome__eyebrow">
-            <span className="orrery-welcome__eyebrow-dot" aria-hidden="true" />
-            <span>高中数学 · 物理 · 化学</span>
-          </div>
-
-          <h1 className="orrery-welcome__headline">
-            哪一步卡住了？
-            <br />
-            拍下来，<span className="orrery-welcome__headline-accent">一步步弄懂</span>。
-          </h1>
-
-          <p className="orrery-welcome__lead">
-            打字或粘贴试卷截图提问，分步拆解思路并用互动图示调参验证；把课本、笔记与错题收在一起，按节奏复习巩固。
-          </p>
-
-          <div
-            className={
-              'orrery-welcome__cta-row' +
-              (serverHealth?.allow_guest_login ? ' has-guest' : '')
-            }
-          >
-            <button
-              type="button"
-              className="orrery-welcome__primary-cta"
-              onClick={openRegister}
-            >
-              <Sparkles size={16} aria-hidden="true" />
-              <span>开始使用</span>
-              <ArrowRight size={15} aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              className="orrery-welcome__secondary-cta"
-              onClick={openLogin}
-            >
-              <span>登录</span>
-            </button>
-
-            {serverHealth?.allow_guest_login && (
-              <button
-                type="button"
-                className="orrery-welcome__secondary-cta"
-                disabled={guestBusy}
-                onClick={() => void handleGuestEntry()}
-              >
-                <span>{guestBusy ? '正在进入…' : '免登录先体验'}</span>
+      <main id="welcome-main-content" className="edition-page" tabIndex={-1}>
+        <section className="edition-hero">
+          <div className="edition-intro">
+            <h1>把公式变成<br />看得见的实验。</h1>
+            <p>拍下没看懂的题，跟着图解一步步推导。<br className="edition-break" />再动手调一调参数，看看结论为什么成立。</p>
+            <div className="edition-buttons">
+              <button type="button" className="orrery-welcome__primary-cta" onClick={openRegister}>
+                开始使用 <ArrowRight size={18} />
               </button>
-            )}
+              {serverHealth?.allow_guest_login ? (
+                <button className="edition-guest" type="button" disabled={guestBusy} onClick={() => void handleGuestEntry()}>
+                  {guestBusy ? '正在进入…' : '免登录先体验'}<ArrowUpRight size={16} />
+                </button>
+              ) : <a className="edition-guest" href="#experiments">试做实验 <ArrowUpRight size={16} /></a>}
+            </div>
           </div>
-        </motion.section>
-
-        {/* Right Stage (Desktop) / First-Fold Interactive Stage (Mobile): Live STEM Teaching Specimen */}
-        <motion.section
-          className="orrery-specimen"
-          aria-label="高中数理化互动教学演示"
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.48, delay: 0.05, ease: [0.23, 1, 0.32, 1] }}
-        >
+          <figure className="edition-instrument">
+            <OrreryPlate dark={isNightLamp} />
+            <figcaption>Fig. 01　/　太阳系仪</figcaption>
+          </figure>
+        </section>
+        <section id="experiments" className="edition-experiments" aria-labelledby="experiments-title">
+          <div className="edition-heading">
+            <h2 id="experiments-title">互动实验</h2>
+            <span>高中数学、物理与化学</span>
+          </div>
+          <div className="edition-catalog">
+            {SPECIMENS.map(item => (
+              <button type="button" key={item.id} className="edition-subject" aria-haspopup="dialog"
+                onClick={() => { selectSpecimen(item.id); setDemoOpen(true) }}>
+                <div className="print-field"><SubjectPrint subject={item.id} /></div>
+                <span className="edition-name">{item.subject}<ArrowUpRight size={25} strokeWidth={1.6} /></span>
+                <span className="edition-question">{QUESTIONS[item.id]}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+        <section id="guide" className="edition-guide">
+          <h2>学习方式</h2>
+          <div>
+            <h3>从一道题开始</h3>
+            <p>上传题目照片，或直接输入问题。在课堂中追问每一步，把关键推导存成笔记。</p>
+          </div>
+          <div>
+            <h3>在练习中检验</h3>
+            <p>学生可以按课本章节练习、重做错题。教师可以用自己的材料出题，发布测验并复核答卷。</p>
+          </div>
+        </section>
+        <footer className="edition-footer">
+          <span><BrandMark size={20} />Orrery</span>
+          <button type="button" onClick={onOpenServerSettings}>
+            {isRemoteOrCloud ? <Cloud size={15} /> : <HardDrive size={15} />}
+            {isRemoteOrCloud ? '班级云端' : '本机离线版'} <ArrowUpRight size={14} />
+          </button>
+        </footer>
+      </main>
+      <SpatialModal open={demoOpen} onOpenChange={setDemoOpen} size="lg" title={QUESTIONS[activeSpecimen]}
+        className="experiment-modal" bodyClassName="experiment-body">
+        <section className="orrery-specimen" aria-label="高中数理化互动教学演示">
           <div className="orrery-specimen__header">
             <div className="orrery-specimen__meta">
               <span className="orrery-specimen__kicker">互动演示台</span>
@@ -1391,32 +1317,8 @@ export default function WelcomeLanding({
               </motion.div>
             </AnimatePresence>
           </div>
-        </motion.section>
-
-        {/* Grounded 3-item editorial capability index (left-bottom on desktop, below interactive demo on mobile) */}
-        <dl className="orrery-welcome__pillars" aria-label="核心学习能力">
-          {CAPABILITIES.map((item) => (
-            <div key={item.code} className="orrery-welcome__pillar">
-              <dt className="orrery-welcome__pillar-term">
-                <span className="orrery-welcome__pillar-code">{item.code}</span>
-                <span>{item.title}</span>
-              </dt>
-              <dd className="orrery-welcome__pillar-desc">{item.detail}</dd>
-            </div>
-          ))}
-        </dl>
-      </main>
-
-      {/* Quiet Editorial Footer */}
-      <footer className="orrery-welcome__footer">
-        <span className="orrery-welcome__footer-note">
-          <ShieldCheck size={14} aria-hidden="true" />
-          个人数据按账号独立保存，支持本机离线与班级云端切换
-        </span>
-        <span className="orrery-welcome__footer-hint">
-          支持接入自定义模型 · 键盘方向键可切换演示与调节参数
-        </span>
-      </footer>
+        </section>
+      </SpatialModal>
 
       {/* Centered Editorial 2-Step Guided Onboarding & Login Modal */}
       <SpatialModal

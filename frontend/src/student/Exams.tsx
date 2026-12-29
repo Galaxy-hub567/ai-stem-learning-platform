@@ -15,7 +15,7 @@ import {
   PencilRuler,
   RotateCcw,
   Search,
-  Sparkles,
+  MessageCircle,
   Timer,
   X,
 } from 'lucide-react'
@@ -196,6 +196,7 @@ function Library() {
   })
   const [grade, setGrade] = useState('')
   const [search, setSearch] = useState('')
+  const hasFilters = Boolean(subject || province || grade || search.trim())
 
   const quizzes = useLoad(
     async () =>
@@ -285,7 +286,7 @@ function Library() {
             专题测验
           </h1>
           <p className="m-0 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
-            按学科、年级和考区查找真题与专题卷。交卷后可查看批改进度、复盘失分题，或带原题去讲堂追问。
+            按学科、年级和考区找试卷，在历史记录里查看批改和解析。
           </p>
         </div>
       </header>
@@ -398,8 +399,8 @@ function Library() {
             ) : !visibleQuizzes.length ? (
               <div className="border-y border-[var(--line)] py-6">
                 <Empty
-                  title="暂无匹配的试卷"
-                  description="可放宽学科、年级、考区或检索词后重新查看。"
+                  motif="ruler" title={hasFilters ? '没有匹配的试卷' : '还没有测验'}
+                  description={hasFilters ? '换个关键词，或放宽筛选条件。' : '老师发布试卷后，你就可以在这里作答。'}
                 />
               </div>
             ) : (
@@ -501,7 +502,7 @@ function Library() {
               <Loading />
             ) : !attempts.length ? (
               <div className="orrery-marginalia py-1">
-                完成第一份专题试卷后，得分、薄弱考点与逐题复盘将沉淀于此。
+                交卷后，可以在这里查看得分、错题和解析。
               </div>
             ) : (
               <div
@@ -975,7 +976,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
               {scratch ? '收起草稿板' : '演算草稿板'}
             </TactileButton>
             <button type="button" className="link text-[13px]" onClick={() => askCopilot()}>
-              <Sparkles size={14} />
+              <MessageCircle size={14} />
               AI 助教
             </button>
             <div className="flex items-center gap-1.5 orrery-tabular">

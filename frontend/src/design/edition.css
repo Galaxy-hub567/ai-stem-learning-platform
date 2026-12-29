@@ -1,0 +1,141 @@
+/* Shared surfaces and navigation for the student and teacher editions. */
+:is(.orrery-shell, .shell, .orrery-modal, .orrery-drawer, .orrery-welcome__modal) :is(.btn.primary, .orrery-btn--primary, .orrery-btn--vermilion),
+.orrery-btn.orrery-btn--primary, .orrery-btn.orrery-btn--vermilion, .learn-room .learn-go-btn:enabled,
+.learn-launcher .learn-go-btn:enabled {
+  background: var(--action);
+  color: var(--action-ink);
+  border-color: var(--action);
+  border-radius: var(--action-radius);
+  box-shadow: none;
+}
+:is(.orrery-shell, .shell, .orrery-modal, .orrery-drawer) :is(.btn.primary, .orrery-btn--primary, .orrery-btn--vermilion):enabled:hover {
+  border-color: var(--action-hover);
+  color: var(--action-ink);
+  background: var(--action-hover);
+}
+.orrery-btn--primary svg, .orrery-btn--vermilion svg, .btn.primary svg { color: inherit; }
+.orrery-modal .orrery-modal__title, .orrery-drawer .orrery-drawer__title {
+  letter-spacing: -.025em;
+  font-weight: 520;
+}
+.orrery-modal, .orrery-drawer, .orrery-popover { border-color: var(--line); }
+.orrery-modal__header, .orrery-drawer__header { background: var(--surface); }
+.orrery-marginalia, .orrery-section-num { font-family: var(--font-sans); letter-spacing: 0; }
+.orrery-tabs--pill { padding: 2px; border-radius: 5px; }
+.orrery-tab__indicator--pill { border-radius: 3px; }
+.orrery-main .content :where(h1), .shell-body .content :where(h1) { font-weight: 510; letter-spacing: -.036em; }
+.orrery-main .content .page-heading h1, .textbook-library h1 { font-size: clamp(26px,2.75vw,38px); }
+.index-print { display: block; width: 150px; height: auto; color: var(--ink); }
+.empty-state .index-print { width: 124px; color: var(--ink-2); margin-bottom: 9px; }
+.empty-state strong { font-weight: 520; }
+.empty-state > span { color: var(--muted); font-size: 13px; max-width: 29em; }
+.notes-welcome .index-print { width: 168px; margin-left: -38px; }
+.orrery-main .notes-welcome-title { font-weight: 500; font-size: clamp(26px, 2.5vw, 36px); letter-spacing: -.04em; }
+.orrery-main .notes-welcome-desc { max-width: 29em; }
+.orrery-main .notes-welcome-actions { margin-top: 14px; }
+.orrery-main .armillary-empty {
+  box-shadow: none;
+  border-color: var(--line);
+}
+.orrery-main .exam-toolbar { background: var(--surface); }
+.orrery-main .learn-user-pill { border-radius: var(--radius-lg); border-color: var(--line); }
+.orrery-main .learn-lesson-title h1 { font-weight: 510; letter-spacing: -.025em; }
+.orrery-main .learn-model-callout { box-shadow: none; border-radius: var(--radius-sm); }
+.orrery-main .learn-composer { border-radius: var(--radius-md); }
+.orrery-main .learn-composer:focus-within, .orrery-main .learn-box:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.orrery-main .learn-box { padding: 20px; border-radius: 5px; }
+.orrery-main .learn-launcher-inner { width: min(940px,100%); align-items: stretch; min-width: 0; }
+.orrery-main .learn-launcher { grid-template-columns: minmax(0, 1fr); }
+.orrery-main .learn-folio-header { text-align: left; align-items: flex-start; }
+.orrery-main .learn-launcher h1 { font-size: clamp(29px, 3.7vw, 54px); font-weight: 470; letter-spacing: -.046em; }
+.orrery-main .learn-study-links { margin: -9px auto; }
+.orrery-main .learn-study-links a { color: var(--ink-2); }
+.orrery-main .learn-study-links a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.orrery-main .learn-specimen-grid { gap: 16px; }
+.orrery-main .learn-specimen-card {
+  padding: 10px 10px 16px;
+  border-radius: 1px;
+  align-items: stretch;
+  gap: 7px;
+}
+.orrery-main .learn-specimen-card:hover:enabled { border-color: var(--ink); transform: none; }
+.learn-specimen-card .print-field { margin-bottom: 9px; }
+.learn-specimen-card .subject-print { max-height: 120px; }
+.orrery-main .learn-specimen-card__meta, .orrery-main .learn-specimen-card__title, .orrery-main .learn-specimen-card__preview { padding-inline: 4px; }
+.orrery-main .learn-specimen-card__title { font-size: 17px; font-weight: 530; }
+.orrery-main .learn-specimen-card__preview { font-size: 13px; }
+.orrery-main .learn-specimen-card__meta { color: var(--ink); }
+.orrery-main .learn-topbar { background: var(--surface); }
+.orrery-main .learn-tool-btn[data-active=true] { background: var(--indigo-soft); }
+
+/* Inverse navigation leaves coloured marks for the active destination. */
+.orrery-rail, .sidebar, .orrery-mobile-header {
+  --nav-ink: #fafafa;
+  --nav-hint: #b1b1b7;
+  --nav-line: #323235;
+  --nav-accent: #c5c2ff;
+  background: #0b0b0c;
+  color: var(--nav-ink);
+  border-color: var(--nav-line);
+}
+[data-theme='night-lamp'] :is(.orrery-rail, .sidebar, .orrery-mobile-header) { --nav-accent: var(--action); }
+.orrery-rail__top, .orrery-rail__util, .sidebar-foot { border-color: var(--nav-line); }
+.orrery-rail .orrery-tab, .orrery-rail__btn, .sidebar .nav-label, .sidebar .side-link { color: var(--nav-hint); }
+.orrery-rail .orrery-tab[aria-selected=true], .sidebar .side-link.selected { color: var(--nav-ink); }
+.orrery-rail .orrery-tab__indicator--rail, .sidebar .side-link.selected { background: #27272b; border-color: #39393f; }
+.orrery-rail .orrery-tab__indicator--rail::before { background: var(--nav-accent); }
+.orrery-rail .orrery-tab[aria-selected=true] svg, .sidebar .side-link.selected svg { color: var(--nav-accent); }
+.orrery-rail .orrery-rail__new, .orrery-rail .orrery-rail__avatar-btn, .orrery-mobile-header .orrery-rail__avatar-btn {
+  background: #222225;
+  border-color: #414145;
+  color: var(--nav-ink);
+}
+.orrery-rail__btn svg, .orrery-mobile-header button svg { color: var(--nav-ink); }
+.orrery-rail :is(.orrery-tab,button):enabled:hover, .sidebar .side-link:hover, .orrery-mobile-header button:hover {
+  color: #fff;
+  background: #29292d;
+}
+:is(.orrery-rail,.sidebar,.orrery-mobile-header) :focus-visible { outline-color: var(--nav-accent); }
+.sidebar .brand, .orrery-mobile-header .orrery-mobile-brand { color: var(--nav-ink); font-family: var(--font-sans); letter-spacing: -.06em; }
+.sidebar .brand { font-size: 23px; padding-block: 12px 18px; border-bottom: 1px solid var(--nav-line); }
+.sidebar .brand b { font-weight: 510; }
+.sidebar .brand .badge { background: transparent; border: 0; color: var(--nav-hint); font-size: 12px; letter-spacing: 0; }
+.sidebar .nav-label { font-size: 12px; margin-top: 23px; }
+.sidebar .side-link { min-height: 41px; font-size: 14px; font-weight: 440; }
+.sidebar .icon-btn.mobile-only { color: var(--nav-ink); border-color: var(--nav-line); background: transparent; }
+.shell .topbar { background: var(--bg); backdrop-filter: none; }
+.shell .tw-masthead { padding-block: 8px 24px; align-items: center; }
+.shell .tw-masthead__title { font: 490 clamp(28px, 2.6vw, 42px)/1.25 var(--font-sans); letter-spacing: -.045em; }
+.shell .tw-masthead__desc { font-size: 14px; margin-top: 4px; }
+.shell .tw-panel, .shell .tw-metrics-strip { border-radius: 3px; box-shadow: none; }
+.shell .tw-section-head__title { font-size: 17px; font-weight: 530; }
+.shell .tw-metric-cell { padding-block: 20px; }
+.shell .tw-metric-cell__value-row { margin-top: 5px; font-feature-settings: "tnum"; }
+.shell .tw-panel__header { padding-block: 16px; }
+.shell .tw-jump-item__title { font-size: 14px; font-weight: 500; }
+.shell .tw-jump-item__sub { margin-top: 2px; }
+.shell .tw-panel .empty-state { padding-block: 42px; }
+.shell .tw-panel .empty-state .index-print { width: 106px; }
+@media (max-width: 767px) {
+  .orrery-main .learn-launcher { min-height: auto; padding: 27px 16px 30px; }
+  .orrery-main .learn-launcher-inner { gap: 16px; }
+  .orrery-main .learn-box { padding: 14px 12px; }
+  .orrery-main .learn-box-bar { gap: 7px; }
+  .orrery-main .learn-study-links { margin-block: 0; }
+  .orrery-main .learn-specimen-grid { gap: 10px; }
+  .orrery-main .learn-specimen-card { display: grid; grid-template-columns: minmax(68px, 27%) 1fr; grid-template-rows: auto 1fr; gap: 3px 10px; padding: 9px; }
+  .learn-specimen-card .print-field { grid-row: 1/3; margin-bottom: 0; }
+  .learn-specimen-card .subject-print { transform: scale(1.6); }
+  .orrery-main .learn-specimen-card__preview { display: none; }
+  .orrery-main .learn-specimen-card__title { font-size: 15px; }
+  .shell .tw-masthead { padding-block: 0 16px; }
+  .shell .tw-metric-cell { padding-block: 14px; }
+  .shell .tw-panel .empty-state { padding-block: 24px; }
+  .sidebar .side-link { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .subject-print, .edition-name svg { transition: none; }
+}

@@ -7,7 +7,7 @@ import {
   BookMarked,
   BookOpen,
   BookOpenText,
-  Bot,
+  SlidersHorizontal,
   Check,
   ChevronRight,
   CloudOff,
@@ -19,7 +19,7 @@ import {
   FlaskConical,
   FolderKanban,
   History,
-  LampDesk,
+  Moon,
   Layers,
   LayoutDashboard,
   LibraryBig,
@@ -40,7 +40,7 @@ import {
   Search,
   Server,
   Settings2,
-  Sparkles,
+  MessageCircle,
   Sun,
   Type,
   Users,
@@ -151,11 +151,11 @@ const teacherNav: NavItem[] = [
   ['/teacher', '教研总览', LayoutDashboard],
   ['/teacher/classes', '班级管理', Users],
   ['/explore', '科学展馆', Compass],
-  ['/teacher/resources', 'AI 课本与资源', Files],
+  ['/teacher/resources', '课本与资源', Files],
   ['/teacher/studio', '试卷工坊', PenLine],
   ['/teacher/review', '答卷复核', FileCheck2],
   ['/teacher/provinces', '全国考情地图', Map],
-  ['/subjects/math', '三科演示实验室', FlaskConical],
+  ['/subjects/math', '学科实验室', FlaskConical],
 ]
 
 const subjectCn: Record<string, string> = {
@@ -374,7 +374,7 @@ function resolveStudentSpace(pathname: string): StudentSpace {
 function resolvePageTitle(pathname: string, isTeacher: boolean): string {
   if (pathname.startsWith('/share/')) return '实验标本'
   if (pathname === '/auth') return '登录 / 注册'
-  if (pathname === '/textbooks' || pathname.startsWith('/textbooks/')) return 'AI 课本精讲'
+  if (pathname === '/textbooks' || pathname.startsWith('/textbooks/')) return '课本精讲'
   if (isTeacher) {
     const matched = [...teacherNav]
       .reverse()
@@ -389,7 +389,7 @@ function resolvePageTitle(pathname: string, isTeacher: boolean): string {
   if (pathname === '/me/notes') return '讲义与笔记'
   if (pathname === '/me/vault') return '个人资料库'
   if (pathname === '/me/classes') return '我的班级'
-  if (pathname === '/textbooks') return 'AI 课本精讲'
+  if (pathname === '/textbooks') return '课本精讲'
   if (pathname === '/provinces') return '全国考情地图'
   if (pathname.startsWith('/exams')) return '专题测验'
   if (pathname === '/snap' || pathname === '/adaptive') return '识题与巩固'
@@ -408,7 +408,7 @@ function ThemeLampIcon({ isNightLamp }: { isNightLamp: boolean }) {
         transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
         className="inline-flex items-center justify-center"
       >
-        {isNightLamp ? <Sun size={17} strokeWidth={1.8} /> : <LampDesk size={17} strokeWidth={1.8} />}
+        {isNightLamp ? <Sun size={17} strokeWidth={1.8} /> : <Moon size={17} strokeWidth={1.8} />}
       </motion.span>
     </AnimatePresence>
   )
@@ -726,11 +726,11 @@ export default function App({
       {
         id: 'env-theme',
         group: '外观与设置',
-        label: isNightLamp ? '切换到浅色纸张' : '切换到深色护眼',
+        label: isNightLamp ? '切换到浅色模式' : '切换到深色模式',
         description: isNightLamp
-          ? '浅色暖纸底色，适合白天阅读'
-          : '深色暖灯护眼配色，适合夜间学习',
-        icon: isNightLamp ? <Sun size={15} strokeWidth={1.8} /> : <LampDesk size={15} strokeWidth={1.8} />,
+          ? '白色背景，黑色文字'
+          : '炭黑背景，橙色重点',
+        icon: isNightLamp ? <Sun size={15} strokeWidth={1.8} /> : <Moon size={15} strokeWidth={1.8} />,
         badge: isNightLamp ? '深色' : '浅色',
         keywords: ['theme', 'paper', 'night', 'lamp', 'dark', 'light', '台灯', '浅色', '深色', '纸张', '主题'],
         onSelect: toggleTheme,
@@ -760,7 +760,7 @@ export default function App({
         group: '外观与设置',
         label: '模型与接口设置',
         description: '配置大模型服务商、订阅或本地模型',
-        icon: <Bot size={15} strokeWidth={1.8} />,
+        icon: <SlidersHorizontal size={15} strokeWidth={1.8} />,
         keywords: ['model', 'llm', 'api', 'moxing', '模型', '设置'],
         onSelect: () => settings('model'),
       },
@@ -792,7 +792,7 @@ export default function App({
         group: '外观与设置',
         label: '打开 AI 导师',
         description: '随时针对当前页面内容提问答疑',
-        icon: <Sparkles size={15} strokeWidth={1.8} />,
+        icon: <MessageCircle size={15} strokeWidth={1.8} />,
         keywords: ['copilot', 'ai', 'daoshi', 'zhujiao', '导师', '助教'],
         onSelect: () => askCopilot(),
       },
@@ -879,7 +879,7 @@ export default function App({
           settings('model')
         }}
       >
-        <Bot size={15} />
+        <SlidersHorizontal size={15} />
         <span>模型与接口设置</span>
       </button>
 
@@ -1121,7 +1121,7 @@ export default function App({
                 <div className="brand">
                   <BrandMark size={25} className="shrink-0" />
                   <b>Orrery</b>
-                  <span className="badge ml-auto text-[13px]">教研端</span>
+                  <span className="badge ml-auto text-[13px]">教师端</span>
                   <button
                     type="button"
                     className="icon-btn mobile-only"
@@ -1133,7 +1133,7 @@ export default function App({
                 </div>
 
                 <nav aria-label="教师导航">
-                  <div className="nav-label">教学与教研</div>
+                  <div className="nav-label">教学</div>
                   {teacherNav.map(([path, label, Icon]) => (
                     <Fragment key={path}>
                       <NavLink
@@ -1181,7 +1181,7 @@ export default function App({
                       settings('model')
                     }}
                   >
-                    <Bot />
+                    <SlidersHorizontal />
                     <span>模型设置</span>
                   </button>
                 </div>
@@ -1202,7 +1202,7 @@ export default function App({
                 </button>
                 <div className="crumb">
                   <School size={16} />
-                  <span>教师教研工作台</span>
+                  <span>教师工作台</span>
                   <ChevronRight size={14} />
                 </div>
                 <strong className="font-serif text-[15px]">{pageTitle}</strong>
@@ -1212,10 +1212,10 @@ export default function App({
                     type="button"
                     className="top-btn"
                     onClick={() => askCopilot()}
-                    title="旁侧 AI 导师"
-                    aria-label="打开旁侧 AI 导师"
+                    title="AI 导师"
+                    aria-label="打开AI 导师"
                   >
-                    <Sparkles size={15} className="text-[var(--vermilion)]" />
+                    <MessageCircle size={15} className="text-[var(--vermilion)]" />
                     <span className="hidden sm:inline text-[13px] font-medium text-[var(--ink)]">AI 导师</span>
                   </button>
                   <button
@@ -1231,8 +1231,8 @@ export default function App({
                     type="button"
                     className="icon-btn"
                     onClick={toggleTheme}
-                    aria-label={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
-                    title={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
+                    aria-label={isNightLamp ? '切换到浅色模式' : '切换到深色模式'}
+                    title={isNightLamp ? '切换到浅色模式' : '切换到深色模式'}
                   >
                     <ThemeLampIcon isNightLamp={isNightLamp} />
                   </button>
@@ -1335,14 +1335,14 @@ export default function App({
                   <button
                     type="button"
                     className="orrery-rail__btn"
-                    title="旁侧 AI 导师"
-                    aria-label="打开旁侧 AI 导师"
+                    title="AI 导师"
+                    aria-label="打开AI 导师"
                     onClick={() => {
                       feedback.click()
                       askCopilot()
                     }}
                   >
-                    <Sparkles size={16} strokeWidth={1.85} className="text-[var(--vermilion)]" />
+                    <MessageCircle size={16} strokeWidth={1.85} className="text-[var(--vermilion)]" />
                   </button>
 
                   <button
@@ -1359,8 +1359,8 @@ export default function App({
                     type="button"
                     className="orrery-rail__btn"
                     data-active={isNightLamp ? 'true' : undefined}
-                    title={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
-                    aria-label={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
+                    title={isNightLamp ? '切换到浅色模式' : '切换到深色模式'}
+                    aria-label={isNightLamp ? '切换到浅色模式' : '切换到深色模式'}
                     aria-pressed={isNightLamp}
                     onClick={toggleTheme}
                   >
@@ -1435,7 +1435,7 @@ export default function App({
                     <button
                       type="button"
                       className="icon-btn"
-                      aria-label={isNightLamp ? '切换到浅色纸张' : '切换到深色护眼'}
+                      aria-label={isNightLamp ? '切换到浅色模式' : '切换到深色模式'}
                       onClick={toggleTheme}
                     >
                       <ThemeLampIcon isNightLamp={isNightLamp} />

@@ -15,7 +15,7 @@ import {
   FlaskConical,
   ScanLine,
   Orbit,
-  Sparkles,
+  PencilLine,
   MapPin,
   NotebookPen,
   LibraryBig,
@@ -339,7 +339,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
         <section className="stack !gap-3">
           <div className="row justify-between">
             <h2 className="section-title row">
-              <Sparkles className="text-brand" size={20} />
+              <PencilLine className="text-brand" size={20} />
               今日三步 AI 备考路径
             </h2>
             <span className="muted text-caption">

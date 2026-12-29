@@ -291,8 +291,46 @@ async function welcome({ browser, dist, rows }, guests) {
   return { ...result, guestAccounts: 1, workspaceLoadedAfterLogin: true }
 }
 
+async function gallery(page) {
+  await page.go('/explore')
+  const count = () => page.js('document.querySelectorAll(\'button[aria-label^="打开实验："]\').length')
+  await until('six featured experiments', async () => (await count()) === 6, 25000)
+  await page.click('物理', 'button,[role=tab]')
+  await until('two physics experiments', async () => (await count()) === 2)
+  await page.text('斜面滑块')
+  assert.equal(page.errors, 0)
+  return { experiments: 6, physics: 2 }
+}
+
+async function welcomeDesign({ browser }) {
+  const page = await browser.page()
+  await page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  await page.go('/')
+  await page.click('切换到深色模式')
+  await until('saved theme', () => page.js("localStorage.getItem('study.theme') === 'night-lamp'"))
+  await page.reload()
+  await page.text('开始使用')
+  assert.equal(await page.js('document.documentElement.dataset.theme'), 'night-lamp')
+  assert.equal(await page.js('document.documentElement.scrollWidth <= innerWidth'), true)
+  await page.click('数学', '.edition-subject', true)
+  await page.click('a = 0（无极值）')
+  await page.text('并非极值点')
+  await page.click('物理', '#welcome-tab-physics', true)
+  await page.click('60°（互余同距）')
+  await page.text('射程同为 34.6 m')
+  await page.click('化学', '#welcome-tab-chemistry', true)
+  await page.click('20 MPa（原平衡）')
+  await page.text('平衡不发生移动')
+  await page.click('关闭窗口')
+  await page.click('开始使用')
+  await page.text('选择身份和省份')
+  assert.equal(page.errors, 0)
+  return { width: 390, themePersisted: true, interactiveSubjects: 3, registrationOpened: true }
+}
+
 await runSuite(async fixture => {
   await check('welcomeOff', () => welcome(fixture, false))
+  await check('welcomeDesign', () => welcomeDesign(fixture))
   const student = await login(fixture.browser, 'student')
   await check('opening', () => opening(fixture, student.page))
   const { page: teacher } = await login(fixture.browser, 'teacher')
@@ -301,6 +339,7 @@ await runSuite(async fixture => {
       await check('resubmit', () => resubmit(fixture, student.page))) {
     await check('withdrawAndReview', () => withdraw(fixture, teacher, student))
   } else console.error('SKIP remaining dependent quiz checks')
+  await check('gallery', () => gallery(student.page))
   await fixture.startApi(true)
   await check('welcomeOn', () => welcome(fixture, true))
 })

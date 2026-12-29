@@ -16,7 +16,7 @@ import {
   Network,
   Search,
   Sigma,
-  Sparkles,
+  PencilLine,
   X,
 } from 'lucide-react'
 import { api } from '../api'
@@ -519,7 +519,7 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
       {/* Archival Source Note (Zero Cold Electric Blue) */}
       <div className="rounded-[var(--radius-md)] border border-[var(--line)] border-l-[3px] border-l-[var(--indigo)] bg-[var(--indigo-wash)] px-4 py-3.5 text-sm leading-6 text-[var(--ink)]">
         <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[var(--indigo)]">
-          <Sparkles size={15} aria-hidden="true" />
+          <PencilLine size={15} aria-hidden="true" />
           资料与真题可溯源公开通道
         </div>
         <p className="m-0 mt-1 text-caption leading-6 text-[var(--ink-2)]">

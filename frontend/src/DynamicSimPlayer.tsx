@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Film, Maximize2, Minimize2, Play, RefreshCw, Sparkles, X } from 'lucide-react'
+import { Film, Maximize2, Minimize2, Play, RefreshCw, Activity, X } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { ErrorNotice, MathText } from './ui'
 
@@ -102,7 +102,7 @@ export default function DynamicSimPlayer({
             onClick={() => void generate()}
             title="重新生成本过程动态仿真"
           >
-            <Sparkles size={13} />
+            <Activity size={13} />
             {loading ? '重绘中…' : '重新生成'}
           </button>
           <button

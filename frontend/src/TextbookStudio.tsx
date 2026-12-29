@@ -19,7 +19,6 @@ import {
   Minimize2,
   PanelLeft,
   RotateCcw,
-  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -659,7 +658,7 @@ function Reader({ id, back }: { id: number; back: () => void }) {
               <strong className="truncate">全书分析 · {b.title}</strong>
               <div className="gpt-header-right">
                 <button disabled={busy} className="btn primary" onClick={analyze}>
-                  <Sparkles size={15} />
+                  <BookOpenText size={15} />
                   {busy ? '正在分析全书…' : report ? '重新分析全书' : '开始全书分析'}
                 </button>
                 <button className="btn" onClick={() => view(chapter?.index ?? 0)}>
@@ -1061,7 +1060,7 @@ function ChatLectureStage({
                 ) : (
                   <div key={m.id} className="gpt-turn gpt-turn-ai">
                     <div className="gpt-ai-avatar" aria-hidden="true">
-                      <Sparkles size={16} />
+                      <BookOpenText size={16} />
                     </div>
                     <div className="gpt-ai-body">
                       <div className="gpt-ai-meta">
@@ -1089,7 +1088,7 @@ function ChatLectureStage({
                             void sendLecture('请针对你刚才讲解的核心内容，给我出 1 道本省高考难度的变式检验题并先只给提示。')
                           }
                         >
-                          <Sparkles size={14} />
+                          <BookOpenText size={14} />
                           出变式检验题
                         </button>
                       </div>
@@ -1121,7 +1120,7 @@ function ChatLectureStage({
                   </div>
                   <div className="gpt-turn gpt-turn-ai">
                     <div className="gpt-ai-avatar is-pulsing" aria-hidden="true">
-                      <Sparkles size={16} />
+                      <BookOpenText size={16} />
                     </div>
                     <div className="gpt-ai-body">
                       <div className="gpt-ai-meta">

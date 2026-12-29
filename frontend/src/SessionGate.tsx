@@ -21,7 +21,7 @@ import {
 
 const WorkspaceApp = lazyModule(() => import('./App'))
 
-// Leave the bottom-right drawer actions clickable immediately after login.
+// Keep cross-tab account changes visible without covering drawer actions.
 const sessionToast = { position: 'top-center' } as const
 
 // The install event can fire before the drawer registers its own listener.
@@ -291,7 +291,7 @@ function useSession({ id, initialUserData, switchUser }: SessionProps) {
     document.documentElement.dataset.theme = theme
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', theme === 'night-lamp' ? '#161513' : '#F6F1E7')
+      ?.setAttribute('content', theme === 'night-lamp' ? '#0d0c0c' : '#ffffff')
     try {
       localStorage.setItem('study.theme', theme)
     } catch {
@@ -350,15 +350,7 @@ function Session(props: SessionProps) {
           onToggleTheme={toggleTheme}
           serverHealth={serverHealth}
           onOpenServerSettings={() => settings('server')}
-          onAuthenticated={(nextUser, token, isNewAccount) => {
-            switchUser(nextUser, token)
-            toast.success(
-              isNewAccount
-                ? `欢迎使用 Orrery，${shortName(nextUser.display_name)}`
-                : `欢迎回来，${shortName(nextUser.display_name)}`,
-              sessionToast,
-            )
-          }}
+          onAuthenticated={switchUser}
         />
       ) : (
         <Suspense fallback={loading}>

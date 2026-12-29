@@ -157,7 +157,7 @@ export default function Dashboard() {
         <div className="tw-masthead__copy">
           <h1 className="tw-masthead__title">教研总览</h1>
           <p className="tw-masthead__desc">
-            行动队列优先：集中处理待复核答卷、草稿校订、后台出题任务与班级学情台账。
+            查看班级作答情况，继续批改答卷或编辑试卷。
           </p>
         </div>
         <div className="tw-masthead__actions">
@@ -176,7 +176,7 @@ export default function Dashboard() {
             iconLeft={<Plus size={15} />}
             onClick={() => navigate('/teacher/studio?create=ai')}
           >
-            AI 新建试卷
+            新建试卷
           </TactileButton>
         </div>
       </header>
@@ -204,7 +204,7 @@ export default function Dashboard() {
                 </span>
                 <span className="tw-metric-cell__value-row">
                   <NumberTicker value={pendingShort} />
-                  <span className="tw-metric-cell__sub">{pendingShort > 0 ? '需人工核分' : '已全部清零'}</span>
+                  <span className="tw-metric-cell__sub">{pendingShort > 0 ? '需人工核分' : '暂无待核分答卷'}</span>
                 </span>
               </button>
 
@@ -252,7 +252,7 @@ export default function Dashboard() {
                 <span className="tw-metric-cell__top">
                   <span className="tw-metric-cell__label">
                     <ListChecks size={14} style={{ color: 'var(--indigo)' }} />
-                    后台任务队列
+                    出题任务
                   </span>
                   <ArrowUpRight size={14} className="tw-metric-cell__arrow" />
                 </span>
@@ -271,7 +271,7 @@ export default function Dashboard() {
               <section className="tw-panel">
                 <div className="tw-panel__header">
                   <div className="tw-section-head__title-row">
-                    <h2 className="tw-section-head__title">待办行动队列</h2>
+                    <h2 className="tw-section-head__title">待办事项</h2>
                   </div>
                   <SegmentedControl<QueueTab>
                     size="xs"
@@ -510,7 +510,7 @@ export default function Dashboard() {
                     reviewableQuizzes.length === 0 &&
                     draftQuizzes.length === 0 &&
                     recentTasks.length === 0 && (
-                      <Empty title="当前队列已清空" description="点击右上角「AI 新建试卷」或「批量导入」开启教研任务。" />
+                      <Empty motif="wave" title="暂无待办" description="新试卷和待批答卷会显示在这里。" />
                     )}
                 </div>
               </section>
@@ -520,7 +520,7 @@ export default function Dashboard() {
                 <section className="tw-panel">
                   <div className="tw-panel__header">
                     <div className="tw-section-head__title-row">
-                      <h2 className="tw-section-head__title">快捷工作区</h2>
+                      <h2 className="tw-section-head__title">常用工具</h2>
                     </div>
                   </div>
                   <div className="tw-jump-list">
@@ -536,7 +536,7 @@ export default function Dashboard() {
                           <span className="tw-jump-item__sub block">
                             {classrooms.length > 0
                               ? `${classrooms.length} 个班级 · ${totalStudents} 名学生`
-                              : '创建班级、分发邀请码并追踪学情'}
+                              : '邀请学生加入，查看学习进度'}
                           </span>
                         </span>
                       </span>
@@ -555,7 +555,7 @@ export default function Dashboard() {
                         <span className="min-w-0">
                           <span className="tw-jump-item__title block">试卷工坊</span>
                           <span className="tw-jump-item__sub block">
-                            AI 出题 · CSV/MD 批量导入 · 逐题校订
+                            出题、导入或编辑试卷
                           </span>
                         </span>
                       </span>
@@ -573,9 +573,9 @@ export default function Dashboard() {
                       <span className="tw-jump-item__left">
                         <FileCheck2 size={15} className="tw-jump-item__icon" />
                         <span className="min-w-0">
-                          <span className="tw-jump-item__title block">三栏答卷批阅台</span>
+                          <span className="tw-jump-item__title block">答卷复核</span>
                           <span className="tw-jump-item__sub block">
-                            原卷对照 · 采分点核分 · 快捷键连续批阅
+                            对照原卷逐题核分，添加评语
                           </span>
                         </span>
                       </span>
@@ -595,9 +595,9 @@ export default function Dashboard() {
                       <span className="tw-jump-item__left">
                         <Globe2 size={15} className="tw-jump-item__icon" />
                         <span className="min-w-0">
-                          <span className="tw-jump-item__title block">AI 课本与资源库</span>
+                          <span className="tw-jump-item__title block">课本与资源</span>
                           <span className="tw-jump-item__sub block">
-                            网页抓取 · AI 专题讲义 · 权威库收录
+                            收藏网页，整理课本与专题讲义
                           </span>
                         </span>
                       </span>
@@ -631,7 +631,7 @@ export default function Dashboard() {
                 <section className="tw-panel">
                   <div className="tw-panel__header">
                     <div className="tw-section-head__title-row">
-                      <h2 className="tw-section-head__title">高频错题知识点</h2>
+                      <h2 className="tw-section-head__title">常错知识点</h2>
                     </div>
                     {errors.length > 0 && (
                       <SegmentedControl<ErrorView>
@@ -704,7 +704,7 @@ export default function Dashboard() {
             <section className="tw-panel">
               <div className="tw-panel__header">
                 <div className="tw-section-head__title-row">
-                  <h2 className="tw-section-head__title">试卷作答台账</h2>
+                  <h2 className="tw-section-head__title">作答记录</h2>
                   <span className="text-caption muted orrery-tabular">({filteredSummaries.length})</span>
                 </div>
                 <div className="row gap-2">

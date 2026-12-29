@@ -10,7 +10,7 @@ import {
   GitFork,
   Search,
   Send,
-  Sparkles,
+  Telescope,
   X,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
@@ -357,7 +357,7 @@ export default function GalleryPage() {
 
       {!gallery.loading && gallery.data && items.length === 0 && (
         <Empty
-          title="展馆里暂无匹配的实验手稿"
+          motif="lens" title="没有匹配的实验"
           description="试试放宽学科筛选或更换检索词，也可以在书房中推演新的交互实验并分享到这里。"
         />
       )}
@@ -457,7 +457,7 @@ export default function GalleryPage() {
                         size="xs"
                         className="flex-1 !min-h-[30px]"
                         loading={isForking}
-                        iconLeft={<Sparkles size={12} />}
+                        iconLeft={<Telescope size={12} />}
                         onClick={() => void forkArtifact(card)}
                       >
                         {isForking ? '复刻中…' : '复刻进书房'}

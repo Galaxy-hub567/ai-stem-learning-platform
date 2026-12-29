@@ -6,12 +6,11 @@ import {
   BookOpen,
   Compass,
   FolderKanban,
-  LampDesk,
+  Moon,
   Layers,
   Network,
   Plus,
   Search,
-  Sparkles,
   Sun,
   Volume2,
   VolumeX,
@@ -236,14 +235,14 @@ export function CommandPalette({
         builtIn.push({
           id: 'orrery-toggle-theme',
           group: '外观与设置',
-          label: isNightLamp ? '切换到浅色纸张' : '切换到深色护眼',
+          label: isNightLamp ? '切换到浅色模式' : '切换到深色模式',
           description: isNightLamp
-            ? '浅色暖纸底色，适合白天阅读'
-            : '深色暖灯护眼配色，适合夜间学习',
+            ? '白色背景，黑色文字'
+            : '炭黑背景，橙色重点',
           icon: isNightLamp ? (
             <Sun size={15} strokeWidth={1.8} />
           ) : (
-            <LampDesk size={15} strokeWidth={1.8} />
+            <Moon size={15} strokeWidth={1.8} />
           ),
           badge: isNightLamp ? '深色' : '浅色',
           keywords: ['theme', 'paper', 'night', 'lamp', 'dark', 'light', 'zhuti', 'yedu', '台灯', '夜间', '浅色', '纸张'],
@@ -359,7 +358,7 @@ export function CommandPalette({
                           >
                             <div className="orrery-cmdk__item-main">
                               <span className="orrery-cmdk__item-icon" aria-hidden="true">
-                                {item.icon ?? <Sparkles size={14} strokeWidth={1.8} />}
+                                {item.icon ?? <Compass size={14} strokeWidth={1.8} />}
                               </span>
                               <div className="orrery-cmdk__item-text">
                                 <span className="orrery-cmdk__item-label">

@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  Bot,
   MessageCircleQuestion,
   Send,
   Settings2,
-  Sparkles,
+  MessageCircle,
   Trash2,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
@@ -261,7 +260,7 @@ export function TutorPanel({
                   color: 'var(--indigo)',
                 }}
               >
-                <Bot size={20} />
+                <MessageCircleQuestion size={20} />
               </span>
               <strong
                 className="text-sm text-[var(--ink)]"
@@ -298,7 +297,7 @@ export function TutorPanel({
                   >
                     {!isUser && (
                       <div className="mb-1 flex items-center gap-1.5 text-caption font-medium text-[var(--indigo)]">
-                        <Sparkles size={13} />
+                        <MessageCircle size={13} />
                         AI 数理化导师
                       </div>
                     )}

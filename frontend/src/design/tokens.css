@@ -1,97 +1,71 @@
-/* ==========================================================================
-   Orrery v6 — Style C "Mathematician's Private Study" Design Tokens & Styles
-   Locked via DESIGN.md. Zero color collapse. Paper default + Night Lamp.
-   ========================================================================== */
-
-:root,
-:root[data-theme='paper'],
-:root[data-theme='light'] {
+/* Orrery print system. The persisted theme names also support older clients. */
+:root, :root[data-theme='paper'], :root[data-theme='light'] {
   color-scheme: light;
+  --bg: #fff;
+  --surface: #fff;
+  --surface-2: #f5f5f7;
+  --rail: #f6f6f8;
+  --ink: #101012;
+  --ink-2: #39393f;
+  --muted: #64646d;
+  --line: #dedee3;
+  --line-strong: #aaaab3;
+  --action: #101012;
+  --action-hover: #343439;
+  --action-ink: white;
+  --action-radius: 4px;
+  --indigo: #4733ba;
+  --vermilion: #5036c2;
+  --brass: #86560b;
+  --emerald: #117057;
+  --crimson: #b32639;
+  --on-indigo: #fff;
+  --on-vermilion: #fff;
+  --on-brass: #161512;
+  --on-emerald: #fff;
+  --on-crimson: #fff;
+  --brass-hi: #f8dd9c;
+  --brass-mid: #f2cd83;
+  --brass-lo: #a37328;
+  --brass-rim: #674416;
+  --chart-bg: #f7f8fc;
+  --chart-math: #5137c0;
+  --chart-physics: #13765f;
+  --chart-chemistry: #a25124;
+  --chart-selected: #242329;
+  --shadow-sm: none;
+  --shadow-md: 0 8px 30px #1112210d;
+  --shadow-lg: 0 18px 68px #10101a24;
+  --shadow-hover: 0 3px 16px #1515250b;
+  --backdrop: rgb(10 10 15 / 42%);
+  --contrast: #18182533;
+  --rail-width: 60px;
+  --sidebar: 228px;
+  --measure: 68ch;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 7px;
+  --radius-xl: 9px;
 
-  /* --- Surfaces (Clean Warm Paper — high readability, zero visual clutter) --- */
-  --bg: #FAF8F4;
-  --surface: #FFFFFF;
-  --surface-2: #F2EFE9;
-  --rail: #F4F1EB;
-
-  /* --- Ink & Marginalia (High-Contrast Reading: >=13:1 Ink, >=5.8:1 Muted) --- */
-  --ink: #1A1917;
-  --ink-2: #3D3933;
-  --muted: #5F5950;
-
-  /* --- Hairline Rules & Interactive Control Boundaries (>= 3:1) --- */
-  --line: #DFD7C5;
-  --line-strong: #B5A78C;
-
-  /* --- Archival Star-Chart Tokens (Copperplate Ink on Cotton Paper) --- */
-  --chart-bg: #F3ECDD;
-  --chart-arc: rgba(63, 57, 49, 0.24);
-  --chart-grid: rgba(102, 93, 80, 0.14);
-  --chart-ink: #1B1A17;
-  --chart-muted: #665D50;
-  --chart-math: #23486A;
-  --chart-physics: #2B6E57;
-  --chart-chemistry: #B67822;
-  --chart-selected: #B84A32;
-
-  /* --- Archival Scrollbar Tokens --- */
+  --chart-arc: color-mix(in srgb, var(--chart-math) 24%, transparent);
+  --chart-grid: color-mix(in srgb, var(--ink) 10%, transparent);
+  --chart-ink: var(--ink);
+  --chart-muted: var(--muted);
   --scrollbar-thumb: color-mix(in srgb, var(--ink) 24%, transparent);
   --scrollbar-thumb-hover: color-mix(in srgb, var(--ink) 42%, transparent);
   --scrollbar-thumb-active: color-mix(in srgb, var(--ink) 54%, transparent);
-
-  /* --- Five Distinct Semantic Pigments (Zero Color Collapse) --- */
-  --indigo: #23486A;
-  --vermilion: #B84A32;
-  --brass: #B67822;
-  --brass-text: #774609;
-  --vermilion-text: #9D3924;
-  --emerald: #2B6E57;
-  --crimson: #B43C38;
-
-  /* --- On-Pigment Accessible Foreground Tokens (WCAG AA) --- */
-  --on-indigo: #FCF9F2;
-  --on-vermilion: #FCF9F2;
-  --on-brass: #1B1A17;
-  --on-emerald: #FCF9F2;
-  --on-crimson: #FCF9F2;
-
-  /* --- Translucent Pigment Washes --- */
-  --indigo-soft: rgba(35, 72, 106, 0.10);
-  --indigo-wash: rgba(35, 72, 106, 0.055);
-  --vermilion-soft: rgba(184, 74, 50, 0.11);
-  --brass-soft: rgba(182, 120, 34, 0.13);
-  --emerald-soft: rgba(43, 110, 87, 0.11);
-  --crimson-soft: rgba(180, 60, 56, 0.11);
-
-  /* --- Brass Machined Metallic Gradient Stops --- */
-  --brass-hi: #DFAA55;
-  --brass-mid: #B67822;
-  --brass-lo: #8C5913;
-  --brass-rim: #6E450C;
-
-  /* --- Warm Archival Shadows & Overlays --- */
-  --shadow-sm:
-    0 1px 2px rgba(27, 26, 23, 0.06),
-    0 0 0 1px rgba(27, 26, 23, 0.04);
-  --shadow-md:
-    0 10px 28px -8px rgba(27, 26, 23, 0.14),
-    0 2px 6px rgba(27, 26, 23, 0.06),
-    0 0 0 1px var(--line);
-  --shadow-lg:
-    0 24px 60px -16px rgba(27, 26, 23, 0.22),
-    0 4px 14px rgba(27, 26, 23, 0.08),
-    0 0 0 1px var(--line-strong);
-  --shadow-hover:
-    0 6px 16px -6px rgba(182, 120, 34, 0.22),
-    0 2px 6px rgba(27, 26, 23, 0.08);
-  --backdrop: rgba(27, 26, 23, 0.34);
-
-  /* --- Paper Grain Texture Opacities --- */
-  --paper-dot: rgba(74, 68, 58, 0.045);
-  --paper-sheen: rgba(255, 253, 248, 0.55);
-  --spine-shadow: rgba(27, 26, 23, 0.05);
-
-  /* --- Legacy Aliases (Clean Style C Inheritance; --primary != --teal) --- */
+  --brass-text: var(--brass);
+  --vermilion-text: var(--vermilion);
+  --indigo-soft: color-mix(in srgb, var(--indigo) 10%, transparent);
+  --indigo-wash: color-mix(in srgb, var(--indigo) 5%, transparent);
+  --vermilion-soft: color-mix(in srgb, var(--vermilion) 11%, transparent);
+  --brass-soft: color-mix(in srgb, var(--brass) 12%, transparent);
+  --emerald-soft: color-mix(in srgb, var(--emerald) 10%, transparent);
+  --crimson-soft: color-mix(in srgb, var(--crimson) 10%, transparent);
+  --paper-dot: transparent;
+  --paper-sheen: transparent;
+  --spine-shadow: transparent;
   --paper: var(--bg);
   --secondary: var(--ink-2);
   --primary: var(--indigo);
@@ -105,12 +79,11 @@
   --mint: var(--emerald-soft);
   --warn: var(--brass-soft);
   --alert: var(--crimson-soft);
-  --contrast: rgba(74, 68, 58, 0.22);
+
   --orrery-jade: var(--emerald);
   --orrery-terra: var(--vermilion);
   --orrery-brass: var(--brass);
 
-  /* --- Typography (Self-hosted variable Inter + Noto Sans SC; zero Windows SimSun/YaHei fallback) --- */
   --text-caption: 0.8125rem; /* 13px */
   --text-control: 0.875rem; /* 14px */
   --text-body: 0.9375rem; /* 15px */
@@ -145,16 +118,6 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 
-  /* --- Layout & Radii --- */
-  --rail-width: 56px;
-  --sidebar: 236px;
-  --measure: 68ch;
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
-
   color: var(--ink);
   font-family: var(--font-sans);
 }
@@ -184,110 +147,43 @@
 }
 
 /* --- Secondary Reading World: Night Lamp (夜读台灯) --- */
-:root[data-theme='night-lamp'],
-:root[data-theme='aurora'] {
+:root[data-theme='night-lamp'], :root[data-theme='aurora'] {
   color-scheme: dark;
-
-  --bg: #161513;
-  --surface: #1E1C19;
-  --surface-2: #12110F;
-  --rail: #12110F;
-
-  --ink: #ECE4D4;
-  --ink-2: #C8BDA9;
-  --muted: #A09582;
-
-  --line: #2F2B25;
-  --line-strong: #534B3E;
-
-  /* --- Archival Star-Chart Tokens (Warm Observatory Parchment on Charcoal) --- */
-  --chart-bg: #181613;
-  --chart-arc: rgba(216, 163, 79, 0.24);
-  --chart-grid: rgba(236, 228, 212, 0.10);
-  --chart-ink: #ECE4D4;
-  --chart-muted: #A09582;
-  --chart-math: #6E9EC9;
-  --chart-physics: #5AB895;
-  --chart-chemistry: #D8A34F;
-  --chart-selected: #E0785E;
-
-  /* --- Archival Scrollbar Tokens --- */
-  --scrollbar-thumb: color-mix(in srgb, var(--ink) 24%, transparent);
-  --scrollbar-thumb-hover: color-mix(in srgb, var(--ink) 42%, transparent);
-  --scrollbar-thumb-active: color-mix(in srgb, var(--brass) 58%, transparent);
-
-  --indigo: #6E9EC9;
-  --vermilion: #E0785E;
-  --brass: #D8A34F;
-  --brass-text: var(--brass);
-  --vermilion-text: var(--vermilion);
-  --emerald: #5AB895;
-  --crimson: #E06B67;
-
-  --on-indigo: #12110F;
-  --on-vermilion: #12110F;
-  --on-brass: #12110F;
-  --on-emerald: #12110F;
-  --on-crimson: #12110F;
-
-  --indigo-soft: rgba(110, 158, 201, 0.16);
-  --indigo-wash: rgba(110, 158, 201, 0.09);
-  --vermilion-soft: rgba(224, 120, 94, 0.16);
-  --brass-soft: rgba(216, 163, 79, 0.16);
-  --emerald-soft: rgba(90, 184, 149, 0.15);
-  --crimson-soft: rgba(224, 107, 103, 0.15);
-
-  --brass-hi: #F0C678;
-  --brass-mid: #D8A34F;
-  --brass-lo: #A47429;
-  --brass-rim: #7B541A;
-
-  --shadow-sm:
-    0 1px 2px rgba(0, 0, 0, 0.42),
-    0 0 0 1px rgba(236, 228, 212, 0.05);
-  --shadow-md:
-    0 14px 36px -8px rgba(0, 0, 0, 0.60),
-    0 2px 8px rgba(0, 0, 0, 0.36),
-    0 0 0 1px var(--line-strong);
-  --shadow-lg:
-    0 28px 70px -16px rgba(0, 0, 0, 0.72),
-    0 4px 18px rgba(0, 0, 0, 0.44),
-    0 0 0 1px var(--line-strong);
-  --shadow-hover:
-    0 8px 20px -6px rgba(216, 163, 79, 0.22),
-    0 2px 8px rgba(0, 0, 0, 0.48);
-  --backdrop: rgba(8, 7, 6, 0.68);
-
-  --paper-dot: rgba(236, 228, 212, 0.032);
-  --paper-sheen: rgba(216, 163, 79, 0.045);
-  --spine-shadow: rgba(0, 0, 0, 0.38);
-
-  --contrast: rgba(200, 189, 169, 0.22);
+  --bg: #0d0c0c;
+  --surface: #141313;
+  --surface-2: #1e1d1d;
+  --rail: #101010;
+  --ink: #f6f4f1;
+  --ink-2: #d3d0ce;
+  --muted: #aaa6a4;
+  --line: #323131;
+  --line-strong: #62605e;
+  --action: #ff642d;
+  --action-hover: #ff8051;
+  --action-ink: #150f0c;
+  --action-radius: 24px;
+  --chart-bg: #121112;
+  --chart-math: #bfb7ff;
+  --chart-physics: #74d8be;
+  --chart-chemistry: #ffc06b;
+  --chart-selected: #ff7646;
+  --indigo: #bfb7ff;
+  --vermilion: #ff7542;
+  --brass: #efbf70;
+  --emerald: #76cdb2;
+  --crimson: #ff8487;
+  --on-indigo: #101010;
+  --on-vermilion: #101010;
+  --on-emerald: #101010;
+  --on-crimson: #101010;
+  --shadow-md: 0 10px 32px #0004;
+  --shadow-lg: 0 24px 64px #0008;
+  --shadow-hover: none;
+  --backdrop: rgb(0 0 0 / 65%);
+  --contrast: #fff3;
 }
 
-/* ==========================================================================
-   Editorial Surfaces, Dividers, Marginalia & Monograph Tables
-   ========================================================================== */
-
-/* Archival cotton drafting-paper grain (Paper) / warm lamp-lit matte (Night Lamp) */
-.orrery-paper-surface {
-  background-color: var(--bg);
-  background-image:
-    radial-gradient(circle at 18% 8%, var(--paper-sheen), transparent 52%),
-    radial-gradient(var(--paper-dot) 0.75px, transparent 0.75px),
-    radial-gradient(var(--paper-dot) 0.65px, transparent 0.65px);
-  background-size: 100% 100%, 24px 24px, 12px 12px;
-  background-position: 0 0, 0 0, 6px 6px;
-}
-
-:root[data-theme='night-lamp'] .orrery-paper-surface,
-:root[data-theme='aurora'] .orrery-paper-surface {
-  background-image:
-    radial-gradient(ellipse 72% 48% at 50% -6%, var(--paper-sheen), transparent 68%),
-    radial-gradient(var(--paper-dot) 0.65px, transparent 0.65px);
-  background-size: 100% 100%, 22px 22px;
-  background-position: 0 0, 0 0;
-}
+.orrery-paper-surface { background: var(--bg); }
 
 /* Vertical book-spine divider */
 .orrery-spine {

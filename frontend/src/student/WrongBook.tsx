@@ -14,7 +14,7 @@ import {
   Eye,
   RotateCcw,
   Search,
-  Sparkles,
+  PencilLine,
   X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
@@ -727,7 +727,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       ) : rem.pending ? (
         <div className="wrong-batch__row">
           <span className="wrong-batch__label">
-            <Sparkles size={13.5} className="text-[var(--indigo)]" />
+            <PencilLine size={13.5} className="text-[var(--indigo)]" />
             正在为 {rem.count || selected.length} 题生成变式…
           </span>
           {rem.taskId && (
@@ -758,7 +758,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
             <TactileButton
               variant="primary"
               size="xs"
-              iconLeft={<Sparkles size={12.5} />}
+              iconLeft={<PencilLine size={12.5} />}
               disabled={!selected.length || loading || !!loadError}
               onClick={() => void remediate()}
             >
@@ -1226,7 +1226,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                                   size="xs"
                                   loading={saving === activeItem.wrong_id}
                                   disabled={saving !== undefined}
-                                  iconLeft={suggestMastered ? <Sparkles size={13} /> : <Check size={13} />}
+                                  iconLeft={suggestMastered ? <PencilLine size={13} /> : <Check size={13} />}
                                   style={
                                     suggestMastered
                                       ? {
@@ -1427,7 +1427,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                         activeItem.mastered ? (
                           <RotateCcw size={14} />
                         ) : suggestMastered ? (
-                          <Sparkles size={14} />
+                          <PencilLine size={14} />
                         ) : (
                           <Check size={14} />
                         )

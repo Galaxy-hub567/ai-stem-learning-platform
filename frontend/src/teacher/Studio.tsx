@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  Bot,
+  FilePenLine,
   ClipboardCheck,
   FileJson,
   FileSpreadsheet,
@@ -114,6 +114,7 @@ export default function Studio() {
     return (code: string) => map.get(code) ?? (code === 'ALL' ? '全国通用' : code)
   }, [provinces])
 
+  const hasFilters = Boolean(status || subject || province !== 'ALL' || searchQuery.trim())
   const filtered = useMemo(() => {
     const rows = data ?? []
     const q = searchQuery.trim().toLowerCase()
@@ -243,9 +244,9 @@ export default function Studio() {
           <div className="tw-masthead__kicker">
             <span className="orrery-section-num">试卷工坊</span>
           </div>
-          <h1 className="tw-masthead__title">试卷编排与台账</h1>
+          <h1 className="tw-masthead__title">我的试卷</h1>
           <p className="tw-masthead__desc">
-            支持 AI 按考点出题、CSV/Markdown 成套真题秒级导入、网页模型 JSON 导入与逐题校订发布。
+            按考点出题，或导入已有试卷。发布前可以逐题修改。
           </p>
         </div>
         <div className="tw-masthead__actions tw-studio-actions">
@@ -276,7 +277,7 @@ export default function Studio() {
           <TactileButton
             variant="primary"
             size="sm"
-            iconLeft={<Bot size={15} />}
+            iconLeft={<FilePenLine size={15} />}
             onClick={() => {
               setRecoverTaskId(null)
               setParams(buildParams({ create: 'ai' }))
@@ -291,7 +292,7 @@ export default function Studio() {
         <section className="tw-panel">
           <div className="tw-panel__header">
             <div className="tw-section-head__title-row">
-              <h2 className="tw-section-head__title">后台出题任务</h2>
+              <h2 className="tw-section-head__title">出题进度</h2>
             </div>
             <TactileButton
               variant="ghost"
@@ -395,8 +396,8 @@ export default function Studio() {
         ) : !filtered.length ? (
           <div className="p-4">
             <Empty
-              title="当前筛选下暂无试卷"
-              description="可清空搜索关键词，或使用上方按钮通过 AI 出题、批量导入 CSV/MD 或手工创建新试卷。"
+              title={hasFilters ? '没有匹配的试卷' : '创建第一份试卷'}
+              description={hasFilters ? '换个关键词，或放宽筛选条件。' : '从上方导入已有试卷，也可以用讲义出题或手工编写。'}
             />
           </div>
         ) : (

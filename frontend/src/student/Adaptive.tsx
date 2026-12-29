@@ -7,7 +7,7 @@ import {
   ChartNoAxesCombined,
   Check,
   RotateCcw,
-  Sparkles,
+  PencilLine,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { TrajectoryChart } from '../Charts'
@@ -253,7 +253,7 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
       size="sm"
       disabled={busy || generating || !!extra}
       loading={generating}
-      iconLeft={<Sparkles size={14} />}
+      iconLeft={<PencilLine size={14} />}
       onClick={() =>
         void topup(response?.pool_exhausted ? response.target_next_difficulty : (q?.difficulty ?? level))
       }
@@ -298,7 +298,7 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
               </h1>
             )}
             <p className="m-0 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
-              根据每题正误动态升降难度阶梯，答错题目自动沉淀至个人错题本。
+              难度随答题情况调整，答错的题会保存在错题本里。
             </p>
           </div>
           {(session || task) && (

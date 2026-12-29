@@ -19,7 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Sigma,
-  Sparkles,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
@@ -973,7 +973,7 @@ function ModelSettingsContent({
                           color: activeOAuth ? 'var(--emerald)' : 'var(--muted)',
                         }}
                       >
-                        <Sparkles size={15} />
+                        <SlidersHorizontal size={15} />
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -1497,7 +1497,7 @@ function ModelSettingsContent({
               className="w-full"
               loading={busy === 'auth'}
               disabled={!!busy && busy !== 'auth'}
-              iconLeft={<Sparkles size={15} />}
+              iconLeft={<SlidersHorizontal size={15} />}
               onClick={() => void startBrowserAuth()}
             >
               {busy === 'auth' ? '正在前往授权页…' : '连接 ChatGPT 账号'}

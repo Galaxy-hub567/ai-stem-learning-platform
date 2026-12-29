@@ -11,7 +11,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
-  Sparkles,
+  MessageCircle,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import {
@@ -816,7 +816,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                       <TactileButton
                         variant="outline"
                         size="xs"
-                        iconLeft={<Sparkles size={13} />}
+                        iconLeft={<MessageCircle size={13} />}
                         iconRight={<ArrowUpRight size={13} />}
                         onClick={() =>
                           navigate(buildLearnFocusUrl(item.topic, item.subject))

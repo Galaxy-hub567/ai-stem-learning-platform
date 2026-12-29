@@ -17,7 +17,7 @@ import {
   Plus,
   Route,
   Search,
-  Sparkles,
+  Network,
   X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
@@ -490,7 +490,7 @@ function ExtractFilesModal({
                 size="sm"
                 loading={busy}
                 disabled={textExtractInvalid}
-                iconLeft={<Sparkles size={14} />}
+                iconLeft={<Network size={14} />}
               >
                 {busy ? '正在提炼脉络…' : '提炼并收录到图谱'}
               </TactileButton>

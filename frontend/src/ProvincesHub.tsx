@@ -14,7 +14,7 @@ import {
   MapPin,
   Search,
   Sigma,
-  Sparkles,
+  MessageCircle,
   Target,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
@@ -515,7 +515,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
                 )
               }
             >
-              <Sparkles size={15} />问 AI 助教
+              <MessageCircle size={15} />问 AI 助教
             </button>
           </div>
         </article>

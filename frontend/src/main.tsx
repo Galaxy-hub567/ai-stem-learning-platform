@@ -8,6 +8,7 @@ import SessionGate from './SessionGate'
 import { TactileFeedbackProvider } from './design'
 import './styles.css'
 import './design/tokens.css'
+import './design/edition.css'
 
 initReadingFont()
 

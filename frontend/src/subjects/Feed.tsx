@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpenText, ExternalLink, RefreshCw, Sparkles } from 'lucide-react'
+import { BookOpenText, ExternalLink, RefreshCw } from 'lucide-react'
 import { ResourcePreview } from '../ResourcePreview'
 import { api } from '../api'
 import { ErrorNotice, MathText, Loading, useLoad, useWorkspace } from '../ui'
@@ -64,7 +64,7 @@ export function Feed({ subject, compact = false }: { subject: string; compact?: 
       <section className="card recommendations">
         <div className="row justify-between">
           <h2 className="row section-title">
-            <Sparkles className="text-brand" size={18} />
+            <BookOpenText className="text-brand" size={18} />
             {subjects[subject]}学习推荐
           </h2>
           <div className="row">

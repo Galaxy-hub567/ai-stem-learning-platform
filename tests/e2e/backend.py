@@ -84,6 +84,11 @@ def stop_on_eof():
         entry._SHOULD_STOP = True
 
 
+# On Windows, a blocking CRT read on stdin can stall NumPy's native loader.
+# Load it before starting the test supervisor's pipe reader in either process.
+if sys.platform == "win32":
+    import numpy  # noqa: F401
+
 threading.Thread(target=stop_on_eof, daemon=True).start()
 print("E2E_IMPORT_OK", flush=True)
 if role == "api":

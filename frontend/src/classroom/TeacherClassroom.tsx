@@ -11,7 +11,7 @@ import {
   Plus,
   RefreshCw,
   Send,
-  Sparkles,
+  FilePenLine,
   Trash2,
   Users,
   X,
@@ -1320,7 +1320,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                     Boolean(forkingSlug) &&
                                     forkingSlug !== a.share_slug
                                   }
-                                  iconLeft={<Sparkles size={12} />}
+                                  iconLeft={<FilePenLine size={12} />}
                                   onClick={() => void forkAssignment(a)}
                                 >
                                   {forkingSlug === a.share_slug

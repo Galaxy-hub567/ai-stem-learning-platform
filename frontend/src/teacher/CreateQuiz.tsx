@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Bot,
+  FilePenLine,
   ClipboardCopy,
   Download,
   FilePlus2,
@@ -8,7 +8,7 @@ import {
   FileUp,
   MessageSquareText,
   RotateCcw,
-  WandSparkles,
+  PencilLine,
 } from 'lucide-react'
 import { api, download, errorMessage } from '../api'
 import {
@@ -43,7 +43,7 @@ type ChapterItem = {
 }
 
 export const methods = [
-  { id: 'ai', label: 'AI 自动出题', icon: Bot },
+  { id: 'ai', label: 'AI 自动出题', icon: FilePenLine },
   { id: 'bulk', label: '批量导入', icon: FileSpreadsheet },
   { id: 'import', label: '辅助导入', icon: MessageSquareText },
   { id: 'manual', label: '手工创建', icon: FilePlus2 },
@@ -370,7 +370,7 @@ export default function CreateQuiz({
 
   const submitIcon =
     mode === 'ai' ? (
-      isRecovered ? <RotateCcw size={15} /> : <Bot size={15} />
+      isRecovered ? <RotateCcw size={15} /> : <FilePenLine size={15} />
     ) : mode === 'bulk' ? (
       <FileSpreadsheet size={15} />
     ) : mode === 'import' ? (
@@ -508,7 +508,7 @@ export default function CreateQuiz({
           <div className="teacher-form">
             <div className="tw-callout flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="space-y-0.5 min-w-0">
-                <strong className="text-[13px] text-[var(--ink)]">成套真题 / Excel 表格秒级导入</strong>
+                <strong className="text-[13px] text-[var(--ink)]">导入整套试题或 Excel 表格</strong>
                 <p className="muted text-caption">
                   支持直接粘贴 Excel 复制的表格（中文表头自动映射）、CSV 或 Markdown 模板，自动解析 LaTeX 公式与采分点。
                 </p>
@@ -756,7 +756,7 @@ export default function CreateQuiz({
                 variant="outline"
                 size="sm"
                 disabled={busy}
-                iconLeft={<WandSparkles size={14} />}
+                iconLeft={<PencilLine size={14} />}
                 onClick={() => void run(buildPrompt)}
               >
                 生成提示词

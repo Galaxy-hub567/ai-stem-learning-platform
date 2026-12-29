@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
-import { ArrowRight, BookOpen, Crop, FilePlus2, ImagePlus, ScanLine, Sparkles, Target, X } from 'lucide-react'
+import { ArrowRight, BookOpen, Crop, FilePlus2, ImagePlus, ScanLine, ScanText, Target, X } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import { ErrorNotice, MathText, useLoad, useWorkspace } from '../ui'
 import type { SolveImageRequest, SolveImageResponse, StudyNoteCreate, StudyNoteOut } from '../types'
@@ -317,7 +317,7 @@ export default function SnapSolve() {
                 value={hint} onChange={(e) => { guide(e.target.value); reset() }} />
             </label>
             <div className="row justify-between">
-              <TactileButton variant="primary" size="md" iconLeft={<Sparkles size={15} />}
+              <TactileButton variant="primary" size="md" iconLeft={<ScanText size={15} />}
                 disabled={!!busy || (!image && !problem.trim())} onClick={() => void solve()}>
                 {busy && busy !== '转存中…' ? busy : '开始分步解析'}
               </TactileButton>

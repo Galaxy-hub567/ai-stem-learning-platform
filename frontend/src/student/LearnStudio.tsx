@@ -1,3 +1,4 @@
+import { SubjectPrint } from '../design/OrreryPlate'
 import {
   useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState,
   useSyncExternalStore, type Ref,
@@ -34,6 +35,7 @@ import {
   ImagePlus,
   Lock,
   MoreHorizontal,
+  MessageCircleQuestion,
   Orbit,
   PanelRightClose,
   PanelRightOpen,
@@ -44,7 +46,7 @@ import {
   RotateCcw,
   Settings2,
   Share2,
-  Sparkles,
+  SlidersHorizontal,
   Square,
   Trash2,
   X,
@@ -304,23 +306,23 @@ const curatedSpecimens: EditorialSpecimen[] = [
   {
     id: 'specimen-physics',
     subject: 'physics',
-    title: '带电粒子在组合场中的偏转',
-    preview: '初速度 v₀ 垂直进入匀强电场 E 与匀强磁场 B 的临界轨迹与回旋半径',
+    title: '带电粒子为什么会偏转？',
+    preview: '先看粒子在电场里的运动，再算它进入磁场后的轨道半径。',
     prompt:
       '带电粒子以初速度 v0=5m/s 垂直进入匀强电场 E=2N/C 再进入匀强磁场 B=1.2T 的组合场运动',
   },
   {
     id: 'specimen-math',
     subject: 'math',
-    title: '含参导数零点与切线放缩',
-    preview: '讨论 f(x) = a·eˣ − x² 的单调区间、极值点迁移与零点个数边界',
+    title: '参数如何影响函数的零点？',
+    preview: '观察 f(x) = a·eˣ − x² 的极值，判断图像与横轴的交点个数。',
     prompt: '含参函数 f(x)=a·e^x - x^2 的单调性、极值与零点个数讨论',
   },
   {
     id: 'specimen-chemistry',
     subject: 'chemistry',
-    title: '合成氨平衡移动与速率图像',
-    preview: '温度、压强与催化剂扰动下 N₂ + 3H₂ ⇌ 2NH₃ 的平衡转化率变化',
+    title: '怎样提高氨的平衡产率？',
+    preview: '比较温度、压强和催化剂对反应的影响。',
     prompt: '可逆反应速率变化、化学平衡建立与温度压强扰动图像',
   },
 ]
@@ -347,7 +349,7 @@ function ComposerModelMenu() {
       contentClassName="learn-model-menu"
       trigger={
         <button type="button" className="icon-btn shrink-0" title="模型设置" aria-label="模型设置">
-          <Sparkles size={16} />
+          <SlidersHorizontal size={16} />
         </button>
       }
     >
@@ -817,52 +819,6 @@ function TurnCitationsRow({ citations }: { citations: TurnCitationOut[] }) {
   )
 }
 
-function pickRandomGreeting(displayName: string): string {
-  const short = (displayName || '').split(/[（(]/)[0].trim()
-  const hour = new Date().getHours()
-  const timeGreeting =
-    hour < 6
-      ? short
-        ? `夜深了，${short}。哪一道题卡住了？`
-        : '夜深了，想先看哪一道题？'
-      : hour < 11
-        ? short
-          ? `早上好，${short}。今天想弄懂哪个问题？`
-          : '今天想弄懂哪个问题？'
-        : hour < 14
-          ? '中午好，从一个具体问题开始吧。'
-          : hour < 18
-            ? short
-              ? `下午好，${short}。哪一步卡住了？`
-              : '哪一步卡住了？发过来一步步拆。'
-            : short
-              ? `晚上好，${short}。今晚想弄懂什么？`
-              : '晚上好，想先看哪一道题？'
-
-  const pool = [
-    timeGreeting,
-    '今天想弄懂哪道题？',
-    '哪一步卡住了？发过来一步步拆。',
-    '贴一道题，或者直接问个概念。',
-    '想看哪个定理或实验演示？',
-  ]
-
-  let last = ''
-  try {
-    last = sessionStorage.getItem('orrery.lastGreeting') || ''
-  } catch {
-    /* ignore */
-  }
-  const candidates = pool.filter((g) => g !== last)
-  const chosen = candidates[Math.floor(Math.random() * candidates.length)] || pool[0]
-  try {
-    sessionStorage.setItem('orrery.lastGreeting', chosen)
-  } catch {
-    /* ignore */
-  }
-  return chosen
-}
-
 function extractVerificationNotes(artifact: ActiveArtifactState | null): {
   verified: boolean
   label: string
@@ -978,10 +934,9 @@ function FocusedLauncher({
 }) {
   const placeholder = useComposerPlaceholder()
   const navigate = useNavigate()
-  const { user, notify } = useWorkspace()
+  const { notify } = useWorkspace()
   const feedback = useTactileFeedback()
   const vault = usePersonalVaultControl()
-  const [greeting] = useState(() => pickRandomGreeting(user.display_name))
   const [subject, setSubject] = useState<Subject>(initialSubject)
   const [topic, setTopic] = useState(initialTopic)
   const [pastedImg, setPastedImg] = useState<string | null>(null)
@@ -1224,7 +1179,7 @@ function FocusedLauncher({
     <div className="learn-launcher orrery-paper-surface">
       <div className="learn-launcher-inner">
         <header className="learn-folio-header">
-          <h1>{busy && initialTopic ? '正在打开讲解…' : scan ? '拍下题目，或粘贴一张截图' : greeting}</h1>
+          <h1>{busy && initialTopic ? '正在打开讲解…' : scan ? '拍下题目，或粘贴一张截图' : '今天想弄懂什么？'}</h1>
         </header>
 
         <form
@@ -1401,10 +1356,10 @@ function FocusedLauncher({
                   feedback.toggle(skipProbe)
                   setSkipProbe((v) => !v)
                 }}
-                title="开启后先做一道直觉预判再进入推导"
+                title="开启后先尝试作答，再看推导"
               >
-                <Sparkles size={13} />
-                <span>直觉预判</span>
+                <MessageCircleQuestion size={14} />
+                <span>先试一题</span>
               </button>
 
               <VaultComposerToggle vault={vault} disabled={busy} />
@@ -1490,8 +1445,10 @@ function FocusedLauncher({
               className="learn-specimen-card"
               onClick={() => void launch(spec.prompt, spec.subject)}
             >
+              <div className="print-field"><SubjectPrint subject={spec.subject} /></div>
               <div className="learn-specimen-card__meta">
                 <span className="learn-specimen-card__sub">{subCn[spec.subject]}</span>
+                <ArrowUpRight size={18} />
               </div>
               <h2 className="learn-specimen-card__title">{spec.title}</h2>
               <p className="learn-specimen-card__preview">{spec.preview}</p>
@@ -2111,7 +2068,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
         disabled: !activeArtifact && busy, onSelect: toggleDemo,
       },
       {
-        id: 'lesson-ask', group: '当前讲堂', icon: <PenTool size={15} />,
+        id: 'lesson-ask', group: '当前讲堂', icon: <MessageCircleQuestion size={15} />,
         label: '继续追问', disabled: busy,
         onSelect: () => {
           setMobilePane('prose')
@@ -2208,7 +2165,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                   <div className="learn-phase-divider">
                     <span>
                       {turn.phase === 'teaching'
-                        ? '直觉预判完成 · 进入分步推演'
+                        ? '已作答，接下来看推导'
                         : turn.phase === 'completed'
                           ? '本节讲解已完成 · 可随时收入知识图谱'
                           : turn.phase}
@@ -2678,7 +2635,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                 {n.status === 'mastered' ? (
                   <CheckCircle2 size={15} className="text-[var(--emerald)] shrink-0 mt-0.5" />
                 ) : n.status === 'current' ? (
-                  <Sparkles size={15} className="text-[var(--vermilion)] shrink-0 mt-0.5" />
+                  <BookMarked size={15} className="text-[var(--vermilion)] shrink-0 mt-0.5" />
                 ) : (
                   <Circle size={14} className="text-[var(--muted)] opacity-50 shrink-0 mt-0.5" />
                 )}
@@ -2952,7 +2909,7 @@ function InlineQuizCard({
   const answered = widget.answered
   const roleLabel =
     widget.role === 'probe'
-      ? '直觉预判'
+      ? '先试一题'
       : widget.role === 'predict'
         ? '先做预判'
         : widget.role === 'transfer'

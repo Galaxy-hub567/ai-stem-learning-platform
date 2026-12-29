@@ -8,7 +8,7 @@ import {
   Plus,
   RefreshCw,
   RotateCw,
-  Sparkles,
+  PencilLine,
   Trash2,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
@@ -865,7 +865,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                     variant="outline"
                     size="sm"
                     loading={syncing}
-                    iconLeft={<Sparkles size={13.5} />}
+                    iconLeft={<PencilLine size={13.5} />}
                     onClick={() => void syncFromGraph()}
                   >
                     同步星图卡片

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { ArrowRight, ChevronDown, ImagePlus, Sparkles, Square, Video, X } from 'lucide-react'
+import { ArrowRight, ChevronDown, ImagePlus, Activity, Square, Video, X } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import ChemistryScene, { type ChemistrySceneSpec, type ChemistryVerificationBadge } from '../ChemistryScene'
 import PhysicsScene, { type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
@@ -450,7 +450,7 @@ function Laboratory({ subject }: { subject: SubjectKey }) {
             <TactileButton variant="outline" size="sm" disabled={busy} onClick={() => fileRef.current?.click()}
               iconLeft={<ImagePlus size={14} />}>{reading ? '读取中…' : '上传题图'}</TactileButton>
             <TactileButton size="sm" variant="primary" disabled={!canRun} onClick={() => void run('sim')}
-              iconLeft={<Sparkles size={14} />}>生成实时仿真</TactileButton>
+              iconLeft={<Activity size={14} />}>生成实时仿真</TactileButton>
             <TactileButton size="sm" variant="outline" disabled={!canRun} onClick={() => void run('video')}
               iconLeft={<Video size={14} />}>生成讲解动画</TactileButton>
             <TactileButton size="sm" variant="ghost" disabled={!canRun} onClick={() => void run('lesson')}

@@ -1,3 +1,4 @@
+import IndexPrint from '../design/IndexPrint'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
@@ -19,7 +20,7 @@ import {
   Plus,
   Save,
   Search,
-  Sparkles,
+  NotebookPen,
   Star,
   Table2,
   Trash2,
@@ -117,7 +118,7 @@ const AI_ASSIST_ITEMS: ReadonlyArray<{
   id: AIAssistAction
   label: string
   desc: string
-  icon: typeof Sparkles
+  icon: typeof NotebookPen
 }> = [
   {
     id: 'summarize',
@@ -135,7 +136,7 @@ const AI_ASSIST_ITEMS: ReadonlyArray<{
     id: 'make_flashcards',
     label: '生成自测闪卡',
     desc: '基于正文提炼 3 组带解析的考前自测问答',
-    icon: Sparkles,
+    icon: NotebookPen,
   },
 ]
 
@@ -1129,10 +1130,10 @@ function WelcomeFolio({
     <div className="notes-state-pane">
       <MobileToolbarStub onOpenDrawer={onOpenDrawer} />
       <div className="notes-welcome">
-        <span className="orrery-section-num">我的笔记</span>
+        <IndexPrint motif="pages" />
         <h2 className="notes-welcome-title">写下你的第一篇笔记</h2>
         <p className="notes-welcome-desc">
-          整理推导步骤、公式卡片与错题总结，支持 Markdown 与 LaTeX 实时排版，也可随时查阅 {chapterCount || 30} 章精读讲义。
+          用 Markdown 和 LaTeX 记录公式与推导，或从 {chapterCount || 30} 章讲义中挑一章开始读。
         </p>
         <div className="notes-welcome-actions">
           <TactileButton
@@ -1141,7 +1142,7 @@ function WelcomeFolio({
             iconLeft={<PenLine size={15} />}
             onClick={onStartWriting}
           >
-            开始写第一篇笔记
+            新建笔记
           </TactileButton>
           <TactileButton
             variant="outline"
@@ -1223,7 +1224,7 @@ function HandbookReader({
               variant="ghost"
               size="xs"
               className="notes-indigo-btn"
-              iconLeft={<Sparkles size={13} />}
+              iconLeft={<NotebookPen size={13} />}
               onClick={onAskAtDesk}
             >
               去提问追问本章
@@ -1274,7 +1275,7 @@ function HandbookReader({
                   )
                 }
               >
-                <Sparkles size={13} aria-hidden="true" />
+                <NotebookPen size={13} aria-hidden="true" />
                 <span>问 AI 导师</span>
               </button>
             </div>
@@ -2040,7 +2041,7 @@ function NoteEditor({
                 className="notes-indigo-btn"
                 loading={busyAction === 'ai'}
                 disabled={Boolean(busyAction)}
-                iconLeft={<Sparkles size={14} />}
+                iconLeft={<NotebookPen size={14} />}
               >
                 AI 整理
               </TactileButton>
@@ -2090,7 +2091,7 @@ function NoteEditor({
                   )
                 }}
               >
-                <Sparkles size={13} aria-hidden="true" />
+                <NotebookPen size={13} aria-hidden="true" />
                 <span>问 AI 导师检查推导与易错点</span>
               </button>
             </div>
@@ -2382,7 +2383,7 @@ function NoteEditor({
               )
             }
           >
-            <Sparkles size={13} aria-hidden="true" />
+            <NotebookPen size={13} aria-hidden="true" />
             <span>问 AI 导师检查推导</span>
           </button>
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   BookOpen,
-  Bot,
+  FilePenLine,
   Check,
   ClipboardPaste,
   Download,
@@ -16,7 +16,7 @@ import {
   Pencil,
   Plus,
   Search,
-  Sparkles,
+  LibraryBig,
   Trash2,
   Video,
   X,
@@ -94,7 +94,7 @@ const kinds: Record<string, string> = {
 const modes = [
   { id: 'upload', label: '上传文件', icon: FileUp },
   { id: 'fetch_url', label: '网页一键抓取', icon: Globe },
-  { id: 'ai_guide', label: 'AI 生成讲义', icon: Sparkles },
+  { id: 'ai_guide', label: 'AI 生成讲义', icon: LibraryBig },
   { id: 'text', label: '粘贴文本', icon: ClipboardPaste },
   { id: 'link', label: '录入外链', icon: Link2 },
 ] as const
@@ -297,7 +297,7 @@ function ResourceForm({
             variant="primary"
             size="sm"
             loading={busy}
-            iconLeft={mode === 'ai_guide' ? <Bot size={14} /> : undefined}
+            iconLeft={mode === 'ai_guide' ? <BookOpen size={14} /> : undefined}
           >
             {submitLabel}
           </TactileButton>
@@ -790,7 +790,7 @@ function ResourcePreviewDrawer({
                 size="sm"
                 disabled={!hasQuizText}
                 title={hasQuizText ? '携带该资源前往 AI 自动出题' : '该资源尚未提取正文文本，暂不支持直接 AI 出题'}
-                iconLeft={<Bot size={14} />}
+                iconLeft={<FilePenLine size={14} />}
                 onClick={() => onCreateQuiz(data)}
               >
                 以此 AI 出题

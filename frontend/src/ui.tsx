@@ -1,3 +1,4 @@
+import IndexPrint from './design/IndexPrint'
 import {
   createContext,
   useContext,
@@ -7,7 +8,7 @@ import {
   useCallback,
   type ReactNode,
 } from 'react'
-import { Ban, CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, Settings2 } from 'lucide-react'
+import { Ban, CheckCircle2, CircleAlert, LoaderCircle, RefreshCw, Settings2 } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { SpatialDrawer, SpatialModal } from './design'
 import { isActiveTaskStatus, isModelConfigError } from './taskStatus'
@@ -140,10 +141,14 @@ export function Modal({
   )
 }
 
-export function Empty({ title, description }: { title: string; description?: string }) {
+export function Empty({ title, description, motif = 'pages' }: {
+  title: string
+  description?: string
+  motif?: 'pages' | 'ruler' | 'wave' | 'lens'
+}) {
   return (
     <div className="empty-state">
-      <Inbox size={29} />
+      <IndexPrint motif={motif} />
       <strong>{title}</strong>
       {description && <span>{description}</span>}
     </div>
