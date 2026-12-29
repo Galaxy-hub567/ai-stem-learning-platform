@@ -3,6 +3,7 @@ import uuid
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import func
 from sqlmodel import Session, select, update
 
 from app.database import get_session
@@ -75,8 +76,12 @@ def _q_to_teacher(q: Question) -> QuestionTeacherOut:
 
 
 def _quiz_to_summary(session: Session, qz: Quiz) -> QuizSummaryOut:
-    q_count = len(session.exec(select(Question.id).where(Question.quiz_id == qz.id)).all())
-    sub_count = len(session.exec(select(Submission.id).where(Submission.quiz_id == qz.id)).all())
+    q_count = session.exec(select(func.count()).where(Question.quiz_id == qz.id)).one()
+    sub_count = session.exec(select(func.count()).where(Submission.quiz_id == qz.id)).one()
+    return _summary_with_counts(qz, q_count, sub_count)
+
+
+def _summary_with_counts(qz: Quiz, q_count: int, sub_count: int) -> QuizSummaryOut:
     return QuizSummaryOut(
         id=qz.id,  # type: ignore[arg-type]
         teacher_id=qz.teacher_id,
@@ -355,7 +360,10 @@ def list_quizzes(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
-    stmt = select(Quiz).order_by(Quiz.updated_at.desc(), Quiz.id.desc())
+    # Independent indexed counts keep both totals correct even when both child tables have many rows.
+    question_count = select(func.count()).where(Question.quiz_id == Quiz.id).correlate(Quiz).scalar_subquery()
+    submission_count = select(func.count()).where(Submission.quiz_id == Quiz.id).correlate(Quiz).scalar_subquery()
+    stmt = select(Quiz, question_count, submission_count).order_by(Quiz.updated_at.desc(), Quiz.id.desc())
     if user.role == "student":
         stmt = stmt.where(Quiz.status == "published")
     else:
@@ -370,8 +378,7 @@ def list_quizzes(
         if upper != "ALL":
             stmt = stmt.where(Quiz.province_code.in_([upper, "ALL"]))
 
-    rows = session.exec(stmt).all()
-    return [_quiz_to_summary(session, r) for r in rows]
+    return [_summary_with_counts(quiz, questions, submissions) for quiz, questions, submissions in session.exec(stmt)]
 
 
 @router.get("/{quiz_id}", summary="获取试卷及题目详情（学生视图自动隐藏答案与解析）")
