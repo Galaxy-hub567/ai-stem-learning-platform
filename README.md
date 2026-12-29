@@ -34,7 +34,7 @@
 ai-course-project-F/
 ├── backend/          # FastAPI 后端 API（73 路由）+ SQLModel(SQLite WAL) + 独立异步 worker.py
 ├── frontend/         # React 18 + Vite 6 + TypeScript + Tailwind + ECharts + 3D/物理/函数仿真引擎 + KaTeX
-├── tests/            # pytest 全量自动化测试（18 项）+ 3 用户并发提交压测脚本
+├── tests/            # 集成测试和 3 用户并发提交压测脚本，后端专项测试位于 backend/tests/
 ├── eval/             # 模型生成题目人工评估记录、指标统计与失败案例分析
 ├── sample_data/      # 高中数理化示例讲义（TXT/MD）
 ├── uploads/          # 运行时上传资料目录（不纳入 Git）
@@ -85,8 +85,8 @@ npm.cmd run dev
 ## 自动化测试、并发压测与模型评估
 
 ```powershell
-# 1. 运行全量单元与接口自动化测试（15 项全通过）
-.\backend\.venv\Scripts\python.exe -m pytest -v tests/
+# 1. 在仓库根目录运行 backend/tests/ 和 tests/ 两套测试
+.\backend\.venv\Scripts\python.exe -m pytest -q
 
 # 2. 针对运行中的后端执行 3 用户并发提交、越权隔离与非法输入验证
 .\backend\.venv\Scripts\python.exe tests/concurrency_stress.py --base-url http://127.0.0.1:8000 --rounds 2

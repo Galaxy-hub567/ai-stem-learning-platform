@@ -38,6 +38,8 @@ CORS_ORIGINS=https://study.yourdomain.com,http://127.0.0.1:18420
 ```
 完成域名 DNS A 记录解析指向服务器公网 IP 后，重新执行 `./deploy/deploy.sh`，Caddy 会自动申请并续期 Let's Encrypt 免费 HTTPS 证书。
 
+如需在欢迎页提供客户端下载，把准备公开的安装包放到服务器上的 `deploy/downloads/`。Compose 将此目录只读挂载到后端。通过 `/api/downloads/manifest` 核对文件名和字节数，再访问清单中的下载链接。目录为空时，欢迎页自动隐藏下载入口。可在 `.env` 设置 `PUBLIC_CANONICAL_URL=https://study.yourdomain.com`，供客户端通过 `/api/health` 发现正式地址。
+
 > **安全说明**：云端生产模式默认 `ALLOW_DEMO_AUTH=false`，彻底禁用免密 `X-User-Id` 演示头，所有师生必须通过「注册 / 登录」获得签名 JWT 令牌后方可进入书房，并支持在「服务器与数据模式」中随时修改密码。
 
 ### 4. 每日自动全量备份（数据库 + 个人库原件）

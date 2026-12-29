@@ -121,7 +121,7 @@ def mount_frontend_spa(app: FastAPI, dist_dir: str | Path) -> None:
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def frontend(full_path: str):
-        if full_path == "api" or full_path.startswith("api/"):
+        if full_path.split("/", 1)[0] in {"api", "downloads", "assets"}:
             raise HTTPException(status_code=404)
         if "\\" in full_path or ":" in full_path or ".." in full_path.split("/") or "\x00" in full_path:
             raise HTTPException(status_code=404)

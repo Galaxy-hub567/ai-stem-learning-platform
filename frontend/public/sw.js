@@ -1,9 +1,11 @@
-const CACHE_NAME = 'orrery-shell-v8';
+const CACHE_PREFIX = 'orrery-shell-';
+const CACHE_NAME = CACHE_PREFIX + 'v9';
 const SHELL_ASSETS = [
   '/',
   '/favicon.svg',
   '/icon-192.png',
   '/icon-512.png',
+  '/apple-touch-icon.png',
   '/manifest.webmanifest',
 ];
 
@@ -21,7 +23,7 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
+        Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map((k) => caches.delete(k))),
       )
       .then(() => self.clients.claim()),
   );
@@ -31,20 +33,25 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  // Never intercept cross-origin requests, API calls, or SSE streams
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/')) return;
+  if (/^\/(api|downloads)(\/|$)/.test(url.pathname) || request.headers.has('Range')) return;
 
-  // Network-first for HTML & assets, falling back to cache when offline
-  event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (response.ok && response.type === 'basic') {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
-        }
-        return response;
-      })
-      .catch(() => caches.match(request).then((hit) => hit || caches.match('/'))),
-  );
+  // All SPA routes share one document. Keep query strings and route IDs out of its cache key.
+  const isAsset = (url.pathname !== '/' && SHELL_ASSETS.includes(url.pathname))
+    || /^\/(assets|art|geo)\//.test(url.pathname);
+  const isPage = request.mode === 'navigate' && !isAsset;
+  if (!isPage && !isAsset) return;
+
+  const key = isPage ? '/' : request;
+  const network = fetch(request);
+  event.waitUntil(network.then((response) => {
+    if (response.status !== 200 || response.type !== 'basic' || response.redirected) return;
+    if (isPage && !response.headers.get('Content-Type')?.includes('text/html')) return;
+    const copy = response.clone();
+    return caches.open(CACHE_NAME).then((cache) => cache.put(key, copy));
+  }).catch(() => {}));
+  event.respondWith(network.catch(async () => {
+    const cache = await caches.open(CACHE_NAME);
+    return (await cache.match(key)) || Response.error();
+  }));
 });

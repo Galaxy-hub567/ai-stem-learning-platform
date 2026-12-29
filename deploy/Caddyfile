@@ -18,16 +18,22 @@
 		}
 	}
 
-	# Immutable hashed static bundles
-	@hashed path /assets/*
-	header @hashed Cache-Control "public, max-age=31536000, immutable"
+	handle /downloads/* {
+		reverse_proxy backend:8000
+	}
 
-	# Always revalidate SPA entry & Service Worker on deploy
-	@nocache path / /index.html /sw.js /manifest.webmanifest
-	header @nocache Cache-Control "no-cache"
+	# Missing chunks must return 404, never the SPA document.
+	handle /assets/* {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable" {
+			match status 2xx
+		}
+		file_server
+	}
 
 	handle {
 		root * /srv
+		header Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server
 	}

@@ -127,9 +127,29 @@ def test_spa(tmp_path):
         assert page.text == "shell" and page.headers["cache-control"] == "no-cache"
         for file in files:
             assert client.get("/" + file).text == file
-        for path in ("/api", "/api/nonexistent", "/%2e%2e/private.txt", "/%2e%2e/%2e%2e/etc/passwd"):
+        for path in ("/api", "/api/nonexistent", "/assets/missing.js", "/downloads/missing.exe",
+                     "/%2e%2e/private.txt", "/%2e%2e/%2e%2e/etc/passwd"):
             response = client.get(path)
             assert response.status_code == 404 and "shell" not in response.text
+
+
+def test_download_manifest_links_return_the_advertised_file(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "downloads_dir", str(tmp_path))
+    assert client.get("/api/downloads/manifest").json()["items"] == []
+    assert client.get("/downloads/latest-windows").status_code == 404
+
+    name = "Orrery #1 中文.exe"
+    payload = b"test installer"
+    (tmp_path / name).write_bytes(payload)
+    (tmp_path / "draft.txt").write_text("unpublished")
+    items = client.get("/api/downloads/manifest").json()["items"]
+    assert [item["filename"] for item in items] == [name]
+    assert items[0]["size_bytes"] == len(payload)
+    for url in (items[0]["url"], "/downloads/latest-windows"):
+        response = client.get(url)
+        assert response.status_code == 200 and response.content == payload
+        assert response.headers["content-disposition"].startswith("attachment")
+    assert client.get("/downloads/draft.txt").status_code == 404
 
 
 def test_production_init_db_fk_safe_and_locks_demo_passwords(tmp_path, monkeypatch):
@@ -246,6 +266,9 @@ def test_compose_and_caddy_production_invariants():
     assert "${SITE_ADDRESS:?" in compose
     assert "${SITE_ADDRESS:-:80}" not in compose
     assert "{$SITE_ADDRESS}" in caddy
+    assert "./deploy/downloads:/app/desktop/dist:ro" in compose
+    assert "handle /downloads/*" in caddy
+    assert "handle /assets/*" in caddy
     assert "{$SITE_ADDRESS::80}" not in caddy
     assert ":80$" in deploy_sh
 

@@ -41,6 +41,7 @@ frontend/.vite
 
 # Desktop, docs, tests, evals, course handouts
 desktop/
+deploy/downloads/
 docs/
 tests/
 eval/

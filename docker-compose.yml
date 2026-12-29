@@ -27,6 +27,7 @@ services:
       ALLOW_DEMO_AUTH: ${ALLOW_DEMO_AUTH:-false}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       ORRERY_ADMIN_PASSWORD: ${ORRERY_ADMIN_PASSWORD:-}
+      PUBLIC_CANONICAL_URL: ${PUBLIC_CANONICAL_URL:-}
       UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orrery}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-orrery}
       AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?请在 .env 中设置至少 32 位随机 AUTH_SECRET_KEY}
@@ -44,6 +45,7 @@ services:
       - uploads_data:/app/uploads
       - exports_data:/app/exports
       - vaults_data:/app/data/vaults
+      - ./deploy/downloads:/app/desktop/dist:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
       interval: 15s

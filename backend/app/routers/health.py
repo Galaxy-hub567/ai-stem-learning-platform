@@ -1,6 +1,7 @@
 from pathlib import Path
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
 from sqlalchemy import text
 from sqlmodel import Session
 
@@ -12,13 +13,17 @@ router = APIRouter(prefix="/api", tags=["Health"])
 _ALLOWED_DOWNLOAD_EXTS = frozenset({".exe", ".msi", ".zip", ".dmg", ".appimage"})
 
 
+def _valid_download_name(name: str) -> bool:
+    return bool(name) and name == name.strip() and not any(part in name for part in ("/", "\\", "..", "\x00"))
+
+
 def list_public_downloads() -> list[dict]:
     root = settings.downloads_path
     if not root.is_dir():
         return []
     items: list[dict] = []
     for p in sorted(root.iterdir()):
-        if not p.is_file():
+        if not _valid_download_name(p.name) or p.is_symlink() or not p.is_file():
             continue
         ext = p.suffix.lower()
         if ext not in _ALLOWED_DOWNLOAD_EXTS:
@@ -30,7 +35,7 @@ def list_public_downloads() -> list[dict]:
         items.append(
             {
                 "filename": name,
-                "url": f"/downloads/{name}",
+                "url": f"/downloads/{quote(name)}",
                 "size_bytes": p.stat().st_size,
                 "kind": kind,
                 "platform": platform,
@@ -44,7 +49,7 @@ def list_public_downloads() -> list[dict]:
 
 def resolve_public_download(filename: str) -> Path:
     clean = (filename or "").strip()
-    if not clean or "/" in clean or "\\" in clean or ".." in clean or "\x00" in clean:
+    if not _valid_download_name(clean):
         raise HTTPException(status_code=404, detail="安装包不存在")
     root = settings.downloads_path.resolve()
     if not root.is_dir():
@@ -58,7 +63,10 @@ def resolve_public_download(filename: str) -> Path:
         if not candidates:
             raise HTTPException(status_code=404, detail="暂无可用的 Windows 安装包")
         clean = candidates[0]
-    target = (root / clean).resolve()
+    candidate = root / clean
+    if candidate.is_symlink():
+        raise HTTPException(status_code=404, detail="安装包不存在")
+    target = candidate.resolve()
     if not target.is_relative_to(root) or not target.is_file():
         raise HTTPException(status_code=404, detail="安装包不存在")
     if target.suffix.lower() not in _ALLOWED_DOWNLOAD_EXTS:
