@@ -7,6 +7,7 @@ from app.database import get_session
 from app.deps import get_current_user
 from app.models import AsyncTask, User, utc_now
 from app.schemas import AsyncTaskOut
+from app.worker_handlers import finalize_interrupted_grading
 
 router = APIRouter(prefix="/api/tasks", tags=["Async Tasks"])
 
@@ -72,10 +73,11 @@ def cancel_task(
         raise HTTPException(status_code=403, detail="无权取消其他用户的任务")
     if task.status in {"queued", "running"}:
         now = utc_now()
-        session.exec(
+        cancelled = session.exec(
             update(AsyncTask)
             .where(
                 AsyncTask.id == task_id,
+                AsyncTask.user_id == user.id,
                 AsyncTask.status.in_(["queued", "running"]),  # type: ignore[union-attr]
             )
             .values(
@@ -85,6 +87,8 @@ def cancel_task(
                 lease_expires_at=None,
             )
         )
+        if cancelled.rowcount == 1:
+            finalize_interrupted_grading(session, task)
         session.commit()
         session.refresh(task)
     return _to_task_out(task)

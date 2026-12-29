@@ -1,6 +1,7 @@
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -318,17 +319,27 @@ def test_adaptive_difficulty_progression(env):
 def test_worker_crash_recovery_and_three_user_concurrency(env):
     client, eng = env
 
-    # 1. Crash recovery test: insert a stale 'running' task and a 'queued' task
+    # 1. Only an expired lease is evidence of a crash. A newly started legacy
+    # task without an explicit lease still has its grace period.
     with Session(eng) as s:
-        s.add(AsyncTask(id="crashed-1", user_id="teacher_1", task_type="generate_quiz", status="running", started_at=utc_now()))
+        now = utc_now()
+        for task_id, expiry in (("crashed-1", now - timedelta(seconds=1)), ("active-1", now + timedelta(seconds=60))):
+            s.add(AsyncTask(
+                id=task_id, user_id="teacher_1", task_type="generate_quiz", status="running",
+                started_at=now - timedelta(minutes=5), lease_expires_at=expiry,
+            ))
+        s.add(AsyncTask(id="legacy-1", user_id="teacher_1", task_type="generate_quiz", status="running", started_at=now))
         s.add(AsyncTask(id="still-queued-1", user_id="teacher_1", task_type="generate_quiz", status="queued"))
         s.commit()
 
-        recovered = recover_interrupted_tasks(s)
+        recovered = recover_interrupted_tasks(s, now=now)
         assert recovered == 1
         assert s.get(AsyncTask, "crashed-1").status == "failed"
         assert "中断" in (s.get(AsyncTask, "crashed-1").error_msg or "")
+        assert s.get(AsyncTask, "active-1").status == "running"
+        assert s.get(AsyncTask, "legacy-1").status == "running"
         assert s.get(AsyncTask, "still-queued-1").status == "queued"
+        assert recover_interrupted_tasks(s, now=now) == 0
 
     # 2. Three-student concurrent quiz submission & strict isolation test
     quizzes = client.get("/api/quizzes", headers={"X-User-Id": "student_a"}).json()

@@ -3,7 +3,7 @@ import json
 import threading
 from typing import Optional
 import uuid
-from sqlalchemy import and_, or_, update
+from sqlalchemy import and_, case, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
@@ -35,6 +35,10 @@ SYSTEM_OWNER_ID = "system_ai"
 SYSTEM_OWNER_USERNAME = "__orrery_system__"
 TASK_LEASE_SECONDS = 180
 TASK_HEARTBEAT_INTERVAL_SECONDS = 30.0
+
+
+class _TaskInactive(Exception):
+    """The handler lost its lease or another transaction already finalized the task."""
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -104,48 +108,42 @@ def ensure_system_owner(session: Session) -> str:
     return SYSTEM_OWNER_ID
 
 
-def _mark_submission_grading_failed(session: Session, task: AsyncTask) -> None:
+def finalize_interrupted_grading(session: Session, task: AsyncTask) -> None:
+    """Reconcile a failed or cancelled grading task in the same transaction as its terminal update."""
+    if task.task_type != "grade_short":
+        return
     try:
         payload = json.loads(task.payload_json or "{}")
         submission_id = payload.get("submission_id")
     except (TypeError, ValueError, AttributeError):
         return
-    if not submission_id:
+    if type(submission_id) is not int:
         return
-    sub = session.get(Submission, submission_id)
-    if not sub:
-        return
-    has_ungraded = session.exec(
+    has_ungraded = (
         select(Answer.id)
         .where(
-            Answer.submission_id == sub.id,
+            Answer.submission_id == submission_id,
             Answer.is_correct.is_(None),  # type: ignore[union-attr]
             Answer.teacher_override_score.is_(None),  # type: ignore[union-attr]
         )
-        .limit(1)
-    ).first()
-    if has_ungraded is not None:
-        sub.status = "grading_failed"
-        session.add(sub)
-    elif sub.status == "pending_short_grading":
-        sub.status = "graded"
-        session.add(sub)
+        .exists()
+    )
+    # A concurrent teacher review may already have completed this submission.
+    session.exec(
+        update(Submission)
+        .where(
+            Submission.id == submission_id,
+            Submission.student_id == task.user_id,
+            Submission.status == "pending_short_grading",
+        )
+        .values(status=case((has_ungraded, "grading_failed"), else_="graded"))
+    )
 
 
-def recover_interrupted_tasks(
-    session: Session,
-    *,
-    now: Optional[datetime] = None,
-    legacy_lease_seconds: int = TASK_LEASE_SECONDS,
-) -> int:
-    """
-    Recover ONLY running tasks whose lease has expired so starting a second worker
-    never interrupts an active sibling worker's in-flight task.
-    Uses atomic conditional UPDATE per expired task so concurrent recoveries are safe.
-    """
-    current = _as_utc(now) if now is not None else utc_now()
+def _expired_lease(current: datetime, legacy_lease_seconds: int = TASK_LEASE_SECONDS):
+    """Recovery, heartbeat and completion must agree on the expiry boundary."""
     legacy_cutoff = current - timedelta(seconds=max(1, int(legacy_lease_seconds)))
-    expired_pred = or_(
+    return or_(
         and_(
             AsyncTask.lease_expires_at.is_not(None),  # type: ignore[union-attr]
             AsyncTask.lease_expires_at <= current,  # type: ignore[operator]
@@ -162,6 +160,24 @@ def recover_interrupted_tasks(
         ),
     )
 
+
+def _active_task(task_id: str, now: datetime):
+    return and_(AsyncTask.id == task_id, AsyncTask.status == "running", ~_expired_lease(now))
+
+
+def recover_interrupted_tasks(
+    session: Session,
+    *,
+    now: Optional[datetime] = None,
+    legacy_lease_seconds: int = TASK_LEASE_SECONDS,
+) -> int:
+    """
+    Recover ONLY running tasks whose lease has expired so starting a second worker
+    never interrupts an active sibling worker's in-flight task.
+    Uses atomic conditional UPDATE per expired task so concurrent recoveries are safe.
+    """
+    current = _as_utc(now) if now is not None else utc_now()
+    expired_pred = _expired_lease(current, legacy_lease_seconds)
     candidates = session.exec(
         select(AsyncTask).where(AsyncTask.status == "running", expired_pred)
     ).all()
@@ -180,8 +196,7 @@ def recover_interrupted_tasks(
         if res.rowcount != 1:
             continue
         recovered += 1
-        if task.task_type == "grade_short":
-            _mark_submission_grading_failed(session, task)
+        finalize_interrupted_grading(session, task)
     if recovered:
         session.commit()
     return recovered
@@ -189,11 +204,12 @@ def recover_interrupted_tasks(
 
 def renew_task_lease(bind, task_id: str, lease_seconds: int = TASK_LEASE_SECONDS) -> bool:
     """Extend lease_expires_at for an actively running task via an atomic conditional UPDATE."""
-    next_expiry = utc_now() + timedelta(seconds=max(1, int(lease_seconds)))
     with Session(bind) as hb_session:
+        now = utc_now()
+        next_expiry = now + timedelta(seconds=max(1, int(lease_seconds)))
         res = hb_session.exec(
             update(AsyncTask)
-            .where(AsyncTask.id == task_id, AsyncTask.status == "running")
+            .where(_active_task(task_id, now))
             .values(lease_expires_at=next_expiry)
         )
         hb_session.commit()
@@ -453,20 +469,21 @@ def _handle_grade_short(session: Session, task: AsyncTask, payload: dict) -> dic
         .where(Answer.submission_id == submission_id, Question.q_type == "short")
     ).all()
 
-    graded_items = []
+    def check_active(*, lock: bool = False) -> None:
+        stmt = select(AsyncTask.id).where(_active_task(task.id, utc_now()))
+        if lock:
+            stmt = stmt.with_for_update()
+        if session.exec(stmt).first() is None:
+            raise _TaskInactive
+
+    # Writing one answer before the next model call would block SQLite cancellation
+    # and heartbeat writes for the entire duration of that call.
+    grades = {}
     for ans, q in answers:
-        # Preserve already teacher-overridden answers before invoking LLM
         if ans.teacher_override_score is not None:
-            graded_items.append(
-                {
-                    "answer_id": ans.id,
-                    "score": ans.teacher_override_score,
-                    "max_score": ans.max_score,
-                    "preserved_teacher_override": True,
-                }
-            )
             continue
 
+        check_active()
         try:
             rubric = json.loads(q.rubric_json or "[]")
         except json.JSONDecodeError:
@@ -479,7 +496,23 @@ def _handle_grade_short(session: Session, task: AsyncTask, payload: dict) -> dic
             max_score=q.max_score,
             student_answer=ans.student_answer,
         )
-        res = grade_short_answer_with_llm(cfg, sys_p, user_p, max_score=q.max_score)
+        grades[ans.id] = grade_short_answer_with_llm(cfg, sys_p, user_p, max_score=q.max_score)
+
+    # Lock the task before the submission, in the same order as cancellation and recovery.
+    check_active(lock=True)
+    graded_items = []
+    for ans, q in answers:
+        if ans.teacher_override_score is not None:
+            graded_items.append(
+                {
+                    "answer_id": ans.id,
+                    "score": ans.teacher_override_score,
+                    "max_score": ans.max_score,
+                    "preserved_teacher_override": True,
+                }
+            )
+            continue
+        res = grades[ans.id]
 
         # Atomically apply AI grading ONLY if no teacher override was committed concurrently
         is_correct_val = bool(res.total_score >= q.max_score * 0.6)
@@ -692,17 +725,9 @@ def execute_task(
 
             # Atomically fence & commit handler outputs + succeeded status ONLY if this task is still running with a valid lease
             now = utc_now()
-            valid_lease_pred = or_(
-                AsyncTask.lease_expires_at.is_(None),  # type: ignore[union-attr]
-                AsyncTask.lease_expires_at > now,  # type: ignore[operator]
-            )
             upd = session.exec(
                 update(AsyncTask)
-                .where(
-                    AsyncTask.id == task.id,
-                    AsyncTask.status == "running",
-                    valid_lease_pred,
-                )
+                .where(_active_task(task.id, now))
                 .values(
                     status="succeeded",
                     result_json=json.dumps(result, ensure_ascii=False),
@@ -712,26 +737,19 @@ def execute_task(
                 )
             )
             if upd.rowcount != 1:
-                session.rollback()
-                fresh = session.get(AsyncTask, task.id)
-                return fresh or task
+                raise _TaskInactive
             session.commit()
             fresh = session.get(AsyncTask, task.id)
             return fresh or task
+        except _TaskInactive:
+            session.rollback()
+            return session.get(AsyncTask, task.id) or task
         except Exception as exc:
             session.rollback()
             now = utc_now()
-            valid_lease_pred = or_(
-                AsyncTask.lease_expires_at.is_(None),  # type: ignore[union-attr]
-                AsyncTask.lease_expires_at > now,  # type: ignore[operator]
-            )
             upd = session.exec(
                 update(AsyncTask)
-                .where(
-                    AsyncTask.id == task.id,
-                    AsyncTask.status == "running",
-                    valid_lease_pred,
-                )
+                .where(_active_task(task.id, now))
                 .values(
                     status="failed",
                     error_msg=format_user_llm_error(exc, "后台任务执行失败，请稍后重试或检查模型配置")[:1000],
@@ -739,8 +757,8 @@ def execute_task(
                     lease_expires_at=None,
                 )
             )
-            if upd.rowcount == 1 and task.task_type == "grade_short":
-                _mark_submission_grading_failed(session, task)
+            if upd.rowcount == 1:
+                finalize_interrupted_grading(session, task)
             session.commit()
             fresh = session.get(AsyncTask, task.id)
             return fresh or task
