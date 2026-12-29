@@ -4,7 +4,7 @@ import { MotionConfig } from 'motion/react'
 import { Toaster } from 'sonner'
 import { getStoredUserId, selectUser } from './api'
 import { initReadingFont } from './fonts'
-import App from './App'
+import SessionGate from './SessionGate'
 import { TactileFeedbackProvider } from './design'
 import './styles.css'
 import './design/tokens.css'
@@ -24,7 +24,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 const router = createBrowserRouter(
-  [{ path: '*', element: <App initialUser={initialUser} /> }],
+  [{ path: '*', element: <SessionGate initialUser={initialUser} /> }],
   { future: { v7_relativeSplatPath: true } },
 )
 

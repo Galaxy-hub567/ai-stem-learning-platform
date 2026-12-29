@@ -1,5 +1,5 @@
 import { commandShortcut } from './platform'
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { toast } from 'sonner'
@@ -55,15 +55,10 @@ import {
   errorMessage,
   getActiveBaseUrl,
   getAuthToken,
-  getStoredUserId,
   selectUser,
-  setAuthToken,
   setStoredUserId,
-  tokenStorageKey,
-  type ServerHealthInfo,
 } from './api'
 import {
-  CommandPalette,
   FolioTabs,
   OriginPopover,
   SPRING_TACTILE,
@@ -75,39 +70,44 @@ import {
 } from './design'
 import { DashboardSkeleton, ErrorNotice, Empty, Loading, MathText, useLoad, WorkspaceContext } from './ui'
 import { isActiveTaskStatus, isModelConfigError, taskStatusMeta, taskTypeLabel } from './taskStatus'
-import type { AsyncTaskOut, ProvinceOut, UserOut } from './types'
+import type { AsyncTaskOut, UserOut } from './types'
 import CopilotDrawer, { askCopilot } from './CopilotDrawer'
-import AuthModal from './AuthModal'
 import BrandMark from './BrandMark'
-import ServerConnectionDrawer from './ServerConnectionDrawer'
-import WelcomeLanding from './WelcomeLanding'
-import { ModelSettings, ProvinceSettings } from './Settings'
+import { lazyModule, PanelLoading } from './lazyModule'
+import { fallbackUsers, shortName, type SessionState } from './SessionGate'
 import { applyReadingFont, getReadingFont, type ReadingFontMode } from './fonts'
 
-const SubjectHall = lazy(() => import('./subjects/SubjectHall'))
-const TextbookStudio = lazy(() => import('./TextbookStudio'))
-const LearnStudio = lazy(() => import('./student/LearnStudio'))
-const MyStudyHub = lazy(() => import('./student/MyStudyHub'))
-const ShareArtifactPage = lazy(() => import('./ShareArtifactPage'))
-const GalleryPage = lazy(() => import('./GalleryPage'))
-const Classes = lazy(() => import('./Classes'))
-const Exams = lazy(() => import('./student/Exams'))
-const SnapSolve = lazy(() => import('./student/SnapSolve'))
-const Knowledge = lazy(() => import('./student/Knowledge'))
-const Teacher = lazy(() => import('./teacher/Dashboard'))
-const Resources = lazy(() => import('./teacher/Resources'))
-const Studio = lazy(() => import('./teacher/Studio'))
-const Review = lazy(() => import('./teacher/Review'))
-const ProvincesHub = lazy(() => import('./ProvincesHub'))
+const AuthModal = lazyModule(() => import('./AuthModal'), (props) => props.onClose())
+const ModelSettings = lazyModule(
+  async () => ({ default: (await import('./Settings')).ModelSettings }),
+  (props) => props.onClose(),
+)
+const ProvinceSettings = lazyModule(
+  async () => ({ default: (await import('./Settings')).ProvinceSettings }),
+  (props) => props.onClose(),
+)
+const CommandPalette = lazyModule(
+  async () => ({ default: (await import('./design/primitives/CommandPalette')).CommandPalette }),
+  (props) => props.onOpenChange?.(false),
+)
+const SubjectHall = lazyModule(() => import('./subjects/SubjectHall'))
+const TextbookStudio = lazyModule(() => import('./TextbookStudio'))
+const LearnStudio = lazyModule(() => import('./student/LearnStudio'))
+const MyStudyHub = lazyModule(() => import('./student/MyStudyHub'))
+const ShareArtifactPage = lazyModule(() => import('./ShareArtifactPage'))
+const GalleryPage = lazyModule(() => import('./GalleryPage'))
+const Classes = lazyModule(() => import('./Classes'))
+const Exams = lazyModule(() => import('./student/Exams'))
+const SnapSolve = lazyModule(() => import('./student/SnapSolve'))
+const Knowledge = lazyModule(() => import('./student/Knowledge'))
+const Teacher = lazyModule(() => import('./teacher/Dashboard'))
+const Resources = lazyModule(() => import('./teacher/Resources'))
+const Studio = lazyModule(() => import('./teacher/Studio'))
+const Review = lazyModule(() => import('./teacher/Review'))
+const ProvincesHub = lazyModule(() => import('./ProvincesHub'))
 
-type ThemeWorld = 'paper' | 'night-lamp'
 type StudentSpace = 'learn' | 'exams' | 'explore' | 'me'
 type NavItem = [string, string, LucideIcon]
-
-function normalizeTheme(raw: string | null | undefined): ThemeWorld {
-  if (raw === 'night-lamp') return 'night-lamp'
-  return 'paper'
-}
 
 const studentSpaces: ReadonlyArray<FolioTabItem<StudentSpace>> = [
   {
@@ -327,22 +327,6 @@ function TasksDrawer({
   )
 }
 
-const fallbackUsers: UserOut[] = [
-  ['student_a', '林同学', 'GD', '高三'],
-  ['student_b', '陈同学', 'ZJ', '高三'],
-  ['student_c', '王同学', 'BJ', '高二'],
-  ['teacher_1', '张老师', 'ALL', ''],
-].map(([id, display_name, province_code, grade]) => ({
-  id,
-  username: id,
-  display_name,
-  grade,
-  province_code,
-  role: id === 'teacher_1' ? 'teacher' : 'student',
-}))
-
-export const shortName = (name: string) => name.split(/[（(]/)[0]
-
 const studyPaths = new Set(['/me', '/me/review', '/me/notes', '/me/vault', '/me/classes'])
 const legacyStudyTabs: Record<string, string> = {
   graph: '/me',
@@ -430,141 +414,12 @@ function ThemeLampIcon({ isNightLamp }: { isNightLamp: boolean }) {
   )
 }
 
-export default function App({ initialUser }: { initialUser: string }) {
-  const [{ id, revision, initialUserData }, setSession] = useState<{
-    id: string
-    revision: number
-    initialUserData?: UserOut
-  }>({ id: initialUser, revision: 0 })
-  const go = useNavigate()
-
-  function switchUser(user: UserOut, token?: string) {
-    if (token) setAuthToken(token)
-    else clearAuthToken()
-    setStoredUserId(user.id)
-    selectUser(user.id)
-    setSession((prev) => ({
-      id: user.id,
-      revision: prev.revision + 1,
-      initialUserData: user,
-    }))
-    go(user.role === 'teacher' ? '/teacher' : '/learn', { replace: true })
-  }
-
-  function resetForServerChange() {
-    const nextScopedId = getStoredUserId()
-    selectUser(nextScopedId)
-    setSession((prev) => ({
-      id: nextScopedId,
-      revision: prev.revision + 1,
-      initialUserData: undefined,
-    }))
-  }
-
-  // Desktop single-exe heartbeat so closing the window cleanly shuts down the local process
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const { hostname, port } = window.location
-    const isLocalDesktop =
-      (hostname === '127.0.0.1' || hostname === 'localhost') &&
-      port !== '5173' &&
-      port !== '5174'
-    if (!isLocalDesktop) return
-    let alive = true
-    let timer: number | undefined
-    async function beat() {
-      if (!alive) return
-      try {
-        const res = await fetch('/api/desktop/beat', { cache: 'no-store' })
-        if (!res.ok) return
-        if (alive) timer = window.setTimeout(beat, 5000)
-      } catch {
-        if (alive) timer = window.setTimeout(beat, 10000)
-      }
-    }
-    void beat()
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void fetch('/api/desktop/beat', { cache: 'no-store' }).catch(() => {})
-      }
-    }
-    const onFocus = () => {
-      void fetch('/api/desktop/beat', { cache: 'no-store' }).catch(() => {})
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('focus', onFocus)
-    return () => {
-      alive = false
-      if (timer !== undefined) window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('focus', onFocus)
-    }
-  }, [])
-
-  // Cross-tab auth synchronization for the active server's scoped token key
-  useEffect(() => {
-    function handleStorage(event: StorageEvent) {
-      if (event.storageArea && event.storageArea !== window.localStorage) return
-      const activeBase = getActiveBaseUrl()
-      const activeTokenKey = tokenStorageKey(activeBase)
-      if (event.key !== null && event.key !== activeTokenKey) return
-      if (event.key !== null && event.oldValue === event.newValue) return
-
-      const nextToken = getAuthToken(activeBase)
-      const nextScopedId = nextToken ? getStoredUserId(activeBase) : ''
-      selectUser(nextScopedId)
-      setSession((prev) => ({
-        id: nextScopedId,
-        revision: prev.revision + 1,
-        initialUserData: undefined,
-      }))
-      if (!nextToken && !window.location.pathname.startsWith('/share/')) {
-        go('/', { replace: true })
-      }
-      toast.info(
-        nextToken
-          ? '检测到其他标签页切换了账号，已同步最新登录状态'
-          : '检测到其他标签页已退出登录，已同步退出',
-      )
-    }
-    window.addEventListener('storage', handleStorage)
-    return () => window.removeEventListener('storage', handleStorage)
-  }, [go])
-
-  return (
-    <Session
-      key={revision}
-      id={id}
-      initialUserData={initialUserData}
-      switchUser={switchUser}
-      onServerChanged={resetForServerChange}
-    />
-  )
-}
-
-function Session({
-  id,
-  initialUserData,
-  switchUser,
-  onServerChanged,
-}: {
-  id: string
-  initialUserData?: UserOut
-  switchUser: (user: UserOut, token?: string) => void
-  onServerChanged: () => void
-}) {
-  const [user, setUser] = useState<UserOut>(
-    () => initialUserData ?? fallbackUsers.find((u) => u.id === id) ?? fallbackUsers[0],
-  )
+export default function App({
+  id, user, setUser, provinces, switchUser, signedIn, serverHealth,
+  needsLogin, setNeedsLogin, health, failure, reload, panel, settings, theme, toggleTheme,
+  navigate, notify,
+}: SessionState) {
   const [auth, showAuth] = useState(false)
-  const [needsLogin, setNeedsLogin] = useState(false)
-  const [serverHealth, setServerHealth] = useState<ServerHealthInfo | null>(null)
-  const signedIn = !!getAuthToken()
-  const [provinces, setProvinces] = useState<ProvinceOut[]>([])
-  const [health, setHealth] = useState<'loading' | 'offline' | 'ready' | 'failed'>('loading')
-  const [failure, setFailure] = useState('')
-  const [attempt, retry] = useState(0)
-  const [panel, settings] = useState<'model' | 'province' | 'tasks' | 'server' | null>(null)
   const lessonCommands = useRef<CommandPaletteItem[] | null>(null)
   const paletteOrigin = useRef<HTMLElement | null>(null)
   const [contextCommands, setContextCommands] = useState<CommandPaletteItem[] | null>(null)
@@ -577,9 +432,6 @@ function Session({
     setMobileAccountOpen(false)
   }, [])
   const [teacherMobileNav, setTeacherMobileNav] = useState(false)
-  const [theme, setTheme] = useState<ThemeWorld>(() =>
-    normalizeTheme(document.documentElement.dataset.theme),
-  )
   const [readingFont, setReadingFont] = useState<ReadingFontMode>(() => getReadingFont())
   const [recentSessions, setRecentSessions] = useState<
     { id: number; title: string; subject: string }[]
@@ -587,15 +439,6 @@ function Session({
 
   const feedback = useTactileFeedback()
   const { pathname } = useLocation()
-  const navigate = useNavigate()
-
-  const notify = useCallback((message: string, tone: 'ok' | 'error' = 'ok') => {
-    if (tone === 'error') {
-      toast.error(message)
-    } else {
-      toast.success(message)
-    }
-  }, [])
 
   const isTeacher = user.role === 'teacher'
   const isNightLamp = theme === 'night-lamp'
@@ -616,90 +459,12 @@ function Session({
   const fallback =
     pathname === '/teacher' ? <DashboardSkeleton teacher /> : <Loading />
 
-  const toggleTheme = useCallback(() => {
-    feedback.toggle(!isNightLamp)
-    setTheme((prev) => (prev === 'paper' ? 'night-lamp' : 'paper'))
-  }, [feedback, isNightLamp])
-
   const toggleReadingFont = useCallback(() => {
     const next: ReadingFontMode = readingFont === 'wenkai' ? 'sans' : 'wenkai'
     feedback.toggle(next === 'wenkai')
     applyReadingFont(next)
     setReadingFont(next)
   }, [feedback, readingFont])
-
-  // Health & user/province boot
-  useEffect(() => {
-    let live = true
-    let timer: number
-    async function check(boot: boolean) {
-      try {
-        const healthRes = await api.get<ServerHealthInfo>('/api/health', { timeout: 5000 })
-        if (!live) return
-        setServerHealth(healthRes.data)
-        if (boot) {
-          try {
-            const [regionsRes, meRes] = await Promise.allSettled([
-              api.get<ProvinceOut[]>('/api/provinces'),
-              api.get<UserOut>('/api/auth/me'),
-            ])
-            if (!live) return
-            if (regionsRes.status === 'fulfilled') {
-              setProvinces(regionsRes.value.data)
-            }
-            if (meRes.status === 'fulfilled') {
-              setUser(meRes.value.data)
-              setNeedsLogin(false)
-            } else {
-              const err = meRes.reason as { response?: { status?: number } }
-              const status = err?.response?.status
-              if (status === 401 || status === 404) {
-                clearAuthToken()
-                setStoredUserId(null)
-                selectUser('')
-                setNeedsLogin(true)
-                setHealth('ready')
-                return
-              }
-              setFailure(errorMessage(meRes.reason))
-              setHealth('failed')
-              return
-            }
-          } catch (e) {
-            if (live) {
-              setFailure(errorMessage(e))
-              setHealth('failed')
-            }
-            return
-          }
-        }
-        setHealth('ready')
-        timer = window.setTimeout(() => check(false), 45000)
-      } catch {
-        if (!live) return
-        setHealth('offline')
-        timer = window.setTimeout(() => check(boot), 15000)
-      }
-    }
-    void check(true)
-    return () => {
-      live = false
-      window.clearTimeout(timer)
-    }
-  }, [attempt])
-
-  // Sync theme to documentElement + theme-color meta + storage
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', theme === 'night-lamp' ? '#161513' : '#F6F1E7')
-    try {
-      localStorage.setItem('study.theme', theme)
-    } catch {
-      /* ignore */
-    }
-  }, [theme])
 
   // Sync page title & close transient menus on navigation
   useEffect(() => {
@@ -797,11 +562,6 @@ function Session({
   const updateProfile = useCallback((next: UserOut) => {
     setUser(next)
   }, [])
-
-  const reload = () => {
-    if (!provinces.length) setHealth('loading')
-    retry((a) => a + 1)
-  }
 
   const commandItems = useMemo<CommandPaletteItem[]>(() => {
     const list: CommandPaletteItem[] = []
@@ -1339,36 +1099,6 @@ function Session({
     </>
   )
 
-  if (needsLogin && !isSharePage && health === 'ready') {
-    return (
-      <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline }}>
-        <WelcomeLanding
-          provinces={provinces}
-          isNightLamp={isNightLamp}
-          onToggleTheme={toggleTheme}
-          serverHealth={serverHealth}
-          onOpenServerSettings={() => settings('server')}
-          onAuthenticated={(nextUser, token, isNewAccount) => {
-            setNeedsLogin(false)
-            switchUser(nextUser, token)
-            notify(
-              isNewAccount
-                ? `欢迎使用 Orrery，${shortName(nextUser.display_name)}`
-                : `欢迎回来，${shortName(nextUser.display_name)}`,
-            )
-          }}
-        />
-        <ServerConnectionDrawer
-          open={panel === 'server'}
-          onOpenChange={(next) => !next && settings(null)}
-          health={serverHealth}
-          signedIn={signedIn}
-          onServerChanged={onServerChanged}
-        />
-      </WorkspaceContext.Provider>
-    )
-  }
-
   return (
     <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline }}>
       {isTeacher ? (
@@ -1760,16 +1490,19 @@ function Session({
       )}
 
       {/* Global Command Palette (⌘K) */}
-      <CommandPalette
-        key={cmdkOpen ? 'open' : 'closed'}
-        open={cmdkOpen}
-        onOpenChange={(open) => open ? openCommands() : dismissCommands()}
-        enableShortcut={false}
-        includeDefaults={false}
-        items={contextCommands ? [...contextCommands, ...commandItems] : commandItems}
-        theme={theme}
-        placeholder="搜索页面、资料、最近记录、字体或设置…"
-      />
+      {contextCommands && (
+        <Suspense fallback={<PanelLoading />}>
+          <CommandPalette
+            open
+            onOpenChange={(open) => open ? openCommands() : dismissCommands()}
+            enableShortcut={false}
+            includeDefaults={false}
+            items={[...contextCommands, ...commandItems]}
+            theme={theme}
+            placeholder="搜索页面、资料、最近记录、字体或设置…"
+          />
+        </Suspense>
+      )}
 
       {/* Clean On-Demand Recent Study Sessions Drawer */}
       {!isTeacher && (
@@ -1811,45 +1544,40 @@ function Session({
         </SpatialDrawer>
       )}
 
-      {(auth || (needsLogin && !isSharePage)) && pathname !== '/auth' && (
-        <AuthModal
-          allowDemoAuth={allowDemoAuth}
-          required={needsLogin && !allowDemoAuth}
-          onOpenServerSettings={() => {
-            showAuth(false)
-            settings('server')
-          }}
-          onClose={() => showAuth(false)}
-          onSuccess={(nextUser, token) => {
-            setNeedsLogin(false)
-            showAuth(false)
-            switchUser(nextUser, token)
-          }}
-        />
-      )}
       <CopilotDrawer page={pageTitle} />
-      {panel === 'model' && <ModelSettings onClose={() => settings(null)} />}
-      {panel === 'province' && (
-        <ProvinceSettings
-          onClose={() => settings(null)}
-          onSaved={(next) => {
-            updateProfile(next)
-            settings(null)
-            notify(isTeacher ? '已更新教研考区' : '已更新考区与年级')
-          }}
-        />
-      )}
+      <Suspense fallback={<PanelLoading />}>
+        {(auth || (needsLogin && !isSharePage)) && pathname !== '/auth' && (
+          <AuthModal
+            allowDemoAuth={allowDemoAuth}
+            required={needsLogin && !allowDemoAuth}
+            onOpenServerSettings={() => {
+              showAuth(false)
+              settings('server')
+            }}
+            onClose={() => showAuth(false)}
+            onSuccess={(nextUser, token) => {
+              setNeedsLogin(false)
+              showAuth(false)
+              switchUser(nextUser, token)
+            }}
+          />
+        )}
+        {panel === 'model' && <ModelSettings onClose={() => settings(null)} />}
+        {panel === 'province' && (
+          <ProvinceSettings
+            onClose={() => settings(null)}
+            onSaved={(next) => {
+              updateProfile(next)
+              settings(null)
+              notify(isTeacher ? '已更新教研考区' : '已更新考区与年级')
+            }}
+          />
+        )}
+      </Suspense>
       <TasksDrawer
         open={panel === 'tasks'}
         onOpenChange={(next) => !next && settings(null)}
         onOpenModelSettings={() => settings('model')}
-      />
-      <ServerConnectionDrawer
-        open={panel === 'server'}
-        onOpenChange={(next) => !next && settings(null)}
-        health={serverHealth}
-        signedIn={signedIn}
-        onServerChanged={onServerChanged}
       />
     </WorkspaceContext.Provider>
   )
