@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   Bot,
@@ -12,24 +12,38 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
-import { api, errorMessage } from '../api'
+import { api, canonicalServerKey, errorMessage, getActiveBaseUrl } from '../api'
 import { confirmAction, FolioTabs, TactileButton } from '../design'
 import { Empty, ErrorNotice, Loading, MathText, TaskProgress, useLoad, useWorkspace } from '../ui'
-import type { QuizSummaryOut } from '../types'
+import type { AsyncTaskOut, QuizSummaryOut } from '../types'
 import { compactDate, Provinces, Status, Subjects, SubjectTag } from './shared'
 import CreateQuiz, { methods } from './CreateQuiz'
 import QuizEditor from './QuizEditor'
+import QuizRecoveryBar from './QuizRecoveryBar'
+import {
+  buildStudioSearchParams,
+  clearQuizRecovery,
+  isRecoverableTaskFailure,
+  loadQuizRecovery,
+  pruneOtherUsersQuizRecoveries,
+  saveQuizRecovery,
+  type QuizRecoveryDraft,
+} from './quizRecovery'
 
 type StatusTab = '' | 'draft' | 'published'
 
 export default function Studio() {
   const [params, setParams] = useSearchParams()
-  const { notify, provinces, navigate } = useWorkspace()
+  const { notify, provinces, navigate, user } = useWorkspace()
   const [subject, setSubject] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [withdrawingId, setWithdrawingId] = useState<number | null>(null)
+  const [terminalTask, setTerminalTask] = useState<AsyncTaskOut | null>(null)
+  const [recoverTaskId, setRecoverTaskId] = useState<string | null>(null)
+  const [recoveryRevision, setRecoveryRevision] = useState(0)
 
+  const serverKey = canonicalServerKey(getActiveBaseUrl())
   const province = params.get('province') || 'ALL'
   const status = (params.get('status') || '') as StatusTab
   const rawQuiz = Number(params.get('quiz'))
@@ -40,6 +54,44 @@ export default function Studio() {
   const initialCreateResourceId =
     Number.isInteger(rawCreateResource) && rawCreateResource > 0 ? rawCreateResource : undefined
   const initialCreateSubject = params.get('subject') || undefined
+
+  useEffect(() => {
+    pruneOtherUsersQuizRecoveries(serverKey, user.id)
+    setTerminalTask(null)
+    setRecoverTaskId(null)
+    setRecoveryRevision((v) => v + 1)
+  }, [serverKey, user.id])
+
+  const matchedTerminalTask =
+    taskId && terminalTask && terminalTask.task_id === taskId ? terminalTask : null
+  const recoverableStatus = isRecoverableTaskFailure(matchedTerminalTask, user.id)
+
+  const activeRecovery = useMemo(() => {
+    if (!taskId || !recoverableStatus) return null
+    return loadQuizRecovery({ serverKey, userId: user.id, taskId })
+  }, [serverKey, user.id, taskId, recoverableStatus, recoveryRevision])
+
+  const modalRecovery = useMemo(() => {
+    if (create?.id !== 'ai' || !recoverTaskId || recoverTaskId !== taskId || !recoverableStatus) {
+      return undefined
+    }
+    const record = loadQuizRecovery({ serverKey, userId: user.id, taskId: recoverTaskId })
+    if (!record) return undefined
+    return {
+      draft: record.draft,
+      status: recoverableStatus,
+      errorMessage: matchedTerminalTask?.error_msg,
+    }
+  }, [
+    create?.id,
+    recoverTaskId,
+    taskId,
+    recoverableStatus,
+    serverKey,
+    user.id,
+    matchedTerminalTask?.error_msg,
+    recoveryRevision,
+  ])
 
   const { data, error, reload, loading } = useLoad(
     async () =>
@@ -73,27 +125,57 @@ export default function Studio() {
   }, [data, searchQuery, provinceName])
 
   function buildParams(overrides: Record<string, string | undefined>) {
-    const merged: Record<string, string> = {}
-    const baseProvince = overrides.province !== undefined ? overrides.province : province
-    const baseStatus = overrides.status !== undefined ? overrides.status : status
-    const baseTask = 'task' in overrides ? overrides.task : taskId ?? undefined
-    const baseQuiz = overrides.quiz
-    const baseCreate = overrides.create
-
-    if (baseProvince && baseProvince !== 'ALL') merged.province = baseProvince
-    if (baseStatus) merged.status = baseStatus
-    if (baseTask) merged.task = baseTask
-    if (baseQuiz) merged.quiz = baseQuiz
-    if (baseCreate) merged.create = baseCreate
-    return merged
+    return buildStudioSearchParams({ province, status, taskId }, overrides)
   }
 
   function edit(id: number) {
+    setRecoverTaskId(null)
     setParams(buildParams({ quiz: String(id), create: undefined }))
   }
 
   function list() {
+    setRecoverTaskId(null)
     setParams(buildParams({ quiz: undefined, create: undefined, task: undefined }))
+  }
+
+  function closeCreateModal() {
+    setRecoverTaskId(null)
+    setParams(buildParams({ create: undefined }), { replace: true })
+  }
+
+  function dismissTaskPanel(showDiscardNotice = false) {
+    if (taskId) {
+      clearQuizRecovery({ serverKey, userId: user.id, taskId })
+      setRecoveryRevision((v) => v + 1)
+    }
+    setTerminalTask(null)
+    setRecoverTaskId(null)
+    setParams(buildParams({ task: undefined }), { replace: true })
+    if (showDiscardNotice) {
+      notify('已清理本次暂存的出题参数')
+    }
+  }
+
+  function handleRestoreFromTask() {
+    if (!taskId || !activeRecovery) return
+    setRecoverTaskId(taskId)
+    setParams(buildParams({ create: 'ai' }), { replace: true })
+  }
+
+  function handleTaskQueued(newTaskId: string, draft: QuizRecoveryDraft) {
+    const previousTaskIds = new Set<string>()
+    if (recoverTaskId) previousTaskIds.add(recoverTaskId)
+    if (taskId && recoverableStatus) previousTaskIds.add(taskId)
+    for (const oldId of previousTaskIds) {
+      if (oldId !== newTaskId) {
+        clearQuizRecovery({ serverKey, userId: user.id, taskId: oldId })
+      }
+    }
+    saveQuizRecovery({ serverKey, userId: user.id, taskId: newTaskId }, draft)
+    setTerminalTask(null)
+    setRecoverTaskId(null)
+    setRecoveryRevision((v) => v + 1)
+    setParams(buildParams({ task: newTaskId, create: undefined }), { replace: true })
   }
 
   async function handleWithdrawQuiz(item: QuizSummaryOut) {
@@ -200,7 +282,10 @@ export default function Studio() {
             variant="primary"
             size="sm"
             iconLeft={<Bot size={15} />}
-            onClick={() => setParams(buildParams({ create: 'ai' }))}
+            onClick={() => {
+              setRecoverTaskId(null)
+              setParams(buildParams({ create: 'ai' }))
+            }}
           >
             AI 出题
           </TactileButton>
@@ -216,26 +301,56 @@ export default function Studio() {
             <TactileButton
               variant="ghost"
               size="xs"
-              onClick={() => setParams(buildParams({ task: '' }))}
-              aria-label="隐藏出题进度"
-              title="隐藏后仍可在任务中心查看"
+              onClick={() => dismissTaskPanel(false)}
+              aria-label={recoverableStatus ? '关闭任务卡片并清理暂存' : '隐藏出题进度'}
+              title={
+                recoverableStatus
+                  ? '关闭任务卡片并清理暂存参数'
+                  : '隐藏后仍可在任务中心查看'
+              }
             >
               <X size={15} />
             </TactileButton>
           </div>
           <div className="tw-panel__body">
-            <TaskProgress
-              id={taskId}
-              onSuccess={(task) => {
-                const id = Number(task.result?.quiz_id)
-                if (id) {
-                  notify('已生成试卷草稿，请核对题目后发布')
-                  setParams(buildParams({ quiz: String(id), task: undefined }), { replace: true })
-                } else {
-                  reload()
-                }
-              }}
-            />
+            <div className="tw-task-stack">
+              <TaskProgress
+                id={taskId}
+                onSuccess={(task) => {
+                  clearQuizRecovery({
+                    serverKey,
+                    userId: user.id,
+                    taskId: task.task_id || taskId,
+                  })
+                  setTerminalTask(null)
+                  setRecoverTaskId(null)
+                  setRecoveryRevision((v) => v + 1)
+                  const id = Number(task.result?.quiz_id)
+                  if (id) {
+                    notify('已生成试卷草稿，请核对题目后发布')
+                    setParams(buildParams({ quiz: String(id), task: undefined }), { replace: true })
+                  } else {
+                    reload()
+                    setParams(buildParams({ task: undefined }), { replace: true })
+                  }
+                }}
+                onFailure={(task) => {
+                  if (isRecoverableTaskFailure(task, user.id)) {
+                    setTerminalTask(task)
+                    setRecoveryRevision((v) => v + 1)
+                  }
+                }}
+              />
+              {recoverableStatus && activeRecovery && (
+                <QuizRecoveryBar
+                  status={recoverableStatus}
+                  draft={activeRecovery.draft}
+                  provinceLabel={provinceName(activeRecovery.draft.province_code)}
+                  onRestore={handleRestoreFromTask}
+                  onDiscard={() => dismissTaskPanel(true)}
+                />
+              )}
+            </div>
           </div>
         </section>
       )}
@@ -392,12 +507,19 @@ export default function Studio() {
 
       {create && (
         <CreateQuiz
+          key={
+            modalRecovery
+              ? `recover:${recoverTaskId}`
+              : `create:${create.id}:${initialCreateResourceId ?? ''}:${initialCreateSubject ?? ''}`
+          }
           initial={create.id}
-          initialResourceId={initialCreateResourceId}
-          initialSubject={initialCreateSubject}
-          close={list}
-          queued={(task) => setParams(buildParams({ task, create: undefined }), { replace: true })}
+          initialResourceId={modalRecovery ? undefined : initialCreateResourceId}
+          initialSubject={modalRecovery ? undefined : initialCreateSubject}
+          recovery={modalRecovery}
+          close={closeCreateModal}
+          queued={handleTaskQueued}
           created={(id, createdStatus) => {
+            setRecoverTaskId(null)
             notify(createdStatus === 'published' ? '试卷已导入并立即发布' : '试卷草稿已创建')
             setParams(buildParams({ quiz: String(id), create: undefined }), { replace: true })
           }}

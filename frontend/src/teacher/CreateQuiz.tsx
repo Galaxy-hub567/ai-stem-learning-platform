@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   FileUp,
   MessageSquareText,
+  RotateCcw,
   WandSparkles,
 } from 'lucide-react'
 import { api, download, errorMessage } from '../api'
@@ -27,6 +28,12 @@ import type {
   ResourceSummaryOut,
 } from '../types'
 import { Difficulty, Field, GradeSelect, Provinces, Subjects, useAction } from './shared'
+import {
+  normalizeRecoveryDraft,
+  type QuizRecoveryDraft,
+  type RecoveryTaskStatus,
+} from './quizRecovery'
+import './quizRecovery.css'
 
 type ChapterItem = {
   id: number
@@ -45,42 +52,65 @@ export const methods = [
 
 type Method = (typeof methods)[number]['id']
 
+export interface CreateQuizRecovery {
+  draft: QuizRecoveryDraft
+  status: RecoveryTaskStatus
+  errorMessage?: string | null
+}
+
 interface Props {
   initial: Method
   initialResourceId?: number
   initialSubject?: string
+  recovery?: CreateQuizRecovery
   close: () => void
   created: (id: number, status?: string) => void
-  queued: (id: string) => void
+  queued: (id: string, draft: QuizRecoveryDraft) => void
 }
 
 export default function CreateQuiz({
   initial,
   initialResourceId,
   initialSubject,
+  recovery,
   close,
   created,
   queued,
 }: Props) {
-  const [copied, setCopied] = useState(false)
-  const [mode, setMode] = useState<Method>(initial)
-  const [title, setTitle] = useState('')
-  const [subject, setSubject] = useState(() =>
-    initialSubject && ['math', 'physics', 'chemistry'].includes(initialSubject)
-      ? initialSubject
-      : 'math',
+  const recoveredDraft = recovery?.draft
+  const [isRecovered, setIsRecovered] = useState(Boolean(recoveredDraft))
+  const [recoveredResourceTitle, setRecoveredResourceTitle] = useState(
+    () => recoveredDraft?.resource_title ?? '',
   )
-  const [province, setProvince] = useState('ALL')
+  const [copied, setCopied] = useState(false)
+  const [mode, setMode] = useState<Method>(recoveredDraft ? 'ai' : initial)
+  const [title, setTitle] = useState(() => recoveredDraft?.title ?? '')
+  const [subject, setSubject] = useState(() =>
+    recoveredDraft
+      ? recoveredDraft.subject
+      : initialSubject && ['math', 'physics', 'chemistry'].includes(initialSubject)
+        ? initialSubject
+        : 'math',
+  )
+  const [province, setProvince] = useState(() => recoveredDraft?.province_code || 'ALL')
   const [resource, setResource] = useState<number | undefined>(() =>
-    initialResourceId && initialResourceId > 0 ? initialResourceId : undefined,
+    recoveredDraft
+      ? (recoveredDraft.resource_id ?? undefined)
+      : initialResourceId && initialResourceId > 0
+        ? initialResourceId
+        : undefined,
   )
   const [manualCopy, setManualCopy] = useState(false)
-  const [topic, setTopic] = useState('')
-  const [focus, setFocus] = useState('')
-  const [mcq, setMcq] = useState('3')
-  const [short, setShort] = useState('1')
-  const [difficulty, setDifficulty] = useState(2)
-  const [version, setVersion] = useState<'v1' | 'v2'>('v2')
+  const [topic, setTopic] = useState(() => recoveredDraft?.topic_text ?? '')
+  const [focus, setFocus] = useState(() => recoveredDraft?.knowledge_focus ?? '')
+  const [mcq, setMcq] = useState(() =>
+    recoveredDraft ? String(recoveredDraft.mcq_count) : '3',
+  )
+  const [short, setShort] = useState(() =>
+    recoveredDraft ? String(recoveredDraft.short_count) : '1',
+  )
+  const [difficulty, setDifficulty] = useState(() => recoveredDraft?.difficulty ?? 2)
+  const [version, setVersion] = useState<'v1' | 'v2'>(() => recoveredDraft?.prompt_version ?? 'v2')
   const [prompt, setPrompt] = useState('')
   const [raw, setRaw] = useState('')
 
@@ -144,7 +174,17 @@ export default function CreateQuiz({
         keywords: ['主题', '正文', '自定义'],
       },
     ]
-    for (const r of materials.data ?? []) {
+    const loaded = materials.data ?? []
+    if (resource && materials.loading && !loaded.some((r) => r.id === resource)) {
+      list.push({
+        value: String(resource),
+        label: plainMathLabel(recoveredResourceTitle || `已选教学资料 #${resource}`),
+        group: '上次已选教学资源',
+        hint: '正在同步资料列表…',
+        keywords: [recoveredResourceTitle],
+      })
+    }
+    for (const r of loaded) {
       list.push({
         value: String(r.id),
         label: plainMathLabel(r.title),
@@ -154,7 +194,32 @@ export default function CreateQuiz({
       })
     }
     return list
-  }, [materials.data])
+  }, [materials.data, materials.loading, resource, recoveredResourceTitle])
+
+  const missingSelectedResource = Boolean(
+    resource &&
+      !materials.loading &&
+      !materials.error &&
+      materials.data &&
+      !materials.data.some((r) => r.id === resource),
+  )
+
+  function resetRecoveredForm() {
+    setIsRecovered(false)
+    setRecoveredResourceTitle('')
+    setTitle('')
+    setSubject('math')
+    setProvince('ALL')
+    setResource(undefined)
+    setTopic('')
+    setFocus('')
+    setMcq('3')
+    setShort('1')
+    setDifficulty(2)
+    setVersion('v2')
+    clearPrompt()
+    setError('')
+  }
 
   const base = {
     title: title.trim(),
@@ -248,8 +313,39 @@ export default function CreateQuiz({
   async function submit() {
     if (mode === 'ai') {
       check()
+      const selectedResource = resource
+        ? (materials.data ?? []).find((r) => r.id === resource)
+        : undefined
       const { data } = await api.post<{ task_id: string }>('/api/quizzes/generate', generation)
-      queued(data.task_id)
+      const snapshot = normalizeRecoveryDraft({
+        title: base.title,
+        subject: base.subject,
+        province_code: base.province_code,
+        resource_id: resource ?? null,
+        resource_title: resource ? (selectedResource?.title ?? recoveredResourceTitle) : '',
+        topic_text: resource ? '' : topic.trim(),
+        knowledge_focus: focus.trim(),
+        mcq_count: +mcq,
+        short_count: +short,
+        difficulty,
+        prompt_version: version,
+      })
+      queued(
+        data.task_id,
+        snapshot ?? {
+          title: base.title,
+          subject: base.subject,
+          province_code: base.province_code,
+          resource_id: resource ?? null,
+          resource_title: resource ? (selectedResource?.title ?? recoveredResourceTitle) : '',
+          topic_text: resource ? '' : topic.trim(),
+          knowledge_focus: focus.trim(),
+          mcq_count: +mcq,
+          short_count: +short,
+          difficulty,
+          prompt_version: version,
+        },
+      )
       return
     }
     if (!base.title) throw new Error('请填写试卷标题。')
@@ -282,9 +378,13 @@ export default function CreateQuiz({
   }
 
   const submitLabel = busy
-    ? '处理中…'
+    ? mode === 'ai' && isRecovered
+      ? '重新提交中…'
+      : '处理中…'
     : mode === 'ai'
-      ? '开始生成'
+      ? isRecovered
+        ? '确认并重新生成'
+        : '开始生成'
       : mode === 'bulk'
         ? publishNow
           ? '解析导入并发布'
@@ -295,7 +395,7 @@ export default function CreateQuiz({
 
   const submitIcon =
     mode === 'ai' ? (
-      <Bot size={15} />
+      isRecovered ? <RotateCcw size={15} /> : <Bot size={15} />
     ) : mode === 'bulk' ? (
       <FileSpreadsheet size={15} />
     ) : mode === 'import' ? (
@@ -361,6 +461,34 @@ export default function CreateQuiz({
           />
         </div>
 
+        {mode === 'ai' && isRecovered && (
+          <div className="tw-recovery-modal-banner" role="status">
+            <div className="tw-recovery-modal-banner__copy">
+              <div className="tw-recovery-modal-banner__title">
+                <RotateCcw size={14} aria-hidden="true" />
+                <span>
+                  {recovery?.status === 'cancelled'
+                    ? '已恢复上次取消任务的出题参数'
+                    : '已恢复上次失败任务的出题参数'}
+                </span>
+              </div>
+              <span>
+                标题、材料、学科、考区、难度与题量已自动回填；请核对后点击「确认并重新生成」，系统不会自动重试。
+              </span>
+            </div>
+            <div className="tw-recovery-modal-banner__actions">
+              <TactileButton
+                variant="ghost"
+                size="xs"
+                disabled={busy}
+                onClick={resetRecoveredForm}
+              >
+                清空恢复内容
+              </TactileButton>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[2fr_1fr_1fr]">
           <Field label="试卷标题">
             <input
@@ -383,6 +511,7 @@ export default function CreateQuiz({
               change={(s) => {
                 setSubject(s)
                 setResource(undefined)
+                setRecoveredResourceTitle('')
                 setBulkChapterId('')
                 clearPrompt()
               }}
@@ -541,7 +670,14 @@ export default function CreateQuiz({
                   ariaLabel="选择出题材料"
                   value={resource ? String(resource) : ''}
                   onChange={(nextVal) => {
-                    setResource(nextVal ? Number(nextVal) : undefined)
+                    const nextId = nextVal ? Number(nextVal) : undefined
+                    setResource(nextId)
+                    if (!nextId) {
+                      setRecoveredResourceTitle('')
+                    } else {
+                      const found = (materials.data ?? []).find((r) => r.id === nextId)
+                      if (found) setRecoveredResourceTitle(found.title)
+                    }
                     clearPrompt()
                   }}
                   options={resourceOptions}
@@ -552,6 +688,12 @@ export default function CreateQuiz({
               </Field>
 
               {materials.error && <ErrorNotice error={materials.error} retry={materials.reload} />}
+
+              {missingSelectedResource && (
+                <div className="tw-callout tw-callout--vermilion" role="alert">
+                  原选教学资料当前不在本学科资料库中（可能已删除或修改学科），请重新选择教学资料，或切换为「直接输入出题主题或材料正文」。
+                </div>
+              )}
 
               {!resource && (
                 <textarea

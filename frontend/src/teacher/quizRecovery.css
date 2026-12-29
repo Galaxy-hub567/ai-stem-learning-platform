@@ -1,0 +1,218 @@
+/* ==========================================================================
+   Quiz Generation Failure Recovery — Scoped Editorial Styles (Paper + Night Lamp)
+   ========================================================================== */
+
+.tw-task-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tw-recovery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--brass) 34%, var(--line));
+  border-left: 3px solid var(--brass);
+  background: color-mix(in srgb, var(--brass-soft) 55%, var(--surface));
+  min-width: 0;
+}
+
+.tw-recovery-card--failed {
+  border-color: color-mix(in srgb, var(--vermilion) 30%, var(--line));
+  border-left-color: var(--vermilion);
+  background: color-mix(in srgb, var(--vermilion-soft) 45%, var(--surface));
+}
+
+.tw-recovery-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.tw-recovery-card__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.tw-recovery-card__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.4;
+}
+
+.tw-recovery-card__title-icon {
+  color: var(--brass-text);
+  flex-shrink: 0;
+}
+
+.tw-recovery-card--failed .tw-recovery-card__title-icon {
+  color: var(--vermilion-text);
+}
+
+.tw-recovery-card__desc {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.tw-recovery-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.tw-recovery-summary__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tw-recovery-summary__item--full {
+  grid-column: 1 / -1;
+}
+
+.tw-recovery-summary__label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.tw-recovery-summary__value {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.tw-recovery-summary__preview {
+  display: block;
+  width: 100%;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tw-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+/* Modal in-form recovery callout */
+.tw-recovery-modal-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--brass) 34%, var(--line));
+  border-left: 3px solid var(--brass);
+  background: var(--brass-soft);
+  color: var(--ink-2);
+  font-size: var(--text-caption);
+  line-height: 1.6;
+  min-width: 0;
+}
+
+.tw-recovery-modal-banner__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.tw-recovery-modal-banner__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.tw-recovery-modal-banner__actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+@container teacher (max-width: 560px) {
+  .tw-recovery-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .tw-recovery-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tw-recovery-actions .orrery-btn {
+    width: 100%;
+    min-height: 40px;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 639px) {
+  .tw-recovery-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tw-recovery-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tw-recovery-actions .orrery-btn {
+    width: 100%;
+    min-height: 40px;
+    justify-content: center;
+  }
+
+  .tw-recovery-modal-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tw-recovery-modal-banner__copy {
+    flex: 0 0 auto;
+  }
+
+  .tw-recovery-modal-banner__actions {
+    justify-content: flex-start;
+  }
+}
