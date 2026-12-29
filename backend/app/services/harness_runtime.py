@@ -16,6 +16,8 @@ import json
 import random
 import re
 import threading
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from sqlalchemy import update
@@ -479,6 +481,68 @@ def _fetch_turns(db: Session, session_id: int) -> list[LearningTurn]:
     )
 
 
+_OPENING_FAILURES = {"unconfigured", "llm_error"}
+_opening_lock = threading.Lock()
+_openings: dict[tuple[Any, int], threading.Event] = {}
+
+
+def _next_session_version(prev: datetime) -> datetime:
+    """Guarantee a strictly newer version timestamp even within the same OS clock tick."""
+    now = utc_now()
+    if prev.tzinfo is None:
+        now = now.replace(tzinfo=None)
+    if now <= prev:
+        now = prev + timedelta(microseconds=1)
+    return now
+
+
+def _begin_opening_publish(db: Session) -> None:
+    """Start a fresh short write transaction serialized across processes."""
+    db.rollback()
+    if db.get_bind().dialect.name == "sqlite":
+        conn = db.connection()
+        if not conn.connection.driver_connection.in_transaction:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+@contextmanager
+def _opening_attempt(db: Session, session_id: int, cancel_event: Optional[threading.Event]):
+    """Coalesce overlapping /respond and /stream calls without holding a DB write lock over the model."""
+    key = (db.get_bind(), session_id)
+    done = threading.Event()
+    with _opening_lock:
+        active = _openings.setdefault(key, done)
+    if active is not done:
+        db.rollback()  # release the connection while the other request generates
+        while not active.wait(0.25):
+            if cancel_event is not None and cancel_event.is_set():
+                break
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        with _opening_lock:
+            _openings.pop(key)
+            done.set()
+
+
+def _can_generate_opening(db: Session, ls: LearningSession, turns: list[LearningTurn]) -> bool:
+    """Only a deferred question or that question plus a single failed opening is eligible."""
+    if ls.phase not in {"probing", "teaching"} or ls.current_node_id or ls.extracted_at:
+        return False
+    plan = _safe_json(ls.plan_json, None)
+    if not isinstance(plan, dict) or plan.get("nodes") or plan.get("edges") or plan.get("share_source"):
+        return False
+    if len(turns) not in {1, 2} or turns[0].role != "user":
+        return False
+    if len(turns) == 2:
+        reply = turns[1]
+        if reply.role != "assistant" or reply.mode not in _OPENING_FAILURES or reply.widget_json:
+            return False
+    return db.exec(select(LearningEvidence.id).where(LearningEvidence.session_id == ls.id)).first() is None
+
+
 def execute_harness_turn(
     db: Session,
     *,
@@ -517,64 +581,18 @@ def execute_harness_turn(
             usage.add_completion(str(payload["delta"]))
         active_bus.emit(ev_type, payload)
 
-    ls = db.get(LearningSession, session_id)
-    if not ls or ls.user_id != user_id:
-        raise ValueError("学习会话不存在")
-    if vault_pin:
-        ls.pinned_vault_item_id, ls.pinned_vault_chunk_id = vault_pin
-
-    prov = db.get(ProvinceProfile, province_code)
-    prov_name = prov.name if prov else province_code
-
-    plan = _safe_json(ls.plan_json, {"nodes": [], "edges": []})
-    nodes = plan.get("nodes") or []
-    cur_idx = next((i for i, n in enumerate(nodes) if n.get("id") == ls.current_node_id), 0)
-    current_node = nodes[cur_idx] if nodes else {"id": "n1", "title": ls.title, "status": "current"}
-    # Shared lessons use short stage labels. Evidence belongs to the scientific topic.
-    if plan.get("share_source"):
-        current_node = {**current_node, "title": ls.title}
-    next_node = nodes[cur_idx + 1] if cur_idx + 1 < len(nodes) else None
-
-    query_text = " ".join(p for p in [ls.title, current_node.get("title", ""), message, observation_summary] if p)
-    enabled = ls.use_personal_vault if use_personal_vault is None else use_personal_vault
-    if initial_run and ls.use_personal_vault is False:
-        enabled = False
-    if initial_run:
-        opening = db.exec(select(LearningTurn).where(
-            LearningTurn.session_id == session_id, LearningTurn.role == "user",
-        ).order_by(LearningTurn.id)).first()
-        if opening:
-            query_text = opening.content_md + " " + query_text
-    if answer:
-        query_text += " " + str(answer.get("text") or answer.get("thinking") or "")
-    personal = build_personal_context(
-        db, user_id=user_id, session_id=session_id, subject=ls.subject, query=query_text, enabled=enabled,
-        pinned_vault_item_id=ls.pinned_vault_item_id, pinned_vault_chunk_id=ls.pinned_vault_chunk_id,
-    )
-    if personal.province_code:
-        target = db.get(ProvinceProfile, personal.province_code)
-        if target:
-            prov_name = target.name
-    if personal.prompt:
-        usage.add_prompt(personal.prompt)
-        usage.record_tool("personal_vault")
-    excerpt, citations = load_grounded_textbook_context(
-        db,
-        user_id=user_id,
-        textbook_id=ls.textbook_id,
-        chapter_index=ls.chapter_index,
-        query=query_text,
-    )
-    if citations:
-        usage.record_tool("textbook_chunk_retriever")
-        emit("status", {
-            "stage": "grounding",
-            "label": f"已检索教材 {len(citations)} 个关联片段（含页码溯源）",
-            "detail": ", ".join(c["page_hint"] for c in citations[:4]),
-        })
-
     def _cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
+
+    def _finish_opening():
+        current = db.get(LearningSession, session_id, populate_existing=True)
+        if not current or current.user_id != user_id:
+            raise ValueError("学习会话不存在")
+        snap = usage.snapshot()
+        emit("usage", snap)
+        out = serialize_session(db, current, _fetch_turns(db, session_id))
+        emit("session", out)
+        return out, snap
 
     def _commit_generated() -> bool:
         # Each delivered stage survives a disconnect. Discard only the unfinished stage.
@@ -584,23 +602,27 @@ def execute_harness_turn(
         db.commit()
         return True
 
-    def _commit_reply(candidate=None):
+    def _commit_reply(candidate=None, personal_ctx=None):
         reply = next(t for t in db.new if isinstance(t, LearningTurn) and t.role == "assistant")
         db.flush()
-        persist_citations(db, user_id, reply, personal)
+        if personal_ctx is not None and reply.mode not in _OPENING_FAILURES:
+            persist_citations(db, user_id, reply, personal_ctx)
         if not _commit_generated():
-            return
+            return False
         refs = citations_for(db, user_id, [reply.id]).get(reply.id, [])
         if refs:
             emit("citations", {"turn_id": reply.id, "citations": refs})
         if candidate:
             emit("memory_candidates", {"candidates": [json.loads(json.dumps(memory_out(candidate), default=str))]})
+        return True
 
-    def _emit_session_now() -> None:
-        emit("session", serialize_session(db, ls, _fetch_turns(db, session_id)))
+    def _emit_session_now(target_session: LearningSession) -> None:
+        emit("session", serialize_session(db, target_session, _fetch_turns(db, session_id)))
 
     def _attach_demo_or_native(
         *,
+        target_session: LearningSession,
+        fallback_node_title: str,
         title: str,
         brief: str,
         explanation_md: str,
@@ -610,7 +632,9 @@ def execute_harness_turn(
         if _cancelled():
             return
         use_native_math = should_use_native_mafs(
-            ls.subject, f"{ls.title} {title} {brief}", explicit_native=request_native_lab and ls.subject == "math"
+            target_session.subject,
+            f"{target_session.title} {title} {brief}",
+            explicit_native=request_native_lab and target_session.subject == "math",
         )
         if use_native_math:
             emit("status", {
@@ -619,9 +643,9 @@ def execute_harness_turn(
                 "detail": title,
             })
             scene_w = materialize_native_math_scene(
-                topic=ls.title,
-                brief=brief or ls.title,
-                node_title=title or current_node["title"],
+                topic=target_session.title,
+                brief=brief or target_session.title,
+                node_title=title or fallback_node_title,
                 usage=usage,
             )
             ver = scene_w["scene"].get("verification") or {}
@@ -641,7 +665,9 @@ def execute_harness_turn(
             return
 
         use_native_phys = should_use_native_physics(
-            ls.subject, f"{ls.title} {title} {brief}", explicit_native=request_native_lab and ls.subject == "physics"
+            target_session.subject,
+            f"{target_session.title} {title} {brief}",
+            explicit_native=request_native_lab and target_session.subject == "physics",
         )
         if use_native_phys:
             emit("status", {
@@ -650,9 +676,9 @@ def execute_harness_turn(
                 "detail": title,
             })
             phys_w = materialize_native_physics_scene(
-                topic=ls.title,
-                brief=brief or ls.title,
-                node_title=title or current_node["title"],
+                topic=target_session.title,
+                brief=brief or target_session.title,
+                node_title=title or fallback_node_title,
                 usage=usage,
             )
             ver = phys_w["scene"].get("verification") or {}
@@ -672,7 +698,9 @@ def execute_harness_turn(
             return
 
         use_native_chem = should_use_native_chemistry(
-            ls.subject, f"{ls.title} {title} {brief}", explicit_native=request_native_lab and ls.subject == "chemistry"
+            target_session.subject,
+            f"{target_session.title} {title} {brief}",
+            explicit_native=request_native_lab and target_session.subject == "chemistry",
         )
         if use_native_chem:
             emit("status", {
@@ -681,9 +709,9 @@ def execute_harness_turn(
                 "detail": title,
             })
             chem_w = materialize_native_chemistry_scene(
-                topic=ls.title,
-                brief=brief or ls.title,
-                node_title=title or current_node["title"],
+                topic=target_session.title,
+                brief=brief or target_session.title,
+                node_title=title or fallback_node_title,
                 usage=usage,
             )
             ver = chem_w["scene"].get("verification") or {}
@@ -708,14 +736,14 @@ def execute_harness_turn(
         emit("status", {
             "stage": "demo",
             "label": "正在准备交互演示…",
-            "detail": title or ls.title,
+            "detail": title or target_session.title,
         })
         try:
             demo_w = materialize_demo_widget(
                 cfg,
-                subject=ls.subject,
-                title=title or ls.title,
-                brief=brief or ls.title,
+                subject=target_session.subject,
+                title=title or target_session.title,
+                brief=brief or target_session.title,
                 explanation_md=explanation_md,
                 allow_offline_fallback=allow_offline_fallback,
                 image_data_url=img_url,
@@ -744,150 +772,193 @@ def execute_harness_turn(
             )
         _commit_generated()
 
-    # ── CASE A: Initial Deferred Run (opened via defer_run=True) ──
+    ls = db.get(LearningSession, session_id, populate_existing=initial_run)
+    if not ls or ls.user_id != user_id:
+        raise ValueError("学习会话不存在")
+
+    # ── CASE A: Deferred opening or explicit recovery of the same opening ──
     if initial_run:
-        existing_turns = _fetch_turns(db, session_id)
-        if any(t.role in {"assistant", "demo_artifact"} for t in existing_turns):
-            snap = usage.snapshot()
-            emit("usage", snap)
-            _emit_session_now()
-            return serialize_session(db, ls, existing_turns), snap
+        opening_turns = _fetch_turns(db, session_id)
+        if _cancelled() or not _can_generate_opening(db, ls, opening_turns):
+            return _finish_opening()
+        with _opening_attempt(db, session_id, cancel_event) as leader:
+            if not leader or _cancelled():
+                return _finish_opening()
+            ls = db.get(LearningSession, session_id, populate_existing=True)
+            if not ls or ls.user_id != user_id:
+                raise ValueError("学习会话不存在")
+            opening_turns = _fetch_turns(db, session_id)
+            if _cancelled() or not _can_generate_opening(db, ls, opening_turns):
+                return _finish_opening()
 
-        opening_turn = existing_turns[0] if existing_turns else None
-        opening_text = (opening_turn.content_md if opening_turn else ls.title) or ls.title
-        opening_img = image_data_url
-        if not opening_img and opening_turn and opening_turn.widget_json:
-            ow = _safe_json(opening_turn.widget_json, {})
-            if isinstance(ow, dict) and ow.get("kind") == "user_image":
-                opening_img = ow.get("image_data_url")
-        usage.add_prompt(opening_text + excerpt)
+            opening_version = ls.updated_at
+            opening_ids = [t.id for t in opening_turns]
+            opening = opening_turns[0]
+            if len(opening_turns) == 2:
+                # Recovery is always an online attempt using the original attachment.
+                allow_offline_fallback = False
+                vault_pin = None
+                image_data_url = None
+            request_native_lab = False
 
-        casual_opening = is_greeting_or_casual(opening_text) and not opening_img and not ls.textbook_id
-        explicit_structured = wants_structured_plan_or_quiz(opening_text)
+            ls_title = ls.title
+            ls_subject = ls.subject
+            ls_phase = ls.phase
+            ls_textbook_id = ls.textbook_id
+            ls_chapter_index = ls.chapter_index
+            opening_text = opening.content_md or ls_title
+            attachment = _safe_json(opening.widget_json, {})
+            opening_img = image_data_url
+            if isinstance(attachment, dict) and attachment.get("kind") == "user_image":
+                opening_img = attachment.get("image_data_url")
 
-        if ls.phase == "teaching" or casual_opening:
-            inline_widget = None
-            if casual_opening:
-                ls.phase = "teaching"
-                db.add(ls)
-            if explicit_structured and not casual_opening:
+            prov = db.get(ProvinceProfile, province_code)
+            prov_name = prov.name if prov else province_code
+
+            enabled = ls.use_personal_vault if use_personal_vault is None else use_personal_vault
+            if ls.use_personal_vault is False:
+                enabled = False
+            query_text = f"{opening_text} {ls_title}".strip()
+            personal = build_personal_context(
+                db, user_id=user_id, session_id=session_id, subject=ls_subject, query=query_text, enabled=enabled,
+                pinned_vault_item_id=vault_pin[0] if vault_pin else ls.pinned_vault_item_id,
+                pinned_vault_chunk_id=vault_pin[1] if vault_pin else ls.pinned_vault_chunk_id,
+            )
+            if personal.province_code:
+                target = db.get(ProvinceProfile, personal.province_code)
+                if target:
+                    prov_name = target.name
+            if personal.prompt:
+                usage.add_prompt(personal.prompt)
+                usage.record_tool("personal_vault")
+            excerpt, citations = load_grounded_textbook_context(
+                db,
+                user_id=user_id,
+                textbook_id=ls_textbook_id,
+                chapter_index=ls_chapter_index,
+                query=query_text,
+            )
+            if citations:
+                usage.record_tool("textbook_chunk_retriever")
                 emit("status", {
-                    "stage": "plan",
-                    "label": f"正在{'识图并' if opening_img else ''}规划学习路线与第 1 步精讲…",
-                    "detail": opening_text[:60],
+                    "stage": "grounding",
+                    "label": f"已检索教材 {len(citations)} 个关联片段（含页码溯源）",
+                    "detail": ", ".join(c["page_hint"] for c in citations[:4]),
                 })
+
+            if _cancelled():
+                db.rollback()
+                return _finish_opening()
+            # Release any read transaction/connection before the potentially long model call.
+            db.rollback()
+
+            usage.add_prompt(opening_text + excerpt)
+            casual = is_greeting_or_casual(opening_text) and not opening_img and not ls_textbook_id
+            probing = ls_phase == "probing" and not casual
+            structured = not probing and not casual and wants_structured_plan_or_quiz(opening_text)
+            stage, action = (
+                ("probe", "准备一道预测题") if probing else
+                ("plan", "规划学习路线与第 1 步精讲") if structured else
+                ("thinking", "准备回复")
+            )
+            emit("status", {
+                "stage": stage,
+                "label": f"正在{'识图并' if opening_img else ''}{action}…",
+                "detail": opening_text[:60],
+            })
+            options = dict(
+                subject=ls_subject, prov_name=prov_name, source_excerpt=excerpt,
+                personal_context=personal.prompt, image_data_url=opening_img,
+                allow_offline_fallback=allow_offline_fallback, on_event=emit, cancel_event=cancel_event,
+            )
+            new_plan = {"nodes": [], "edges": []}
+            widget = inline_widget = demo_brief = None
+            if probing:
+                if cfg.source == "unconfigured":
+                    options["on_event"] = None
+                lesson_md, widget, mode = generate_prober_opening(cfg, topic=opening_text, **options)
+                if mode == "demo_engine":
+                    lesson_md = "先凭直觉选一个答案。你是根据哪个条件作出判断的？"
+            elif structured:
                 new_plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
-                    cfg,
-                    topic=opening_text,
-                    subject=ls.subject,
-                    prov_name=prov_name,
-                    probe_summary="学生请求系统规划与分步精讲",
-                    source_excerpt=excerpt,
-                    personal_context=personal.prompt,
-                    image_data_url=opening_img,
-                    allow_offline_fallback=allow_offline_fallback,
-                    on_event=emit,
+                    cfg, topic=opening_text, probe_summary="学生请求系统规划与分步精讲", **options
                 )
-                usage.add_completion(lesson_md)
-                if mode in {"unconfigured", "llm_error"} or not new_plan.get("nodes"):
-                    ls.plan_json = json.dumps({"nodes": [], "edges": []}, ensure_ascii=False)
-                    demo_brief = None
-                    ls.updated_at = utc_now()
-                    db.add(ls)
-                    db.add(
-                        LearningTurn(
-                            session_id=session_id,
-                            role="assistant",
-                            phase="teaching",
-                            content_md=lesson_md,
-                            widget_json="",
-                            usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
-                            mode=mode,
-                        )
-                    )
-                    _commit_reply()
-                    _emit_session_now()
-                else:
-                    ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
-                    first_node = new_plan["nodes"][0]
-                    ls.current_node_id = first_node["id"]
-                    widget = _bind_widget_node(
-                        widget,
-                        node_id=first_node["id"],
-                        node_title=first_node.get("title") or ls.title,
-                        shuffle_options=(mode == "demo_engine"),
-                    )
-                    ls.updated_at = utc_now()
-                    db.add(ls)
-                    db.add(
-                        LearningTurn(
-                            session_id=session_id,
-                            role="assistant",
-                            phase="teaching",
-                            content_md=lesson_md,
-                            widget_json=json.dumps(widget, ensure_ascii=False) if widget else "",
-                            usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
-                            mode=mode,
-                        )
-                    )
-                    _commit_reply()
-                    _emit_session_now()
             else:
-                emit("status", {
-                    "stage": "thinking",
-                    "label": f"正在{'识图并' if opening_img else ''}准备回复…",
-                    "detail": opening_text[:60],
-                })
                 lesson_md, mode, inline_widget = generate_direct_agent_reply(
-                    cfg,
-                    subject=ls.subject,
-                    prov_name=prov_name,
-                    user_message=opening_text,
-                    source_excerpt=excerpt,
-                    personal_context=personal.prompt,
-                    image_data_url=opening_img,
-                    allow_offline_fallback=allow_offline_fallback,
-                    on_event=emit,
-                    cancel_event=cancel_event,
+                    cfg, user_message=opening_text, **options
                 )
-                if _cancelled():
-                    return serialize_session(db, ls, _fetch_turns(db, session_id)), usage.snapshot()
-                demo_brief = None
-                usage.add_completion(lesson_md)
-                ls.plan_json = json.dumps({"nodes": [], "edges": []}, ensure_ascii=False)
-                ls.updated_at = utc_now()
-                db.add(ls)
-                db.add(
-                    LearningTurn(
-                        session_id=session_id,
-                        role="assistant",
-                        phase="teaching",
-                        content_md=lesson_md,
-                        widget_json="",
-                        usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
-                        mode=mode,
+
+            if _cancelled():
+                db.rollback()
+                return _finish_opening()
+
+            # Short, serialized conditional write guarantees a single publisher across processes.
+            try:
+                _begin_opening_publish(db)
+                claimed = db.execute(
+                    update(LearningSession).where(
+                        LearningSession.id == session_id,
+                        LearningSession.user_id == user_id,
+                        LearningSession.updated_at == opening_version,
+                    ).values(updated_at=_next_session_version(opening_version)).execution_options(
+                        synchronize_session=False
                     )
                 )
+                if claimed.rowcount != 1:
+                    db.rollback()
+                    return _finish_opening()
+                ls = db.get(LearningSession, session_id, populate_existing=True)
+                if not ls or ls.user_id != user_id:
+                    db.rollback()
+                    raise ValueError("学习会话不存在")
+                current = _fetch_turns(db, session_id)
+                if [t.id for t in current] != opening_ids or not _can_generate_opening(db, ls, current):
+                    db.rollback()
+                    return _finish_opening()
+
+                # Replace a notice only in the transaction that publishes the reply,
+                # plan, citations and inline artifact. Cancellation restores the notice atomically.
+                if len(current) == 2:
+                    db.delete(current[1])
+                if vault_pin:
+                    ls.pinned_vault_item_id, ls.pinned_vault_chunk_id = vault_pin
+                if mode in _OPENING_FAILURES:
+                    new_plan = {"nodes": [], "edges": []}
+                    widget = inline_widget = demo_brief = None
+                elif casual:
+                    ls.phase = "teaching"
+                ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
+                current_node = {"id": "n1", "title": ls.title, "status": "current"}
+                if new_plan["nodes"]:
+                    current_node = new_plan["nodes"][0]
+                    ls.current_node_id = current_node["id"]
+                widget = _bind_widget_node(
+                    widget, node_id=current_node["id"], node_title=current_node.get("title") or ls.title,
+                    shuffle_options=(mode == "demo_engine"),
+                )
+                usage.add_completion(lesson_md)
+                db.add(LearningTurn(
+                    session_id=session_id, role="assistant", phase=ls.phase, content_md=lesson_md,
+                    widget_json=json.dumps(widget, ensure_ascii=False) if widget else "",
+                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False), mode=mode,
+                ))
                 if inline_widget is not None:
                     usage.record_tool("inline-artifact")
-                    db.add(
-                        LearningTurn(
-                            session_id=session_id,
-                            role="demo_artifact",
-                            phase="teaching",
-                            content_md=f"已实时绘制交互作品：**{inline_widget['title']}**",
-                            widget_json=json.dumps(inline_widget, ensure_ascii=False),
-                            usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
-                            mode="inline_artifact",
-                        )
-                    )
-                _commit_reply()
-                _emit_session_now()
+                    db.add(LearningTurn(
+                        session_id=session_id, role="demo_artifact", phase=ls.phase,
+                        content_md=f"已实时绘制交互作品：**{inline_widget['title']}**",
+                        widget_json=json.dumps(inline_widget, ensure_ascii=False),
+                        usage_json=json.dumps(usage.snapshot(), ensure_ascii=False), mode="inline_artifact",
+                    ))
+                if not _commit_reply(personal_ctx=personal):
+                    return _finish_opening()
+            except Exception:
+                db.rollback()
+                raise
 
             if (
-                not casual_opening
-                and mode not in {"unconfigured", "llm_error"}
-                and (explicit_structured or inline_widget is None)
+                not _cancelled()
+                and not probing and not casual and mode not in _OPENING_FAILURES and inline_widget is None
                 and (
                     demo_brief
                     or should_use_native_mafs(ls.subject, opening_text)
@@ -895,59 +966,63 @@ def execute_harness_turn(
                     or should_use_native_chemistry(ls.subject, opening_text)
                 )
             ):
+                _emit_session_now(ls)
                 _attach_demo_or_native(
+                    target_session=ls,
+                    fallback_node_title=current_node.get("title") or ls.title,
                     title=(demo_brief or {}).get("title") or ls.title,
                     brief=(demo_brief or {}).get("brief") or opening_text,
                     explanation_md=lesson_md,
                     img_url=opening_img,
                     phase_name="teaching",
                 )
-        else:
-            emit("status", {
-                "stage": "probe",
-                "label": f"正在{'识图并' if opening_img else ''}准备一道预测题…",
-                "detail": opening_text[:60],
-            })
-            intro_md, probe_widget, mode = generate_prober_opening(
-                cfg,
-                topic=opening_text,
-                subject=ls.subject,
-                prov_name=prov_name,
-                source_excerpt=excerpt,
-                personal_context=personal.prompt,
-                image_data_url=opening_img,
-                allow_offline_fallback=allow_offline_fallback,
-                on_event=emit if cfg.source != "unconfigured" else None,
-            )
-            if mode == "demo_engine":
-                intro_md = "先凭直觉选一个答案。你是根据哪个条件作出判断的？"
-            if probe_widget is not None:
-                probe_widget = _bind_widget_node(
-                    probe_widget,
-                    node_id=str(current_node.get("id") or "baseline"),
-                    node_title=str(current_node.get("title") or ls.title),
-                    shuffle_options=(mode == "demo_engine"),
-                )
-            usage.add_completion(intro_md)
-            db.add(
-                LearningTurn(
-                    session_id=session_id,
-                    role="assistant",
-                    phase="probing",
-                    content_md=intro_md,
-                    widget_json=json.dumps(probe_widget, ensure_ascii=False) if probe_widget else "",
-                    usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
-                    mode=mode,
-                )
-            )
-            _commit_reply()
+            return _finish_opening()
 
-        final_turns = _fetch_turns(db, session_id)
-        snap = usage.snapshot()
-        emit("usage", snap)
-        out = serialize_session(db, ls, final_turns)
-        emit("session", out)
-        return out, snap
+    if vault_pin:
+        ls.pinned_vault_item_id, ls.pinned_vault_chunk_id = vault_pin
+
+    prov = db.get(ProvinceProfile, province_code)
+    prov_name = prov.name if prov else province_code
+
+    plan = _safe_json(ls.plan_json, {"nodes": [], "edges": []})
+    nodes = plan.get("nodes") or []
+    cur_idx = next((i for i, n in enumerate(nodes) if n.get("id") == ls.current_node_id), 0)
+    current_node = nodes[cur_idx] if nodes else {"id": "n1", "title": ls.title, "status": "current"}
+    # Shared lessons use short stage labels. Evidence belongs to the scientific topic.
+    if plan.get("share_source"):
+        current_node = {**current_node, "title": ls.title}
+    next_node = nodes[cur_idx + 1] if cur_idx + 1 < len(nodes) else None
+
+    query_text = " ".join(p for p in [ls.title, current_node.get("title", ""), message, observation_summary] if p)
+    enabled = ls.use_personal_vault if use_personal_vault is None else use_personal_vault
+    if answer:
+        query_text += " " + str(answer.get("text") or answer.get("thinking") or "")
+    personal = build_personal_context(
+        db, user_id=user_id, session_id=session_id, subject=ls.subject, query=query_text, enabled=enabled,
+        pinned_vault_item_id=vault_pin[0] if vault_pin else ls.pinned_vault_item_id,
+        pinned_vault_chunk_id=vault_pin[1] if vault_pin else ls.pinned_vault_chunk_id,
+    )
+    if personal.province_code:
+        target = db.get(ProvinceProfile, personal.province_code)
+        if target:
+            prov_name = target.name
+    if personal.prompt:
+        usage.add_prompt(personal.prompt)
+        usage.record_tool("personal_vault")
+    excerpt, citations = load_grounded_textbook_context(
+        db,
+        user_id=user_id,
+        textbook_id=ls.textbook_id,
+        chapter_index=ls.chapter_index,
+        query=query_text,
+    )
+    if citations:
+        usage.record_tool("textbook_chunk_retriever")
+        emit("status", {
+            "stage": "grounding",
+            "label": f"已检索教材 {len(citations)} 个关联片段（含页码溯源）",
+            "detail": ", ".join(c["page_hint"] for c in citations[:4]),
+        })
 
     # ── CASE B: Ongoing Turn (answer / observation / free chat / demo / video) ──
     learner_summary = (message or "").strip()
@@ -1186,7 +1261,7 @@ def execute_harness_turn(
             )
         )
         db.commit()
-        _emit_session_now()
+        _emit_session_now(ls)
 
     usage.add_prompt(learner_summary + excerpt)
 
@@ -1223,8 +1298,8 @@ def execute_harness_turn(
                     mode=mode,
                 )
             )
-            _commit_reply()
-            _emit_session_now()
+            _commit_reply(personal_ctx=personal)
+            _emit_session_now(ls)
         else:
             ls.phase = "teaching"
             ls.plan_json = json.dumps(new_plan, ensure_ascii=False)
@@ -1249,11 +1324,13 @@ def execute_harness_turn(
                     mode=mode,
                 )
             )
-            _commit_reply()
-            _emit_session_now()
+            _commit_reply(personal_ctx=personal)
+            _emit_session_now(ls)
 
             if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title) or should_use_native_physics(ls.subject, ls.title) or should_use_native_chemistry(ls.subject, ls.title):
                 _attach_demo_or_native(
+                    target_session=ls,
+                    fallback_node_title=current_node["title"],
                     title=(demo_brief or {}).get("title") or ls.title,
                     brief=(demo_brief or {}).get("brief") or ls.title,
                     explanation_md=lesson_md,
@@ -1436,11 +1513,13 @@ def execute_harness_turn(
                     mode="inline_artifact",
                 )
             )
-        _commit_reply(candidate)
-        _emit_session_now()
+        _commit_reply(candidate, personal_ctx=personal)
+        _emit_session_now(ls)
 
         if inline_widget is None and (demo_brief or request_demo or request_native_lab):
             _attach_demo_or_native(
+                target_session=ls,
+                fallback_node_title=current_node["title"],
                 title=(demo_brief or {}).get("title") or current_node["title"],
                 brief=(demo_brief or {}).get("brief") or f"{ls.title} {learner_summary}",
                 explanation_md=reply_md,

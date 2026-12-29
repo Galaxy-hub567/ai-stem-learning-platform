@@ -240,6 +240,7 @@ def _llm_json_with_raw(
     image_data_url: Optional[str] = None,
     on_event: Optional[Callable[[str, dict], None]] = None,
     stream_keys: tuple[str, ...] = ("reply_md", "lesson_md", "intro_md"),
+    cancel_event: Optional[threading.Event] = None,
 ) -> tuple[Optional[dict], str, Optional[str]]:
     """
     Call the real configured LLM (with optional multimodal image_data_url and live on_event streaming)
@@ -255,23 +256,36 @@ def _llm_json_with_raw(
             saw_thinking = False
             saw_prose = False
             announced_card = False
-            for kind, piece in stream_events_with_llm(cfg, sys_prompt, user_prompt, image_data_url=image_data_url):
-                if kind == "thinking":
-                    if not saw_thinking:
-                        saw_thinking = True
-                        on_event("status", {"stage": "reasoning", "label": f"{cfg.model_name} 正在深度思考推理…"})
-                    on_event("thinking", {"delta": piece})
-                else:
-                    chunks.append(piece)
-                    prose_delta = extractor.feed(piece)
-                    if prose_delta:
-                        if not saw_prose:
-                            saw_prose = True
-                            on_event("status", {"stage": "writing", "label": "正在逐字流式输出讲解正文…"})
-                        on_event("delta", {"delta": prose_delta})
-                    if extractor.field_finished and not announced_card:
-                        announced_card = True
-                        on_event("status", {"stage": "card", "label": "正文输出完毕 · 正在装配交互卡片与路线图…"})
+            if cancel_event is not None and cancel_event.is_set():
+                return None, "", None
+            stream = stream_events_with_llm(
+                cfg, sys_prompt, user_prompt, image_data_url=image_data_url, cancel_event=cancel_event
+            )
+            try:
+                for kind, piece in stream:
+                    if cancel_event is not None and cancel_event.is_set():
+                        return None, "", None
+                    if kind == "thinking":
+                        if not saw_thinking:
+                            saw_thinking = True
+                            on_event("status", {"stage": "reasoning", "label": f"{cfg.model_name} 正在深度思考推理…"})
+                        on_event("thinking", {"delta": piece})
+                    else:
+                        chunks.append(piece)
+                        prose_delta = extractor.feed(piece)
+                        if prose_delta:
+                            if not saw_prose:
+                                saw_prose = True
+                                on_event("status", {"stage": "writing", "label": "正在逐字流式输出讲解正文…"})
+                            on_event("delta", {"delta": prose_delta})
+                        if extractor.field_finished and not announced_card:
+                            announced_card = True
+                            on_event("status", {"stage": "card", "label": "正文输出完毕 · 正在装配交互卡片与路线图…"})
+            finally:
+                if cancel_event is not None and cancel_event.is_set() and hasattr(stream, "close"):
+                    stream.close()
+            if cancel_event is not None and cancel_event.is_set():
+                return None, "", None
             tail = extractor.flush()
             if tail:
                 on_event("delta", {"delta": tail})
@@ -465,6 +479,8 @@ def generate_direct_agent_reply(
             splitter = StreamingArtifactSplitFilter()
             saw_thinking = False
             saw_prose = False
+            if cancel_event is not None and cancel_event.is_set():
+                return "", "llm_error", None
             stream_iter = (
                 stream_events_with_llm(
                     cfg, sys_p, usr_p, image_data_url=image_data_url, cancel_event=cancel_event
@@ -472,24 +488,30 @@ def generate_direct_agent_reply(
                 if cancel_event is not None
                 else stream_events_with_llm(cfg, sys_p, usr_p, image_data_url=image_data_url)
             )
-            for kind, piece in stream_iter:
-                if cancel_event is not None and cancel_event.is_set():
-                    break
-                if kind == "thinking":
-                    if not saw_thinking:
-                        saw_thinking = True
-                        on_event("status", {"stage": "reasoning", "label": f"{cfg.model_name} 正在思考…"})
-                    on_event("thinking", {"delta": piece})
-                else:
-                    chunks.append(piece)
-                    prose_delta, art_status = splitter.feed(piece)
-                    if prose_delta:
-                        if not saw_prose:
-                            saw_prose = True
-                            on_event("status", {"stage": "writing", "label": "正在流式回复…"})
-                        on_event("delta", {"delta": prose_delta})
-                    if art_status:
-                        on_event("status", {"stage": "artifact", "label": art_status})
+            try:
+                for kind, piece in stream_iter:
+                    if cancel_event is not None and cancel_event.is_set():
+                        return "", "llm_error", None
+                    if kind == "thinking":
+                        if not saw_thinking:
+                            saw_thinking = True
+                            on_event("status", {"stage": "reasoning", "label": f"{cfg.model_name} 正在思考…"})
+                        on_event("thinking", {"delta": piece})
+                    else:
+                        chunks.append(piece)
+                        prose_delta, art_status = splitter.feed(piece)
+                        if prose_delta:
+                            if not saw_prose:
+                                saw_prose = True
+                                on_event("status", {"stage": "writing", "label": "正在流式回复…"})
+                            on_event("delta", {"delta": prose_delta})
+                        if art_status:
+                            on_event("status", {"stage": "artifact", "label": art_status})
+            finally:
+                if cancel_event is not None and cancel_event.is_set() and hasattr(stream_iter, "close"):
+                    stream_iter.close()
+            if cancel_event is not None and cancel_event.is_set():
+                return "", "llm_error", None
             tail = splitter.flush()
             if tail:
                 on_event("delta", {"delta": tail})
@@ -603,6 +625,7 @@ def generate_prober_opening(
     image_data_url: Optional[str] = None,
     allow_offline_fallback: bool = False,
     on_event: Optional[Callable[[str, dict], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> tuple[str, Optional[dict], str]:
     """Turn 1: Prober Agent generates a concise intro + 1 diagnostic probe card (supports pasted screenshots)."""
     if cfg.source == "unconfigured" and not allow_offline_fallback:
@@ -628,13 +651,17 @@ def generate_prober_opening(
     sys_p, usr_p = _ground_personal(sys_p, usr_p, personal_context)
     err: Optional[str] = None
     if _llm_json is _DEFAULT_LLM_JSON:
-        parsed, _, err = _llm_json_with_raw(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
+        parsed, _, err = _llm_json_with_raw(
+            cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event, cancel_event=cancel_event
+        )
     else:
         parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
+    if cancel_event is not None and cancel_event.is_set():
+        return "", None, "llm_error"
     if parsed and isinstance(parsed.get("probe"), dict):
         pr = parsed["probe"]
         parsed_opts = _parse_quiz_options(pr.get("options"))
-        if pr.get("question") and len(parsed_opts) >= 2:
+        if isinstance(pr.get("question"), str) and pr["question"].strip() and len(parsed_opts) >= 2:
             mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
             return (
                 str(parsed.get("intro_md") or f"在开始 **「{topic}」** 之前，我们先测一下你的直觉起点："),
@@ -700,6 +727,7 @@ def generate_plan_and_first_lesson(
     image_data_url: Optional[str] = None,
     allow_offline_fallback: bool = False,
     on_event: Optional[Callable[[str, dict], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> tuple[dict, str, Optional[dict], Optional[dict], str]:
     """After probe concludes: build `plan_init` dependency map + teach node 1 + optional autonomous `demo`."""
     if cfg.source == "unconfigured" and not allow_offline_fallback:
@@ -728,55 +756,54 @@ def generate_plan_and_first_lesson(
     sys_p, usr_p = _ground_personal(sys_p, usr_p, personal_context)
     err: Optional[str] = None
     if _llm_json is _DEFAULT_LLM_JSON:
-        parsed, _, err = _llm_json_with_raw(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
+        parsed, _, err = _llm_json_with_raw(
+            cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event, cancel_event=cancel_event
+        )
     else:
         parsed = _llm_json(cfg, sys_p, usr_p, image_data_url=image_data_url, on_event=on_event)
 
-    mode = "demo_engine"
-    if parsed and isinstance(parsed.get("plan"), dict) and parsed.get("lesson_md"):
+    if cancel_event is not None and cancel_event.is_set():
+        return {"nodes": [], "edges": []}, "", None, None, "llm_error"
+    # A partial model response must not turn a preset syllabus into a "live" lesson.
+    raw_plan = (parsed or {}).get("plan")
+    raw_nodes = raw_plan.get("nodes") if isinstance(raw_plan, dict) else None
+    lesson = (parsed or {}).get("lesson_md")
+    nodes = []
+    for n in raw_nodes[:6] if isinstance(raw_nodes, list) else []:
+        if not isinstance(n, dict) or not isinstance(n.get("title"), str) or not n["title"].strip():
+            continue
+        default_id = f"n{len(nodes) + 1}"
+        nodes.append({
+            "id": _slugify(str(n.get("id") or default_id), default_id),
+            "title": n["title"].strip()[:48],
+            "status": "current" if not nodes else "upcoming",
+        })
+    valid_ids = {n["id"] for n in nodes}
+    if isinstance(lesson, str) and lesson.strip() and len(nodes) >= 2 and len(valid_ids) == len(nodes):
         mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
-        raw_nodes = parsed["plan"].get("nodes") or []
-        nodes = [
-            {
-                "id": _slugify(str(n.get("id") or f"n{i+1}"), f"n{i+1}"),
-                "title": str(n.get("title") or f"节点 {i+1}")[:48],
-                "status": "current" if i == 0 else "upcoming",
-            }
-            for i, n in enumerate(raw_nodes[:6])
-            if isinstance(n, dict)
-        ]
-        if len(nodes) >= 2:
-            raw_edges = parsed["plan"].get("edges") or []
-            valid_ids = {n["id"] for n in nodes}
-            edges = [
-                {"from": str(e.get("from")), "to": str(e.get("to"))}
-                for e in raw_edges
-                if isinstance(e, dict) and str(e.get("from")) in valid_ids and str(e.get("to")) in valid_ids
-            ] or [{"from": nodes[i]["id"], "to": nodes[i + 1]["id"]} for i in range(len(nodes) - 1)]
-            plan = {"nodes": nodes, "edges": edges}
-        else:
-            plan = _default_plan_for(topic, subject)
-
-        lesson_md = str(parsed["lesson_md"]).strip()
+        raw_edges = raw_plan.get("edges")
+        edges = [
+            {"from": str(e.get("from")), "to": str(e.get("to"))}
+            for e in (raw_edges if isinstance(raw_edges, list) else [])
+            if isinstance(e, dict) and str(e.get("from")) in valid_ids and str(e.get("to")) in valid_ids
+        ] or [{"from": nodes[i]["id"], "to": nodes[i + 1]["id"]} for i in range(len(nodes) - 1)]
+        plan = {"nodes": nodes, "edges": edges}
+        lesson_md = lesson.strip()
         raw_cc = parsed.get("check_card")
         cc = raw_cc if isinstance(raw_cc, dict) else {}
         cc_opts = _parse_quiz_options(cc.get("options"))
-        widget = {
-            "kind": "quiz",
-            "role": str(cc.get("role") or "check"),
-            "node_id": plan["nodes"][0]["id"],
-            "question": str(cc.get("question") or f"针对「{plan['nodes'][0]['title']}」，你认为下一步最关键的切入点是？"),
-            "options": cc_opts
-            if len(cc_opts) >= 2
-            else [
-                {"id": "a", "label": "先明确研究对象、定义域与边界条件，再列主干方程"},
-                {"id": "b", "label": "直接背诵二级结论代数值"},
-                {"id": "c", "label": "忽略初末状态直接套特例"},
-            ],
-            "correct_id": str(cc.get("correct_id") or "a"),
-            "explanation": str(cc.get("explanation") or "扎实建立第一性原理模型是攻克压轴题的前提。"),
-            "allow_dont_know": True,
-        }
+        widget = None
+        if isinstance(cc.get("question"), str) and cc["question"].strip() and len(cc_opts) >= 2:
+            widget = {
+                "kind": "quiz",
+                "role": str(cc.get("role") or "check"),
+                "node_id": nodes[0]["id"],
+                "question": str(cc["question"]),
+                "options": cc_opts,
+                "correct_id": str(cc.get("correct_id") or "a"),
+                "explanation": str(cc.get("explanation") or ""),
+                "allow_dont_know": True,
+            }
         demo_brief = parsed.get("dispatch_demo") if isinstance(parsed.get("dispatch_demo"), dict) else None
         wants_demo = any(k in (topic + " " + probe_summary) for k in ("交互", "演示", "仿真", "动画", "可视化", "画出来"))
         if not demo_brief and (wants_demo or _should_auto_demo(topic, subject)):
@@ -808,7 +835,7 @@ def generate_plan_and_first_lesson(
     }
     demo_brief = {"title": f"{topic} · 交互过程仿真", "brief": topic} if _should_auto_demo(topic, subject) else None
     _stream_demo_text(lesson_md, on_event)
-    return plan, lesson_md, widget, demo_brief, mode
+    return plan, lesson_md, widget, demo_brief, "demo_engine"
 
 
 def generate_teacher_next_step(
