@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { approachEquilibrium, equilibriumSketch } from './equilibriumSketch'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowLeft,
@@ -657,7 +658,7 @@ function PhysicsProjectileSpecimen({
         <li>
           <span className="orrery-specimen__step-tag">分解</span>
           <span>
-            水平匀速 <i>x</i> = <i>v</i>₀cos<i>θ</i>·<i>t</i>，竖直上抛 <i>H</i> = <i>v</i>ᵧ²/(2<i>g</i>) = {maxH.toFixed(1)} m。
+            同高起落，忽略空气阻力，取 <i>g</i> = 10 m/s²。最大高度 <i>H</i> = <i>v</i>ᵧ²/(2<i>g</i>) = {maxH.toFixed(1)} m。
           </span>
         </li>
         <li>
@@ -666,7 +667,7 @@ function PhysicsProjectileSpecimen({
             {isOptimal
               ? 'θ = 45° 时 sin(2θ) = 1，水平射程达到理论最大值 40.0 m（忽略空气阻力）。'
               : isComplementaryPair
-                ? `30° 与 60° 互余，sin(2θ) 相等，因此水平射程同为 ${range.toFixed(1)} m，仅弹道高度不同。`
+                ? `30° 与 60° 互余，sin(2θ) 相等，射程同为 ${range.toFixed(1)} m，最大高度和飞行时间不同。`
                 : `当前射程 ${range.toFixed(1)} m；当抛射角趋近 45° 时，水平射程逐渐增大至 40.0 m。`}
           </span>
         </li>
@@ -690,16 +691,8 @@ function ChemistryEquilibriumSpecimen({
   const padT = 18
   const padB = 30
 
-  // Baseline equilibrium at P0 = 20 MPa; disturbance applied at t1
-  const baseP = 20
-  const ratio = pressureMpa / baseP
-  const v0 = 0.44 // normalized rate [0..1]
-  // Gas moles: reactants 4 (N2 + 3H2) vs products 2 (2NH3)
-  const vFwdJump = Math.min(0.92, Math.max(0.14, v0 * Math.pow(ratio, 0.72)))
-  const vRevJump = Math.min(0.84, Math.max(0.18, v0 * Math.pow(ratio, 0.38)))
-  const vNewEq = (vFwdJump * 0.46 + vRevJump * 0.54)
-  // Representative NH3 equilibrium mole fraction at ~450°C
-  const nh3Pct = Math.min(44, Math.max(11, Math.round(14 + pressureMpa * 0.56)))
+  const { initial: v0, forward: vFwdJump, reverse: vRevJump, final: vNewEq, direction: shiftDir } =
+    equilibriumSketch(pressureMpa)
 
   const toX = (t: number) => padL + t * (W - padL - padR)
   const toY = (v: number) => H - padB - v * (H - padT - padB)
@@ -707,22 +700,22 @@ function ChemistryEquilibriumSpecimen({
   const t1 = 0.34
   const t2 = 0.78
 
+  function approachPath(start: number) {
+    return Array.from({ length: 25 }, (_, i) => {
+      const progress = i / 24
+      const x = toX(t1 + (t2 - t1) * progress)
+      const y = toY(approachEquilibrium(start, vNewEq, progress))
+      return `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`
+    }).join(' ')
+  }
   const fwdPath = [
     `M${toX(0).toFixed(1)},${toY(v0).toFixed(1)}`,
     `L${toX(t1).toFixed(1)},${toY(v0).toFixed(1)}`,
-    `M${toX(t1).toFixed(1)},${toY(vFwdJump).toFixed(1)}`,
-    `Q${toX((t1 + t2) * 0.48).toFixed(1)},${toY((vFwdJump + vNewEq) * 0.48).toFixed(1)} ${toX(t2).toFixed(1)},${toY(vNewEq).toFixed(1)}`,
+    approachPath(vFwdJump),
     `L${toX(1).toFixed(1)},${toY(vNewEq).toFixed(1)}`,
   ].join(' ')
 
-  const revPath = [
-    `M${toX(t1).toFixed(1)},${toY(vRevJump).toFixed(1)}`,
-    `Q${toX((t1 + t2) * 0.48).toFixed(1)},${toY((vRevJump + vNewEq) * 0.52).toFixed(1)} ${toX(t2).toFixed(1)},${toY(vNewEq).toFixed(1)}`,
-    `L${toX(1).toFixed(1)},${toY(vNewEq).toFixed(1)}`,
-  ].join(' ')
-
-  const shiftDir =
-    pressureMpa > baseP ? 'forward' : pressureMpa < baseP ? 'reverse' : 'none'
+  const revPath = approachPath(vRevJump)
 
   const presets = [
     { value: 10, label: '10 MPa（减压）' },
@@ -781,10 +774,10 @@ function ChemistryEquilibriumSpecimen({
           <line x1={toX(t1)} y1={padT} x2={toX(t1)} y2={H - padB} className="orrery-svg-guide" />
           <line x1={toX(t2)} y1={padT} x2={toX(t2)} y2={H - padB} className="orrery-svg-guide" />
           <text x={toX(t1)} y={H - 10} textAnchor="middle" className="orrery-svg-tick">
-            t₁（变条件）
+            {shiftDir === 'none' ? 't₁' : 't₁（变压）'}
           </text>
           <text x={toX(t2)} y={H - 10} textAnchor="middle" className="orrery-svg-tick">
-            t₂（新平衡）
+            {shiftDir === 'none' ? 't₂' : 't₂（新平衡）'}
           </text>
 
           {/* Instantaneous vertical jump connector at t1 */}
@@ -793,7 +786,7 @@ function ChemistryEquilibriumSpecimen({
               x1={toX(t1)}
               y1={toY(v0)}
               x2={toX(t1)}
-              y2={toY(shiftDir === 'forward' ? vFwdJump : vFwdJump)}
+              y2={toY(vFwdJump)}
               className="orrery-svg-jump"
             />
           )}
@@ -836,7 +829,7 @@ function ChemistryEquilibriumSpecimen({
             textAnchor="middle"
             className="orrery-svg-callout"
           >
-            NH₃ ≈ {nh3Pct}%
+            v(正) = v(逆)
           </text>
         </svg>
       </div>
@@ -844,10 +837,10 @@ function ChemistryEquilibriumSpecimen({
       <div className="orrery-specimen__control">
         <div className="orrery-specimen__control-head">
           <label htmlFor={sliderId} className="orrery-specimen__control-label">
-            调节体系压强 <i>P</i>（恒温，基准 20 MPa）
+            恒温改变容积（初始压强 20 MPa）
           </label>
           <span className="orrery-specimen__control-val">
-            P = {pressureMpa} MPa · φ(NH₃) ≈ {nh3Pct}%
+            瞬时压强 {pressureMpa} MPa
           </span>
         </div>
         <input
@@ -882,7 +875,7 @@ function ChemistryEquilibriumSpecimen({
         <li>
           <span className="orrery-specimen__step-tag">判据</span>
           <span>
-            气体分子数 4 → 2（正向体积缩小），加压时正反应速率增幅大于逆反应。
+            正反应使气体总物质的量减少，压缩有利于生成氨。图中速率仅作定性示意。
           </span>
         </li>
         <li>
