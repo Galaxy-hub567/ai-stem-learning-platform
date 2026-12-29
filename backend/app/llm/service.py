@@ -5,6 +5,8 @@ import tempfile
 import threading
 from typing import Any, Optional
 
+from openai import APIError
+
 from app.llm.chatgpt_oauth import run_chatgpt_oauth_responses, stream_chatgpt_oauth_events
 from app.llm.codex_bridge import run_codex_cli_chat, stream_codex_cli_events
 from app.llm.providers import (
@@ -101,10 +103,16 @@ def _call_chat_json(cfg: ResolvedLLMConfig, messages: list[dict]) -> str:
     return content
 
 
+class _MCQVerificationUnavailable(ValueError):
+    """A failed verification request cannot be repaired by regenerating the quiz."""
+
+
 def verify_mcq_with_llm(cfg: ResolvedLLMConfig, q: GeneratedQuestion) -> tuple[bool, str]:
     """Independently re-solve a generated MCQ at temperature 0 to catch flawed stems or wrong answer keys."""
-    if q.q_type != "mcq" or len(q.options) != 4:
+    if q.q_type != "mcq":
         return True, q.answer
+    if len(q.options) != 4:
+        return False, "INVALID"
     letters = "ABCD"
     opts_text = "\n".join(f"{letters[i]}. {opt}" for i, opt in enumerate(q.options))
     verify_cfg = ResolvedLLMConfig(
@@ -131,11 +139,50 @@ def verify_mcq_with_llm(cfg: ResolvedLLMConfig, q: GeneratedQuestion) -> tuple[b
             {"role": "user", "content": f"{q.stem}\n\n{opts_text}"},
         ],
     )
-    parsed = extract_and_parse_json(raw)
+    try:
+        parsed = extract_and_parse_json(raw)
+    except ValueError:
+        return False, "INVALID"
     got = str(parsed.get("letter") or "").strip().upper() if isinstance(parsed, dict) else ""
     if got not in {"A", "B", "C", "D", "NONE"}:
-        return True, "SKIP"
+        return False, "INVALID"
     return got == q.answer.strip().upper(), got
+
+
+def _review_mcq_batch(
+    cfg: ResolvedLLMConfig,
+    batch: list[GeneratedQuestion],
+    seen_stems: set[str],
+    remaining: int | None,
+) -> tuple[list[GeneratedQuestion], str]:
+    """Keep only confirmed MCQs. Avoid charging for repeats or unneeded items."""
+    accepted: list[GeneratedQuestion] = []
+    confirmed: set[str] = set()
+    error = ""
+    for q in batch:
+        if q.q_type != "mcq":
+            accepted.append(q)
+            continue
+        key = q.stem.strip()
+        if key in seen_stems or key in confirmed or (remaining is not None and len(confirmed) >= remaining):
+            continue
+        try:
+            ok, got = verify_mcq_with_llm(cfg, q)
+        except Exception as exc:
+            detail = "模型未返回可用的复核结果，请稍后重试或切换模型。"
+            if isinstance(exc, TimeoutError):
+                detail = "模型响应超时，请稍后重试或切换模型。"
+            elif isinstance(exc, APIError):
+                detail = format_user_llm_error(exc)
+            raise _MCQVerificationUnavailable(f"选择题独立复核未完成。{detail}") from exc
+        if ok:
+            accepted.append(q)
+            confirmed.add(key)
+        elif got == "INVALID":
+            error = "选择题独立复核结果格式无效，请重试或切换模型。"
+        elif not error:
+            error = "选择题未通过独立复核，答案不一致或没有唯一正确选项，请重新生成。"
+    return accepted, error
 
 
 def generate_questions_with_llm(
@@ -164,6 +211,7 @@ def generate_questions_with_llm(
 
     for attempt in range(max_retries + 1):
         raw = _call_chat_json(cfg, messages)
+        review_error = ""
         try:
             batch = validate_generated_questions(raw, reject_banned=True, shuffle_mcq=shuffle_mcq)
             if require_mcq_only:
@@ -174,21 +222,10 @@ def generate_questions_with_llm(
                 batch = valid_mcqs
 
             if verify_mcqs and batch:
-                verified_batch: list[GeneratedQuestion] = []
-                for q in batch:
-                    if q.q_type != "mcq":
-                        verified_batch.append(q)
-                        continue
-                    try:
-                        ok, _got = verify_mcq_with_llm(cfg, q)
-                        if ok:
-                            verified_batch.append(q)
-                    except Exception:
-                        # If the verification call itself fails due to transient network error, keep the validated item.
-                        verified_batch.append(q)
-                if not verified_batch:
-                    raise ValueError("生成的选择题未通过独立复核验算，正在自动重新出题")
-                batch = verified_batch
+                remaining = want_mcq - len(acc_mcq) if want_mcq is not None else None
+                batch, review_error = _review_mcq_batch(cfg, batch, seen_stems, remaining)
+                if not batch and review_error:
+                    raise ValueError(review_error)
 
             if want_mcq is None and want_short is None:
                 if not batch:
@@ -211,7 +248,11 @@ def generate_questions_with_llm(
             if need_mcq == 0 and need_short == 0:
                 return acc_mcq + acc_short
 
-            raise ValueError(f"题量不足：仍缺少选择题 {need_mcq} 道、简答题 {need_short} 道")
+            if not need_mcq:
+                review_error = ""
+            raise ValueError(f"{review_error}题量不足：仍缺少选择题 {need_mcq} 道、简答题 {need_short} 道")
+        except _MCQVerificationUnavailable:
+            raise
         except Exception as exc:
             last_error = exc
             if attempt >= max_retries:
@@ -230,6 +271,7 @@ def generate_questions_with_llm(
                     + "，请勿与已生成题干重复；\n"
                 )
             type_hint = "- 本次仅允许输出 q_type 为 mcq 的 4 选 1 单选题，严禁输出 short 简答题；\n" if require_mcq_only else ""
+            review_hint = "- 请重新验算，逐项排除干扰项，保证唯一正确选项与答案、解析一致。\n" if review_error else ""
             # Reset to clean system + user prompt with concise repair rule so a truncated/malformed
             # prior JSON draft does not poison the retry context.
             messages = [
@@ -238,9 +280,10 @@ def generate_questions_with_llm(
                     "role": "user",
                     "content": (
                         f"{user_prompt}\n\n"
-                        "【格式修复要求】上一次输出未通过结构化校验或题量不完整。请重新生成并只输出完整合法的 JSON 对象：\n"
+                        "【格式修复要求】上一次输出未通过校验或题量不完整。请重新生成并只输出完整合法的 JSON 对象：\n"
                         f"{count_hint}"
                         f"{type_hint}"
+                        f"{review_hint}"
                         "- 字符串值内部禁止出现未转义英文双引号 \"（中文引号请一律用「」或“”）和裸换行；\n"
                         "- 所有 LaTeX 反斜杠必须双写（如 \\\\frac、\\\\Delta）；\n"
                         "- 每道选择题包含恰好 4 个不重复选项且 answer 为 A/B/C/D，解析精炼完整，确保 JSON 正常闭合。"

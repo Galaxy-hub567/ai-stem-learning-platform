@@ -16,6 +16,11 @@ DIFFICULTY_LABELS = {
     3: "高考压轴/拔高题（强调分类讨论、临界极值或综合创新）",
 }
 
+_MCQ_REFERENCE_RULE = (
+    "选项顺序会打乱，只有 answer 字段使用选项字母。题干、选项与解析请直接引用选项内容或计算结果，"
+    "不要用选项字母或排列顺序指代选项。"
+)
+
 
 def _province_context(province: Optional[ProvinceProfile], subject: str) -> str:
     if not province:
@@ -61,7 +66,7 @@ def build_quiz_generation_prompts(
                     "options": ["选项A内容（不要带A.前缀）", "选项B内容", "选项C内容", "选项D内容"],
                     "answer": "B",
                     "rubric": [],
-                    "explanation": "清晰分步解析，说明为何选 B 以及其他选项错因",
+                    "explanation": "分步推导出正确结果，结合各选项的具体内容解释错因",
                     "knowledge_point": "导数与函数单调性",
                     "difficulty": difficulty,
                     "max_score": 5,
@@ -88,7 +93,7 @@ def build_quiz_generation_prompts(
     )
 
     if prompt_version == "v1":
-        sys_prompt = f"你是一位{sub_cn}老师，请根据提供的学习资料出题，并以 JSON 格式输出。"
+        sys_prompt = f"你是一位{sub_cn}老师，请根据提供的学习资料出题，并以 JSON 格式输出。{_MCQ_REFERENCE_RULE}"
         user_prompt = (
             f"请根据以下资料生成 {mcq_count} 道单选题和 {short_count} 道简答/计算题，难度等级为 {difficulty}。\n"
             f"输出 JSON 格式如下：\n{schema_example}\n\n"
@@ -105,7 +110,7 @@ def build_quiz_generation_prompts(
         "请严格遵守以下命题与输出规范：\n"
         "1. 紧扣给定教学资料与目标省份高考命题风格，禁止编造与资料或科学事实冲突的结论。\n"
         "2. 数学/物理/化学公式必须使用标准 LaTeX（行内 `$...$`），在 JSON 字符串中反斜杠必须双写（如 `\\\\frac{1}{2}`、`\\\\Delta`），字符串内引号一律使用中文「」或“”，禁止出现未转义英文双引号 `\"` 与裸换行。\n"
-        "3. 每道单选题必须有且仅有 1 个唯一正确答案，4 个选项互斥且干扰项具有高中常见易错点迷惑性。\n"
+        f"3. 每道单选题必须有且仅有 1 个唯一正确答案，4 个选项互斥且干扰项具有高中常见易错点迷惑性。{_MCQ_REFERENCE_RULE}\n"
         "4. 每道解答/简答题（q_type='short'）必须给出 2~4 条高考阅卷式分步采分点（rubric），各步骤分值之和等于 max_score（默认 10 分）。\n"
         "5. 严禁在题干、选项或解析中出现「题目有误」「请重新检查」「无法确定」「存在争议」「以上都对」「以上都不对」等自我怀疑或元讨论表述；所有数值与推导必须自洽唯一。\n"
         "6. 解析（explanation）应包含清晰推导、必要的【二级结论/一题多解】思路提示及【易错点】，只输出合法且完整闭合的单个 JSON 对象，不要输出任何额外说明文字。"
@@ -147,6 +152,7 @@ def build_remediation_prompts(
     sys_prompt = (
         f"你是{sub_cn}个性化错题巩固命题专家。\n"
         "你的任务是针对学生的历史错题，生成“同知识点、更换情景或数值、避免机械背答案”的全新变式巩固单选题。\n"
+        f"{_MCQ_REFERENCE_RULE}\n"
         "公式使用 LaTeX（JSON 中反斜杠双写），每题必须有唯一正确答案与针对易错点的详细解析，仅输出单个合法 JSON 对象。"
     )
 

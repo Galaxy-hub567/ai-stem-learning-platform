@@ -24,7 +24,14 @@ BANNED_QUESTION_PHRASES: tuple[str, ...] = (
     "无正确选项",
 )
 
-_OPT_PREFIX_RE = re.compile(r"^\s*[A-Da-d]\s*[\.、．:：\)]\s*")
+_OPT_PREFIX_RE = re.compile(r"^\s*([A-Da-dＡ-Ｄａ-ｄ])\s*([.、．:：)）])\s*")
+# A letter can also be a point, unit, or field in a STEM problem. Keep ambiguous
+# references in their original order instead of rewriting scientific notation.
+_OPTION_REFERENCE_RE = re.compile(
+    r"(?<![A-Za-z])[A-DＡ-Ｄ]+(?![A-Za-z])"
+    r"|(?:选|选项|答案是|答案为)\s*[a-dａ-ｄ]|[a-dａ-ｄ]\s*项"
+    r"|第\s*[一二三四1-4１-４]\s*(?:个\s*)?(?:选项|项)"
+)
 
 
 def find_banned_question_phrase(q: "GeneratedQuestion") -> str | None:
@@ -37,15 +44,16 @@ def find_banned_question_phrase(q: "GeneratedQuestion") -> str | None:
 
 
 def shuffle_mcq_options(q: "GeneratedQuestion", rng: random.Random | None = None) -> "GeneratedQuestion":
-    """Shuffle MCQ options on the backend and remap answer letter A-D to eliminate LLM positional bias."""
+    """Shuffle independent options while keeping position-dependent explanations valid."""
     if q.q_type != "mcq" or len(q.options) != 4:
+        return q
+    if any(_OPTION_REFERENCE_RE.search(text) for text in (q.stem, q.explanation, *q.options)):
         return q
     letters = "ABCD"
     ans_idx = letters.find(q.answer.strip().upper())
     if ans_idx < 0 or ans_idx >= 4:
         return q
-    cleaned = [_OPT_PREFIX_RE.sub("", opt).strip() or opt.strip() for opt in q.options]
-    indexed = list(enumerate(cleaned))
+    indexed = list(enumerate(q.options))
     (rng or random).shuffle(indexed)
     new_options = [text for _, text in indexed]
     new_ans_idx = next(i for i, (orig_i, _) in enumerate(indexed) if orig_i == ans_idx)
@@ -73,8 +81,16 @@ class GeneratedQuestion(BaseModel):
     def check_options(cls, v: list[str], info) -> list[str]:
         q_type = info.data.get("q_type", "mcq")
         if q_type == "mcq":
-            cleaned = [opt.strip() for opt in v if opt and opt.strip()]
-            if len(cleaned) != 4:
+            # A lone colon can be part of a ratio such as a:b. Only interpret it
+            # as a label separator when the whole set uses option prefixes.
+            prefixes = [_OPT_PREFIX_RE.match(opt) for opt in v]
+            labels = "".join(prefix[1] for prefix in prefixes if prefix).upper()
+            all_labeled = labels in {"ABCD", "ＡＢＣＤ"}
+            cleaned = [
+                opt[prefix.end():].strip() if prefix and (all_labeled or prefix[2] not in ":：") else opt.strip()
+                for opt, prefix in zip(v, prefixes)
+            ]
+            if len(cleaned) != 4 or not all(cleaned):
                 raise ValueError("选择题必须包含恰好 4 个非空选项")
             if len(set(cleaned)) != 4:
                 raise ValueError("选择题存在重复选项")
