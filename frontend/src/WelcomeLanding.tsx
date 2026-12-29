@@ -357,6 +357,7 @@ export default function WelcomeLanding({
                 feedback.click()
                 setDownloadModalOpen(true)
               }}
+              aria-label="下载 Windows 桌面客户端"
               title="下载 Orrery Windows 64位桌面客户端"
             >
               <Download size={14} />
@@ -371,6 +372,7 @@ export default function WelcomeLanding({
               feedback.click()
               onOpenServerSettings()
             }}
+            aria-label={activeRemoteUrl ? '远程服务器设置' : '连接服务器'}
             title="切换本机便携库或连接班级云服务器"
           >
             <Server size={14} />

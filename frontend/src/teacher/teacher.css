@@ -286,6 +286,12 @@
   border-color: color-mix(in srgb, var(--crimson) 28%, transparent);
 }
 
+.tw-status--cancelled {
+  background: var(--surface-2);
+  color: var(--muted);
+  border-color: var(--line);
+}
+
 .tw-subject-tag {
   display: inline-flex;
   align-items: center;
@@ -1381,6 +1387,8 @@ button.teacher-title:hover {
 @container teacher (max-width: 510px) {
   .tw-studio-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); width: 100%; }
   .tw-studio-actions .orrery-btn { min-height: 44px; padding-inline: 6px; }
+  .tw-queue-row { flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
+  .tw-queue-row__end { flex-basis: 100%; padding-left: 36px; justify-content: flex-start; }
 }
 .tw-create-methods { container: methods / inline-size; min-width: 0; }
 @container methods (max-width: 570px) {

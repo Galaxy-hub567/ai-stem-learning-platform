@@ -28,10 +28,17 @@ export default function ThinkingPanel({
   defaultOpen?: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
+  const wasRunningRef = useRef(log.running)
   const thoughtRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (log.running) setOpen(defaultOpen)
+    if (log.running) {
+      setOpen(defaultOpen)
+    } else if (wasRunningRef.current) {
+      // Auto-collapse completed trace so the answer or error callout stays focal
+      setOpen(false)
+    }
+    wasRunningRef.current = log.running
   }, [log.running, defaultOpen])
 
   useEffect(() => {

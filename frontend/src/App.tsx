@@ -39,6 +39,7 @@ import {
   School,
   Search,
   Server,
+  Settings2,
   Sparkles,
   Sun,
   Type,
@@ -73,6 +74,7 @@ import {
   type FolioTabItem,
 } from './design'
 import { DashboardSkeleton, ErrorNotice, Empty, Loading, MathText, useLoad, WorkspaceContext } from './ui'
+import { isActiveTaskStatus, isModelConfigError, taskStatusMeta, taskTypeLabel } from './taskStatus'
 import type { AsyncTaskOut, ProvinceOut, UserOut } from './types'
 import CopilotDrawer, { askCopilot } from './CopilotDrawer'
 import AuthModal from './AuthModal'
@@ -169,23 +171,15 @@ const accountInk = {
   boxShadow: 'none',
 }
 
-const taskNames: Record<string, string> = {
-  generate_quiz: '智能出题',
-  generate_guide: 'AI 专题讲义',
-  remediate_wrong: '错题巩固',
-  grade_short: '简答题评分',
-  adaptive_topup: '自适应补题',
-}
-
-const taskStates: Record<string, string> = {
-  queued: '排队中',
-  running: '处理中',
-  succeeded: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-}
-
-function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
+function TasksDrawer({
+  open,
+  onOpenChange,
+  onOpenModelSettings,
+}: {
+  open: boolean
+  onOpenChange: (next: boolean) => void
+  onOpenModelSettings: () => void
+}) {
   const { data, loading, error, reload } = useLoad(
     async () => (open ? (await api.get<AsyncTaskOut[]>('/api/tasks')).data : []),
     [open],
@@ -207,8 +201,8 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
   }
 
   useEffect(() => {
-    if (!open || !data?.some((t) => ['queued', 'running'].includes(t.status))) return
-    const id = window.setTimeout(reload, 5000)
+    if (!open || !data?.some((t) => isActiveTaskStatus(t.status))) return
+    const id = window.setTimeout(reload, 4000)
     return () => window.clearTimeout(id)
   }, [open, data, reload])
 
@@ -218,6 +212,7 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
       onOpenChange={onOpenChange}
       direction="right"
       title="任务中心"
+      description="查看最近后台出题、讲义生成与简答题评分状态"
     >
       <div className="row justify-between mb-4">
         <span className="muted text-[13px]">最近的后台任务</span>
@@ -233,6 +228,10 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
       )}
       {data?.map((t) => {
         const { submission_id, quiz_id, resource_id } = t.result ?? {}
+        const statusMeta = taskStatusMeta(t.status)
+        const isCancelled = t.status === 'cancelled'
+        const isFailed = t.status === 'failed'
+        const needsModel = isFailed && isModelConfigError(t.error_msg)
         let action: [string, string] | undefined
         if (t.task_type === 'adaptive_topup' && t.status === 'succeeded')
           action = ['/adaptive', '前往巩固练习']
@@ -247,9 +246,9 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
         return (
           <div key={t.task_id} className="border-t border-[var(--line)] py-3.5">
             <div className="row justify-between">
-              <strong className="text-sm">{taskNames[t.task_type] ?? t.task_type}</strong>
+              <strong className="text-sm">{taskTypeLabel(t.task_type)}</strong>
               <div className="row gap-2">
-                {['queued', 'running'].includes(t.status) && (
+                {isActiveTaskStatus(t.status) && (
                   <button
                     type="button"
                     className="link text-[12.5px] text-[var(--crimson)]"
@@ -262,16 +261,16 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
                 <span
                   className={
                     'badge ' +
-                    (t.status === 'succeeded'
+                    (statusMeta.tone === 'published'
                       ? 'teal'
-                      : t.status === 'failed'
+                      : statusMeta.tone === 'failed'
                         ? 'rose'
-                        : t.status === 'cancelled'
+                        : statusMeta.tone === 'cancelled'
                           ? ''
                           : 'blue')
                   }
                 >
-                  {taskStates[t.status] ?? t.status}
+                  {statusMeta.label}
                 </span>
               </div>
             </div>
@@ -281,21 +280,43 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
               ).toLocaleString('zh-CN')}
             </p>
             {t.error_msg && (
-              <p className="text-[13px] text-[var(--crimson)] break-words whitespace-pre-wrap">{t.error_msg}</p>
-            )}
-            {action && (
-              <button
-                type="button"
-                className="link text-[13px] mt-1"
-                onClick={() => {
-                  onOpenChange(false)
-                  go(action[0])
-                }}
+              <p
+                className={
+                  'text-[13px] break-words whitespace-pre-wrap ' +
+                  (isCancelled ? 'text-[var(--muted)]' : 'text-[var(--crimson)]')
+                }
               >
-                {action[1]}
-                <ChevronRight size={14} />
-              </button>
+                {t.error_msg}
+              </p>
             )}
+            <div className="row gap-3 mt-1.5 flex-wrap">
+              {needsModel && (
+                <button
+                  type="button"
+                  className="btn text-[12.5px]"
+                  onClick={() => {
+                    onOpenChange(false)
+                    onOpenModelSettings()
+                  }}
+                >
+                  <Settings2 size={14} />
+                  前往模型设置
+                </button>
+              )}
+              {action && (
+                <button
+                  type="button"
+                  className="link text-[13px]"
+                  onClick={() => {
+                    onOpenChange(false)
+                    go(action[0])
+                  }}
+                >
+                  {action[1]}
+                  <ChevronRight size={14} />
+                </button>
+              )}
+            </div>
           </div>
         )
       })}
@@ -742,6 +763,18 @@ function Session({
       if (origin?.isConnected && document.activeElement === document.body) origin.focus({ preventScroll: true })
     })
   }, [])
+
+  useEffect(() => {
+    if (!teacherMobileNav) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setTeacherMobileNav(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [teacherMobileNav])
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
@@ -1803,7 +1836,11 @@ function Session({
           }}
         />
       )}
-      <TasksDrawer open={panel === 'tasks'} onOpenChange={(next) => !next && settings(null)} />
+      <TasksDrawer
+        open={panel === 'tasks'}
+        onOpenChange={(next) => !next && settings(null)}
+        onOpenModelSettings={() => settings('model')}
+      />
       <ServerConnectionDrawer
         open={panel === 'server'}
         onOpenChange={(next) => !next && settings(null)}

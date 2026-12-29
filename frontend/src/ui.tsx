@@ -7,9 +7,10 @@ import {
   useCallback,
   type ReactNode,
 } from 'react'
-import { CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, Settings2 } from 'lucide-react'
+import { Ban, CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, Settings2 } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { SpatialDrawer, SpatialModal } from './design'
+import { isModelConfigError } from './taskStatus'
 import type { AsyncTaskOut, UserOut, ProvinceOut } from './types'
 import { MathText, plainMathLabel } from './MathText'
 export { MathText, plainMathLabel }
@@ -322,14 +323,15 @@ function PollTask({ id, onSuccess, onFailure, hideFailure }: TaskProps) {
     if (hideFailure) return null
     return (
       <div className="row muted text-[13px]" role="status">
-        任务已取消
+        <Ban size={15} className="shrink-0" />
+        <span>任务已取消 · 可关闭此卡片或随时重新发起</span>
       </div>
     )
   }
   if (task?.status === 'failed') {
     if (hideFailure) return null
     const msg = task.error_msg || '请检查模型配置后重试。'
-    const needsKey = /api[\s_-]?key|模型设置|未配置|密钥|401|鉴权/i.test(msg)
+    const needsKey = isModelConfigError(msg)
     return (
       <div className="space-y-2">
         <ErrorNotice error={'任务失败 · ' + msg} />

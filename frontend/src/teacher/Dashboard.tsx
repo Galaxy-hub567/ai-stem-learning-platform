@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
+  Ban,
   CheckCheck,
   ChevronRight,
   Clock,
@@ -14,11 +15,19 @@ import {
   NotebookPen,
   PenLine,
   Plus,
+  RotateCcw,
+  Settings2,
   Users,
 } from 'lucide-react'
-import { api } from '../api'
+import { api, errorMessage } from '../api'
 import { BarChart } from '../Charts'
 import { NumberTicker, SegmentedControl, TactileButton } from '../design'
+import {
+  isActiveTaskStatus,
+  isModelConfigError,
+  taskStatusMeta,
+  taskTypeLabel,
+} from '../taskStatus'
 import { DashboardSkeleton, Empty, ErrorNotice, MathText, useLoad, useWorkspace } from '../ui'
 import type { AsyncTaskOut, ClassroomOut } from '../types'
 import { compactDate, ExportScores, Status, SubjectTag } from './shared'
@@ -39,30 +48,17 @@ type TeacherStats = {
   }[]
 }
 
-const taskLabels: Record<string, string> = {
-  generate_quiz: 'AI 智能出题',
-  generate_guide: 'AI 专题讲义',
-  remediate_wrong: '错题巩固卷',
-  grade_short: '简答题自动批改',
-  adaptive_topup: '自适应补题',
-}
-
-const taskStateLabels: Record<string, string> = {
-  queued: '排队中',
-  running: '处理中',
-  succeeded: '已完成',
-  failed: '失败',
-}
-
 type QueueTab = 'all' | 'review' | 'drafts' | 'tasks'
 type LedgerFilter = 'all' | 'published' | 'draft'
 type ErrorView = 'ledger' | 'chart'
 
 export default function Dashboard() {
-  const { navigate, provinces, settings } = useWorkspace()
+  const { navigate, notify, provinces, settings } = useWorkspace()
   const [queueTab, setQueueTab] = useState<QueueTab>('all')
   const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('all')
   const [errorView, setErrorView] = useState<ErrorView>('ledger')
+  const [cancellingTaskId, setCancellingTaskId] = useState<string | null>(null)
+  const hadActiveTasksRef = useRef(false)
 
   const { data, loading, error, reload } = useLoad(
     async () => (await api.get<TeacherStats>('/api/stats/teacher')).data,
@@ -93,9 +89,34 @@ export default function Dashboard() {
   )
   const recentTasks = useMemo(() => (aux.data?.tasks ?? []).slice(0, 8), [aux.data?.tasks])
   const activeTasks = useMemo(
-    () => (aux.data?.tasks ?? []).filter((t) => t.status === 'queued' || t.status === 'running'),
+    () => (aux.data?.tasks ?? []).filter((t) => isActiveTaskStatus(t.status)),
     [aux.data?.tasks],
   )
+
+  useEffect(() => {
+    if (activeTasks.length > 0) {
+      hadActiveTasksRef.current = true
+      const timer = window.setTimeout(() => aux.reload(), 4000)
+      return () => window.clearTimeout(timer)
+    }
+    if (hadActiveTasksRef.current) {
+      hadActiveTasksRef.current = false
+      reload()
+    }
+  }, [activeTasks.length, aux.reload, reload])
+
+  async function handleCancelTask(taskId: string) {
+    setCancellingTaskId(taskId)
+    try {
+      await api.post('/api/tasks/' + encodeURIComponent(taskId) + '/cancel')
+      notify('后台任务已取消')
+      aux.reload()
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    } finally {
+      setCancellingTaskId(null)
+    }
+  }
   const classrooms = aux.data?.classrooms ?? []
   const totalStudents = useMemo(
     () => classrooms.reduce((sum, c) => sum + (c.member_count || 0), 0),
@@ -367,61 +388,98 @@ export default function Dashboard() {
                       .slice(0, queueTab === 'all' ? 3 : 8)
                       .map((t) => {
                         const act = taskAction(t)
+                        const statusMeta = taskStatusMeta(t.status)
+                        const isActive = isActiveTaskStatus(t.status)
+                        const isCancelled = t.status === 'cancelled'
+                        const isFailed = t.status === 'failed'
+                        const needsModel = isFailed && isModelConfigError(t.error_msg)
+                        const canRetryQuiz =
+                          (isFailed || isCancelled) && t.task_type === 'generate_quiz'
                         const markerTone =
                           t.status === 'succeeded'
-                            ? 'emerald'
-                            : t.status === 'failed'
-                              ? 'crimson'
-                              : 'indigo'
+                            ? ' tw-queue-row__marker--emerald'
+                            : isFailed
+                              ? ' tw-queue-row__marker--crimson'
+                              : isCancelled
+                                ? ''
+                                : ' tw-queue-row__marker--indigo'
                         return (
-                          <div
-                            key={t.task_id}
-                            className={'tw-queue-row' + (act ? ' tw-queue-row--interactive' : '')}
-                            onClick={act ? () => navigate(act.to) : undefined}
-                            role={act ? 'button' : undefined}
-                            tabIndex={act ? 0 : undefined}
-                            onKeyDown={
-                              act
-                                ? (e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                      e.preventDefault()
-                                      navigate(act.to)
-                                    }
-                                  }
-                                : undefined
-                            }
-                          >
-                            <span className={`tw-queue-row__marker tw-queue-row__marker--${markerTone}`}>
-                              <Clock size={14} />
+                          <div key={t.task_id} className="tw-queue-row">
+                            <span className={`tw-queue-row__marker${markerTone}`}>
+                              {isCancelled ? <Ban size={14} /> : <Clock size={14} />}
                             </span>
                             <span className="tw-queue-row__main">
                               <span className="tw-queue-row__title">
-                                {taskLabels[t.task_type] ?? t.task_type}
+                                {taskTypeLabel(t.task_type)}
                               </span>
                               <span className="tw-queue-row__meta">
                                 <span>{compactDate(t.created_at, true)}</span>
                                 {t.error_msg && (
-                                  <span className="text-[var(--crimson)] truncate max-w-[260px]">
+                                  <span
+                                    className={
+                                      (isFailed ? 'text-[var(--crimson)]' : 'text-[var(--muted)]') +
+                                      ' truncate max-w-[260px]'
+                                    }
+                                    title={t.error_msg}
+                                  >
                                     · {t.error_msg}
                                   </span>
                                 )}
                               </span>
                             </span>
-                            <span className="tw-queue-row__end">
-                              <span
-                                className={
-                                  'tw-status ' +
-                                  (t.status === 'succeeded'
-                                    ? 'tw-status--published'
-                                    : t.status === 'failed'
-                                      ? 'tw-status--failed'
-                                      : 'tw-status--pending')
-                                }
-                              >
+                            <span className="tw-queue-row__end flex-wrap justify-end">
+                              <span className={`tw-status tw-status--${statusMeta.tone}`}>
                                 <span className="tw-status__dot" />
-                                {taskStateLabels[t.status] ?? t.status}
+                                {statusMeta.label}
                               </span>
-                              {act && <ChevronRight size={15} className="muted" />}
+                              {isActive && (
+                                <TactileButton
+                                  variant="ghost"
+                                  size="xs"
+                                  loading={cancellingTaskId === t.task_id}
+                                  onClick={() => void handleCancelTask(t.task_id)}
+                                >
+                                  取消
+                                </TactileButton>
+                              )}
+                              {needsModel && (
+                                <TactileButton
+                                  variant="outline"
+                                  size="xs"
+                                  iconLeft={<Settings2 size={12} />}
+                                  onClick={() => settings('model')}
+                                >
+                                  配置模型
+                                </TactileButton>
+                              )}
+                              {canRetryQuiz && !needsModel && (
+                                <TactileButton
+                                  variant="ghost"
+                                  size="xs"
+                                  iconLeft={<RotateCcw size={12} />}
+                                  onClick={() => navigate('/teacher/studio?create=ai')}
+                                >
+                                  重新出题
+                                </TactileButton>
+                              )}
+                              {act ? (
+                                <TactileButton
+                                  variant="ghost"
+                                  size="xs"
+                                  onClick={() => navigate(act.to)}
+                                >
+                                  {act.label}
+                                  <ChevronRight size={13} />
+                                </TactileButton>
+                              ) : (
+                                <TactileButton
+                                  variant="ghost"
+                                  size="xs"
+                                  onClick={() => settings('tasks')}
+                                >
+                                  详情
+                                </TactileButton>
+                              )}
                             </span>
                           </div>
                         )

@@ -41,6 +41,7 @@ import {
   PenTool,
   Play,
   Plus,
+  Settings2,
   Share2,
   Sparkles,
   Square,
@@ -78,6 +79,7 @@ import DrawingPadModal from '../DrawingPadModal'
 import PhysicsScene, { type PhysicsSceneLiveState, type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
 import StemScene, { type StemSceneLiveState, type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
 import { Empty, ErrorNotice, Loading, MathText, plainMathLabel, useLoad, useWorkspace } from '../ui'
+import { isUnconfiguredModelTurn } from '../taskStatus'
 import TodayPrescriptionStrip from '../personal/TodayPrescriptionStrip'
 import MemoryCandidateBanner from '../personal/MemoryCandidateBanner'
 import type {
@@ -1529,7 +1531,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
     new URLSearchParams(location.search).get('plan_item')?.trim() ||
     navState?.planItemId ||
     ''
-  const { notify } = useWorkspace()
+  const { notify, settings } = useWorkspace()
   const feedback = useTactileFeedback()
   const isDesktop = useMinWidth(900)
   const placeholder = useComposerPlaceholder()
@@ -2210,6 +2212,37 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                   <div className="learn-demo-inline">
                     <EmbeddedDemo visual={turn.widget.visual} />
                   </div>
+                ) : isUnconfiguredModelTurn(turn.content_md) ? (
+                  <article className="learn-model-callout" role="status" aria-label="尚未连接大模型">
+                    <div className="learn-model-callout__head">
+                      <Settings2 size={16} className="shrink-0 text-[var(--brass-text)]" />
+                      <strong>尚未连接大模型</strong>
+                    </div>
+                    <p className="learn-model-callout__body">
+                      当前尚未配置可用的大模型接口，暂无法生成 AI 分步讲解。请先接入 ChatGPT 订阅或 DeepSeek / OpenAI / Gemini API 后继续提问；离线交互实验仍可通过「动态演示」直接体验。
+                    </p>
+                    <div className="learn-model-callout__actions">
+                      <TactileButton
+                        variant="primary"
+                        size="sm"
+                        iconLeft={<Settings2 size={14} />}
+                        onClick={() => settings('model')}
+                      >
+                        配置模型与接口
+                      </TactileButton>
+                      {!activeArtifact && (
+                        <TactileButton
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          iconLeft={<FlaskConical size={14} />}
+                          onClick={requestDemo}
+                        >
+                          先体验离线动态演示
+                        </TactileButton>
+                      )}
+                    </div>
+                  </article>
                 ) : (
                   <article className="learn-ai-turn">
                     <MarkdownMath markdown={turn.id === fork?.id ? fork.text : turn.content_md} />

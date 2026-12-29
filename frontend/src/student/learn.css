@@ -721,6 +721,41 @@
   color: var(--ink-2);
 }
 
+.learn-model-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--brass) 34%, var(--line));
+  border-left: 3px solid var(--brass);
+  background: color-mix(in srgb, var(--brass-soft) 55%, var(--surface));
+  color: var(--ink);
+}
+
+.learn-model-callout__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.learn-model-callout__body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.68;
+  color: var(--ink-2);
+}
+
+.learn-model-callout__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
 .learn-stream-cursor {
   display: inline-block;
   margin-left: 4px;
