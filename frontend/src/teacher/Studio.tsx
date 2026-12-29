@@ -143,15 +143,15 @@ export default function Studio() {
     setParams(buildParams({ create: undefined }), { replace: true })
   }
 
-  function dismissTaskPanel(showDiscardNotice = false) {
-    if (taskId) {
+  function dismissTaskPanel(discard = false) {
+    if (discard && taskId) {
       clearQuizRecovery({ serverKey, userId: user.id, taskId })
       setRecoveryRevision((v) => v + 1)
     }
     setTerminalTask(null)
     setRecoverTaskId(null)
     setParams(buildParams({ task: undefined }), { replace: true })
-    if (showDiscardNotice) {
+    if (discard) {
       notify('已清理本次暂存的出题参数')
     }
   }
@@ -163,15 +163,10 @@ export default function Studio() {
   }
 
   function handleTaskQueued(newTaskId: string, draft: QuizRecoveryDraft) {
-    const previousTaskIds = new Set<string>()
-    if (recoverTaskId) previousTaskIds.add(recoverTaskId)
-    if (taskId && recoverableStatus) previousTaskIds.add(taskId)
-    for (const oldId of previousTaskIds) {
-      if (oldId !== newTaskId) {
-        clearQuizRecovery({ serverKey, userId: user.id, taskId: oldId })
-      }
-    }
     saveQuizRecovery({ serverKey, userId: user.id, taskId: newTaskId }, draft)
+    if (modalRecovery && recoverTaskId && recoverTaskId !== newTaskId) {
+      clearQuizRecovery({ serverKey, userId: user.id, taskId: recoverTaskId })
+    }
     setTerminalTask(null)
     setRecoverTaskId(null)
     setRecoveryRevision((v) => v + 1)
@@ -302,12 +297,8 @@ export default function Studio() {
               variant="ghost"
               size="xs"
               onClick={() => dismissTaskPanel(false)}
-              aria-label={recoverableStatus ? '关闭任务卡片并清理暂存' : '隐藏出题进度'}
-              title={
-                recoverableStatus
-                  ? '关闭任务卡片并清理暂存参数'
-                  : '隐藏后仍可在任务中心查看'
-              }
+              aria-label="隐藏出题进度"
+              title="隐藏后仍可在任务中心查看"
             >
               <X size={15} />
             </TactileButton>

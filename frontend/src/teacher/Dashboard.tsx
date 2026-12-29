@@ -19,7 +19,8 @@ import {
   Settings2,
   Users,
 } from 'lucide-react'
-import { api, errorMessage } from '../api'
+import { api, canonicalServerKey, errorMessage, getActiveBaseUrl } from '../api'
+import { loadQuizRecovery } from './quizRecovery'
 import { BarChart } from '../Charts'
 import { NumberTicker, SegmentedControl, TactileButton } from '../design'
 import {
@@ -53,7 +54,7 @@ type LedgerFilter = 'all' | 'published' | 'draft'
 type ErrorView = 'ledger' | 'chart'
 
 export default function Dashboard() {
-  const { navigate, notify, provinces, settings } = useWorkspace()
+  const { navigate, notify, provinces, settings, user } = useWorkspace()
   const [queueTab, setQueueTab] = useState<QueueTab>('all')
   const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('all')
   const [errorView, setErrorView] = useState<ErrorView>('ledger')
@@ -108,8 +109,8 @@ export default function Dashboard() {
   async function handleCancelTask(taskId: string) {
     setCancellingTaskId(taskId)
     try {
-      await api.post('/api/tasks/' + encodeURIComponent(taskId) + '/cancel')
-      notify('后台任务已取消')
+      const { data: task } = await api.post<AsyncTaskOut>('/api/tasks/' + encodeURIComponent(taskId) + '/cancel')
+      notify(task.status === 'cancelled' ? '后台任务已取消' : '任务状态：' + taskStatusMeta(task.status).label)
       aux.reload()
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -452,12 +453,21 @@ export default function Dashboard() {
                                   配置模型
                                 </TactileButton>
                               )}
-                              {canRetryQuiz && !needsModel && (
+                              {canRetryQuiz && (
                                 <TactileButton
                                   variant="ghost"
                                   size="xs"
                                   iconLeft={<RotateCcw size={12} />}
-                                  onClick={() => navigate('/teacher/studio?create=ai')}
+                                  onClick={() => {
+                                    const saved = loadQuizRecovery({
+                                      serverKey: canonicalServerKey(getActiveBaseUrl()),
+                                      userId: user.id,
+                                      taskId: t.task_id,
+                                    })
+                                    navigate(saved
+                                      ? '/teacher/studio?task=' + encodeURIComponent(t.task_id)
+                                      : '/teacher/studio?create=ai')
+                                  }}
                                 >
                                   重新出题
                                 </TactileButton>

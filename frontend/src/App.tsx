@@ -241,6 +241,8 @@ function TasksDrawer({
         else if (submission_id) action = ['/exams/review/' + submission_id, '查看评分']
         else if (quiz_id && t.task_type === 'generate_quiz')
           action = ['/teacher/studio?quiz=' + quiz_id, '查看试卷']
+        else if (t.task_type === 'generate_quiz' && (isActiveTaskStatus(t.status) || isFailed || isCancelled))
+          action = ['/teacher/studio?task=' + encodeURIComponent(t.task_id), '查看出题任务']
         else if (quiz_id && t.task_type === 'remediate_wrong')
           action = ['/exams/take/' + quiz_id + '?mode=remediation', '进入巩固测验']
 

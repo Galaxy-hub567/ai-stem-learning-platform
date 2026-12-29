@@ -29,7 +29,6 @@ import type {
 } from '../types'
 import { Difficulty, Field, GradeSelect, Provinces, Subjects, useAction } from './shared'
 import {
-  normalizeRecoveryDraft,
   type QuizRecoveryDraft,
   type RecoveryTaskStatus,
 } from './quizRecovery'
@@ -227,7 +226,7 @@ export default function CreateQuiz({
     province_code: province,
   }
 
-  const generation: QuizGenerateRequest = {
+  const generation = {
     ...base,
     title: base.title || null,
     resource_id: resource ?? null,
@@ -237,7 +236,7 @@ export default function CreateQuiz({
     short_count: +short,
     difficulty,
     prompt_version: version,
-  }
+  } satisfies QuizGenerateRequest
 
   function check() {
     if (!resource && topic.trim().length < 15)
@@ -317,35 +316,11 @@ export default function CreateQuiz({
         ? (materials.data ?? []).find((r) => r.id === resource)
         : undefined
       const { data } = await api.post<{ task_id: string }>('/api/quizzes/generate', generation)
-      const snapshot = normalizeRecoveryDraft({
+      queued(data.task_id, {
+        ...generation,
         title: base.title,
-        subject: base.subject,
-        province_code: base.province_code,
-        resource_id: resource ?? null,
         resource_title: resource ? (selectedResource?.title ?? recoveredResourceTitle) : '',
-        topic_text: resource ? '' : topic.trim(),
-        knowledge_focus: focus.trim(),
-        mcq_count: +mcq,
-        short_count: +short,
-        difficulty,
-        prompt_version: version,
       })
-      queued(
-        data.task_id,
-        snapshot ?? {
-          title: base.title,
-          subject: base.subject,
-          province_code: base.province_code,
-          resource_id: resource ?? null,
-          resource_title: resource ? (selectedResource?.title ?? recoveredResourceTitle) : '',
-          topic_text: resource ? '' : topic.trim(),
-          knowledge_focus: focus.trim(),
-          mcq_count: +mcq,
-          short_count: +short,
-          difficulty,
-          prompt_version: version,
-        },
-      )
       return
     }
     if (!base.title) throw new Error('请填写试卷标题。')
