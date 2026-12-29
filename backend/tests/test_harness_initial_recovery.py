@@ -146,6 +146,31 @@ def test_configure_after_unavailable_preserves_probe_or_direct_mode(learner, mon
     assert initial(learner, route) == result and len(calls) == 1
 
 
+@pytest.mark.parametrize("bad_card", [
+    {"correct_id": None},
+    {"correct_id": "z"},
+    {"correct_id": "a", "options": [{"id": "a", "label": "是"}, {"id": "A", "label": "否"}]},
+    {"correct_id": "idk", "options": [{"id": "a", "label": "是"}, {"id": "idk", "label": "否"}]},
+])
+def test_ungradable_probe_can_be_retried_without_guessing_answer(learner, monkeypatch, bad_card):
+    configure(learner)
+    model(monkeypatch, {**PROBE, "probe": {**PROBE["probe"], **bad_card}}, PROBE)
+    route, first = create(learner, topic="", skip_probe=False, defer_run=False)
+    failed(first, "llm_error")
+    result = initial(learner, route)
+    assert len(result["turns"]) == 2
+    assert result["turns"][1]["widget"]["role"] == "probe"
+
+
+def test_invalid_optional_check_does_not_invalidate_lesson(learner, monkeypatch):
+    configure(learner)
+    model(monkeypatch, {**PLAN, "check_card": {**PLAN["check_card"], "correct_id": ""}})
+    _, result = create(learner, defer_run=False)
+    assert result["current_node_id"] == "dir"
+    assert result["turns"][1]["content_md"] == PLAN["lesson_md"]
+    assert result["turns"][1]["widget"] is None
+
+
 @pytest.mark.parametrize("bad_plan", [
     {"nodes": []}, {"nodes": [{"title": "只有一步"}]}, {"nodes": "无效"},
     {"nodes": [{"id": "n1", "title": "甲"}, {"id": "n1", "title": "乙"}]},
@@ -454,14 +479,16 @@ def test_real_multiprocess_concurrent_retries_commit_uniquely(tmp_path):
             "print(json.dumps(out, ensure_ascii=False))\n"
         )
         backend_dir = str(Path(__file__).resolve().parents[1])
-        env = {**os.environ, "PYTHONPATH": backend_dir, "DATABASE_URL": db_url, "LLM_API_KEY": ""}
+        # A parent launched with -X utf8 does not pass that flag to children on Windows.
+        env = {**os.environ, "PYTHONPATH": backend_dir, "DATABASE_URL": db_url, "LLM_API_KEY": "",
+               "PYTHONIOENCODING": "utf-8"}
         p1 = subprocess.Popen(
             [sys.executable, "-c", worker_code, str(sid), uid],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", env=env,
         )
         p2 = subprocess.Popen(
             [sys.executable, "-c", worker_code, str(sid), uid],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", env=env,
         )
         out1, err1 = p1.communicate(timeout=20)
         out2, err2 = p2.communicate(timeout=20)

@@ -614,6 +614,18 @@ def _parse_quiz_options(raw_opts: object) -> list[dict[str, str]]:
     return out
 
 
+def _quiz_answer_id(card: dict, options: list[dict[str, str]]) -> Optional[str]:
+    """Use the same case-insensitive IDs and reserved choices as the grader."""
+    question = card.get("question")
+    if not isinstance(question, str) or not question.strip() or len(options) < 2:
+        return None
+    ids = {option["id"].lower(): option["id"] for option in options}
+    if len(ids) != len(options) or ids.keys() & {"idk", "dont_know", "unknown"}:
+        return None
+    answer = card.get("correct_id")
+    return ids.get(answer.strip().lower()) if isinstance(answer, str) else None
+
+
 def generate_prober_opening(
     cfg: ResolvedLLMConfig,
     *,
@@ -661,7 +673,8 @@ def generate_prober_opening(
     if parsed and isinstance(parsed.get("probe"), dict):
         pr = parsed["probe"]
         parsed_opts = _parse_quiz_options(pr.get("options"))
-        if isinstance(pr.get("question"), str) and pr["question"].strip() and len(parsed_opts) >= 2:
+        correct_id = _quiz_answer_id(pr, parsed_opts)
+        if correct_id is not None:
             mode = cfg.provider if cfg.provider in {"chatgpt_oauth", "codex_cli"} else "live_llm"
             return (
                 str(parsed.get("intro_md") or f"在开始 **「{topic}」** 之前，我们先测一下你的直觉起点："),
@@ -671,7 +684,7 @@ def generate_prober_opening(
                     "node_id": "baseline",
                     "question": str(pr["question"]),
                     "options": parsed_opts,
-                    "correct_id": str(pr.get("correct_id") or "a"),
+                    "correct_id": correct_id,
                     "explanation": str(pr.get("explanation") or ""),
                     "allow_dont_know": True,
                 },
@@ -793,14 +806,15 @@ def generate_plan_and_first_lesson(
         cc = raw_cc if isinstance(raw_cc, dict) else {}
         cc_opts = _parse_quiz_options(cc.get("options"))
         widget = None
-        if isinstance(cc.get("question"), str) and cc["question"].strip() and len(cc_opts) >= 2:
+        correct_id = _quiz_answer_id(cc, cc_opts)
+        if correct_id is not None:
             widget = {
                 "kind": "quiz",
                 "role": str(cc.get("role") or "check"),
                 "node_id": nodes[0]["id"],
                 "question": str(cc["question"]),
                 "options": cc_opts,
-                "correct_id": str(cc.get("correct_id") or "a"),
+                "correct_id": correct_id,
                 "explanation": str(cc.get("explanation") or ""),
                 "allow_dont_know": True,
             }
@@ -989,10 +1003,12 @@ def generate_teacher_next_step(
             if isinstance(nw, dict) and nw.get("kind") in {"quiz", "explain"}:
                 if nw.get("kind") == "quiz":
                     nw_opts = _parse_quiz_options(nw.get("options"))
-                    if len(nw_opts) >= 2:
+                    correct_id = _quiz_answer_id(nw, nw_opts)
+                    if correct_id is not None:
                         widget = {
                             **nw,
                             "options": nw_opts,
+                            "correct_id": correct_id,
                             "node_id": str(nw.get("node_id") or (target_node["id"] if advance else current_node["id"])),
                             "allow_dont_know": True,
                         }
