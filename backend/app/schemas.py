@@ -319,6 +319,9 @@ class AnswerSubmitItem(BaseModel):
 
 
 class QuizSubmitRequest(BaseModel):
+    attempt_id: Optional[str] = Field(
+        default=None, min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._:-]+$"
+    )
     answers: list[AnswerSubmitItem] = Field(min_length=1)
     mode: Literal["exam", "adaptive", "remediation"] = "exam"
 

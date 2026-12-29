@@ -4,6 +4,13 @@ from sqlmodel import Session, select
 from app.models import Answer, Question, Submission, WrongQuestion, utc_now
 
 
+def question_at_submission(answer: Answer, current: Question) -> Question:
+    """Older answers use the current question until its first post-upgrade edit."""
+    if answer.question_snapshot_json is None:
+        return current
+    return Question.model_validate_json(answer.question_snapshot_json)
+
+
 def record_wrong_or_master(
     session: Session,
     *,

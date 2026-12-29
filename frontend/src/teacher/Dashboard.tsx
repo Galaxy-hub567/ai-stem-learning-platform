@@ -84,7 +84,7 @@ export default function Dashboard() {
   const quizzes = data?.quiz_summaries ?? []
   const draftQuizzes = useMemo(() => quizzes.filter((q) => q.status !== 'published'), [quizzes])
   const reviewableQuizzes = useMemo(
-    () => quizzes.filter((q) => q.status === 'published' && q.submission_count > 0),
+    () => quizzes.filter((q) => q.submission_count > 0),
     [quizzes],
   )
   const recentTasks = useMemo(() => (aux.data?.tasks ?? []).slice(0, 8), [aux.data?.tasks])

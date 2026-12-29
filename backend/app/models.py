@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 from uuid import uuid4
-from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy import ForeignKeyConstraint, Index, UniqueConstraint
 from typing import Optional
 from sqlmodel import Field, SQLModel
 
@@ -159,11 +159,16 @@ class Question(SQLModel, table=True):
 
 class Submission(SQLModel, table=True):
     __tablename__ = "submissions"
+    __table_args__ = (
+        Index("uq_submissions_attempt", "student_id", "quiz_id", "attempt_id", unique=True),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     quiz_id: int = Field(index=True, foreign_key="quizzes.id")
     student_id: str = Field(index=True, foreign_key="users.id", max_length=64)
     mode: str = Field(default="exam", max_length=24)
+    attempt_id: Optional[str] = Field(default=None, max_length=80)
+    grading_task_id: Optional[str] = Field(default=None, max_length=32)
     total_score: float = Field(default=0.0)
     max_score: float = Field(default=0.0)
     status: str = Field(default="graded", max_length=32)
@@ -177,6 +182,7 @@ class Answer(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     submission_id: int = Field(index=True, foreign_key="submissions.id")
     question_id: int = Field(index=True, foreign_key="questions.id")
+    question_snapshot_json: Optional[str] = Field(default=None)
     student_answer: str = Field(default="")
     is_correct: Optional[bool] = Field(default=None)
     score: float = Field(default=0.0)

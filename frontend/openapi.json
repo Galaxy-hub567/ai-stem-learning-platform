@@ -10419,6 +10419,20 @@
       },
       "QuizSubmitRequest": {
         "properties": {
+          "attempt_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9._:-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Id"
+          },
           "answers": {
             "items": {
               "$ref": "#/components/schemas/AnswerSubmitItem"
@@ -10505,6 +10519,11 @@
           "question_count": {
             "type": "integer",
             "title": "Question Count"
+          },
+          "submission_count": {
+            "type": "integer",
+            "title": "Submission Count",
+            "default": 0
           },
           "created_at": {
             "type": "string",

@@ -1,15 +1,16 @@
 """Queue, API and grading must agree on which work can still be committed."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app import worker_handlers as worker
 from app.database import _build_engine, get_session
 from app.main import app
-from app.models import AsyncTask, Question, Quiz, utc_now
+from app.models import Answer, AsyncTask, Question, Quiz, Submission, utc_now
 from init_db import seed_all
 
 STUDENT = {"X-User-Id": "student_a"}
@@ -68,6 +69,68 @@ def pending_grading(task_engine, monkeypatch):
         )
         assert submitted.status_code == 201
         yield client, db, submitted.json()
+
+
+def test_submission_retry_and_retake(pending_grading):
+    client, db, data = pending_grading
+    url = f"/api/quizzes/{data['quiz_id']}"
+    answers = [{"question_id": a["question_id"], "student_answer": "1"} for a in data["answers"]]
+    body = {"attempt_id": "same-attempt", "answers": answers}
+
+    def submit(_):
+        response = client.post(url + "/submit", headers=STUDENT, json=body)
+        assert response.status_code == 201
+        return response.json()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        first, retry, concurrent = pool.map(submit, range(3))
+    assert first == retry == concurrent
+    assert first["submission_id"] != data["submission_id"]
+    assert first["grading_task_id"] != data["grading_task_id"]
+    assert len(db.exec(select(Submission).where(Submission.quiz_id == data["quiz_id"])).all()) == 2
+    assert len(db.exec(select(AsyncTask).where(AsyncTask.task_type == "grade_short")).all()) == 2
+    changed = dict(body, answers=[dict(answers[0], student_answer="2")])
+    assert client.post(url + "/submit", headers=STUDENT, json=changed).status_code == 409
+    assert client.post(url + "/submit", headers=STUDENT, json=dict(body, mode="adaptive")).status_code == 409
+    body["attempt_id"] = "explicit-retake"
+    retake = submit(None)
+    assert retake["submission_id"] != first["submission_id"]
+    client.put(url, headers=TEACHER, json={"status": "draft"}).raise_for_status()
+    assert submit(None) == retake
+    assert client.post(url + "/submit", headers=STUDENT, json=dict(body, attempt_id="new")).status_code == 404
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_queued_grading_preserves_original_question_after_edit(pending_grading, monkeypatch, legacy):
+    client, db, data = pending_grading
+    original = data["answers"][0]
+    answer = db.get(Answer, original["answer_id"])
+    assert answer.question_snapshot_json
+    if legacy:
+        answer.question_snapshot_json = None
+        db.commit()
+    url = f"/api/quizzes/{data['quiz_id']}"
+    client.put(url, headers=TEACHER, json={"status": "draft"}).raise_for_status()
+    for stem in ("新版选择题", "再次改题"):
+        client.put(url + f"/questions/{original['question_id']}", headers=TEACHER, json={
+            "stem": stem, "q_type": "mcq", "answer": "B", "options": ["1", "2", "3", "4"],
+            "explanation": "新的解析", "max_score": 10,
+        }).raise_for_status()
+    calls = []
+
+    def grade(cfg, system, prompt, max_score):
+        calls.append((prompt, max_score))
+        return SimpleNamespace(total_score=5, step_breakdown=[], feedback="OK")
+
+    monkeypatch.setattr(worker, "grade_short_answer_with_llm", grade)
+    assert worker.process_next_task(db).status == "succeeded"
+    assert len(calls) == 2 and all(score == 5 for _, score in calls)
+    assert any(original["stem"] in prompt for prompt, _ in calls)
+    for headers in (STUDENT, TEACHER):
+        detail = client.get(f"/api/submissions/{data['submission_id']}", headers=headers).json()
+        assert detail["status"] == "graded" and detail["total_score"] == 10
+        for field in ("stem", "correct_answer", "options", "explanation", "q_type", "max_score"):
+            assert detail["answers"][0][field] == original[field]
 
 
 @pytest.mark.parametrize("cancel_on_call", [0, 1, 2], ids=["queued", "first_answer", "second_answer"])

@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios'
 import { feedbackText, gradeLabel, gradeState, isPerfect, markState } from '../grading'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -60,7 +61,6 @@ type Submission = {
   subject: string
 }
 
-type DedupedSubmission = Submission & { duplicateCount: number }
 
 type Result = Submission & {
   grading_task_id?: string | null
@@ -154,35 +154,6 @@ function estimateMinutes(questionCount: number): number {
   return Math.max(10, Math.round((questionCount * 3.5) / 5) * 5)
 }
 
-function dedupeSubmissions(rows: Submission[]): DedupedSubmission[] {
-  const seen = new Map<string, DedupedSubmission>()
-  const ordered: DedupedSubmission[] = []
-
-  for (const row of rows) {
-    const dayKey = (row.submitted_at || '').slice(0, 10)
-    const signature = [
-      row.quiz_title.trim(),
-      row.subject,
-      row.mode,
-      row.status,
-      row.total_score,
-      row.max_score,
-      row.accuracy_pct,
-      dayKey,
-    ].join('|')
-    const existing = seen.get(signature)
-    if (existing) {
-      existing.duplicateCount += 1
-    } else {
-      const entry: DedupedSubmission = { ...row, duplicateCount: 1 }
-      seen.set(signature, entry)
-      ordered.push(entry)
-    }
-  }
-
-  return ordered
-}
-
 function buildLearnQuestionUrl(subject: string, answer: Result['answers'][number]): string {
   const validSubject = subject === 'math' || subject === 'physics' || subject === 'chemistry' ? subject : 'math'
   const compactStem = answer.stem.replace(/\s+/g, ' ').trim().slice(0, 180)
@@ -255,7 +226,7 @@ function Library() {
     })
   }, [grade, quizzes.data, search])
 
-  const dedupedHistory = useMemo(() => dedupeSubmissions(history.data ?? []), [history.data])
+  const attempts = history.data ?? []
 
   const hasActiveFilter = Boolean(subject || grade || province || search.trim())
 
@@ -270,10 +241,10 @@ function Library() {
         id: 'history',
         label: '历史测验记录',
         icon: <History size={14} />,
-        badge: history.data ? dedupedHistory.length : undefined,
+        badge: history.data ? attempts.length : undefined,
       },
     ],
-    [dedupedHistory.length, history.data, quizzes.data, visibleQuizzes.length],
+    [attempts.length, history.data, quizzes.data, visibleQuizzes.length],
   )
 
   const provinceName = useCallback(
@@ -512,13 +483,13 @@ function Library() {
                 <History size={15} className="text-[var(--muted)]" aria-hidden="true" />
                 最近测验记录
               </h2>
-              {dedupedHistory.length > 0 && (
+              {attempts.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setTab('history')}
                   className="inline-flex items-center gap-0.5 text-caption font-medium text-[var(--indigo)] hover:text-[var(--vermilion)]"
                 >
-                  全部 {dedupedHistory.length} 条
+                  全部 {attempts.length} 条
                   <ChevronRight size={13} />
                 </button>
               )}
@@ -528,7 +499,7 @@ function Library() {
               <ErrorNotice error={history.error} retry={history.reload} />
             ) : history.loading && !history.data ? (
               <Loading />
-            ) : !dedupedHistory.length ? (
+            ) : !attempts.length ? (
               <div className="orrery-marginalia py-1">
                 完成第一份专题试卷后，得分、薄弱考点与逐题复盘将沉淀于此。
               </div>
@@ -537,7 +508,7 @@ function Library() {
                 className="divide-y divide-[var(--line)] border-t border-[var(--line)] max-h-[calc(100dvh-220px)] overflow-y-auto"
                 data-scroll-area="true"
               >
-                {dedupedHistory.slice(0, 8).map((row) => (
+                {attempts.slice(0, 8).map((row) => (
                   <button
                     key={row.submission_id}
                     type="button"
@@ -552,11 +523,7 @@ function Library() {
                         <span>{row.mode === 'remediation' ? '错题巩固' : subjects[row.subject]}</span>
                         <span aria-hidden="true">·</span>
                         <span className="orrery-tabular">{dateLabel(row.submitted_at)}</span>
-                        {row.duplicateCount > 1 && (
-                          <span className="rounded-[var(--radius-xs)] border border-[var(--line)] px-1 text-caption">
-                            ×{row.duplicateCount}
-                          </span>
-                        )}
+                        <span className="orrery-tabular">答卷 #{row.submission_id}</span>
                       </div>
                     </div>
                     <div className="shrink-0 text-right orrery-tabular">
@@ -599,7 +566,7 @@ function Library() {
             <ErrorNotice error={history.error} retry={history.reload} />
           ) : history.loading && !history.data ? (
             <Loading />
-          ) : !dedupedHistory.length ? (
+          ) : !attempts.length ? (
             <div className="border-y border-[var(--line)] py-6">
               <Empty
                 title="还没有测验记录"
@@ -608,7 +575,7 @@ function Library() {
             </div>
           ) : (
             <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
-              {dedupedHistory.map((row) => (
+              {attempts.map((row) => (
                 <button
                   key={row.submission_id}
                   type="button"
@@ -630,11 +597,7 @@ function Library() {
                       <span>{row.mode === 'remediation' ? '错题巩固' : subjects[row.subject]}</span>
                       <span aria-hidden="true">·</span>
                       <span className="orrery-tabular">{dateLabel(row.submitted_at)}</span>
-                      {row.duplicateCount > 1 && (
-                        <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 text-caption text-[var(--ink-2)]">
-                          合并 {row.duplicateCount} 次同分提交
-                        </span>
-                      )}
+                      <span className="orrery-tabular">答卷 #{row.submission_id}</span>
                     </div>
                   </div>
 
@@ -706,7 +669,12 @@ function TakeExam({ quizId }: { quizId: number }) {
   return <ExamWorkspace quiz={quiz.data} />
 }
 
+function newAttemptId() {
+  return crypto.getRandomValues(new Uint32Array(4)).join('-')
+}
+
 type Draft = {
+  attemptId: string
   answers: Record<number, string>
   flagged: number[]
   index: number
@@ -721,13 +689,13 @@ function readDraft(key: string, total: number): Draft {
       const draft: Draft = JSON.parse(saved)
       if (draft.answers && Array.isArray(draft.flagged)) {
         const index = Number.isInteger(draft.index) ? draft.index : 0
-        return { ...draft, index: Math.max(0, Math.min(index, total - 1)) }
+        return { ...draft, attemptId: draft.attemptId || newAttemptId(), index: Math.max(0, Math.min(index, total - 1)) }
       }
     }
   } catch {
     /* Session storage is optional in privacy mode. */
   }
-  return { answers: {}, flagged: [], index: 0, started: Date.now(), minutes: 0 }
+  return { attemptId: newAttemptId(), answers: {}, flagged: [], index: 0, started: Date.now(), minutes: 0 }
 }
 
 function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
@@ -751,6 +719,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [alreadySubmitted, setAlreadySubmitted] = useState(false)
   const [canSave, setCanSave] = useState(true)
   const [elapsed, setElapsed] = useState(() => Math.floor((Date.now() - started) / 1000))
   const [autoNext, setAutoNext] = useState<boolean>(() => {
@@ -789,11 +758,11 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(key, JSON.stringify(draft))
+      if (!alreadySubmitted) sessionStorage.setItem(key, JSON.stringify(draft))
     } catch {
       setCanSave(false)
     }
-  }, [key, draft])
+  }, [key, draft, alreadySubmitted])
 
   const q = questions[index]
   const answered = questions.filter((item) => answers[item.id]?.trim()).length
@@ -879,6 +848,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
     setBusy(true)
     setError('')
     const body: QuizSubmitRequest = {
+      attempt_id: draft.attemptId,
       mode,
       answers: questions.map((item) => ({
         question_id: item.id,
@@ -900,6 +870,15 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
         state: { task: data.grading_task_id, user: user.id },
       })
     } catch (e) {
+      if (isAxiosError(e) && e.response?.status === 409) {
+        // The server already accepted this attempt. Never resubmit edits as a new attempt silently.
+        try {
+          sessionStorage.removeItem(key)
+        } catch {
+          /* Storage is optional. */
+        }
+        setAlreadySubmitted(true)
+      }
       setError(errorMessage(e))
       setBusy(false)
     }
@@ -954,6 +933,15 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
     } finally {
       setDialogOpen(false)
     }
+  }
+
+  if (alreadySubmitted) {
+    return (
+      <div className="space-y-3">
+        <ErrorNotice error={error} />
+        <button type="button" className="link" onClick={() => navigate('/exams', { replace: true })}>返回测验中心</button>
+      </div>
+    )
   }
 
   return (

@@ -156,7 +156,9 @@ export default function Review() {
 
   const quizzesReq = useLoad(
     async () =>
-      (await api.get<QuizSummaryOut[]>('/api/quizzes', { params: { status: 'published' } })).data,
+      (await api.get<QuizSummaryOut[]>('/api/quizzes')).data.filter(
+        (q) => q.status === 'published' || (q.submission_count ?? 0) > 0,
+      ),
     [],
   )
 
@@ -176,7 +178,7 @@ export default function Review() {
     () =>
       quizzes.map((q) => ({
         value: String(q.id),
-        label: plainMathLabel(q.title),
+        label: plainMathLabel(q.title) + (q.status === 'published' ? '' : '（已撤回）'),
         group: subjects[q.subject] ?? q.subject,
         hint: `${provinceName(q.province_code)} · ${q.question_count} 题`,
         keywords: [q.subject, subjects[q.subject] ?? '', q.province_code, provinceName(q.province_code)],
@@ -623,7 +625,7 @@ export default function Review() {
         <ErrorNotice error={quizzesReq.error} retry={quizzesReq.reload} />
       ) : !selectedQuiz ? (
         <section className="tw-panel tw-panel--padded">
-          <Empty title="还没有已发布的试卷" description="请先在试卷工坊创建并发布试卷，学生提交后即可在此批阅。" />
+          <Empty title="还没有可复核的试卷" description="请先在试卷工坊创建并发布试卷，学生提交后即可在此批阅。" />
         </section>
       ) : (
         <>
@@ -634,7 +636,7 @@ export default function Review() {
               <div className="tw-review-bar__quiz">
                 <SearchCombobox
                   size="sm"
-                  ariaLabel="选择已发布试卷"
+                  ariaLabel="选择可复核试卷"
                   value={String(selectedQuiz.id)}
                   onChange={(nextId) => setParams({ quiz: nextId }, { replace: true })}
                   options={quizOptions}

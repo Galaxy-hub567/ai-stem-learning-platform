@@ -29,7 +29,9 @@ from app.models import (
     WrongQuestion,
     utc_now,
 )
-from app.services.grading import compute_submission_status, recalculate_submission_total, record_wrong_or_master
+from app.services.grading import (
+    compute_submission_status, question_at_submission, recalculate_submission_total, record_wrong_or_master,
+)
 
 SYSTEM_OWNER_ID = "system_ai"
 SYSTEM_OWNER_USERNAME = "__orrery_system__"
@@ -463,11 +465,16 @@ def _handle_grade_short(session: Session, task: AsyncTask, payload: dict) -> dic
     if cfg.source == "unconfigured" and qz:
         cfg = get_effective_llm_config(session, qz.teacher_id)
 
-    answers = session.exec(
+    rows = session.exec(
         select(Answer, Question)
         .join(Question, Answer.question_id == Question.id)
-        .where(Answer.submission_id == submission_id, Question.q_type == "short")
+        .where(Answer.submission_id == submission_id)
     ).all()
+    answers = []
+    for answer, current in rows:
+        original = question_at_submission(answer, current)
+        if original.q_type == "short":
+            answers.append((answer, original))
 
     def check_active(*, lock: bool = False) -> None:
         stmt = select(AsyncTask.id).where(_active_task(task.id, utc_now()))

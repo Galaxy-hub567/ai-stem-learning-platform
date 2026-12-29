@@ -53,6 +53,9 @@ engine = _build_engine(settings.database_url)
 
 
 _ADDITIVE_MIGRATIONS = [
+    ("submissions", "attempt_id", "VARCHAR(80)"),
+    ("submissions", "grading_task_id", "VARCHAR(32)"),
+    ("answers", "question_snapshot_json", "TEXT"),
     ("province_profiles", "exam_region", "VARCHAR(32) DEFAULT '新课标 I 卷'"),
     ("resources", "chapter_id", "INTEGER"),
     ("resources", "source_origin", "VARCHAR(128) DEFAULT '教师校本上传'"),
@@ -128,6 +131,12 @@ def _ensure_additive_columns_on_conn(conn) -> None:
 def _ensure_unique_indexes_on_conn(conn) -> None:
     """Idempotently add critical unique indexes; never abort startup on pre-existing duplicates."""
     inspector = inspect(conn)
+    # NULL keys are valid for all legacy attempts, including repeated submissions.
+    if inspector.has_table("submissions"):
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_submissions_attempt "
+            "ON submissions (student_id, quiz_id, attempt_id)"
+        ))
     specs = (
         ("users", "uq_users_username", ("username",), False),
         ("classroom_members", "uq_classroom_members_classroom_student", ("classroom_id", "student_id"), True),

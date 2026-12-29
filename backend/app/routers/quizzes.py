@@ -3,7 +3,7 @@ import uuid
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlmodel import Session, select
+from sqlmodel import Session, select, update
 
 from app.database import get_session
 from app.deps import get_current_user, require_teacher
@@ -536,6 +536,12 @@ def edit_question(
     if not q or q.quiz_id != quiz_id:
         raise HTTPException(status_code=404, detail="题目不存在")
 
+    # Freeze pre-upgrade answers before replacing any part of their grading criteria.
+    session.exec(
+        update(Answer)
+        .where(Answer.question_id == question_id, Answer.question_snapshot_json.is_(None))
+        .values(question_snapshot_json=q.model_dump_json())
+    )
     if body.q_type is not None:
         q.q_type = body.q_type
     if body.stem is not None:

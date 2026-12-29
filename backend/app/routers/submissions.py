@@ -2,6 +2,7 @@ import json
 import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.database import get_session
@@ -11,6 +12,7 @@ from app.schemas import AnswerOverrideRequest, QuizSubmitRequest
 from app.services.grading import (
     compute_submission_status,
     grade_mcq_answer,
+    question_at_submission,
     recalculate_submission_total,
     record_wrong_or_master,
 )
@@ -68,7 +70,8 @@ def _format_submission_detail(session: Session, sub: Submission) -> dict:
     ).all()
 
     items = []
-    for ans, q in ans_rows:
+    for ans, current in ans_rows:
+        q = question_at_submission(ans, current)
         eff_score = ans.teacher_override_score if ans.teacher_override_score is not None else ans.score
         items.append(
             {
@@ -117,6 +120,39 @@ def submit_quiz(
     student: User = Depends(require_student),
     session: Session = Depends(get_session),
 ):
+    student_id = student.id
+    ans_map = {item.question_id: item.student_answer.strip() for item in body.answers}
+    if len(ans_map) != len(body.answers):
+        raise HTTPException(status_code=400, detail="同一题目不能重复提交答案")
+
+    def replay_attempt() -> Optional[dict]:
+        if body.attempt_id is None:
+            return None
+        prior = session.exec(select(Submission).where(
+            Submission.student_id == student_id,
+            Submission.quiz_id == quiz_id,
+            Submission.attempt_id == body.attempt_id,
+        )).first()
+        if prior is None:
+            return None
+        detail = _format_submission_detail(session, prior)
+        saved = {a["question_id"]: a["student_answer"] for a in detail["answers"]}
+        submitted = {
+            a["question_id"]: (
+                ans_map.get(a["question_id"], "").upper()
+                if a["q_type"] == "mcq" else ans_map.get(a["question_id"], "")
+            )
+            for a in detail["answers"]
+        }
+        if prior.mode != body.mode or ans_map.keys() - saved.keys() or submitted != saved:
+            raise HTTPException(status_code=409, detail="这次测验已交卷，修改后的答案未提交。请在历史记录中查看原答卷。")
+        detail["grading_task_id"] = prior.grading_task_id
+        return detail
+
+    # A successful request can lose its response just before the teacher withdraws the quiz.
+    prior = replay_attempt()
+    if prior is not None:
+        return prior
     qz = session.get(Quiz, quiz_id)
     if not qz or qz.status != "published":
         raise HTTPException(status_code=404, detail="试卷不存在或尚未发布")
@@ -125,7 +161,6 @@ def submit_quiz(
     if not questions:
         raise HTTPException(status_code=400, detail="该试卷没有可作答的题目")
 
-    ans_map = {item.question_id: item.student_answer for item in body.answers}
     valid_qids = {q.id for q in questions}
     unknown = [qid for qid in ans_map if qid not in valid_qids]
     if unknown:
@@ -136,11 +171,21 @@ def submit_quiz(
         quiz_id=quiz_id,
         student_id=student.id,
         mode=body.mode,
+        attempt_id=body.attempt_id,
+        grading_task_id=uuid.uuid4().hex if has_short else None,
         status="pending_short_grading" if has_short else "graded",
         submitted_at=utc_now(),
     )
     session.add(sub)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError:
+        # Another request may have committed this attempt since our initial lookup.
+        session.rollback()
+        prior = replay_attempt()
+        if prior is None:
+            raise
+        return prior
 
     for q in questions:
         raw_ans = ans_map.get(q.id, "")  # type: ignore[arg-type]
@@ -151,6 +196,7 @@ def submit_quiz(
                     submission_id=sub.id,  # type: ignore[arg-type]
                     question_id=q.id,  # type: ignore[arg-type]
                     student_answer=raw_ans.strip().upper(),
+                    question_snapshot_json=q.model_dump_json(),
                     is_correct=is_correct,
                     score=score,
                     max_score=q.max_score,
@@ -164,6 +210,7 @@ def submit_quiz(
                     submission_id=sub.id,  # type: ignore[arg-type]
                     question_id=q.id,  # type: ignore[arg-type]
                     student_answer=raw_ans.strip(),
+                    question_snapshot_json=q.model_dump_json(),
                     is_correct=None,
                     score=0.0,
                     max_score=q.max_score,
@@ -174,9 +221,8 @@ def submit_quiz(
     session.flush()
     recalculate_submission_total(session, sub)
 
-    grading_task_id = None
+    grading_task_id = sub.grading_task_id
     if has_short:
-        grading_task_id = uuid.uuid4().hex
         session.add(
             AsyncTask(
                 id=grading_task_id,

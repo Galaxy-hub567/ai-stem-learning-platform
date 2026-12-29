@@ -324,6 +324,7 @@ export interface QuizImportJsonRequest {
 }
 
 export interface QuizSubmitRequest {
+  attempt_id?: string | null
   answers: Array<AnswerSubmitItem>
   mode?: "exam" | "adaptive" | "remediation"
 }
