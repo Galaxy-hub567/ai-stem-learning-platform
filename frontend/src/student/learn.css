@@ -748,12 +748,32 @@
   color: var(--ink-2);
 }
 
+.learn-model-callout__details {
+  color: var(--ink-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.learn-model-callout__details summary {
+  color: var(--indigo);
+  cursor: pointer;
+  width: fit-content;
+}
+
 .learn-model-callout__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding-top: 2px;
+}
+
+@media (max-width: 480px) {
+  .learn-model-callout__actions .orrery-btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+    white-space: normal;
+  }
 }
 
 .learn-stream-cursor {

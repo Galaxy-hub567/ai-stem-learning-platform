@@ -41,6 +41,7 @@ import {
   PenTool,
   Play,
   Plus,
+  RotateCcw,
   Settings2,
   Share2,
   Sparkles,
@@ -80,6 +81,7 @@ import PhysicsScene, { type PhysicsSceneLiveState, type PhysicsSceneSpec, type P
 import StemScene, { type StemSceneLiveState, type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
 import { Empty, ErrorNotice, Loading, MathText, plainMathLabel, useLoad, useWorkspace } from '../ui'
 import { isUnconfiguredModelTurn } from '../taskStatus'
+import { openingState, openingVaultChoice } from './openingRecovery'
 import TodayPrescriptionStrip from '../personal/TodayPrescriptionStrip'
 import MemoryCandidateBanner from '../personal/MemoryCandidateBanner'
 import type {
@@ -1546,6 +1548,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
   )
 
   const [session, setSession] = useState<SessionDetail | null>(null)
+  const opening = session && openingState(session)
   const [recentSessions, setRecentSessions] = useState<
     { id: number; title: string; subject: string }[]
   >([])
@@ -1695,20 +1698,17 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
   useEffect(() => {
     return () => {
       abortRef.current?.abort()
+      abortRef.current = null
     }
   }, [])
 
   // Auto-trigger initial run after defer_run navigation
   useEffect(() => {
-    if (!session || autoStartedRef.current || busy) return
+    if (opening !== 'deferred' || autoStartedRef.current || busy) return
     if (!vault.loaded && navState?.initialVaultActive === undefined) return
-    const ts = session.turns || []
-    if (ts.length > 0 && ts.every((t) => t.role === 'user')) {
-      autoStartedRef.current = true
-      void respond({ initial_run: true })
-    }
+    void respond({ initial_run: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.id, session?.turns?.length, vault.loaded])
+  }, [opening, vault.loaded])
 
   // Only follow a stream that the reader has left at the bottom.
   useEffect(() => {
@@ -1735,7 +1735,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
     setStreamCitations([])
     streamCitationsRef.current = []
     setBusy(false)
-    setLiveLog((prev) => (prev ? { ...prev, running: false } : null))
+    setLiveLog((prev) => (prev && !opening ? { ...prev, running: false } : null))
     notify('已停止当前推演')
   }
 
@@ -1750,7 +1750,9 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
     initial_run?: boolean
     image_data_url?: string
   }) {
-    if (busy) return
+    // The controller locks the request immediately, before React renders disabled buttons.
+    if (busy || abortRef.current) return
+    if (payload.initial_run) autoStartedRef.current = true
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setBusy(true)
@@ -1766,14 +1768,23 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
 
     const wasPausedForTurn = vault.pausedForTurn
     const useVaultForTurn = payload.initial_run
-      ? !vault.pausedForTurn &&
-        (effectiveVaultActive || Boolean(navState?.initialVaultActive))
+      ? openingVaultChoice(wasPausedForTurn, navState?.initialVaultActive)
       : effectiveVaultActive
 
     const requestBody: Record<string, unknown> = {
       ...payload,
       use_personal_vault: useVaultForTurn,
       ...(activePlanItemId ? { plan_item_id: activePlanItemId } : {}),
+    }
+
+    let receivedSession = false
+    let pendingOpening = Boolean(payload.initial_run)
+    let streamError = ''
+    function acceptSession(next: SessionDetail) {
+      receivedSession = true
+      pendingOpening = Boolean(opening && openingState(next))
+      setSession(next)
+      if (wasPausedForTurn && !pendingOpening) vault.resetPauseForTurn()
     }
 
     try {
@@ -1858,6 +1869,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               const delta = String(evData.delta || '')
               if (delta) setStreamDelta((prev) => prev + delta)
             } else if (ev === 'session') {
+              if (evData.id !== sessionId || !Array.isArray(evData.turns)) return
               if (payload.message && payload.message === input.trim()) setInput('')
               if (payload.image_data_url) setChatImg(null)
               const nextSession = evData as unknown as SessionDetail
@@ -1889,25 +1901,37 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                   return Array.from(map.values())
                 })
               }
-              setSession(nextSession)
+              acceptSession(nextSession)
               setStreamDelta('')
               setStreamCitations([])
               streamCitationsRef.current = []
-              if (wasPausedForTurn) {
-                vault.resetPauseForTurn()
-              }
             } else if (ev === 'error') {
-              notify(String(evData.message || '推演失败'), 'error')
+              streamError = String(evData.message || '推演失败')
             }
           },
         },
       )
     } catch (e) {
       if (!ctrl.signal.aborted && (e as { name?: string })?.name !== 'AbortError') {
-        notify(errorMessage(e), 'error')
+        streamError = errorMessage(e)
       }
     } finally {
+      // The server may have committed just before a broken stream. Read once
+      // under the same lock, without resending the question or replacing a delivered reply.
+      if (opening && !receivedSession && !ctrl.signal.aborted) {
+        try {
+          const { data: latest } = await api.get<SessionDetail>(`/api/harness/sessions/${sessionId}`, {
+            signal: ctrl.signal, timeout: 6000,
+          })
+          if (abortRef.current !== ctrl) return
+          if (latest.id === sessionId && Array.isArray(latest.turns)) acceptSession(latest)
+        } catch {
+          // Keep the last confirmed question and notice available for a manual retry.
+        }
+        streamError ||= '讲解连接中断，请查看课堂中已保存的内容。'
+      }
       if (abortRef.current !== ctrl) return
+      if (streamError) notify(streamError, 'error')
       abortRef.current = null
       setBusy(false)
       setStreamDelta('')
@@ -1915,7 +1939,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
       streamCitationsRef.current = []
       setMemoryRefreshKey((k) => k + 1)
       setLiveLog((prev) => {
-        if (!prev) return null
+        if (!prev || pendingOpening) return null
         const steps = [...prev.steps]
         if (steps.length) {
           const last = steps[steps.length - 1]
@@ -2171,6 +2195,9 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
           {turns.map((turn, idx) => {
             const artifact = turnArtifact(turn, lessonTitle)
             const selected = artifact && activeArtifact?.turnId === turn.id
+            const retryOpening = idx === 1 && (opening === 'unconfigured' || opening === 'llm_error')
+            const modelError = retryOpening && opening === 'llm_error'
+            const noticeTitle = modelError ? '讲解生成失败' : retryOpening ? '开课时尚未连接大模型' : '尚未连接大模型'
             const duplicateQuestion = idx === 0 && turn.role === 'user' && turn.content_md.trim() === lessonTitle.trim()
             if (duplicateQuestion && !turn.widget) return null
             const prevPhase = idx > 0 ? turns[idx - 1].phase : null
@@ -2222,25 +2249,48 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                   <div className="learn-demo-inline">
                     <EmbeddedDemo visual={turn.widget.visual} />
                   </div>
-                ) : turn.mode === 'unconfigured' || isUnconfiguredModelTurn(turn.content_md) ? (
-                  <article className="learn-model-callout" role="status" aria-label="尚未连接大模型">
+                ) : retryOpening || turn.mode === 'unconfigured' || isUnconfiguredModelTurn(turn.content_md) ? (
+                  <article className="learn-model-callout" role="status" aria-label={noticeTitle}>
                     <div className="learn-model-callout__head">
                       <Settings2 size={16} className="shrink-0 text-[var(--brass-text)]" />
-                      <strong>尚未连接大模型</strong>
+                      <strong>{noticeTitle}</strong>
                     </div>
                     <p className="learn-model-callout__body">
-                      当前尚未配置可用的大模型接口，暂无法生成 AI 分步讲解。请先接入 ChatGPT 订阅或 DeepSeek / OpenAI / Gemini API 后继续提问；离线交互实验仍可通过「动态演示」直接体验。
+                      {retryOpening ? (
+                        <>
+                          原题{turns[0].widget?.kind === 'user_image' && '和图片'}已保留。
+                          {modelError ? '可以直接重试，也可以换个模型再试。' : '请先配置模型，再回到这里点击「重试原题」。'}
+                        </>
+                      ) : '当前尚未配置可用的大模型接口，暂无法生成 AI 分步讲解。请先接入 ChatGPT 订阅或 DeepSeek / OpenAI / Gemini API 后继续提问；离线交互实验仍可通过「动态演示」直接体验。'}
                     </p>
+                    {modelError && turn.content_md && (
+                      <details className="learn-model-callout__details">
+                        <summary>查看失败原因</summary>
+                        <MarkdownMath markdown={turn.content_md} />
+                      </details>
+                    )}
                     <div className="learn-model-callout__actions">
+                      {retryOpening && (
+                        <TactileButton
+                          variant={modelError ? 'primary' : 'outline'}
+                          size="sm"
+                          iconLeft={<RotateCcw size={14} />}
+                          disabled={busy || extracting || loading || vault.saving}
+                          onClick={() => void respond({ initial_run: true })}
+                        >
+                          重试原题
+                        </TactileButton>
+                      )}
                       <TactileButton
-                        variant="primary"
+                        variant={modelError ? 'outline' : 'primary'}
                         size="sm"
+                        disabled={busy}
                         iconLeft={<Settings2 size={14} />}
                         onClick={() => settings('model')}
                       >
                         配置模型与接口
                       </TactileButton>
-                      {!activeArtifact && (
+                      {!modelError && !activeArtifact && (
                         <TactileButton
                           variant="outline"
                           size="sm"
@@ -2451,7 +2501,11 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
           {busy ? (
             <button
               type="button"
-              onClick={stopStreaming}
+              onClick={(event) => {
+                // This control becomes the submit button once the stream stops.
+                event.preventDefault()
+                stopStreaming()
+              }}
               className="gpt-send-btn is-stop"
               title="停止生成"
               aria-label="停止生成"
