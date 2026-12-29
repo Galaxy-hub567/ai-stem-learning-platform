@@ -84,6 +84,16 @@ npm.cmd run dev
 
 ## 自动化测试、并发压测与模型评估
 
+本地回归范围和已知限制见[首轮复评](docs/commercial-review.md)与[第二轮升级报告](docs/commercial-review-round2.md)。在仓库根目录可单独检查前端、首屏脚本体积和试卷列表性能，无需配置模型密钥。
+
+```powershell
+npm.cmd --prefix frontend test
+npm.cmd --prefix frontend run build
+node frontend/scripts/measure-entry.mjs
+# 使用临时 SQLite 库，需空闲的本机 18523 端口
+.\backend\.venv\Scripts\python.exe -I backend/evals/benchmark_quiz_list.py
+```
+
 ```powershell
 # 1. 在仓库根目录运行 backend/tests/ 和 tests/ 两套测试
 .\backend\.venv\Scripts\python.exe -m pytest -q
