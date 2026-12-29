@@ -30,5 +30,6 @@ test('Model configuration errors and stale unconfigured-LLM turns are detected a
     ),
     true,
   )
+  assert.equal(isUnconfiguredModelTurn('### 尚未连接大模型\n\n请先配置模型。'), true)
   assert.equal(isUnconfiguredModelTurn('由牛顿第二定律可得 $F = ma$。'), false)
 })

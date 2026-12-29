@@ -17,7 +17,7 @@ const TASK_STATUS_MAP: Record<string, { label: string; tone: TaskStatusTone }> =
 }
 
 const MODEL_CONFIG_ERROR_RE = /api[\s_-]?key|模型设置|模型选择器|未配置|尚未连接大模型|密钥|401|鉴权/i
-const UNCONFIGURED_MODEL_TURN_RE = /(?:^|\n)\s*#{1,3}\s*尚未连接大模型\b|点击左下角模型选择器/
+const UNCONFIGURED_MODEL_TURN_RE = /(?:^|\n)\s*#{1,3}\s*尚未连接大模型(?=\s|$)|点击左下角模型选择器/
 
 export function taskTypeLabel(taskType: string): string {
   return TASK_TYPE_LABELS[taskType] ?? taskType

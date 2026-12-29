@@ -190,8 +190,9 @@ function TasksDrawer({
   async function handleCancelTask(taskId: string) {
     setCancellingId(taskId)
     try {
-      await api.post('/api/tasks/' + encodeURIComponent(taskId) + '/cancel')
-      toast.success('已取消该后台任务')
+      const { data } = await api.post<AsyncTaskOut>('/api/tasks/' + encodeURIComponent(taskId) + '/cancel')
+      if (data.status === 'cancelled') toast.success('已取消该后台任务')
+      else toast.info('任务状态：' + taskStatusMeta(data.status).label)
       reload()
     } catch (e) {
       toast.error(errorMessage(e))

@@ -76,7 +76,7 @@ export default function Studio() {
     const merged: Record<string, string> = {}
     const baseProvince = overrides.province !== undefined ? overrides.province : province
     const baseStatus = overrides.status !== undefined ? overrides.status : status
-    const baseTask = overrides.task !== undefined ? overrides.task : taskId ?? undefined
+    const baseTask = 'task' in overrides ? overrides.task : taskId ?? undefined
     const baseQuiz = overrides.quiz
     const baseCreate = overrides.create
 
@@ -230,7 +230,7 @@ export default function Studio() {
                 const id = Number(task.result?.quiz_id)
                 if (id) {
                   notify('已生成试卷草稿，请核对题目后发布')
-                  edit(id)
+                  setParams(buildParams({ quiz: String(id), task: undefined }), { replace: true })
                 } else {
                   reload()
                 }

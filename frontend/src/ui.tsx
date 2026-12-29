@@ -10,7 +10,7 @@ import {
 import { Ban, CheckCircle2, CircleAlert, Inbox, LoaderCircle, RefreshCw, Settings2 } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { SpatialDrawer, SpatialModal } from './design'
-import { isModelConfigError } from './taskStatus'
+import { isActiveTaskStatus, isModelConfigError } from './taskStatus'
 import type { AsyncTaskOut, UserOut, ProvinceOut } from './types'
 import { MathText, plainMathLabel } from './MathText'
 export { MathText, plainMathLabel }
@@ -255,8 +255,24 @@ function PollTask({ id, onSuccess, onFailure, hideFailure }: TaskProps) {
   const [slow, setSlow] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
   const [cancelling, setCancelling] = useState(false)
+  // Polling and cancellation can both observe the same terminal result.
+  const settled = useRef(false)
+  const mounted = useRef(false)
   const callbacks = useRef({ onSuccess, onFailure })
   callbacks.current = { onSuccess, onFailure }
+  function acceptResult(data: AsyncTaskOut) {
+    if (!mounted.current || settled.current) return
+    setTask(data)
+    setError('')
+    if (isActiveTaskStatus(data.status)) return
+    settled.current = true
+    if (data.status === 'succeeded') callbacks.current.onSuccess?.(data)
+    else callbacks.current.onFailure?.(data)
+  }
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   useEffect(() => {
     if (!id) return
     setElapsedSec(0)
@@ -274,17 +290,15 @@ function PollTask({ id, onSuccess, onFailure, hideFailure }: TaskProps) {
       if (alive) setSlow(true)
     }, 30000)
     async function poll() {
+      if (!alive || settled.current) return
       try {
         const { data } = await api.get<AsyncTaskOut>('/api/tasks/' + encodeURIComponent(id))
-        if (!alive) return
-        setTask(data)
-        if (data.status === 'succeeded' || data.status === 'failed' || data.status === 'cancelled') {
-          clearTimeout(wait)
-          if (data.status === 'succeeded') callbacks.current.onSuccess?.(data)
-          else callbacks.current.onFailure?.(data)
-        } else timer = window.setTimeout(poll, 1800)
+        if (!alive || settled.current) return
+        acceptResult(data)
+        if (settled.current) clearTimeout(wait)
+        else timer = window.setTimeout(poll, 1800)
       } catch (e) {
-        if (alive) setError(errorMessage(e))
+        if (alive && !settled.current) setError(errorMessage(e))
       }
     }
     void poll()
@@ -295,15 +309,15 @@ function PollTask({ id, onSuccess, onFailure, hideFailure }: TaskProps) {
     }
   }, [id, attempt])
   async function handleCancel() {
-    if (!id || cancelling) return
+    if (!id || cancelling || settled.current) return
     setCancelling(true)
     try {
       const { data } = await api.post<AsyncTaskOut>('/api/tasks/' + encodeURIComponent(id) + '/cancel')
-      setTask(data)
-      workspace?.notify('后台任务已取消')
-      callbacks.current.onFailure?.(data)
+      if (!mounted.current || settled.current) return
+      if (data.status === 'cancelled') workspace?.notify('后台任务已取消')
+      acceptResult(data)
     } catch (e) {
-      setError(errorMessage(e))
+      if (mounted.current && !settled.current) setError(errorMessage(e))
     } finally {
       setCancelling(false)
     }

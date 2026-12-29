@@ -1744,6 +1744,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
     answer?: { turn_id: number; choice_id?: string; text?: string; thinking?: string }
     observation_summary?: string
     request_demo?: boolean
+    allow_offline_fallback?: boolean
     request_native_lab?: boolean
     request_video?: boolean
     initial_run?: boolean
@@ -2109,7 +2110,16 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
   })
 
   if (loading && !session) return <Loading />
-  if (error && !session) return <ErrorNotice error={error} retry={reload} />
+  if (error && !session) {
+    return (
+      <div className="mx-auto max-w-lg space-y-4 p-6">
+        <ErrorNotice error={error} retry={reload} />
+        <button type="button" className="btn ghost" onClick={() => navigate('/learn', { replace: true })}>
+          返回学习首页
+        </button>
+      </div>
+    )
+  }
   if (!session) return null
 
   const nodes = session.plan?.nodes ?? []
@@ -2212,7 +2222,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                   <div className="learn-demo-inline">
                     <EmbeddedDemo visual={turn.widget.visual} />
                   </div>
-                ) : isUnconfiguredModelTurn(turn.content_md) ? (
+                ) : turn.mode === 'unconfigured' || isUnconfiguredModelTurn(turn.content_md) ? (
                   <article className="learn-model-callout" role="status" aria-label="尚未连接大模型">
                     <div className="learn-model-callout__head">
                       <Settings2 size={16} className="shrink-0 text-[var(--brass-text)]" />
@@ -2236,7 +2246,11 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
                           size="sm"
                           disabled={busy}
                           iconLeft={<FlaskConical size={14} />}
-                          onClick={requestDemo}
+                          onClick={() => void respond({
+                            request_demo: true,
+                            allow_offline_fallback: true,
+                            message: '请为当前这一步生成离线动态演示',
+                          })}
                         >
                           先体验离线动态演示
                         </TactileButton>

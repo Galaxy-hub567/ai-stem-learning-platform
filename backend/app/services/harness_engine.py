@@ -413,14 +413,14 @@ def generate_direct_agent_reply(
         if allow_offline_fallback:
             reply = (
                 f"已收到你的问题：**「{clean_msg[:120]}」**（{prov_name} · {sub_cn}）。\n\n"
-                "当前处于离线测试模式；若需实时深度推导与交互画板绘图，请在左下角连接你的 ChatGPT 订阅或 API 模型。"
+                "当前处于离线测试模式；若需实时深度推导与交互画板绘图，请在「模型设置」中连接你的 ChatGPT 订阅或 API 模型。"
             )
             _stream_demo_text(reply, on_event)
             return reply, "offline_fallback", None
         honest = (
             "### 尚未连接大模型\n\n"
-            "当前左下角未配置可用模型，我不会用预设话术假装回答你的问题。"
-            "请先点击左下角模型选择器接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再发送。"
+            "当前未配置可用模型，我不会用预设话术假装回答你的问题。"
+            "请先点击「模型设置」接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再发送。"
         )
         _stream_demo_text(honest, on_event)
         return honest, "unconfigured", None
@@ -501,7 +501,7 @@ def generate_direct_agent_reply(
         err_md = (
             f"### 模型调用失败（{model_identity}）\n\n"
             f"{safe_err}\n\n"
-            "请检查左下角模型连接状态或切换其他可用模型后重试。"
+            "请检查「模型设置」中的模型连接状态或切换其他可用模型后重试。"
         )
         return err_md, "llm_error", None
 
@@ -609,7 +609,7 @@ def generate_prober_opening(
         honest = (
             "### 尚未连接大模型\n\n"
             "当前未配置可用模型，系统不会用固定模板假装生成摸底诊断题。"
-            "请先点击左下角模型选择器接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再开始。"
+            "请先点击「模型设置」接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再开始。"
         )
         _stream_demo_text(honest, on_event)
         return honest, None, "unconfigured"
@@ -653,7 +653,7 @@ def generate_prober_opening(
 
     if not allow_offline_fallback:
         reason = err or "模型返回的结构化诊断题不完整，请重试或切换其他模型。"
-        err_md = f"### 摸底诊断题生成失败\n\n{reason}\n\n请检查左下角模型状态后重试。"
+        err_md = f"### 摸底诊断题生成失败\n\n{reason}\n\n请检查「模型设置」中的模型状态后重试。"
         _stream_demo_text(err_md, on_event)
         return err_md, None, "llm_error"
 
@@ -706,7 +706,7 @@ def generate_plan_and_first_lesson(
         honest = (
             "### 尚未连接大模型\n\n"
             "当前未配置可用模型，系统不会用预设模板假装规划学习路线。"
-            "请先点击左下角模型选择器接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再试。"
+            "请先点击「模型设置」接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再试。"
         )
         _stream_demo_text(honest, on_event)
         return {"nodes": [], "edges": []}, honest, None, None, "unconfigured"
@@ -785,7 +785,7 @@ def generate_plan_and_first_lesson(
 
     if not allow_offline_fallback:
         reason = err or "模型未能生成完整的学习路线与首步讲解，请重试或切换其他模型。"
-        err_md = f"### 学习路线生成失败\n\n{reason}\n\n系统已拒绝回退到固定预设课程，请检查左下角模型状态后重试。"
+        err_md = f"### 学习路线生成失败\n\n{reason}\n\n系统已拒绝回退到固定预设课程，请检查「模型设置」中的模型状态后重试。"
         _stream_demo_text(err_md, on_event)
         return {"nodes": [], "edges": []}, err_md, None, None, "llm_error"
 
@@ -909,7 +909,7 @@ def generate_teacher_next_step(
             f"### 尚未连接真实大模型\n\n"
             f"当前右下角处于 **「未连接模型」** 状态，因此我无法真正理解你的输入「{learner_input[:80]}」，"
             "也不会用预设脚本假装点评或推进进度。\n\n"
-            "请先点击下方模型选择器，切换至 **ChatGPT 订阅（浏览器 OAuth / 本机 Codex）** 或配置 **DeepSeek / OpenAI / Gemini API** 后，再重新发送你的问题。"
+            "请先点击「模型设置」，切换至 **ChatGPT 订阅（浏览器 OAuth / 本机 Codex）** 或配置 **DeepSeek / OpenAI / Gemini API** 后，再重新发送你的问题。"
         )
         return honest_md, None, None, False, "unconfigured"
 
@@ -949,7 +949,7 @@ def generate_teacher_next_step(
             return (
                 f"### 真实模型调用失败（{model_identity}）\n\n"
                 f"{err}\n\n"
-                "系统已拒绝回退到预设假回复，请检查左下角模型状态或切换可用模型后重试。",
+                "系统已拒绝回退到预设假回复，请检查「模型设置」中的模型状态或切换可用模型后重试。",
                 None,
                 None,
                 False,
