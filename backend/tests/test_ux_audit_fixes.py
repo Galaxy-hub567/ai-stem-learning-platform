@@ -692,6 +692,22 @@ def test_ai_question_quality_gate_banned_phrases_shuffle_and_verify(monkeypatch)
     assert ollama_prov is not None and ollama_prov["configured"] is False
 
 
+def test_guest_login_policy(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "auth_secret_key", uuid.uuid4().hex + uuid.uuid4().hex)
+    monkeypatch.setattr(settings, "allow_guest_login", None)
+    monkeypatch.setattr(settings, "app_mode", "production")
+    assert client.get("/api/health").json()["allow_guest_login"] is False
+    assert client.post("/api/auth/guest").status_code == 403
+    monkeypatch.setattr(settings, "allow_guest_login", True)
+    assert client.get("/api/health").json()["allow_guest_login"] is True
+    assert client.post("/api/auth/guest").status_code == 201
+    monkeypatch.setattr(settings, "app_mode", "local")
+    monkeypatch.setattr(settings, "allow_guest_login", False)
+    assert client.post("/api/auth/guest").status_code == 403
+
+
 def test_quiz_withdraw_roster_and_guest_login():
     t_id, h_t = _register_user("teacher", "wdr")
     s1_id, h_s1 = _register_user("student", "wdr1")

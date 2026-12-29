@@ -17,21 +17,23 @@
   curl -fsSL https://get.docker.com | sh
   ```
 
-### 2. 一键初始化密钥并启动全栈
+### 2. 首次生成配置和密钥
 ```bash
 git clone https://github.com/Galaxy-hub567/ai-stem-learning-platform.git
 cd ai-stem-learning-platform
 chmod +x deploy/deploy.sh deploy/backup.sh
 ./deploy/deploy.sh
 ```
-首次运行会自动生成 `.env` 并写入 64 位强随机 `POSTGRES_PASSWORD` 与 `AUTH_SECRET_KEY`，随后构建并启动：
+首次运行会生成 `.env`，写入 48 个十六进制字符的数据库密码和 64 个十六进制字符的签名密钥。脚本检测到示例域名后会退出。请完成第 3 步，再运行脚本。已有的 `.env` 会保留。
+
+第二次运行将启动以下服务。请使用支持 `docker compose up --wait --wait-timeout` 的 Compose 插件。
 - `postgres`（PostgreSQL 17，挂载 `pg_data` 持久化卷）
 - `backend`（FastAPI 多进程生产模式，`ALLOW_DEMO_AUTH=false`，`MAX_UPLOAD_MB=0` 不限大文件上传，挂载 `uploads_data` / `exports_data` / `vaults_data` 持久化卷）
 - `worker`（后台异步任务服务，共享全部数据卷）
 - `web`（Caddy 2 + 生产静态前端 + 安全响应头 + SSE 零缓冲反代 + 自动 HTTPS）
 
 ### 3. 绑定域名与自动 HTTPS
-编辑 `.env`：
+编辑 `.env`，将下面两处示例域名替换成真实域名。
 ```env
 SITE_ADDRESS=study.yourdomain.com
 CORS_ORIGINS=https://study.yourdomain.com,http://127.0.0.1:18420
@@ -40,7 +42,9 @@ CORS_ORIGINS=https://study.yourdomain.com,http://127.0.0.1:18420
 
 如需在欢迎页提供客户端下载，把准备公开的安装包放到服务器上的 `deploy/downloads/`。Compose 将此目录只读挂载到后端。通过 `/api/downloads/manifest` 核对文件名和字节数，再访问清单中的下载链接。目录为空时，欢迎页自动隐藏下载入口。可在 `.env` 设置 `PUBLIC_CANONICAL_URL=https://study.yourdomain.com`，供客户端通过 `/api/health` 发现正式地址。
 
-> **安全说明**：云端生产模式默认 `ALLOW_DEMO_AUTH=false`，彻底禁用免密 `X-User-Id` 演示头，所有师生必须通过「注册 / 登录」获得签名 JWT 令牌后方可进入书房，并支持在「服务器与数据模式」中随时修改密码。
+部署脚本等待数据库、API、Worker 和 Web 全部健康。Worker 在成功轮询队列或续租时刷新心跳，90 秒未刷新会触发探测失败。Web 通过容器回环地址检查首页和反向代理后的数据库状态。上线前仍需从客户端检查域名、HTTPS、静态资源、课堂流式回复和出题任务完成情况。
+
+**账号策略**　生产环境默认禁用免密演示头（`ALLOW_DEMO_AUTH=false`）和新建访客账号（`ALLOW_GUEST_LOGIN=false`），本地模式默认开放访客。若正式站点需要公开体验，在 `.env` 单独设置 `ALLOW_GUEST_LOGIN=true` 后重新部署。每次体验会创建持久化的独立学生账号，可能使用服务器的模型额度。关闭入口不会删除旧账号或撤销已签发的令牌。
 
 ### 4. 每日自动全量备份（数据库 + 个人库原件）
 执行 `crontab -e`，加入每日凌晨 3 点全量备份任务（默认保留最近 14 天）：

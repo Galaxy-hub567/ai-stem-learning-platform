@@ -65,21 +65,13 @@ if [ "$ALLOW_HTTP_FLAG" != "true" ]; then
 fi
 
 echo "==> [3/4] 构建并启动全栈服务 (PostgreSQL 17 + Backend + Worker + Caddy Web)..."
-docker compose up -d --build --remove-orphans
+if ! docker compose up -d --build --remove-orphans --wait --wait-timeout 180; then
+  echo "[!] 全栈启动或健康检查失败，请检查各服务状态与日志。"
+  docker compose ps --all
+  echo "    docker compose logs --tail=100 postgres backend worker web"
+  exit 1
+fi
 
-echo "==> [4/4] 等待服务健康检查通过..."
-for i in $(seq 1 30); do
-  if docker compose exec -T backend python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read().decode())" >/dev/null 2>&1; then
-    echo ""
-    echo "[✓] Orrery 云端正式版已就绪！"
-    docker compose ps
-    echo ""
-    echo "健康检查："
-    docker compose exec -T backend python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read().decode())"
-    exit 0
-  fi
-  sleep 2
-done
-
-echo "[!] 后端健康检查超时，请执行 docker compose logs -f backend 排查。"
-exit 1
+echo "==> [4/4] 数据库、API、后台任务心跳及容器内网页检查已通过。"
+docker compose ps
+echo "请从客户端验证正式域名的 DNS、HTTPS 和一次完整的出题流程。"

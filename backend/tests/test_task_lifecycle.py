@@ -27,6 +27,22 @@ def task_engine(tmp_path):
         engine.dispose()
 
 
+def test_worker_heartbeat_requires_successful_poll(task_engine, tmp_path, monkeypatch):
+    marker = tmp_path / "worker.ready"
+    monkeypatch.setenv("WORKER_HEARTBEAT_FILE", str(marker))
+    with Session(task_engine) as db:
+        assert worker.process_next_task(db) is None
+        before = marker.stat().st_mtime_ns
+
+        def failed_poll(_):
+            raise RuntimeError("offline")
+
+        monkeypatch.setattr(worker, "claim_next_queued_task", failed_poll)
+        with pytest.raises(RuntimeError, match="offline"):
+            worker.process_next_task(db)
+        assert marker.stat().st_mtime_ns == before
+
+
 def test_heartbeat_cannot_revive_expired_tasks(task_engine, monkeypatch):
     now = utc_now()
     monkeypatch.setattr(worker, "utc_now", lambda: now)

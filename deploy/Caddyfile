@@ -1,4 +1,4 @@
-{$SITE_ADDRESS} {
+(orrery_routes) {
 	encode gzip zstd
 
 	header {
@@ -37,4 +37,14 @@
 		try_files {path} /index.html
 		file_server
 	}
+}
+
+{$SITE_ADDRESS} {
+	import orrery_routes
+}
+
+# Probe the same routes inside the container without depending on public DNS or TLS.
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	import orrery_routes
 }

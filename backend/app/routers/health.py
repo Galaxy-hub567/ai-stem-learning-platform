@@ -84,6 +84,7 @@ def health_check(session: Session = Depends(get_session)):
         "app": "Orrery",
         "mode": settings.app_mode,
         "allow_demo_auth": settings.allow_demo_auth,
+        "allow_guest_login": settings.guest_login_enabled,
         "database": "postgresql" if settings.database_url.startswith(("postgresql", "postgres://")) else "sqlite",
         "database_ok": True,
         "max_upload_mb": settings.max_upload_mb,

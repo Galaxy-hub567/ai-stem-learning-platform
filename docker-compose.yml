@@ -25,6 +25,7 @@ services:
     environment:
       APP_MODE: production
       ALLOW_DEMO_AUTH: ${ALLOW_DEMO_AUTH:-false}
+      ALLOW_GUEST_LOGIN: ${ALLOW_GUEST_LOGIN:-false}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       ORRERY_ADMIN_PASSWORD: ${ORRERY_ADMIN_PASSWORD:-}
       PUBLIC_CANONICAL_URL: ${PUBLIC_CANONICAL_URL:-}
@@ -64,7 +65,16 @@ services:
       backend:
         condition: service_healthy
     command: ["python", "worker.py"]
+    tmpfs:
+      - /run/orrery
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(time.time() - os.stat(os.environ['WORKER_HEARTBEAT_FILE']).st_mtime > 90)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     environment:
+      WORKER_HEARTBEAT_FILE: /run/orrery/queue.heartbeat
       APP_MODE: production
       ALLOW_DEMO_AUTH: ${ALLOW_DEMO_AUTH:-false}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-orrery}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-orrery}
@@ -88,6 +98,16 @@ services:
       context: .
       dockerfile: frontend/Dockerfile
     restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -qO- http://127.0.0.1:8081/ | grep -q '/assets/.*\.js'
+          && wget -qO- http://127.0.0.1:8081/api/health | grep -q '"database_ok":true'
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     depends_on:
       backend:
         condition: service_healthy

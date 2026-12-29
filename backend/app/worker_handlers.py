@@ -1,5 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import json
+import logging
+import os
+from pathlib import Path
 import threading
 from typing import Optional
 import uuid
@@ -37,6 +40,16 @@ SYSTEM_OWNER_ID = "system_ai"
 SYSTEM_OWNER_USERNAME = "__orrery_system__"
 TASK_LEASE_SECONDS = 180
 TASK_HEARTBEAT_INTERVAL_SECONDS = 30.0
+
+
+def mark_worker_healthy() -> None:
+    """Only the standalone worker container sets this per-instance readiness file."""
+    marker = os.environ.get("WORKER_HEARTBEAT_FILE")
+    if marker:
+        try:
+            Path(marker).touch()
+        except OSError:
+            logging.exception("Worker heartbeat file unavailable")
 
 
 class _TaskInactive(Exception):
@@ -234,6 +247,7 @@ def _start_task_heartbeat(
             try:
                 if not renew_task_lease(bind, task_id, lease_seconds=lease_seconds):
                     break
+                mark_worker_healthy()
             except Exception:
                 # Transient DB errors during heartbeat shouldn't crash worker execution;
                 # next beat will retry before lease expiry.
@@ -777,6 +791,7 @@ def execute_task(
 
 def process_next_task(session: Session) -> Optional[AsyncTask]:
     task = claim_next_queued_task(session)
+    mark_worker_healthy()
     if not task:
         return None
     return execute_task(session, task)

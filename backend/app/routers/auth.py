@@ -109,6 +109,8 @@ def guest_login(
     body: GuestLoginRequest | None = None,
     session: Session = Depends(get_session),
 ):
+    if not settings.guest_login_enabled:
+        raise HTTPException(status_code=403, detail="当前服务未开放访客体验，请注册或登录。")
     req = body or GuestLoginRequest()
     prov_code = (req.province_code or "GD").strip().upper()
     if not session.get(ProvinceProfile, prov_code):

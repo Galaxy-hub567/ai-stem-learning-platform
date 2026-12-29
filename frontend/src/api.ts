@@ -9,6 +9,7 @@ export interface ServerHealthInfo {
   version: string
   mode?: 'local' | 'production' | string
   allow_demo_auth?: boolean
+  allow_guest_login?: boolean
   database?: 'postgresql' | 'sqlite' | string
   database_ok?: boolean
   max_upload_mb?: number

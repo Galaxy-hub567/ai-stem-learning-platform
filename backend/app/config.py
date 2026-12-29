@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     app_version: str = "7.0.0"
     app_mode: str = "local"
     allow_demo_auth: bool = False
+    allow_guest_login: bool | None = None
     seed_demo_data: bool = False
     seed_public_catalog: bool = False
     auth_secret_key: str = Field(default="", repr=False)
@@ -62,6 +63,10 @@ class Settings(BaseSettings):
                 if field not in self.model_fields_set:
                     setattr(self, field, str(root / folder))
         return self
+
+    @property
+    def guest_login_enabled(self) -> bool:
+        return self.app_mode == "local" if self.allow_guest_login is None else self.allow_guest_login
 
     @property
     def cors_origin_list(self) -> list[str]:

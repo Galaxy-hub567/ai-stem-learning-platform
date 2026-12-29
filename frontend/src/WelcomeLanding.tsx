@@ -500,14 +500,16 @@ export default function WelcomeLanding({
               <span>登录</span>
             </button>
 
-            <button
-              type="button"
-              className="orrery-welcome__secondary-cta"
-              disabled={guestBusy}
-              onClick={() => void handleGuestEntry()}
-            >
-              <span>{guestBusy ? '正在进入…' : '免登录先体验'}</span>
-            </button>
+            {serverHealth?.allow_guest_login && (
+              <button
+                type="button"
+                className="orrery-welcome__secondary-cta"
+                disabled={guestBusy}
+                onClick={() => void handleGuestEntry()}
+              >
+                <span>{guestBusy ? '正在进入…' : '免登录先体验'}</span>
+              </button>
+            )}
           </div>
 
           {/* Interactive Folio Exhibit Walkthrough (synced with pins 01 / 02 / 03) */}
