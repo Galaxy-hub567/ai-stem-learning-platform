@@ -1,19 +1,25 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Check,
   Cloud,
   Download,
+  Eye,
+  EyeOff,
+  FlaskConical,
   GraduationCap,
   HardDrive,
   LampDesk,
   LogIn,
   MonitorDown,
+  Orbit,
   Package,
   Server,
   ShieldCheck,
+  Sigma,
   Sparkles,
   Sun,
 } from 'lucide-react'
@@ -33,47 +39,59 @@ import {
 import type { ProvinceOut, UserOut } from './types'
 import './welcome.css'
 
-interface FolioExhibit {
-  id: number
+type SpecimenId = 'math' | 'physics' | 'chemistry'
+
+interface SpecimenMeta {
+  id: SpecimenId
   code: string
-  shortLabel: string
-  title: string
-  description: string
-  /** Pin coordinates (% of artwork frame) tuned separately for Paper vs Night Lamp compositions */
-  paperPos: { left: string; top: string; labelSide: 'left' | 'right' }
-  nightPos: { left: string; top: string; labelSide: 'left' | 'right' }
+  subject: string
+  shortTitle: string
+  topic: string
+  accent: 'math' | 'physics' | 'chemistry'
 }
 
-const EXHIBITS: readonly FolioExhibit[] = [
+const SPECIMENS: readonly SpecimenMeta[] = [
   {
-    id: 0,
+    id: 'math',
     code: '01',
-    shortLabel: '提问与演示',
-    title: '拍题或提问，一边拆步骤一边调参数看变化',
-    description:
-      '输入高中数学、物理或化学问题，或直接 Ctrl+V 粘贴试卷截图——支持接入你自己的模型，一步步讲清思路，并生成可调节参数的互动演示。',
-    paperPos: { left: '53.5%', top: '28%', labelSide: 'left' as const },
-    nightPos: { left: '56%', top: '16%', labelSide: 'left' as const },
+    subject: '数学',
+    shortTitle: '导数含参单调性',
+    topic: '选必二 · 导数与极值',
+    accent: 'math',
   },
   {
-    id: 1,
+    id: 'physics',
     code: '02',
-    shortLabel: '考纲与课本',
-    title: '按省份考纲学习，整本课本和试卷直接导入',
-    description:
-      '选好所在省份与年级自动对齐考纲和教材版本，支持上传整本 PDF 课本、复习讲义与试卷，自动拆题识别并关联对应章节知识点。',
-    paperPos: { left: '78.5%', top: '81%', labelSide: 'left' as const },
-    nightPos: { left: '79%', top: '79%', labelSide: 'left' as const },
+    subject: '物理',
+    shortTitle: '斜抛与矢量分解',
+    topic: '必修二 · 抛体运动',
+    accent: 'physics',
   },
   {
-    id: 2,
+    id: 'chemistry',
     code: '03',
-    shortLabel: '笔记与复习',
-    title: '笔记、错题和复习提醒，都归你自己管理',
-    description:
-      '笔记、错题重做记录与个人资料按账号独立保存，按遗忘规律安排每日复习；既可本机离线使用，也能随时连入班级云端同步。',
-    paperPos: { left: '76%', top: '43%', labelSide: 'right' as const },
-    nightPos: { left: '81%', top: '26%', labelSide: 'right' as const },
+    subject: '化学',
+    shortTitle: '合成氨平衡移动',
+    topic: '选必一 · 化学平衡',
+    accent: 'chemistry',
+  },
+] as const
+
+const CAPABILITIES = [
+  {
+    code: '01',
+    title: '考纲与课本对齐',
+    detail: '31 省考区与教材版本自动匹配，支持整本 PDF 课本与试卷导入拆题。',
+  },
+  {
+    code: '02',
+    title: '笔记与错题闭环',
+    detail: '答疑推导沉淀为结构化笔记，结合错题重做与间隔记忆安排每日复习。',
+  },
+  {
+    code: '03',
+    title: '本机与云端自选',
+    detail: '数据按账号独立保存，可本机离线使用，也可随时接入班级云服务器。',
   },
 ] as const
 
@@ -141,6 +159,747 @@ function formatDownloadSize(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
+function formatProvinceSummary(p: ProvinceOut): string {
+  const parts = [p.name]
+  if (p.exam_region && !p.name.includes(p.exam_region)) parts.push(p.exam_region)
+  if (p.exam_mode) parts.push(p.exam_mode)
+  return parts.join(' · ')
+}
+
+/* ============================================================================
+   Interactive High-School STEM Specimen Stage (Pure SVG + React State)
+   Zero third-party chart/KaTeX imports; keeps entry JS bundle lean.
+   ============================================================================ */
+
+function MathDerivativeSpecimen({
+  paramA,
+  onChangeA,
+}: {
+  paramA: number
+  onChangeA: (next: number) => void
+}) {
+  const sliderId = useId()
+  const W = 520
+  const H = 224
+  const padL = 42
+  const padR = 20
+  const padT = 18
+  const padB = 30
+  const xMin = -2.4
+  const xMax = 2.4
+  const yMin = -4.6
+  const yMax = 6.6
+
+  const toX = (x: number) => padL + ((x - xMin) / (xMax - xMin)) * (W - padL - padR)
+  const toY = (y: number) => padT + ((yMax - y) / (yMax - yMin)) * (H - padT - padB)
+
+  const curvePath = useMemo(() => {
+    const pts: string[] = []
+    const steps = 96
+    for (let i = 0; i <= steps; i += 1) {
+      const x = xMin + ((xMax - xMin) * i) / steps
+      const y = x * x * x - 3 * paramA * x + 1
+      const clampedY = Math.max(yMin - 0.8, Math.min(yMax + 0.8, y))
+      pts.push(`${i === 0 ? 'M' : 'L'}${toX(x).toFixed(1)},${toY(clampedY).toFixed(1)}`)
+    }
+    return pts.join(' ')
+  }, [paramA])
+
+  const r = Math.sqrt(paramA)
+  const hasExtrema = paramA > 0.01
+  const maxY = 1 + 2 * paramA * r
+  const minY = 1 - 2 * paramA * r
+
+  const xAxisY = toY(0)
+  const yAxisX = toX(0)
+  const presets = [
+    { value: 0, label: 'a = 0（无极值）' },
+    { value: 1, label: 'a = 1.0（标准）' },
+    { value: 1.6, label: 'a = 1.6（拉开）' },
+  ]
+
+  return (
+    <div className="orrery-specimen__body">
+      <div className="orrery-specimen__formula-bar">
+        <div className="orrery-specimen__equation" aria-label="函数与导数表达式">
+          <span>
+            <i>f</i>(<i>x</i>) = <i>x</i>³ − {paramA === 0 ? '0' : `${(3 * paramA).toFixed(1)}x`} + 1
+          </span>
+          <span className="orrery-specimen__eq-sep" aria-hidden="true">·</span>
+          <span className="orrery-specimen__eq-sub">
+            <i>f</i>′(<i>x</i>) = 3(<i>x</i>² − {paramA.toFixed(1)})
+          </span>
+        </div>
+        <span className="orrery-specimen__badge is-math">
+          {hasExtrema ? `两驻点 x = ±${r.toFixed(2)}` : 'f′(x) ≥ 0 恒增'}
+        </span>
+      </div>
+
+      <div className="orrery-specimen__canvas">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="orrery-specimen__svg"
+          role="img"
+          aria-label={`三次函数 f(x) = x³ − ${(3 * paramA).toFixed(1)}x + 1 图像，当前参数 a 为 ${paramA.toFixed(1)}`}
+        >
+          {/* Decreasing interval subtle wash when a > 0 */}
+          {hasExtrema && (
+            <rect
+              x={toX(-r)}
+              y={padT}
+              width={toX(r) - toX(-r)}
+              height={H - padT - padB}
+              className="orrery-svg-wash-vermilion"
+            />
+          )}
+
+          {/* Subtle archival grid */}
+          {[-2, -1, 1, 2].map((gx) => (
+            <line
+              key={`gx-${gx}`}
+              x1={toX(gx)}
+              y1={padT}
+              x2={toX(gx)}
+              y2={H - padB}
+              className="orrery-svg-grid"
+            />
+          ))}
+          {[-2, 2, 4].map((gy) => (
+            <line
+              key={`gy-${gy}`}
+              x1={padL}
+              y1={toY(gy)}
+              x2={W - padR}
+              y2={toY(gy)}
+              className="orrery-svg-grid"
+            />
+          ))}
+
+          {/* Axes */}
+          <line x1={padL} y1={xAxisY} x2={W - padR} y2={xAxisY} className="orrery-svg-axis" />
+          <line x1={yAxisX} y1={padT} x2={yAxisX} y2={H - padB} className="orrery-svg-axis" />
+
+          {/* Axis ticks */}
+          {[-2, -1, 1, 2].map((tx) => (
+            <text
+              key={`tx-${tx}`}
+              x={toX(tx)}
+              y={H - 10}
+              textAnchor="middle"
+              className="orrery-svg-tick"
+            >
+              {tx}
+            </text>
+          ))}
+          <text x={W - padR + 2} y={xAxisY + 4} className="orrery-svg-axis-label">
+            x
+          </text>
+          <text x={yAxisX + 6} y={padT + 9} className="orrery-svg-axis-label">
+            y
+          </text>
+
+          {/* Clip curve cleanly inside plot frame */}
+          <defs>
+            <clipPath id="welcome-math-clip">
+              <rect x={padL} y={padT} width={W - padL - padR} height={H - padT - padB} />
+            </clipPath>
+          </defs>
+
+          <path d={curvePath} clipPath="url(#welcome-math-clip)" className="orrery-svg-curve-math" />
+
+          {/* Extrema markers & horizontal tangent lines */}
+          {hasExtrema ? (
+            <>
+              <line
+                x1={toX(-r)}
+                y1={toY(maxY)}
+                x2={toX(-r)}
+                y2={xAxisY}
+                className="orrery-svg-guide"
+              />
+              <line
+                x1={toX(-r) - 22}
+                y1={toY(maxY)}
+                x2={toX(-r) + 22}
+                y2={toY(maxY)}
+                className="orrery-svg-tangent"
+              />
+              <circle cx={toX(-r)} cy={toY(maxY)} r={5} className="orrery-svg-dot-accent" />
+              <text
+                x={Math.max(padL + 4, toX(-r) - 8)}
+                y={Math.max(padT + 13, toY(maxY) - 10)}
+                textAnchor="end"
+                className="orrery-svg-callout"
+              >
+                极大 {maxY.toFixed(1)}
+              </text>
+
+              <line
+                x1={toX(r)}
+                y1={toY(minY)}
+                x2={toX(r)}
+                y2={xAxisY}
+                className="orrery-svg-guide"
+              />
+              <line
+                x1={toX(r) - 22}
+                y1={toY(minY)}
+                x2={toX(r) + 22}
+                y2={toY(minY)}
+                className="orrery-svg-tangent"
+              />
+              <circle cx={toX(r)} cy={toY(minY)} r={5} className="orrery-svg-dot-math" />
+              <text
+                x={Math.min(W - padR - 4, toX(r) + 8)}
+                y={Math.min(H - padB - 6, toY(minY) + 16)}
+                textAnchor="start"
+                className="orrery-svg-callout"
+              >
+                极小 {minY.toFixed(1)}
+              </text>
+
+              <text
+                x={yAxisX}
+                y={H - padB - 9}
+                textAnchor="middle"
+                className="orrery-svg-zone-label"
+              >
+                递减区间 (−{r.toFixed(2)}, {r.toFixed(2)})
+              </text>
+            </>
+          ) : (
+            <>
+              <line
+                x1={toX(0) - 28}
+                y1={toY(1)}
+                x2={toX(0) + 28}
+                y2={toY(1)}
+                className="orrery-svg-tangent"
+              />
+              <circle cx={toX(0)} cy={toY(1)} r={5} className="orrery-svg-dot-accent" />
+              <text x={toX(0) + 10} y={toY(1) - 8} className="orrery-svg-callout">
+                拐点 (0, 1) · 切线斜率为 0
+              </text>
+            </>
+          )}
+        </svg>
+      </div>
+
+      <div className="orrery-specimen__control">
+        <div className="orrery-specimen__control-head">
+          <label htmlFor={sliderId} className="orrery-specimen__control-label">
+            调节参数 <i>a</i>（观察驻点分裂与极值变化）
+          </label>
+          <span className="orrery-specimen__control-val">a = {paramA.toFixed(1)}</span>
+        </div>
+        <input
+          id={sliderId}
+          type="range"
+          min={0}
+          max={1.8}
+          step={0.1}
+          value={paramA}
+          onChange={(e) => onChangeA(Number(e.target.value))}
+          className="orrery-specimen__range is-math"
+          aria-valuetext={`参数 a 等于 ${paramA.toFixed(1)}`}
+        />
+        <div className="orrery-specimen__presets" role="group" aria-label="数学参数快捷预设">
+          {presets.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              className={
+                'orrery-specimen__preset' + (Math.abs(paramA - p.value) < 0.01 ? ' is-active' : '')
+              }
+              aria-pressed={Math.abs(paramA - p.value) < 0.01}
+              onClick={() => onChangeA(p.value)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <ol className="orrery-specimen__steps">
+        <li>
+          <span className="orrery-specimen__step-tag">拆解</span>
+          <span>
+            求导得 <i>f</i>′(<i>x</i>) = 3(<i>x</i>² − <i>a</i>)，按 <i>a</i> ≤ 0 与 <i>a</i> &gt; 0 分类讨论零点。
+          </span>
+        </li>
+        <li>
+          <span className="orrery-specimen__step-tag">结论</span>
+          <span>
+            {hasExtrema
+              ? `在 (−${r.toFixed(2)}, ${r.toFixed(2)}) 内单调递减，极大值 ${maxY.toFixed(2)}，极小值 ${minY.toFixed(2)}。`
+              : '此时 f′(x) = 3x² ≥ 0 恒成立，函数在 R 上单调递增，驻点 x = 0 并非极值点。'}
+          </span>
+        </li>
+      </ol>
+    </div>
+  )
+}
+
+function PhysicsProjectileSpecimen({
+  angleDeg,
+  onChangeAngle,
+}: {
+  angleDeg: number
+  onChangeAngle: (next: number) => void
+}) {
+  const sliderId = useId()
+  const W = 520
+  const H = 224
+  const padL = 42
+  const padR = 24
+  const padT = 18
+  const padB = 30
+  const v0 = 20
+  const g = 10
+  const xMax = 44
+  const yMax = 21
+
+  const toX = (x: number) => padL + (x / xMax) * (W - padL - padR)
+  const toY = (y: number) => H - padB - (y / yMax) * (H - padT - padB)
+
+  const rad = (angleDeg * Math.PI) / 180
+  const vx = v0 * Math.cos(rad)
+  const vy = v0 * Math.sin(rad)
+  const flightT = (2 * vy) / g
+  const maxH = (vy * vy) / (2 * g)
+  const range = (v0 * v0 * Math.sin(2 * rad)) / g
+
+  const buildArc = (deg: number) => {
+    const r = (deg * Math.PI) / 180
+    const ux = v0 * Math.cos(r)
+    const uy = v0 * Math.sin(r)
+    const totalT = (2 * uy) / g
+    const pts: string[] = []
+    for (let i = 0; i <= 64; i += 1) {
+      const t = (totalT * i) / 64
+      const x = ux * t
+      const y = Math.max(0, uy * t - 0.5 * g * t * t)
+      pts.push(`${i === 0 ? 'M' : 'L'}${toX(x).toFixed(1)},${toY(y).toFixed(1)}`)
+    }
+    return pts.join(' ')
+  }
+
+  const refPath45 = useMemo(() => buildArc(45), [])
+  const currentPath = useMemo(() => buildArc(angleDeg), [angleDeg])
+
+  // Vector arrow from origin (scaled for legibility)
+  const vecScale = 4.2
+  const ox = toX(0)
+  const oy = toY(0)
+  const vxEndX = ox + vx * vecScale
+  const vyEndY = oy - vy * vecScale
+
+  const presets = [
+    { value: 30, label: '30°（低平射）' },
+    { value: 45, label: '45°（最大射程）' },
+    { value: 60, label: '60°（互余同距）' },
+  ]
+
+  const isOptimal = angleDeg === 45
+  const isComplementaryPair = angleDeg === 30 || angleDeg === 60
+
+  return (
+    <div className="orrery-specimen__body">
+      <div className="orrery-specimen__formula-bar">
+        <div className="orrery-specimen__equation" aria-label="斜抛公式与初速度">
+          <span>
+            <i>v</i>₀ = 20 m/s
+          </span>
+          <span className="orrery-specimen__eq-sep" aria-hidden="true">·</span>
+          <span className="orrery-specimen__eq-sub">
+            <i>v</i>ₓ = {vx.toFixed(1)} · <i>v</i>ᵧ = {vy.toFixed(1)} m/s
+          </span>
+        </div>
+        <span className="orrery-specimen__badge is-physics">
+          射程 R = {range.toFixed(1)} m
+        </span>
+      </div>
+
+      <div className="orrery-specimen__canvas">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="orrery-specimen__svg"
+          role="img"
+          aria-label={`斜抛运动轨迹图，初速度 20 米每秒，抛射角 ${angleDeg} 度，最大高度 ${maxH.toFixed(1)} 米，水平射程 ${range.toFixed(1)} 米`}
+        >
+          {/* Reference grid */}
+          {[10, 20, 30, 40].map((gx) => (
+            <line
+              key={`px-${gx}`}
+              x1={toX(gx)}
+              y1={padT}
+              x2={toX(gx)}
+              y2={H - padB}
+              className="orrery-svg-grid"
+            />
+          ))}
+          {[5, 10, 15].map((gy) => (
+            <line
+              key={`py-${gy}`}
+              x1={padL}
+              y1={toY(gy)}
+              x2={W - padR}
+              y2={toY(gy)}
+              className="orrery-svg-grid"
+            />
+          ))}
+
+          {/* Ground & vertical axis */}
+          <line x1={padL} y1={oy} x2={W - padR} y2={oy} className="orrery-svg-axis" />
+          <line x1={ox} y1={padT} x2={ox} y2={oy} className="orrery-svg-axis" />
+
+          {[10, 20, 30, 40].map((tx) => (
+            <text
+              key={`ptx-${tx}`}
+              x={toX(tx)}
+              y={H - 10}
+              textAnchor="middle"
+              className="orrery-svg-tick"
+            >
+              {tx}m
+            </text>
+          ))}
+          {[5, 10, 15].map((ty) => (
+            <text
+              key={`pty-${ty}`}
+              x={padL - 8}
+              y={toY(ty) + 3}
+              textAnchor="end"
+              className="orrery-svg-tick"
+            >
+              {ty}
+            </text>
+          ))}
+
+          {/* 45 deg reference envelope */}
+          {!isOptimal && <path d={refPath45} className="orrery-svg-ref-curve" />}
+
+          {/* Velocity component guides at origin */}
+          <line x1={ox} y1={oy} x2={vxEndX} y2={oy} className="orrery-svg-vec-sub" />
+          <line x1={ox} y1={oy} x2={ox} y2={vyEndY} className="orrery-svg-vec-sub" />
+          <line x1={ox} y1={oy} x2={vxEndX} y2={vyEndY} className="orrery-svg-vec-main" />
+
+          {/* Main parabola */}
+          <path d={currentPath} className="orrery-svg-curve-physics" />
+
+          {/* Apex marker */}
+          <line
+            x1={toX(range / 2)}
+            y1={toY(maxH)}
+            x2={toX(range / 2)}
+            y2={oy}
+            className="orrery-svg-guide"
+          />
+          <circle cx={toX(range / 2)} cy={toY(maxH)} r={4.5} className="orrery-svg-dot-accent" />
+          <text
+            x={toX(range / 2)}
+            y={Math.max(padT + 11, toY(maxH) - 9)}
+            textAnchor="middle"
+            className="orrery-svg-callout"
+          >
+            H = {maxH.toFixed(1)} m
+          </text>
+
+          {/* Landing marker */}
+          <circle cx={toX(range)} cy={oy} r={4.5} className="orrery-svg-dot-physics" />
+          <text
+            x={Math.min(W - padR - 4, toX(range) - 10)}
+            y={oy - 14}
+            textAnchor="end"
+            className="orrery-svg-callout"
+          >
+            落点 {range.toFixed(1)} m
+          </text>
+        </svg>
+      </div>
+
+      <div className="orrery-specimen__control">
+        <div className="orrery-specimen__control-head">
+          <label htmlFor={sliderId} className="orrery-specimen__control-label">
+            调节抛射角 <i>θ</i>（对比虚线 45° 最大射程）
+          </label>
+          <span className="orrery-specimen__control-val">
+            θ = {angleDeg}° · t = {flightT.toFixed(2)} s
+          </span>
+        </div>
+        <input
+          id={sliderId}
+          type="range"
+          min={15}
+          max={75}
+          step={5}
+          value={angleDeg}
+          onChange={(e) => onChangeAngle(Number(e.target.value))}
+          className="orrery-specimen__range is-physics"
+          aria-valuetext={`抛射角 ${angleDeg} 度`}
+        />
+        <div className="orrery-specimen__presets" role="group" aria-label="物理抛射角快捷预设">
+          {presets.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              className={'orrery-specimen__preset' + (angleDeg === p.value ? ' is-active' : '')}
+              aria-pressed={angleDeg === p.value}
+              onClick={() => onChangeAngle(p.value)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <ol className="orrery-specimen__steps">
+        <li>
+          <span className="orrery-specimen__step-tag">分解</span>
+          <span>
+            水平匀速 <i>x</i> = <i>v</i>₀cos<i>θ</i>·<i>t</i>，竖直上抛 <i>H</i> = <i>v</i>ᵧ²/(2<i>g</i>) = {maxH.toFixed(1)} m。
+          </span>
+        </li>
+        <li>
+          <span className="orrery-specimen__step-tag">结论</span>
+          <span>
+            {isOptimal
+              ? 'θ = 45° 时 sin(2θ) = 1，水平射程达到理论最大值 40.0 m（忽略空气阻力）。'
+              : isComplementaryPair
+                ? `30° 与 60° 互余，sin(2θ) 相等，因此水平射程同为 ${range.toFixed(1)} m，仅弹道高度不同。`
+                : `当前射程 ${range.toFixed(1)} m；当抛射角趋近 45° 时，水平射程逐渐增大至 40.0 m。`}
+          </span>
+        </li>
+      </ol>
+    </div>
+  )
+}
+
+function ChemistryEquilibriumSpecimen({
+  pressureMpa,
+  onChangePressure,
+}: {
+  pressureMpa: number
+  onChangePressure: (next: number) => void
+}) {
+  const sliderId = useId()
+  const W = 520
+  const H = 224
+  const padL = 44
+  const padR = 24
+  const padT = 18
+  const padB = 30
+
+  // Baseline equilibrium at P0 = 20 MPa; disturbance applied at t1
+  const baseP = 20
+  const ratio = pressureMpa / baseP
+  const v0 = 0.44 // normalized rate [0..1]
+  // Gas moles: reactants 4 (N2 + 3H2) vs products 2 (2NH3)
+  const vFwdJump = Math.min(0.92, Math.max(0.14, v0 * Math.pow(ratio, 0.72)))
+  const vRevJump = Math.min(0.84, Math.max(0.18, v0 * Math.pow(ratio, 0.38)))
+  const vNewEq = (vFwdJump * 0.46 + vRevJump * 0.54)
+  // Representative NH3 equilibrium mole fraction at ~450°C
+  const nh3Pct = Math.min(44, Math.max(11, Math.round(14 + pressureMpa * 0.56)))
+
+  const toX = (t: number) => padL + t * (W - padL - padR)
+  const toY = (v: number) => H - padB - v * (H - padT - padB)
+
+  const t1 = 0.34
+  const t2 = 0.78
+
+  const fwdPath = [
+    `M${toX(0).toFixed(1)},${toY(v0).toFixed(1)}`,
+    `L${toX(t1).toFixed(1)},${toY(v0).toFixed(1)}`,
+    `M${toX(t1).toFixed(1)},${toY(vFwdJump).toFixed(1)}`,
+    `Q${toX((t1 + t2) * 0.48).toFixed(1)},${toY((vFwdJump + vNewEq) * 0.48).toFixed(1)} ${toX(t2).toFixed(1)},${toY(vNewEq).toFixed(1)}`,
+    `L${toX(1).toFixed(1)},${toY(vNewEq).toFixed(1)}`,
+  ].join(' ')
+
+  const revPath = [
+    `M${toX(t1).toFixed(1)},${toY(vRevJump).toFixed(1)}`,
+    `Q${toX((t1 + t2) * 0.48).toFixed(1)},${toY((vRevJump + vNewEq) * 0.52).toFixed(1)} ${toX(t2).toFixed(1)},${toY(vNewEq).toFixed(1)}`,
+    `L${toX(1).toFixed(1)},${toY(vNewEq).toFixed(1)}`,
+  ].join(' ')
+
+  const shiftDir =
+    pressureMpa > baseP ? 'forward' : pressureMpa < baseP ? 'reverse' : 'none'
+
+  const presets = [
+    { value: 10, label: '10 MPa（减压）' },
+    { value: 20, label: '20 MPa（原平衡）' },
+    { value: 40, label: '40 MPa（加压）' },
+  ]
+
+  return (
+    <div className="orrery-specimen__body">
+      <div className="orrery-specimen__formula-bar">
+        <div className="orrery-specimen__equation" aria-label="合成氨可逆反应式">
+          <span>N₂(g) + 3H₂(g) ⇌ 2NH₃(g)</span>
+          <span className="orrery-specimen__eq-sep" aria-hidden="true">·</span>
+          <span className="orrery-specimen__eq-sub">ΔH &lt; 0</span>
+        </div>
+        <span className="orrery-specimen__badge is-chemistry">
+          {shiftDir === 'forward'
+            ? '正向移动 →'
+            : shiftDir === 'reverse'
+              ? '← 逆向移动'
+              : '保持原平衡'}
+        </span>
+      </div>
+
+      <div className="orrery-specimen__canvas">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="orrery-specimen__svg"
+          role="img"
+          aria-label={`合成氨反应速率与时间图像，压强 ${pressureMpa} 兆帕，平衡${shiftDir === 'forward' ? '正向移动' : shiftDir === 'reverse' ? '逆向移动' : '不移动'}`}
+        >
+          {/* Reference grid */}
+          {[0.25, 0.5, 0.75].map((gv) => (
+            <line
+              key={`cv-${gv}`}
+              x1={padL}
+              y1={toY(gv)}
+              x2={W - padR}
+              y2={toY(gv)}
+              className="orrery-svg-grid"
+            />
+          ))}
+
+          {/* Axes */}
+          <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} className="orrery-svg-axis" />
+          <line x1={padL} y1={padT} x2={padL} y2={H - padB} className="orrery-svg-axis" />
+
+          <text x={padL - 8} y={padT + 8} textAnchor="end" className="orrery-svg-axis-label">
+            v
+          </text>
+          <text x={W - padR + 2} y={H - padB + 4} className="orrery-svg-axis-label">
+            t
+          </text>
+
+          {/* t1 and t2 vertical guides */}
+          <line x1={toX(t1)} y1={padT} x2={toX(t1)} y2={H - padB} className="orrery-svg-guide" />
+          <line x1={toX(t2)} y1={padT} x2={toX(t2)} y2={H - padB} className="orrery-svg-guide" />
+          <text x={toX(t1)} y={H - 10} textAnchor="middle" className="orrery-svg-tick">
+            t₁（变条件）
+          </text>
+          <text x={toX(t2)} y={H - 10} textAnchor="middle" className="orrery-svg-tick">
+            t₂（新平衡）
+          </text>
+
+          {/* Instantaneous vertical jump connector at t1 */}
+          {shiftDir !== 'none' && (
+            <line
+              x1={toX(t1)}
+              y1={toY(v0)}
+              x2={toX(t1)}
+              y2={toY(shiftDir === 'forward' ? vFwdJump : vFwdJump)}
+              className="orrery-svg-jump"
+            />
+          )}
+
+          {/* Curves */}
+          <path d={revPath} className="orrery-svg-curve-rev" />
+          <path d={fwdPath} className="orrery-svg-curve-chem" />
+
+          {/* Initial equilibrium label */}
+          <text x={toX(0.16)} y={toY(v0) - 9} textAnchor="middle" className="orrery-svg-callout">
+            v(正) = v(逆)
+          </text>
+
+          {/* Jump endpoints */}
+          <circle cx={toX(t1)} cy={toY(vFwdJump)} r={4.5} className="orrery-svg-dot-chem" />
+          {shiftDir !== 'none' && (
+            <>
+              <circle cx={toX(t1)} cy={toY(vRevJump)} r={4} className="orrery-svg-dot-rev" />
+              <text
+                x={toX(t1) + 9}
+                y={toY(vFwdJump) + (shiftDir === 'forward' ? -7 : 15)}
+                className="orrery-svg-callout"
+              >
+                v′(正)
+              </text>
+              <text
+                x={toX(t1) + 9}
+                y={toY(vRevJump) + (shiftDir === 'forward' ? 14 : -7)}
+                className="orrery-svg-callout-muted"
+              >
+                v′(逆)
+              </text>
+            </>
+          )}
+
+          <circle cx={toX(t2)} cy={toY(vNewEq)} r={4.5} className="orrery-svg-dot-accent" />
+          <text
+            x={toX(0.89)}
+            y={toY(vNewEq) - 9}
+            textAnchor="middle"
+            className="orrery-svg-callout"
+          >
+            NH₃ ≈ {nh3Pct}%
+          </text>
+        </svg>
+      </div>
+
+      <div className="orrery-specimen__control">
+        <div className="orrery-specimen__control-head">
+          <label htmlFor={sliderId} className="orrery-specimen__control-label">
+            调节体系压强 <i>P</i>（恒温，基准 20 MPa）
+          </label>
+          <span className="orrery-specimen__control-val">
+            P = {pressureMpa} MPa · φ(NH₃) ≈ {nh3Pct}%
+          </span>
+        </div>
+        <input
+          id={sliderId}
+          type="range"
+          min={10}
+          max={50}
+          step={5}
+          value={pressureMpa}
+          onChange={(e) => onChangePressure(Number(e.target.value))}
+          className="orrery-specimen__range is-chemistry"
+          aria-valuetext={`体系压强 ${pressureMpa} 兆帕`}
+        />
+        <div className="orrery-specimen__presets" role="group" aria-label="化学压强快捷预设">
+          {presets.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              className={
+                'orrery-specimen__preset' + (pressureMpa === p.value ? ' is-active' : '')
+              }
+              aria-pressed={pressureMpa === p.value}
+              onClick={() => onChangePressure(p.value)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <ol className="orrery-specimen__steps">
+        <li>
+          <span className="orrery-specimen__step-tag">判据</span>
+          <span>
+            气体分子数 4 → 2（正向体积缩小），加压时正反应速率增幅大于逆反应。
+          </span>
+        </li>
+        <li>
+          <span className="orrery-specimen__step-tag">结论</span>
+          <span>
+            {shiftDir === 'forward'
+              ? `压强升至 ${pressureMpa} MPa，t₁ 处 v′(正) > v′(逆)，平衡右移，氨气平衡产率提高。`
+              : shiftDir === 'reverse'
+                ? `压强降至 ${pressureMpa} MPa，t₁ 处 v′(正) < v′(逆)，平衡左移，氨气体积分数降低。`
+                : '保持 20 MPa 基准条件不变，正逆反应速率相等，平衡不发生移动。'}
+          </span>
+        </li>
+      </ol>
+    </div>
+  )
+}
+
 export default function WelcomeLanding({
   provinces,
   isNightLamp,
@@ -157,7 +916,11 @@ export default function WelcomeLanding({
   onAuthenticated: (user: UserOut, token: string, isNewAccount: boolean) => void
 }) {
   const feedback = useTactileFeedback()
-  const [activeExhibit, setActiveExhibit] = useState(0)
+  const [activeSpecimen, setActiveSpecimen] = useState<SpecimenId>('math')
+  const [mathParamA, setMathParamA] = useState(1.0)
+  const [physicsAngle, setPhysicsAngle] = useState(45)
+  const [chemPressure, setChemPressure] = useState(35)
+
   const [sheetMode, setSheetMode] = useState<'register' | 'login' | null>(null)
   const [registerStep, setRegisterStep] = useState<1 | 2>(1)
 
@@ -169,11 +932,19 @@ export default function WelcomeLanding({
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [busy, setBusy] = useState(false)
   const [guestBusy, setGuestBusy] = useState(false)
   const [error, setError] = useState('')
   const [downloads, setDownloads] = useState<DownloadAsset[]>([])
   const [downloadModalOpen, setDownloadModalOpen] = useState(false)
+
+  const usernameInputRef = useRef<HTMLInputElement | null>(null)
+  const tabRefs = useRef<Record<SpecimenId, HTMLButtonElement | null>>({
+    math: null,
+    physics: null,
+    chemistry: null,
+  })
 
   const isDesktopClient =
     typeof window !== 'undefined' &&
@@ -213,6 +984,16 @@ export default function WelcomeLanding({
     }
   }, [availableProvinces, provinceCode])
 
+  // Auto-focus username input when entering login or register step 2 for keyboard flow
+  useEffect(() => {
+    if (sheetMode === 'login' || (sheetMode === 'register' && registerStep === 2)) {
+      const raf = window.requestAnimationFrame(() => {
+        usernameInputRef.current?.focus({ preventScroll: true })
+      })
+      return () => window.cancelAnimationFrame(raf)
+    }
+  }, [sheetMode, registerStep])
+
   const provinceOptions = useMemo<SearchComboboxOption[]>(
     () =>
       availableProvinces.map((p) => ({
@@ -232,13 +1013,16 @@ export default function WelcomeLanding({
     [availableProvinces, provinceCode],
   )
 
-  const exhibit = EXHIBITS[activeExhibit] ?? EXHIBITS[0]
+  const currentSpecimen =
+    SPECIMENS.find((item) => item.id === activeSpecimen) ?? SPECIMENS[0]
   const activeRemoteUrl = getActiveBaseUrl()
   const isCloudProd = serverHealth?.mode === 'production' || serverHealth?.database === 'postgresql'
+  const isRemoteOrCloud = Boolean(isCloudProd || activeRemoteUrl)
 
   function openRegister() {
     feedback.click()
     setError('')
+    setShowPassword(false)
     setRegisterStep(1)
     setSheetMode('register')
   }
@@ -246,7 +1030,15 @@ export default function WelcomeLanding({
   function openLogin() {
     feedback.click()
     setError('')
+    setShowPassword(false)
     setSheetMode('login')
+  }
+
+  function selectSpecimen(id: SpecimenId) {
+    if (id !== activeSpecimen) {
+      feedback.click()
+      setActiveSpecimen(id)
+    }
   }
 
   async function handleGuestEntry() {
@@ -268,11 +1060,6 @@ export default function WelcomeLanding({
     }
   }
 
-  function selectExhibit(idx: number) {
-    feedback.click()
-    setActiveExhibit(idx)
-  }
-
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (busy) return
@@ -285,7 +1072,9 @@ export default function WelcomeLanding({
         return
       }
       if (!/^[a-zA-Z0-9_]+$/.test(cleanUser)) {
-        setError('登录账号仅支持英文字母、数字和下划线，不能包含中文或空格（中文称呼请填在下方「你的名字或昵称」）')
+        setError(
+          '登录账号仅支持英文字母、数字和下划线，不能包含中文或空格（中文称呼请填在下方「你的名字或昵称」）',
+        )
         return
       }
       if (!displayName.trim()) {
@@ -310,21 +1099,27 @@ export default function WelcomeLanding({
     setBusy(true)
     try {
       if (sheetMode === 'register') {
-        const { data } = await api.post<{ access_token: string; user: UserOut }>('/api/auth/register', {
-          username: cleanUser,
-          password,
-          display_name: displayName.trim(),
-          role,
-          province_code: provinceCode,
-          grade: role === 'teacher' ? '高三' : grade,
-        })
+        const { data } = await api.post<{ access_token: string; user: UserOut }>(
+          '/api/auth/register',
+          {
+            username: cleanUser,
+            password,
+            display_name: displayName.trim(),
+            role,
+            province_code: provinceCode,
+            grade: role === 'teacher' ? '高三' : grade,
+          },
+        )
         setSheetMode(null)
         onAuthenticated(data.user, data.access_token, true)
       } else {
-        const { data } = await api.post<{ access_token: string; user: UserOut }>('/api/auth/login', {
-          username: cleanUser,
-          password,
-        })
+        const { data } = await api.post<{ access_token: string; user: UserOut }>(
+          '/api/auth/login',
+          {
+            username: cleanUser,
+            password,
+          },
+        )
         setSheetMode(null)
         onAuthenticated(data.user, data.access_token, false)
       }
@@ -337,18 +1132,47 @@ export default function WelcomeLanding({
 
   return (
     <div className="orrery-welcome" data-welcome-ready="true">
-      {/* Top Minimalist Editorial Chrome */}
+      <a href="#welcome-main-content" className="orrery-welcome__skip">
+        跳至主要内容
+      </a>
+
+      {/* Subtle engraved geometric orbital background — pure lightweight SVG */}
+      <div className="orrery-welcome__backdrop" aria-hidden="true">
+        <svg viewBox="0 0 1200 900" fill="none" className="orrery-welcome__backdrop-svg">
+          <circle cx="940" cy="430" r="340" stroke="currentColor" strokeWidth="1" strokeDasharray="3 7" />
+          <circle cx="940" cy="430" r="235" stroke="currentColor" strokeWidth="0.9" opacity="0.7" />
+          <ellipse
+            cx="940"
+            cy="430"
+            rx="430"
+            ry="150"
+            transform="rotate(-24 940 430)"
+            stroke="currentColor"
+            strokeWidth="0.9"
+            opacity="0.55"
+          />
+        </svg>
+      </div>
+
+      {/* Top Editorial Header */}
       <header className="orrery-welcome__header">
         <div className="orrery-welcome__brand">
-          <BrandMark size={28} />
+          <BrandMark size={26} className="orrery-welcome__brand-mark" />
           <span className="orrery-welcome__wordmark">Orrery</span>
-          <span className="orrery-welcome__mode-tag">
-            {isCloudProd || activeRemoteUrl ? <Cloud size={12} /> : <HardDrive size={12} />}
-            {isCloudProd || activeRemoteUrl ? '云端版' : '本机离线版'}
+          <span className="orrery-welcome__mode-tag" title={isRemoteOrCloud ? '当前连接云端服务器' : '当前运行于本机离线库'}>
+            <span className="orrery-welcome__mode-icon" aria-hidden="true">
+              {isRemoteOrCloud ? <Cloud size={13} /> : <HardDrive size={13} />}
+            </span>
+            <span className="orrery-welcome__mode-full">
+              {isRemoteOrCloud ? '云端版' : '本机离线版'}
+            </span>
+            <span className="orrery-welcome__mode-short" aria-hidden="true">
+              {isRemoteOrCloud ? '云端' : '离线'}
+            </span>
           </span>
         </div>
 
-        <div className="orrery-welcome__nav-actions">
+        <nav className="orrery-welcome__nav-actions" aria-label="快捷工具">
           {!isDesktopClient && downloads.length > 0 && (
             <button
               type="button"
@@ -360,7 +1184,7 @@ export default function WelcomeLanding({
               aria-label="下载 Windows 桌面客户端"
               title="下载 Orrery Windows 64位桌面客户端"
             >
-              <Download size={14} />
+              <Download size={15} aria-hidden="true" />
               <span className="hide-xs">下载桌面版</span>
             </button>
           )}
@@ -375,7 +1199,7 @@ export default function WelcomeLanding({
             aria-label={activeRemoteUrl ? '远程服务器设置' : '连接服务器'}
             title="切换本机便携库或连接班级云服务器"
           >
-            <Server size={14} />
+            <Server size={15} aria-hidden="true" />
             <span className="hide-xs">{activeRemoteUrl ? '远程服务器' : '连接服务器'}</span>
           </button>
 
@@ -389,88 +1213,41 @@ export default function WelcomeLanding({
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
                 key={isNightLamp ? 'sun' : 'lamp'}
-                initial={{ opacity: 0, rotate: -22, scale: 0.8 }}
+                initial={{ opacity: 0, rotate: -20, scale: 0.85 }}
                 animate={{ opacity: 1, rotate: 0, scale: 1 }}
-                exit={{ opacity: 0, rotate: 22, scale: 0.8 }}
-                transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                exit={{ opacity: 0, rotate: 20, scale: 0.85 }}
+                transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
                 className="inline-flex"
               >
-                {isNightLamp ? <Sun size={15} /> : <LampDesk size={15} />}
+                {isNightLamp ? <Sun size={16} aria-hidden="true" /> : <LampDesk size={16} aria-hidden="true" />}
               </motion.span>
             </AnimatePresence>
           </button>
 
           <button
             type="button"
-            className="orrery-welcome__ghost-btn"
+            className="orrery-welcome__ghost-btn orrery-welcome__nav-login"
             onClick={openLogin}
           >
-            <LogIn size={14} />
+            <LogIn size={15} aria-hidden="true" />
             <span>登录</span>
           </button>
-        </div>
+        </nav>
       </header>
 
-      {/* Full-Bleed High-Res Bespoke Orrery Editorial Art Stage */}
-      <div className="orrery-welcome__art-stage" aria-hidden={false}>
-        <div className="orrery-welcome__art-frame">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.img
-              key={isNightLamp ? 'night' : 'paper'}
-              src={isNightLamp ? '/art/welcome-night.jpg' : '/art/welcome-paper.jpg'}
-              alt="Orrery 科学演示主视觉"
-              className="orrery-welcome__art-img"
-              initial={{ opacity: 0, scale: 1.015 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.5, ease: [0.23, 1, 0.32, 1] }}
-            />
-          </AnimatePresence>
-
-          {/* 3 Interactive Museum-Plate Callout Pins directly anchored on the artwork */}
-          {EXHIBITS.map((item, idx) => {
-            const pos = isNightLamp ? item.nightPos : item.paperPos
-            const isActive = idx === activeExhibit
-            return (
-              <button
-                key={item.code}
-                type="button"
-                className={'orrery-welcome__pin' + (isActive ? ' is-active' : '')}
-                style={{ left: pos.left, top: pos.top }}
-                onClick={() => selectExhibit(idx)}
-                aria-label={`导览 ${item.code}：${item.shortLabel}`}
-                aria-pressed={isActive}
-              >
-                <span>{item.code}</span>
-                {isActive && (
-                  <motion.span
-                    layoutId="orrery-pin-label"
-                    className={
-                      'orrery-welcome__pin-label' +
-                      (pos.labelSide === 'left' ? ' is-left' : '')
-                    }
-                    initial={{ opacity: 0, x: pos.labelSide === 'left' ? 4 : -4 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-                  >
-                    {item.shortLabel}
-                  </motion.span>
-                )}
-              </button>
-            )
-          })}
-        </div>
-        <div className="orrery-welcome__veil" aria-hidden="true" />
-      </div>
-
-      {/* Main Left Editorial Spine */}
-      <main className="orrery-welcome__main">
+      {/* Main Two-Column Editorial + Interactive STEM Stage */}
+      <main id="welcome-main-content" className="orrery-welcome__main" tabIndex={-1}>
         <motion.section
           className="orrery-welcome__spine"
-          initial={{ opacity: 0, y: 14 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.48, ease: [0.23, 1, 0.32, 1] }}
+          transition={{ duration: 0.42, ease: [0.23, 1, 0.32, 1] }}
         >
+          <div className="orrery-welcome__eyebrow">
+            <span className="orrery-welcome__eyebrow-dot" aria-hidden="true" />
+            <span>高中数学 · 物理 · 化学</span>
+          </div>
+
           <h1 className="orrery-welcome__headline">
             哪一步卡住了？
             <br />
@@ -478,18 +1255,23 @@ export default function WelcomeLanding({
           </h1>
 
           <p className="orrery-welcome__lead">
-            高中数理化答疑与互动演示工具，把笔记、课本和错题收在一起，按节奏复习巩固。
+            打字或粘贴试卷截图提问，分步拆解思路并用互动图示调参验证；把课本、笔记与错题收在一起，按节奏复习巩固。
           </p>
 
-          <div className="orrery-welcome__cta-row">
+          <div
+            className={
+              'orrery-welcome__cta-row' +
+              (serverHealth?.allow_guest_login ? ' has-guest' : '')
+            }
+          >
             <button
               type="button"
               className="orrery-welcome__primary-cta"
               onClick={openRegister}
             >
-              <Sparkles size={16} />
+              <Sparkles size={16} aria-hidden="true" />
               <span>开始使用</span>
-              <ArrowRight size={15} />
+              <ArrowRight size={15} aria-hidden="true" />
             </button>
 
             <button
@@ -511,69 +1293,135 @@ export default function WelcomeLanding({
               </button>
             )}
           </div>
+        </motion.section>
 
-          {/* Interactive Folio Exhibit Walkthrough (synced with pins 01 / 02 / 03) */}
-          <div className="orrery-welcome__folio" role="region" aria-label="功能导览">
-            <div className="orrery-welcome__folio-top">
-              <div className="orrery-welcome__folio-tabs" role="tablist" aria-label="三步了解 Orrery">
-                {EXHIBITS.map((item, idx) => (
-                  <button
-                    key={item.code}
-                    type="button"
-                    role="tab"
-                    aria-selected={idx === activeExhibit}
-                    tabIndex={idx === activeExhibit ? 0 : -1}
-                    onKeyDown={event => {
-                      const count = EXHIBITS.length
-                      const next = { ArrowLeft: (idx + count - 1) % count, ArrowRight: (idx + 1) % count,
-                        Home: 0, End: count - 1 }[event.key]
-                      if (next === undefined) return
-                      event.preventDefault()
-                      selectExhibit(next)
-                      event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
-                    }}
-                    className={'orrery-welcome__folio-tab' + (idx === activeExhibit ? ' is-active' : '')}
-                    onClick={() => selectExhibit(idx)}
-                  >
-                    <span className="orrery-welcome__folio-num">{item.code}</span>
-                    <span>{item.shortLabel}</span>
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="orrery-welcome__folio-next"
-                onClick={() => selectExhibit((activeExhibit + 1) % EXHIBITS.length)}
-              >
-                <span>下一项</span>
-                <ArrowRight size={13} />
-              </button>
+        {/* Right Stage (Desktop) / First-Fold Interactive Stage (Mobile): Live STEM Teaching Specimen */}
+        <motion.section
+          className="orrery-specimen"
+          aria-label="高中数理化互动教学演示"
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.48, delay: 0.05, ease: [0.23, 1, 0.32, 1] }}
+        >
+          <div className="orrery-specimen__header">
+            <div className="orrery-specimen__meta">
+              <span className="orrery-specimen__kicker">互动演示台</span>
+              <span className="orrery-specimen__topic">{currentSpecimen.topic}</span>
             </div>
 
-            <AnimatePresence mode="wait">
+            <div
+              className="orrery-specimen__tabs"
+              role="tablist"
+              aria-label="切换数理化教学演示"
+            >
+              {SPECIMENS.map((item, idx) => {
+                const isSelected = item.id === activeSpecimen
+                const Icon =
+                  item.id === 'math'
+                    ? Sigma
+                    : item.id === 'physics'
+                      ? Orbit
+                      : FlaskConical
+                return (
+                  <button
+                    key={item.id}
+                    ref={(el) => {
+                      tabRefs.current[item.id] = el
+                    }}
+                    id={`welcome-tab-${item.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-controls={`welcome-panel-${item.id}`}
+                    tabIndex={isSelected ? 0 : -1}
+                    className={
+                      `orrery-specimen__tab is-${item.accent}` +
+                      (isSelected ? ' is-active' : '')
+                    }
+                    onClick={() => selectSpecimen(item.id)}
+                    onKeyDown={(event) => {
+                      const count = SPECIMENS.length
+                      const nextIdx = {
+                        ArrowLeft: (idx + count - 1) % count,
+                        ArrowRight: (idx + 1) % count,
+                        Home: 0,
+                        End: count - 1,
+                      }[event.key]
+                      if (nextIdx === undefined) return
+                      event.preventDefault()
+                      const nextItem = SPECIMENS[nextIdx]!
+                      selectSpecimen(nextItem.id)
+                      tabRefs.current[nextItem.id]?.focus()
+                    }}
+                  >
+                    <Icon size={14} aria-hidden="true" />
+                    <span>{item.subject}</span>
+                    <span className="orrery-specimen__tab-sub">{item.shortTitle}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div
+            id={`welcome-panel-${activeSpecimen}`}
+            role="tabpanel"
+            aria-labelledby={`welcome-tab-${activeSpecimen}`}
+            className="orrery-specimen__panel"
+          >
+            <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                key={exhibit.code}
-                initial={{ opacity: 0, y: 5 }}
+                key={activeSpecimen}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
               >
-                <h2 className="orrery-welcome__folio-title">{exhibit.title}</h2>
-                <p className="orrery-welcome__folio-desc">{exhibit.description}</p>
+                {activeSpecimen === 'math' && (
+                  <MathDerivativeSpecimen
+                    paramA={mathParamA}
+                    onChangeA={setMathParamA}
+                  />
+                )}
+                {activeSpecimen === 'physics' && (
+                  <PhysicsProjectileSpecimen
+                    angleDeg={physicsAngle}
+                    onChangeAngle={setPhysicsAngle}
+                  />
+                )}
+                {activeSpecimen === 'chemistry' && (
+                  <ChemistryEquilibriumSpecimen
+                    pressureMpa={chemPressure}
+                    onChangePressure={setChemPressure}
+                  />
+                )}
               </motion.div>
             </AnimatePresence>
           </div>
         </motion.section>
 
-        {/* Right column intentionally open to breathe over the brass Orrery sculpture */}
-        <div aria-hidden="true" />
+        {/* Grounded 3-item editorial capability index (left-bottom on desktop, below interactive demo on mobile) */}
+        <dl className="orrery-welcome__pillars" aria-label="核心学习能力">
+          {CAPABILITIES.map((item) => (
+            <div key={item.code} className="orrery-welcome__pillar">
+              <dt className="orrery-welcome__pillar-term">
+                <span className="orrery-welcome__pillar-code">{item.code}</span>
+                <span>{item.title}</span>
+              </dt>
+              <dd className="orrery-welcome__pillar-desc">{item.detail}</dd>
+            </div>
+          ))}
+        </dl>
       </main>
 
-      {/* Quiet Footer */}
+      {/* Quiet Editorial Footer */}
       <footer className="orrery-welcome__footer">
         <span className="orrery-welcome__footer-note">
-          <ShieldCheck size={14} />
+          <ShieldCheck size={14} aria-hidden="true" />
           个人数据按账号独立保存，支持本机离线与班级云端切换
+        </span>
+        <span className="orrery-welcome__footer-hint">
+          支持接入自定义模型 · 键盘方向键可切换演示与调节参数
         </span>
       </footer>
 
@@ -600,41 +1448,76 @@ export default function WelcomeLanding({
               : '设置账号密码，完成后直接进入。'
         }
       >
+        {sheetMode === 'register' && (
+          <div className="orrery-step-bar" aria-label={`注册进度：第 ${registerStep} 步，共 2 步`}>
+            <span className={'orrery-step-pill' + (registerStep === 1 ? ' is-current' : ' is-done')}>
+              {registerStep > 1 ? <Check size={12} aria-hidden="true" /> : '1'}
+              <span>身份与考区</span>
+            </span>
+            <span className="orrery-step-line" aria-hidden="true" />
+            <span className={'orrery-step-pill' + (registerStep === 2 ? ' is-current' : '')}>
+              <span>2</span>
+              <span>设置账号</span>
+            </span>
+          </div>
+        )}
+
         {sheetMode === 'register' && registerStep === 1 ? (
-          <div className="space-y-6">
-            <div className="space-y-2.5">
-              <label className="block text-[13.5px] font-medium text-[var(--ink-2)]">
+          <div className="space-y-5">
+            <div className="space-y-2">
+              <span
+                id="welcome-role-label"
+                className="block text-[13.5px] font-medium text-[var(--ink-2)]"
+              >
                 1. 请选择使用身份
-              </label>
-              <div className="orrery-role-grid">
+              </span>
+              <div
+                className="orrery-role-grid"
+                role="radiogroup"
+                aria-labelledby="welcome-role-label"
+              >
                 <button
                   type="button"
+                  role="radio"
+                  aria-checked={role === 'student'}
                   className={'orrery-role-card' + (role === 'student' ? ' is-selected' : '')}
                   onClick={() => {
                     feedback.click()
                     setRole('student')
                   }}
                 >
-                  <div className="flex items-center gap-2 text-[14.5px] font-semibold text-[var(--ink)]">
-                    <GraduationCap size={16} className="text-[var(--vermilion,var(--accent))]" />
-                    <span>学生</span>
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <span className="flex items-center gap-2 text-[14.5px] font-semibold text-[var(--ink)]">
+                      <GraduationCap size={16} className="text-[var(--vermilion,var(--accent))]" aria-hidden="true" />
+                      <span>学生</span>
+                    </span>
+                    {role === 'student' && (
+                      <Check size={15} className="text-[var(--vermilion,var(--accent))]" aria-hidden="true" />
+                    )}
                   </div>
                   <p className="m-0 text-[13px] leading-relaxed text-[var(--muted)]">
-                    AI 分步讲解、互动演示、错题重做与每日复习
+                    分步讲解、互动演示、错题重做与每日复习
                   </p>
                 </button>
 
                 <button
                   type="button"
+                  role="radio"
+                  aria-checked={role === 'teacher'}
                   className={'orrery-role-card' + (role === 'teacher' ? ' is-selected' : '')}
                   onClick={() => {
                     feedback.click()
                     setRole('teacher')
                   }}
                 >
-                  <div className="flex items-center gap-2 text-[14.5px] font-semibold text-[var(--ink)]">
-                    <BookOpen size={16} className="text-[var(--teal,var(--emerald))]" />
-                    <span>教师 / 教研</span>
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <span className="flex items-center gap-2 text-[14.5px] font-semibold text-[var(--ink)]">
+                      <BookOpen size={16} className="text-[var(--teal,var(--emerald))]" aria-hidden="true" />
+                      <span>教师 / 教研</span>
+                    </span>
+                    {role === 'teacher' && (
+                      <Check size={15} className="text-[var(--teal,var(--emerald))]" aria-hidden="true" />
+                    )}
                   </div>
                   <p className="m-0 text-[13px] leading-relaxed text-[var(--muted)]">
                     创建班级与邀请码、上传校本资料试卷、查看班级薄弱点
@@ -660,29 +1543,33 @@ export default function WelcomeLanding({
                 emptyText="未找到匹配考区"
               />
               {selectedProvince && (
-                <p className="m-0 text-[13px] text-[var(--muted)]">
-                  当前考区：{selectedProvince.name}
-                  {selectedProvince.exam_region ? ` · ${selectedProvince.exam_region}` : ''}
-                  {selectedProvince.exam_mode ? `（${selectedProvince.exam_mode}）` : ''}
+                <p className="m-0 text-[13px] leading-relaxed text-[var(--muted)]">
+                  当前考区：{formatProvinceSummary(selectedProvince)}
                 </p>
               )}
             </div>
 
             {role === 'student' && (
               <div className="space-y-2">
-                <span className="block text-[13.5px] font-medium text-[var(--ink-2)]">
+                <span
+                  id="welcome-grade-label"
+                  className="block text-[13.5px] font-medium text-[var(--ink-2)]"
+                >
                   3. 当前年级
                 </span>
-                <div className="grid grid-cols-3 gap-2">
+                <div
+                  className="grid grid-cols-3 gap-2"
+                  role="radiogroup"
+                  aria-labelledby="welcome-grade-label"
+                >
                   {GRADES.map((g) => (
                     <button
                       key={g}
                       type="button"
+                      role="radio"
+                      aria-checked={grade === g}
                       className={
-                        'h-10 rounded-[var(--radius-md)] border text-sm font-medium transition-colors cursor-pointer ' +
-                        (grade === g
-                          ? 'border-[var(--vermilion,var(--accent))] bg-[color-mix(in_srgb,var(--vermilion,#c85a32)_9%,var(--surface))] text-[var(--ink)]'
-                          : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--line-strong)]')
+                        'orrery-grade-btn' + (grade === g ? ' is-selected' : '')
                       }
                       onClick={() => {
                         feedback.click()
@@ -696,7 +1583,7 @@ export default function WelcomeLanding({
               </div>
             )}
 
-            <div className="pt-2 space-y-3">
+            <div className="pt-1 space-y-2">
               <button
                 type="button"
                 className="orrery-welcome__primary-cta w-full"
@@ -707,13 +1594,13 @@ export default function WelcomeLanding({
                 }}
               >
                 <span>下一步</span>
-                <ArrowRight size={15} />
+                <ArrowRight size={15} aria-hidden="true" />
               </button>
 
-              <div className="flex items-center justify-between text-[13px] text-[var(--muted)] pt-1">
+              <div className="orrery-modal-links">
                 <button
                   type="button"
-                  className="bg-transparent border-0 p-0 text-[13px] text-[var(--ink-2)] underline underline-offset-4 cursor-pointer hover:text-[var(--ink)]"
+                  className="orrery-modal-link is-underline"
                   onClick={() => {
                     setError('')
                     setSheetMode('login')
@@ -723,7 +1610,7 @@ export default function WelcomeLanding({
                 </button>
                 <button
                   type="button"
-                  className="bg-transparent border-0 p-0 text-[13px] text-[var(--muted)] cursor-pointer hover:text-[var(--ink)]"
+                  className="orrery-modal-link"
                   onClick={() => {
                     setSheetMode(null)
                     onOpenServerSettings()
@@ -739,86 +1626,131 @@ export default function WelcomeLanding({
             {sheetMode === 'register' && (
               <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-[13px] text-[var(--ink-2)]">
                 <span>
-                  {role === 'teacher' ? '教师' : `学生 · ${grade}`} · {selectedProvince?.name || provinceCode}
+                  {role === 'teacher' ? '教师' : `学生 · ${grade}`} ·{' '}
+                  {selectedProvince?.name || provinceCode}
                 </span>
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 bg-transparent border-0 p-0 text-[13px] text-[var(--vermilion,var(--accent))] cursor-pointer hover:underline"
+                  className="orrery-modal-inline-btn"
                   onClick={() => {
                     setError('')
                     setRegisterStep(1)
                   }}
                 >
-                  <ArrowLeft size={13} />
-                  修改
+                  <ArrowLeft size={13} aria-hidden="true" />
+                  <span>修改</span>
                 </button>
               </div>
             )}
 
             <div className="space-y-1.5">
-              <label className="block text-[13.5px] font-medium text-[var(--ink-2)]" htmlFor="welcome-username">
+              <label
+                className="block text-[13.5px] font-medium text-[var(--ink-2)]"
+                htmlFor="welcome-username"
+              >
                 登录账号（仅支持字母、数字、下划线）
               </label>
               <input
+                ref={usernameInputRef}
                 id="welcome-username"
-                className="field w-full"
+                className="field w-full orrery-welcome__input"
                 autoComplete="username"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? 'welcome-form-error' : undefined}
                 placeholder={
                   sheetMode === 'register'
                     ? '3~32 位英文/数字/下划线，如 zhangsan'
                     : '输入注册时的登录账号'
                 }
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {
+                  setUsername(e.target.value)
+                  if (error) setError('')
+                }}
                 required
               />
             </div>
 
             {sheetMode === 'register' && (
               <div className="space-y-1.5">
-                <label className="block text-[13.5px] font-medium text-[var(--ink-2)]" htmlFor="welcome-displayname">
+                <label
+                  className="block text-[13.5px] font-medium text-[var(--ink-2)]"
+                  htmlFor="welcome-displayname"
+                >
                   你的名字或昵称
                 </label>
                 <input
                   id="welcome-displayname"
-                  className="field w-full"
+                  className="field w-full orrery-welcome__input"
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'welcome-form-error' : undefined}
                   placeholder={role === 'teacher' ? '例如：陈老师' : '例如：小远'}
                   value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
+                  onChange={(e) => {
+                    setDisplayName(e.target.value)
+                    if (error) setError('')
+                  }}
                   required
                 />
               </div>
             )}
 
             <div className="space-y-1.5">
-              <label className="block text-[13.5px] font-medium text-[var(--ink-2)]" htmlFor="welcome-password">
+              <label
+                className="block text-[13.5px] font-medium text-[var(--ink-2)]"
+                htmlFor="welcome-password"
+              >
                 登录密码
               </label>
-              <input
-                id="welcome-password"
-                type="password"
-                className="field w-full"
-                autoComplete={sheetMode === 'register' ? 'new-password' : 'current-password'}
-                placeholder={sheetMode === 'register' ? '至少 6 位字符' : '请输入密码'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
+              <div className="orrery-password-wrap">
+                <input
+                  id="welcome-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className="field w-full orrery-welcome__input orrery-password-input"
+                  autoComplete={sheetMode === 'register' ? 'new-password' : 'current-password'}
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'welcome-form-error' : undefined}
+                  placeholder={sheetMode === 'register' ? '至少 6 位字符' : '请输入密码'}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value)
+                    if (error) setError('')
+                  }}
+                  required
+                />
+                <button
+                  type="button"
+                  className="orrery-password-toggle"
+                  aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                >
+                  {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                </button>
+              </div>
             </div>
 
             {sheetMode === 'register' && (
               <div className="space-y-1.5">
-                <label className="block text-[13.5px] font-medium text-[var(--ink-2)]" htmlFor="welcome-password-confirm">
+                <label
+                  className="block text-[13.5px] font-medium text-[var(--ink-2)]"
+                  htmlFor="welcome-password-confirm"
+                >
                   确认密码
                 </label>
                 <input
                   id="welcome-password-confirm"
-                  type="password"
-                  className="field w-full"
+                  type={showPassword ? 'text' : 'password'}
+                  className="field w-full orrery-welcome__input"
                   autoComplete="new-password"
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'welcome-form-error' : undefined}
                   placeholder="再次输入密码"
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value)
+                    if (error) setError('')
+                  }}
                   required
                 />
               </div>
@@ -826,14 +1758,15 @@ export default function WelcomeLanding({
 
             {error && (
               <div
+                id="welcome-form-error"
                 role="alert"
-                className="rounded-[var(--radius-sm)] border border-[var(--crimson)]/35 bg-[var(--crimson-soft)] px-3 py-2 text-[13px] text-[var(--crimson)]"
+                className="rounded-[var(--radius-sm)] border border-[var(--crimson)]/35 bg-[var(--crimson-soft)] px-3 py-2 text-[13px] leading-relaxed text-[var(--crimson)]"
               >
                 {error}
               </div>
             )}
 
-            <div className="pt-2 space-y-3">
+            <div className="pt-1 space-y-2">
               <button
                 type="submit"
                 disabled={busy}
@@ -846,14 +1779,14 @@ export default function WelcomeLanding({
                       ? '完成注册并进入'
                       : '登录'}
                 </span>
-                {!busy && <ArrowRight size={15} />}
+                {!busy && <ArrowRight size={15} aria-hidden="true" />}
               </button>
 
-              <div className="flex items-center justify-between text-[13px] text-[var(--muted)] pt-1">
+              <div className="orrery-modal-links">
                 {sheetMode === 'register' ? (
                   <button
                     type="button"
-                    className="bg-transparent border-0 p-0 text-[13px] text-[var(--ink-2)] underline underline-offset-4 cursor-pointer hover:text-[var(--ink)]"
+                    className="orrery-modal-link is-underline"
                     onClick={() => {
                       setError('')
                       setSheetMode('login')
@@ -864,7 +1797,7 @@ export default function WelcomeLanding({
                 ) : (
                   <button
                     type="button"
-                    className="bg-transparent border-0 p-0 text-[13px] text-[var(--ink-2)] underline underline-offset-4 cursor-pointer hover:text-[var(--ink)]"
+                    className="orrery-modal-link is-underline"
                     onClick={() => {
                       setError('')
                       setRegisterStep(1)
@@ -877,7 +1810,7 @@ export default function WelcomeLanding({
 
                 <button
                   type="button"
-                  className="bg-transparent border-0 p-0 text-[13px] text-[var(--muted)] cursor-pointer hover:text-[var(--ink)]"
+                  className="orrery-modal-link"
                   onClick={() => {
                     setSheetMode(null)
                     onOpenServerSettings()
@@ -908,17 +1841,21 @@ export default function WelcomeLanding({
                 href={resolveDownloadHref(item)}
                 download={item.filename}
                 onClick={() => feedback.click()}
-                className="flex items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-[var(--line)] bg-[var(--bg)] px-4 py-3.5 text-left no-underline transition-colors hover:border-[var(--ink-2)]"
+                className="orrery-download-card"
               >
                 <div className="flex items-start gap-3 min-w-0">
                   <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]">
-                    {isInstaller ? <MonitorDown size={18} /> : <Package size={18} />}
+                    {isInstaller ? (
+                      <MonitorDown size={18} aria-hidden="true" />
+                    ) : (
+                      <Package size={18} aria-hidden="true" />
+                    )}
                   </span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 text-[14.5px] font-semibold text-[var(--ink)]">
                       <span>{isInstaller ? 'Windows 安装包（推荐）' : '绿色免安装便携版'}</span>
                       {isInstaller && (
-                        <span className="rounded px-1.5 py-0.5 text-[12px] font-medium bg-[var(--vermilion-soft)] text-[var(--vermilion)]">
+                        <span className="rounded px-1.5 py-0.5 text-[12px] font-medium bg-[var(--vermilion-soft)] text-[var(--vermilion-text,var(--vermilion))]">
                           推荐
                         </span>
                       )}
@@ -933,8 +1870,8 @@ export default function WelcomeLanding({
                     </div>
                   </div>
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--ink)] px-3 py-1.5 text-[13px] font-medium text-[var(--surface)]">
-                  <Download size={14} />
+                <span className="orrery-download-card__action">
+                  <Download size={14} aria-hidden="true" />
                   <span>下载</span>
                 </span>
               </a>

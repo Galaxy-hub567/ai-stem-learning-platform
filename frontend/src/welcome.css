@@ -1,15 +1,23 @@
 /* ==========================================================================
-   Orrery — Museum Folio Welcome & Guided Onboarding Page (Style C)
+   Orrery — Editorial Archival Welcome & Interactive STEM Specimen Stage
    Archival Paper (#F6F1E7) + Night Lamp (#161513)
    ========================================================================== */
 
 .orrery-welcome {
   --welcome-bg: #F6F1E7;
+  --welcome-plate: color-mix(in srgb, var(--surface) 92%, var(--welcome-bg));
+  --welcome-canvas: color-mix(in srgb, var(--bg) 78%, var(--surface-2));
   position: relative;
   min-height: 100dvh;
   width: 100%;
-  overflow-x: hidden;
-  background: var(--welcome-bg);
+  overflow-x: clip;
+  background:
+    radial-gradient(
+      920px 640px at 82% 28%,
+      color-mix(in srgb, var(--brass) 8%, transparent) 0%,
+      transparent 68%
+    ),
+    var(--welcome-bg);
   color: var(--ink);
   display: flex;
   flex-direction: column;
@@ -19,81 +27,90 @@
 :root[data-theme='night-lamp'] .orrery-welcome,
 :root[data-theme='aurora'] .orrery-welcome {
   --welcome-bg: #161513;
+  --welcome-plate: color-mix(in srgb, var(--surface) 94%, #0f0e0c);
+  --welcome-canvas: #131210;
+  background:
+    radial-gradient(
+      920px 640px at 82% 26%,
+      color-mix(in srgb, var(--brass) 9%, transparent) 0%,
+      transparent 66%
+    ),
+    var(--welcome-bg);
 }
 
-/* Full-bleed atmospheric artwork backdrop on desktop (seamless edge dissolution) */
-.orrery-welcome__art-stage {
+/* Keyboard Skip Link */
+.orrery-welcome__skip {
+  position: absolute;
+  left: -9999px;
+  top: 12px;
+  z-index: 60;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.orrery-welcome__skip:focus {
+  left: 16px;
+}
+
+/* Subtle engraved celestial/orrery geometry behind the right stage */
+.orrery-welcome__backdrop {
   position: absolute;
   inset: 0;
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
+  color: color-mix(in srgb, var(--ink) 7%, transparent);
 }
 
-.orrery-welcome__art-frame {
-  position: absolute;
-  top: 50%;
-  right: -2%;
-  width: min(76vw, 1180px);
-  aspect-ratio: 16 / 9;
-  transform: translateY(-50%);
-  pointer-events: auto;
+:root[data-theme='night-lamp'] .orrery-welcome__backdrop,
+:root[data-theme='aurora'] .orrery-welcome__backdrop {
+  color: color-mix(in srgb, var(--brass) 11%, transparent);
 }
 
-.orrery-welcome__art-img {
-  position: absolute;
-  inset: 0;
+.orrery-welcome__backdrop-svg {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 62% 50%;
-  user-select: none;
-  -webkit-user-drag: none;
-  /* Soft seamless edge dissolution so the artwork melts invisibly into var(--bg) */
-  -webkit-mask-image:
-    linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.25) 14%, #000 32%, #000 88%, transparent 100%),
-    linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.25) 14%, #000 32%, #000 88%, transparent 100%),
-    linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%);
-  mask-composite: intersect;
 }
 
-/* Soft editorial veil on left half to guarantee razor-sharp typography contrast */
-.orrery-welcome__veil {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    98deg,
-    var(--welcome-bg) 0%,
-    var(--welcome-bg) 34%,
-    color-mix(in srgb, var(--welcome-bg) 82%, transparent) 46%,
-    transparent 64%
-  );
-}
+/* ==========================================================================
+   Header
+   ========================================================================== */
 
-/* Top minimalist chrome */
 .orrery-welcome__header {
   position: relative;
   z-index: 20;
   width: 100%;
-  max-width: 1380px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 22px clamp(20px, 4vw, 48px) 0;
+  padding: 20px clamp(20px, 4vw, 44px) 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
 }
 
 .orrery-welcome__brand {
   display: inline-flex;
   align-items: center;
-  gap: 11px;
-  text-decoration: none;
+  gap: 9px;
+  min-width: 0;
+  flex-shrink: 0;
   color: var(--ink);
+}
+
+.orrery-welcome__brand-mark {
+  flex-shrink: 0;
+}
+
+.orrery-welcome__mode-icon {
+  display: inline-flex;
+  align-items: center;
 }
 
 .orrery-welcome__wordmark {
@@ -108,42 +125,48 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  height: 28px;
   font-size: 13px;
   font-weight: 500;
-  letter-spacing: 0.02em;
-  padding: 3px 10px;
+  padding: 0 10px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface) 78%, transparent);
   color: var(--muted);
-  backdrop-filter: blur(8px);
+  white-space: nowrap;
+}
+
+.orrery-welcome__mode-short {
+  display: none;
 }
 
 .orrery-welcome__nav-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .orrery-welcome__ghost-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  height: 36px;
-  padding: 0 13px;
+  min-height: 40px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 76%, transparent);
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition:
-    border-color 180ms ease,
-    background-color 180ms ease,
-    color 180ms ease,
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    border-color 160ms ease,
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .orrery-welcome__ghost-btn:hover {
@@ -157,74 +180,85 @@
 }
 
 .orrery-welcome__icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   padding: 0;
-  justify-content: center;
 }
 
-/* Main two-zone editorial canvas */
+/* ==========================================================================
+   Main Two-Column Editorial + STEM Specimen Stage
+   ========================================================================== */
+
 .orrery-welcome__main {
   position: relative;
   z-index: 10;
   flex: 1;
   width: 100%;
-  max-width: 1380px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: clamp(24px, 4vh, 52px) clamp(20px, 4vw, 48px) clamp(28px, 4vh, 44px);
+  padding: clamp(22px, 3.6vh, 44px) clamp(20px, 4vw, 44px) clamp(20px, 3vh, 36px);
   display: grid;
-  grid-template-columns: minmax(340px, 500px) 1fr;
-  align-items: center;
-  gap: clamp(24px, 4vw, 56px);
-  pointer-events: none;
+  grid-template-columns: minmax(360px, 455px) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  grid-template-areas:
+    'hero specimen'
+    'pillars specimen';
+  align-content: center;
+  column-gap: clamp(28px, 4.4vw, 60px);
+  row-gap: 24px;
+}
+
+.orrery-welcome__main:focus {
+  outline: none;
 }
 
 .orrery-welcome__spine {
-  pointer-events: auto;
+  grid-area: hero;
+  align-self: end;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 18px;
+  min-width: 0;
 }
 
 .orrery-welcome__eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--vermilion, var(--accent));
+  gap: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--vermilion-text, var(--vermilion));
 }
 
-.orrery-welcome__eyebrow::before {
-  content: '';
-  display: inline-block;
-  width: 22px;
-  height: 1px;
-  background: currentColor;
-  opacity: 0.7;
+.orrery-welcome__eyebrow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--vermilion);
+  flex-shrink: 0;
 }
 
 .orrery-welcome__headline {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: clamp(2.1rem, 3.4vw, 3.15rem);
+  font-size: clamp(2.15rem, 3.25vw, 3.05rem);
   font-weight: 700;
-  line-height: 1.24;
-  letter-spacing: -0.025em;
+  line-height: 1.22;
+  letter-spacing: -0.028em;
   color: var(--ink);
+  text-wrap: balance;
 }
 
 .orrery-welcome__headline-accent {
-  color: var(--vermilion, var(--accent));
+  color: var(--vermilion-text, var(--vermilion));
 }
 
 .orrery-welcome__lead {
   margin: 0;
-  max-width: 44ch;
-  font-size: 16px;
-  line-height: 1.75;
+  max-width: 42ch;
+  font-size: 15.5px;
+  line-height: 1.74;
   color: var(--ink-2);
 }
 
@@ -232,33 +266,33 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding-top: 2px;
 }
 
-/* Primary museum vermilion CTA */
+/* Primary vermilion CTA — WCAG AA+ in BOTH light (#FCF9F2 on #B84A32) & dark (#12110F on #E0785E) */
 .orrery-welcome__primary-cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 46px;
+  min-height: 46px;
   padding: 0 24px;
   border-radius: 999px;
   border: 1px solid transparent;
-  background: var(--vermilion, #c85a32);
-  color: #fcf9f4;
-  font-size: 14.5px;
+  background: var(--vermilion);
+  color: var(--on-vermilion);
+  font-size: 15px;
   font-weight: 600;
   letter-spacing: 0.01em;
   cursor: pointer;
   box-shadow:
-    0 10px 26px -10px color-mix(in srgb, var(--vermilion, #c85a32) 55%, transparent),
-    0 1px 0 rgba(255, 255, 255, 0.16) inset;
+    0 10px 24px -10px color-mix(in srgb, var(--vermilion) 54%, transparent),
+    0 1px 0 rgba(255, 255, 255, 0.14) inset;
   transition:
-    transform 170ms cubic-bezier(0.23, 1, 0.32, 1),
-    filter 170ms ease,
-    box-shadow 170ms ease;
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    filter 160ms ease,
+    box-shadow 160ms ease;
 }
 
 .orrery-welcome__primary-cta:hover {
@@ -275,20 +309,19 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 46px;
+  min-height: 46px;
   padding: 0 20px;
   border-radius: 999px;
   border: 1px solid var(--line-strong);
-  background: color-mix(in srgb, var(--surface) 74%, transparent);
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
   color: var(--ink);
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 500;
   cursor: pointer;
   transition:
-    border-color 170ms ease,
-    background-color 170ms ease,
-    transform 170ms cubic-bezier(0.23, 1, 0.32, 1);
+    border-color 160ms ease,
+    background-color 160ms ease,
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .orrery-welcome__secondary-cta:hover {
@@ -300,191 +333,591 @@
   transform: scale(0.975);
 }
 
-/* Interactive Museum-Plate Folio Caption (synced with 3 copperplate pins on artwork) */
-.orrery-welcome__folio {
-  margin-top: 8px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  backdrop-filter: blur(14px);
-  padding: 18px 20px;
-  box-shadow: var(--shadow-sm);
+/* Grounded 3-pillar editorial index */
+.orrery-welcome__pillars {
+  grid-area: pillars;
+  align-self: start;
+  margin: 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.orrery-welcome__folio-top {
+.orrery-welcome__pillar {
+  display: grid;
+  grid-template-columns: 126px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+}
+
+.orrery-welcome__pillar-term {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.orrery-welcome__pillar-code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vermilion-text, var(--vermilion));
+}
+
+.orrery-welcome__pillar-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   Right Stage: Interactive STEM Specimen Plate
+   ========================================================================== */
+
+.orrery-specimen {
+  grid-area: specimen;
+  align-self: center;
+  min-width: 0;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--line-strong);
+  background: var(--welcome-plate);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.orrery-specimen__header {
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 64%, var(--welcome-plate));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.orrery-specimen__meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.orrery-welcome__folio-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.orrery-welcome__folio-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.orrery-welcome__folio-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
-}
-
-.orrery-welcome__folio-tab:hover {
-  color: var(--ink);
-  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
-}
-
-.orrery-welcome__folio-tab.is-active {
-  color: var(--ink);
-  border-color: var(--line-strong);
-  background: var(--surface-2);
-}
-
-.orrery-welcome__folio-num {
-  font-family: var(--font-mono);
+  gap: 10px;
   font-size: 13px;
-  color: var(--vermilion, var(--accent));
 }
 
-.orrery-welcome__folio-next {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 6px;
-  transition: color 150ms ease, background-color 150ms ease;
-}
-
-.orrery-welcome__folio-next:hover {
-  color: var(--ink);
-  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
-}
-
-.orrery-welcome__folio-title {
-  margin: 0 0 6px;
-  font-family: var(--font-sans);
-  font-size: 16.5px;
+.orrery-specimen__kicker {
   font-weight: 600;
   color: var(--ink);
-  letter-spacing: -0.01em;
-}
-
-.orrery-welcome__folio-desc {
-  margin: 0;
-  font-size: 14.5px;
-  line-height: 1.72;
-  color: var(--ink-2);
-}
-
-/* Numbered Museum-Plate Hotspots positioned right over the Orrery artwork */
-.orrery-welcome__pin {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--ink) 26%, transparent);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(10px);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+.orrery-specimen__topic {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.orrery-specimen__tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.orrery-specimen__tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  z-index: 14;
-  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.24);
-  transition:
-    transform 220ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 200ms ease,
-    background-color 200ms ease,
-    color 200ms ease,
-    box-shadow 220ms ease;
-}
-
-.orrery-welcome__pin:hover {
-  transform: translate(-50%, -50%) scale(1.1);
-  border-color: var(--vermilion, var(--accent));
-}
-
-.orrery-welcome__pin.is-active {
-  background: var(--vermilion, #c85a32);
-  border-color: var(--vermilion, #c85a32);
-  color: #fcf9f4;
-  transform: translate(-50%, -50%) scale(1.14);
-  box-shadow:
-    0 0 0 6px color-mix(in srgb, var(--vermilion, #c85a32) 20%, transparent),
-    0 10px 24px -8px color-mix(in srgb, var(--vermilion, #c85a32) 60%, transparent);
-}
-
-.orrery-welcome__pin-label {
-  position: absolute;
-  left: calc(100% + 10px);
-  top: 50%;
-  transform: translateY(-50%);
-  white-space: nowrap;
-  padding: 5px 10px;
-  border-radius: 999px;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.orrery-specimen__tab:hover {
+  background: var(--surface);
   color: var(--ink);
-  font-family: var(--font-sans);
+  border-color: var(--line-strong);
+}
+
+.orrery-specimen__tab-sub {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orrery-specimen__tab.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.orrery-specimen__tab.is-active.is-math {
+  border-color: var(--indigo);
+  color: var(--indigo);
+}
+
+.orrery-specimen__tab.is-active.is-physics {
+  border-color: var(--emerald);
+  color: var(--emerald);
+}
+
+.orrery-specimen__tab.is-active.is-chemistry {
+  border-color: var(--brass);
+  color: var(--brass-text, var(--brass));
+}
+
+.orrery-specimen__panel {
+  padding: 16px 18px 18px;
+}
+
+.orrery-specimen__body {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.orrery-specimen__formula-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.orrery-specimen__equation {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.orrery-specimen__equation i {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 600;
+}
+
+.orrery-specimen__eq-sep {
+  color: var(--muted);
+}
+
+.orrery-specimen__eq-sub {
   font-size: 13px;
   font-weight: 500;
-  box-shadow: var(--shadow-sm);
-  pointer-events: none;
+  color: var(--ink-2);
 }
 
-.orrery-welcome__pin-label.is-left {
-  left: auto;
-  right: calc(100% + 10px);
+.orrery-specimen__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-/* Quiet editorial colophon footer */
+.orrery-specimen__badge.is-math {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+}
+
+.orrery-specimen__badge.is-physics {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.orrery-specimen__badge.is-chemistry {
+  background: var(--brass-soft);
+  color: var(--brass-text, var(--brass));
+}
+
+/* SVG Drawing Plate */
+.orrery-specimen__canvas {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--welcome-canvas);
+  overflow: hidden;
+}
+
+.orrery-specimen__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 520 / 224;
+  user-select: none;
+}
+
+.orrery-svg-grid {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+
+.orrery-svg-axis {
+  stroke: color-mix(in srgb, var(--ink) 40%, transparent);
+  stroke-width: 1.2;
+}
+
+.orrery-svg-axis-label {
+  fill: var(--ink-2);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.orrery-svg-tick {
+  fill: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.orrery-svg-wash-vermilion {
+  fill: color-mix(in srgb, var(--vermilion) 9%, transparent);
+}
+
+.orrery-svg-guide {
+  stroke: color-mix(in srgb, var(--ink) 28%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 3.5 3.5;
+}
+
+.orrery-svg-jump {
+  stroke: color-mix(in srgb, var(--brass) 55%, transparent);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+
+.orrery-svg-tangent {
+  stroke: var(--vermilion);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.78;
+}
+
+.orrery-svg-curve-math {
+  fill: none;
+  stroke: var(--indigo);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.orrery-svg-curve-physics {
+  fill: none;
+  stroke: var(--emerald);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.orrery-svg-ref-curve {
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 52%, transparent);
+  stroke-width: 1.4;
+  stroke-dasharray: 5 5;
+}
+
+.orrery-svg-vec-main {
+  stroke: var(--vermilion);
+  stroke-width: 2.1;
+  stroke-linecap: round;
+}
+
+.orrery-svg-vec-sub {
+  stroke: color-mix(in srgb, var(--emerald) 55%, transparent);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+}
+
+.orrery-svg-curve-chem {
+  fill: none;
+  stroke: var(--brass);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.orrery-svg-curve-rev {
+  fill: none;
+  stroke: var(--indigo);
+  stroke-width: 2.2;
+  stroke-dasharray: 5 3;
+  stroke-linecap: round;
+}
+
+.orrery-svg-dot-accent {
+  fill: var(--vermilion);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.orrery-svg-dot-math {
+  fill: var(--indigo);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.orrery-svg-dot-physics {
+  fill: var(--emerald);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.orrery-svg-dot-chem {
+  fill: var(--brass);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.orrery-svg-dot-rev {
+  fill: var(--indigo);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.orrery-svg-callout {
+  fill: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--welcome-canvas);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.orrery-svg-callout-muted {
+  fill: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  paint-order: stroke;
+  stroke: var(--welcome-canvas);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.orrery-svg-zone-label {
+  fill: var(--vermilion-text, var(--vermilion));
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--welcome-canvas);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+/* Parameter Slider + Presets */
+.orrery-specimen__control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.orrery-specimen__control-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.orrery-specimen__control-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.orrery-specimen__control-label i {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+}
+
+.orrery-specimen__control-val {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.orrery-specimen__range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+
+.orrery-specimen__range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line-strong) 55%, var(--surface-2));
+  border: 1px solid var(--line);
+}
+
+.orrery-specimen__range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -9px;
+  border-radius: 999px;
+  background: var(--range-accent, var(--indigo));
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+  transition: transform 140ms ease;
+}
+
+.orrery-specimen__range:hover::-webkit-slider-thumb {
+  transform: scale(1.08);
+}
+
+.orrery-specimen__range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line-strong) 55%, var(--surface-2));
+  border: 1px solid var(--line);
+}
+
+.orrery-specimen__range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--range-accent, var(--indigo));
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+}
+
+.orrery-specimen__range.is-math {
+  --range-accent: var(--indigo);
+}
+
+.orrery-specimen__range.is-physics {
+  --range-accent: var(--emerald);
+}
+
+.orrery-specimen__range.is-chemistry {
+  --range-accent: var(--brass);
+}
+
+.orrery-specimen__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.orrery-specimen__preset {
+  min-height: 34px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.orrery-specimen__preset:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.orrery-specimen__preset.is-active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+
+/* Step-by-step live conclusion list */
+.orrery-specimen__steps {
+  margin: 0;
+  padding: 12px 14px;
+  list-style: none;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: var(--ink-2);
+}
+
+.orrery-specimen__steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 9px;
+}
+
+.orrery-specimen__steps i {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+}
+
+.orrery-specimen__step-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Footer
+   ========================================================================== */
+
 .orrery-welcome__footer {
   position: relative;
   z-index: 15;
   width: 100%;
-  max-width: 1380px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 0 clamp(20px, 4vw, 48px) 20px;
+  padding: 0 clamp(20px, 4vw, 44px) 18px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 16px;
   font-size: 13px;
   color: var(--muted);
 }
@@ -492,15 +925,60 @@
 .orrery-welcome__footer-note {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
-/* Centered editorial onboarding modal */
+.orrery-welcome__footer-hint {
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   Modals & Form Accessibility
+   ========================================================================== */
+
 .orrery-welcome__modal {
-  max-width: 490px;
+  max-width: 492px;
 }
 
-/* Role cards inside 2-step onboarding modal */
+.orrery-step-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.orrery-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.orrery-step-pill.is-current {
+  border-color: var(--vermilion);
+  background: var(--vermilion-soft);
+  color: var(--vermilion-text, var(--vermilion));
+  font-weight: 600;
+}
+
+.orrery-step-pill.is-done {
+  border-color: var(--emerald);
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.orrery-step-line {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
 .orrery-role-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -509,7 +987,7 @@
 
 .orrery-role-card {
   text-align: left;
-  padding: 14px 14px 13px;
+  padding: 13px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--line);
   background: var(--surface);
@@ -518,9 +996,9 @@
   flex-direction: column;
   gap: 6px;
   transition:
-    border-color 180ms ease,
-    background-color 180ms ease,
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    border-color 160ms ease,
+    background-color 160ms ease,
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .orrery-role-card:hover {
@@ -528,207 +1006,457 @@
 }
 
 .orrery-role-card.is-selected {
-  border-color: var(--vermilion, var(--accent));
-  background: color-mix(in srgb, var(--vermilion, #c85a32) 7%, var(--surface));
+  border-color: var(--vermilion);
+  background: color-mix(in srgb, var(--vermilion) 8%, var(--surface));
 }
 
 .orrery-role-card:active {
   transform: scale(0.985);
 }
 
-/* Compact Desktop & Short Laptop Viewports (e.g. 150% DPI 1080p laptops: 850px–1180px wide or <=700px tall) */
-@media (max-width: 1180px) and (min-width: 761px), (max-height: 700px) and (min-width: 761px) {
+.orrery-grade-btn {
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+.orrery-grade-btn:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.orrery-grade-btn.is-selected {
+  border-color: var(--vermilion);
+  background: color-mix(in srgb, var(--vermilion) 10%, var(--surface));
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.orrery-welcome__input {
+  min-height: 44px;
+  font-size: 15px;
+}
+
+.orrery-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.orrery-password-input {
+  padding-right: 44px;
+}
+
+.orrery-password-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.orrery-password-toggle:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.orrery-modal-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.orrery-modal-link {
+  min-height: 40px;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.orrery-modal-link.is-underline {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.orrery-modal-link:hover {
+  color: var(--ink);
+}
+
+.orrery-modal-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--vermilion-text, var(--vermilion));
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.orrery-modal-inline-btn:hover {
+  text-decoration: underline;
+}
+
+.orrery-download-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 14px 15px;
+  text-align: left;
+  text-decoration: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.orrery-download-card:hover {
+  border-color: var(--ink-2);
+  background: var(--surface);
+}
+
+.orrery-download-card__action {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   Compact Laptop Viewports (e.g. 1024x640, 1280x720, 150% DPI laptops)
+   ========================================================================== */
+
+@media (max-width: 1180px) and (min-width: 821px), (max-height: 700px) and (min-width: 821px) {
   .orrery-welcome__header {
-    padding: 14px clamp(18px, 3vw, 36px) 0;
-  }
-
-  .orrery-welcome__art-frame {
-    right: -4%;
-    width: min(64vw, 820px);
-  }
-
-  .orrery-welcome__veil {
-    background: linear-gradient(
-      98deg,
-      var(--welcome-bg) 0%,
-      var(--welcome-bg) 38%,
-      color-mix(in srgb, var(--welcome-bg) 82%, transparent) 52%,
-      transparent 70%
-    );
+    padding: 12px clamp(18px, 3vw, 32px) 0;
   }
 
   .orrery-welcome__main {
-    padding: 12px clamp(18px, 3vw, 36px) 14px;
-    grid-template-columns: minmax(300px, 440px) 1fr;
-    gap: clamp(16px, 3vw, 36px);
+    padding: 10px clamp(18px, 3vw, 32px) 10px;
+    grid-template-columns: minmax(310px, 390px) minmax(0, 1fr);
+    column-gap: clamp(20px, 3vw, 34px);
+    row-gap: 14px;
   }
 
   .orrery-welcome__spine {
-    gap: 14px;
+    gap: 13px;
   }
 
   .orrery-welcome__headline {
-    font-size: clamp(1.68rem, 2.75vw, 2.45rem);
-    line-height: 1.22;
+    font-size: clamp(1.75rem, 2.6vw, 2.3rem);
+    line-height: 1.2;
   }
 
   .orrery-welcome__lead {
-    font-size: 14.5px;
-    line-height: 1.62;
+    font-size: 14px;
+    line-height: 1.6;
   }
 
   .orrery-welcome__primary-cta,
   .orrery-welcome__secondary-cta {
-    height: 41px;
+    min-height: 42px;
+    padding: 0 18px;
     font-size: 14px;
   }
 
-  .orrery-welcome__folio {
+  .orrery-welcome__pillars {
     margin-top: 2px;
-    padding: 13px 16px;
+    padding-top: 11px;
+    gap: 8px;
   }
 
-  .orrery-welcome__folio-top {
-    margin-bottom: 8px;
+  .orrery-welcome__pillar {
+    grid-template-columns: 114px minmax(0, 1fr);
+    gap: 8px;
   }
 
-  .orrery-welcome__folio-tab {
-    padding: 0 10px;
+  .orrery-welcome__pillar-term,
+  .orrery-welcome__pillar-desc {
+    font-size: 12.5px;
+    line-height: 1.48;
+  }
+
+  .orrery-specimen__header {
+    padding: 10px 14px 9px;
+    gap: 7px;
+  }
+
+  .orrery-specimen__tab {
+    min-height: 36px;
+    padding: 4px 8px;
     font-size: 13px;
   }
 
-  .orrery-welcome__folio-next {
+  .orrery-specimen__tab-sub {
     display: none;
   }
 
-  .orrery-welcome__folio-title {
-    font-size: 15px;
-    margin-bottom: 4px;
+  .orrery-specimen__panel {
+    padding: 11px 14px 12px;
   }
 
-  .orrery-welcome__folio-desc {
-    font-size: 13.5px;
-    line-height: 1.58;
+  .orrery-specimen__body {
+    gap: 9px;
+  }
+
+  .orrery-specimen__svg {
+    aspect-ratio: 520 / 200;
+  }
+
+  .orrery-specimen__preset {
+    min-height: 30px;
+    padding: 3px 9px;
+    font-size: 12.5px;
+  }
+
+  .orrery-specimen__steps {
+    padding: 8px 11px;
+    gap: 4px;
+    font-size: 12.5px;
+    line-height: 1.48;
   }
 
   .orrery-welcome__footer {
-    padding: 0 clamp(18px, 3vw, 36px) 12px;
-  }
-
-  .orrery-welcome__pin-label {
-    display: none;
+    padding: 0 clamp(18px, 3vw, 32px) 10px;
+    font-size: 12.5px;
   }
 }
 
-/* Responsive Narrow Portrait & Mobile */
-@media (max-width: 760px) {
+/* ==========================================================================
+   Tablet & Mobile Portrait (<= 820px, verified at 390x844)
+   ========================================================================== */
+
+@media (max-width: 820px) {
   .orrery-welcome__header {
-    padding: 14px 16px 0;
+    padding: 12px 14px 0;
+    gap: 8px;
   }
 
   .orrery-welcome__main {
-    order: 1;
     grid-template-columns: minmax(0, 1fr);
-    padding: 18px 16px 12px;
-    gap: 16px;
+    grid-template-rows: auto auto auto;
+    grid-template-areas:
+      'hero'
+      'specimen'
+      'pillars';
+    align-content: start;
+    align-items: start;
+    padding: 14px 16px 20px;
+    gap: 18px;
   }
 
   .orrery-welcome__spine {
-    gap: 16px;
+    align-self: start;
+    gap: 12px;
   }
 
   .orrery-welcome__headline {
-    font-size: clamp(1.75rem, 6vw, 2.25rem);
+    font-size: clamp(1.8rem, 6.8vw, 2.3rem);
+    line-height: 1.24;
   }
 
   .orrery-welcome__lead {
-    font-size: 14.5px;
-    line-height: 1.65;
+    font-size: 15px;
+    line-height: 1.66;
   }
 
-  .orrery-welcome__art-stage {
-    position: relative;
-    height: auto;
-    pointer-events: auto;
-    order: 2;
-    padding: 0 16px 12px;
+  .orrery-welcome__cta-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
   }
 
-  .orrery-welcome__art-frame {
-    position: relative;
-    top: auto;
-    right: auto;
+  .orrery-welcome__cta-row .orrery-welcome__primary-cta {
+    grid-column: 1 / -1;
     width: 100%;
-    max-width: 520px;
-    max-height: 240px;
-    margin: 0 auto;
-    transform: none;
+    min-height: 48px;
   }
 
-  .orrery-welcome__art-img {
-    object-position: 60% 50%;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 8%, #000 88%, transparent 100%);
-    mask-image: linear-gradient(to bottom, transparent 0%, #000 8%, #000 88%, transparent 100%);
+  .orrery-welcome__cta-row:not(.has-guest) .orrery-welcome__secondary-cta {
+    grid-column: 1 / -1;
+    width: 100%;
   }
 
-  .orrery-welcome__veil {
+  .orrery-welcome__secondary-cta {
+    min-height: 44px;
+    padding: 0 14px;
+    width: 100%;
+  }
+
+  .orrery-welcome__pillars {
+    margin-top: 4px;
+    padding-top: 14px;
+    gap: 10px;
+  }
+
+  .orrery-welcome__pillar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+
+  .orrery-specimen__header {
+    padding: 12px 14px;
+  }
+
+  .orrery-specimen__tab {
+    min-height: 44px;
+    padding: 6px 6px;
+  }
+
+  .orrery-specimen__tab-sub {
     display: none;
   }
 
-  .orrery-welcome__footer {
-    order: 3;
-    padding: 4px 16px 16px;
+  .orrery-specimen__panel {
+    padding: 14px;
   }
 
-  .orrery-welcome__pin-label {
+  .orrery-specimen__equation {
+    font-size: 13px;
+  }
+
+  .orrery-specimen__range {
+    height: 36px;
+  }
+
+  .orrery-specimen__range::-webkit-slider-thumb {
+    width: 26px;
+    height: 26px;
+    margin-top: -11px;
+  }
+
+  .orrery-specimen__range::-moz-range-thumb {
+    width: 26px;
+    height: 26px;
+  }
+
+  .orrery-specimen__presets {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .orrery-specimen__preset {
+    min-height: 40px;
+    padding: 6px 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    border-radius: var(--radius-sm);
+    text-align: center;
+  }
+
+  .orrery-welcome__footer {
+    padding: 0 16px 20px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .orrery-welcome__footer-hint {
     display: none;
   }
 }
 
-@media (max-width: 600px) {
-  .orrery-welcome__mode-tag {
+@media (max-width: 560px) {
+  .orrery-welcome__brand {
+    gap: 7px;
+  }
+
+  .orrery-welcome__wordmark {
+    font-size: 1.12rem;
+  }
+
+  .orrery-welcome__mode-full {
     display: none;
   }
+
+  .orrery-welcome__mode-short {
+    display: inline;
+  }
+
+  .orrery-welcome__mode-icon {
+    display: none;
+  }
+
+  .orrery-welcome__mode-tag {
+    height: 24px;
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+
   .orrery-welcome__ghost-btn span.hide-xs {
     display: none;
   }
+
+  .orrery-welcome__ghost-btn:not(.orrery-welcome__nav-login) {
+    width: 38px;
+    min-height: 38px;
+    height: 38px;
+    padding: 0;
+  }
+
+  .orrery-welcome__nav-login {
+    min-height: 38px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+
+  .orrery-welcome__nav-actions {
+    gap: 5px;
+  }
+
   .orrery-role-grid {
     grid-template-columns: 1fr;
   }
-  .orrery-welcome__pin {
-    width: 30px;
-    height: 30px;
-    font-size: 13px;
+
+  .orrery-download-card {
+    flex-direction: column;
+    align-items: stretch;
   }
-  .orrery-welcome__folio-next {
-    display: none;
+
+  .orrery-download-card__action {
+    justify-content: center;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .orrery-welcome__pin,
   .orrery-welcome__primary-cta,
-  .orrery-welcome__secondary-cta {
+  .orrery-welcome__secondary-cta,
+  .orrery-welcome__ghost-btn,
+  .orrery-specimen__tab,
+  .orrery-specimen__range::-webkit-slider-thumb {
     transition: none;
   }
-}
-
-@media (max-width: 760px) {
-  .orrery-welcome__spine, .orrery-welcome__folio, .orrery-welcome__folio-top,
-  .orrery-welcome__folio-tabs { min-width: 0; max-width: 100%; }
-  .orrery-welcome__ghost-btn { white-space: nowrap; flex-shrink: 0; }
-  .orrery-welcome__header { flex-wrap: wrap; gap: 8px; }
-  .orrery-welcome__folio { padding: 14px; }
-  .orrery-welcome__folio-tabs {
-    width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible;
-  }
-  .orrery-welcome__folio-tab {
-    white-space: normal; height: auto; min-height: 44px; justify-content: center;
-    padding: 5px 2px; line-height: 1.45; text-wrap: balance;
-  }
-  .orrery-welcome__lead, .orrery-welcome__folio-desc { overflow-wrap: anywhere; }
-}
-@media (max-width: 440px) {
-  .orrery-welcome__folio-tab { flex-direction: column; gap: 2px; border-radius: var(--radius-sm); }
-  .orrery-welcome__header .orrery-welcome__ghost-btn { padding-inline: 8px; }
 }
