@@ -28,7 +28,8 @@ import {
   getActiveBaseUrl,
   type ServerHealthInfo,
 } from './api'
-import { OrreryPlate, SubjectPrint } from './design/OrreryPlate'
+import { SubjectPrint } from './design/OrreryPlate'
+import { SciencePlate } from './design/SciencePlate'
 import BrandMark from './BrandMark'
 import {
   SearchCombobox,
@@ -440,8 +441,8 @@ export default function WelcomeLanding({
       <main id="welcome-main-content" className="edition-page" tabIndex={-1}>
         <section className="edition-hero">
           <div className="edition-intro">
-            <h1>把公式变成<br />看得见的实验。</h1>
-            <p>拍下没看懂的题，跟着图解一步步推导。<br className="edition-break" />再动手调一调参数，看看结论为什么成立。</p>
+            <h1>把公式变成<br />看得见的实验<span className="print-stop">。</span></h1>
+            <p>拍下没看懂的题，跟着图解一步步推导。<br className="edition-break" />拖动图中的参数，亲手验证你的猜想。</p>
             <div className="edition-buttons">
               <button type="button" className="orrery-welcome__primary-cta" onClick={openRegister}>
                 开始使用 <ArrowRight size={18} />
@@ -453,22 +454,20 @@ export default function WelcomeLanding({
               ) : <a className="edition-guest" href="#experiments">试做实验 <ArrowUpRight size={16} /></a>}
             </div>
           </div>
-          <figure className="edition-instrument">
-            <OrreryPlate dark={isNightLamp} />
-            <figcaption>Fig. 01　/　太阳系仪</figcaption>
-          </figure>
+          <SciencePlate />
         </section>
         <section id="experiments" className="edition-experiments" aria-labelledby="experiments-title">
           <div className="edition-heading">
             <h2 id="experiments-title">互动实验</h2>
-            <span>高中数学、物理与化学</span>
+            <span>选一门学科，直接动手试试</span>
           </div>
           <div className="edition-catalog">
             {SPECIMENS.map(item => (
               <button type="button" key={item.id} className="edition-subject" aria-haspopup="dialog"
                 onClick={() => { selectSpecimen(item.id); setDemoOpen(true) }}>
                 <div className="print-field"><SubjectPrint subject={item.id} /></div>
-                <span className="edition-name">{item.subject}<ArrowUpRight size={25} strokeWidth={1.6} /></span>
+                <span className="edition-subject-index">{item.subject}　/　{item.topic.split(' · ')[0]}</span>
+                <span className="edition-name">{item.shortTitle}<ArrowUpRight size={25} strokeWidth={1.6} /></span>
                 <span className="edition-question">{QUESTIONS[item.id]}</span>
               </button>
             ))}
@@ -477,12 +476,12 @@ export default function WelcomeLanding({
         <section id="guide" className="edition-guide">
           <h2>学习方式</h2>
           <div>
-            <h3>从一道题开始</h3>
+            <h3>学生如何开始？</h3>
             <p>上传题目照片，或直接输入问题。在课堂中追问每一步，把关键推导存成笔记。</p>
           </div>
           <div>
-            <h3>在练习中检验</h3>
-            <p>学生可以按课本章节练习、重做错题。教师可以用自己的材料出题，发布测验并复核答卷。</p>
+            <h3>教师如何备课？</h3>
+            <p>导入自己的讲义，围绕考点出卷。查看全班的易错题，再安排一次有针对性的练习。</p>
           </div>
         </section>
         <footer className="edition-footer">

@@ -64,15 +64,10 @@
 .orrery-welcome__primary-cta:hover { background: var(--action-hover); }
 .edition-guest { font-size: 14px; gap: 6px; }
 .edition-guest:hover { text-decoration: underline; text-underline-offset: 5px; }
-.edition-instrument { position: relative; margin: 0; min-width: 0; }
-.orbit-print { width: 100%; height: auto; display: block; }
-.edition-instrument figcaption {
-  position: absolute;
-  bottom: 0;
-  right: 5%;
-  font: 12px/1.4 var(--font-mono);
-  color: var(--muted);
-}
+.edition-hero .science-plate { margin-block:4px; }
+.edition-intro .print-stop { color:var(--action); }
+.edition-subject-index { margin:18px 3px 0; color:var(--muted); font:12px/1.45 var(--font-mono); }
+.edition-page .edition-name { padding-top:9px; font-weight:460; letter-spacing:-.028em; }
 .edition-heading, .edition-footer, .edition-name { justify-content: space-between; }
 .edition-heading { border-top: 1px solid var(--line); padding: 24px 0 20px; align-items: baseline; }
 .edition-page h2 { font-size: clamp(23px, 2.2vw, 34px); line-height: 1.2; font-weight: 500; letter-spacing: -.045em; }
@@ -125,7 +120,6 @@
 .edition-footer button { font-size: 13px; gap: 7px; color: var(--muted); }
 [data-theme='night-lamp'] .edition-nav { background: var(--bg); border-color: var(--line); }
 [data-theme='night-lamp'] .edition-signup { color: var(--action); border-color: var(--action); border-radius: 30px; }
-[data-theme='night-lamp'] .edition-instrument figcaption::before { content: '// '; color: var(--action); }
 [data-theme='night-lamp'] .print-field { background: #181716; color: #f2efeb; }
 [data-theme='night-lamp'] .print-field::before {
   background: radial-gradient(#aaa7 1px, transparent 1.3px) center / 6px 6px;
@@ -182,8 +176,7 @@
   .edition-intro p { margin-top: 16px; max-width: 24em; }
   .edition-buttons { margin-top: 21px; }
   .edition-buttons .orrery-welcome__primary-cta { padding-inline: 18px; min-height: 44px; }
-  .edition-instrument { margin: 12px auto 0; width: 100%; max-width: 446px; }
-  .edition-instrument figcaption { font-size: 10px; right: 0; }
+  .edition-hero .science-plate { margin:14px 0 10px; }
   .edition-catalog, .edition-guide { grid-template-columns: 1fr; gap: 16px; }
   .edition-heading { padding: 19px 0; }
   .edition-heading span { font-size: 12px; }

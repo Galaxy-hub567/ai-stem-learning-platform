@@ -1,0 +1,127 @@
+/* A single working diagram, with the same scales in class and on the cover. */
+.science-plate {
+  --pin:#5436bd;
+  --paper:#fff;
+  width:100%;
+  min-width:0;
+  margin:0;
+  position:relative;
+  container-type:inline-size;
+}
+[data-theme=night-lamp] .science-plate { --pin:#ff733f; --paper:#0e0d0c }
+.plate-sheet { position:relative; min-width:0; }
+.plate-sheet canvas { width:100%; height:auto; display:block; touch-action:pan-y; cursor:ew-resize; }
+.plate-sheet canvas:active { cursor:grabbing }
+.plate-sheet>span { position:absolute; pointer-events:none; font:12px/1.5 var(--font-mono); color:var(--muted) }
+.plate-equation { top:6%; left:4% }
+.plate-index { bottom:7%; right:4% }
+.plate-index::before { content:'// '; color:var(--pin) }
+.science-plate figcaption { margin:0 4%; padding-top:9px; border-top:1px solid var(--line-strong); }
+.plate-line,.plate-arrows,.plate-scale,.science-plate button { display:flex; align-items:center; }
+.science-plate button { color:var(--ink); background:transparent; border:0; cursor:pointer; justify-content:center; }
+.science-plate button:not(:disabled):hover { color:var(--pin) }
+.science-plate button:disabled { opacity:.35; cursor:default }
+.science-plate button:focus-visible, .plate-scale input:focus-visible { outline:2px solid var(--pin); outline-offset:2px; }
+.plate-line { gap:14px; }
+.plate-line strong { font:490 19px/1.4 var(--font-sans); letter-spacing:-.03em; }
+.plate-line output,.plate-scale { font:12px/1.5 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--ink-2); }
+.plate-line output { padding-left:14px; border-left:1px solid var(--line-strong); }
+.plate-arrows,.plate-ask { margin-left:auto; }
+.plate-arrows { gap:6px; }
+.plate-arrows button { width:34px; height:32px; border:1px solid var(--line-strong); }
+.plate-arrows button:last-child { background:var(--ink); color:var(--bg); border-color:var(--ink) }
+.plate-arrows button:enabled:hover { background:var(--pin); color:var(--paper); border-color:var(--pin) }
+.plate-scale { margin-top:6px; gap:13px; color:var(--muted); }
+.plate-scale span:last-of-type { color:var(--ink); min-width:5em; text-align:right; }
+.plate-scale input { flex:1; width:0; min-width:36px; appearance:none; background:transparent; height:33px; cursor:ew-resize; padding:0; margin:0; }
+.plate-scale input::-webkit-slider-runnable-track {
+  background:repeating-linear-gradient(to right,var(--line-strong) 0 1px,transparent 1px 8px) 0 100% / 100% 6px no-repeat;
+  height:9px; border-bottom:1px solid var(--muted);
+}
+.plate-scale input::-moz-range-track { background:var(--muted); height:1px }
+.plate-scale input::-webkit-slider-thumb { appearance:none; width:13px; height:13px; border-radius:50%; background:var(--pin); box-shadow:0 0 0 3px var(--paper); margin-top:1px; }
+.plate-scale input::-moz-range-thumb { width:13px; height:13px; border-radius:50%; background:var(--pin); border:none }
+.plate-scale button { width:30px; height:32px; flex:none; margin-right:-6px; }
+.science-plate figcaption p { font:12px/1.6 var(--font-sans); color:var(--muted); margin:4px 0 0; }
+.science-plate .plate-ask { color:var(--pin); min-height:34px; font-size:13px; gap:4px; }
+.plate-ask:hover { text-decoration:underline; text-underline-offset:4px }
+.plate-projector .science-plate { margin:auto; max-width:min(850px,106dvh); }
+.plate-projector .plate-line strong { font-size:24px }
+.plate-projector .plate-line output,.plate-projector .plate-scale,.plate-projector .science-plate figcaption p { font-size:16px }
+@container (max-width:415px) {
+  .science-plate figcaption { margin:0 }
+  .plate-line { gap:9px }
+  .plate-line strong { font-size:16px }
+  .plate-line output { padding-left:9px; font-size:12px }
+  .plate-sheet>span { font-size:10.5px }
+  .plate-scale { gap:8px }
+  .plate-line .plate-ask { font-size:12px; gap:1px }
+  .plate-line .plate-arrows button { height:36px; width:36px }
+  .plate-line { flex-wrap:wrap }
+}
+@container (max-width:300px) {
+  .plate-line output { padding:0; border:0; }
+  .plate-scale { gap:6px }
+  .plate-line .plate-ask svg { display:none }
+}
+
+/* The student's drafting desk. Subject selection drives both the prompt and the plate. */
+.orrery-main .learn-launcher:has(.desk-spread) { padding-top:clamp(22px,3.2vw,52px) }
+.orrery-main .learn-launcher:has(.desk-spread) .learn-launcher-inner { width:min(1270px,100%); gap:17px; }
+.desk-spread { display:grid; grid-template-columns:minmax(0,1.38fr) minmax(335px,1fr); align-items:center; gap:clamp(28px,4vw,74px); padding-bottom:29px; border-bottom:1px solid var(--line); }
+.desk-question { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:22px; }
+.desk-question .atlas-header h1 { font:460 clamp(34px,3.38vw,51px)/1.24 var(--font-sans); letter-spacing:-.055em }
+.desk-question .atlas-history { color:var(--muted); }
+.orrery-main .learn-launcher .desk-question .learn-box { padding:0 17px 12px; border-radius:7px; gap:12px; background:var(--bg); }
+.orrery-main .desk-question .learn-box:focus-within { box-shadow:none; border-color:var(--indigo); }
+.desk-question .learn-box>:first-child { margin-top:17px }
+.orrery-main .learn-launcher .desk-question .learn-box textarea { min-height:90px; font:16px/1.7 var(--font-sans); }
+.desk-question .learn-box-bar { padding-top:11px; border-color:var(--line); display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+.desk-question .learn-bar-left { grid-area:1/1; }
+.desk-question .learn-bar-right { grid-area:1/2; }
+.desk-tools { display:flex; flex-wrap:wrap; grid-column:1 / -1; align-items:center; gap:5px; container-type:inline-size }
+.desk-question .learn-tool-btn { padding-inline:6px; }
+@container (max-width:425px) {
+  .desk-tools .learn-tool-btn {
+    flex:1 0 auto;
+    flex-direction:column;
+    justify-content:center;
+    height:48px;
+    padding:0 1px;
+    font-size:12px;
+    line-height:1.2;
+    gap:6px;
+  }
+  .desk-tools .learn-tool-btn.is-unlinked { border-color:transparent }
+  .desk-tools .learn-vault-pill__label { display:inline }
+}
+@container (max-width:275px) {
+  .desk-tools .learn-tool-btn { font-size:11px; padding:0; }
+}
+.orrery-main .desk-question .learn-study-links { margin:0; justify-content:flex-start; gap:12px 26px; }
+.desk-question .learn-study-links a { color:var(--muted); font-size:13px; }
+.desk-question .learn-study-links a:hover { color:var(--indigo) }
+.desk-spread .science-plate figcaption { margin-inline:0 }
+.orrery-main .learn-launcher:has(.desk-spread) .atlas-bar { margin:0 0 -5px; }
+.orrery-main .learn-launcher:has(.desk-spread) .atlas-grid { border-radius:6px; }
+@media(max-width:1030px) {
+  .desk-spread { gap:24px; grid-template-columns:minmax(0,1.2fr) minmax(305px,1fr); }
+  .desk-question .atlas-header h1 { font-size:30px }
+}
+@media(max-width:890px) {
+  .desk-spread { grid-template-columns:minmax(0,1fr); gap:18px; padding-bottom:21px; }
+  .desk-question { gap:16px }
+  .desk-spread .science-plate { max-width:600px; margin:auto; }
+  .orrery-main .learn-launcher .desk-question .learn-box textarea { min-height:66px; }
+}
+@media(max-width:540px) {
+  .desk-question .atlas-header h1 { font-size:clamp(22px,6.3vw,30px) }
+  .desk-question .atlas-history { font-size:12px; }
+  .orrery-main .desk-question .learn-study-links { justify-content:space-between; gap:6px; }
+  .orrery-main .learn-launcher .desk-question .learn-box { padding-inline:11px; }
+  .desk-tools { gap:2px }
+  .plate-projector .plate-line strong { font-size:17px }
+  .plate-projector .plate-line output,.plate-projector .plate-scale,.plate-projector .science-plate figcaption p { font-size:13px }
+  .desk-spread .science-plate { border-top:1px solid var(--line); padding-top:9px; }
+  .desk-question .learn-box textarea { font-size:15px }
+}

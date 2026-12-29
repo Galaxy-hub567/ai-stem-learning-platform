@@ -1,4 +1,5 @@
 import LearningAtlas from './LearningAtlas'
+import { SciencePlate } from '../design/SciencePlate'
 import {
   useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState,
   useSyncExternalStore, type Ref,
@@ -1154,6 +1155,8 @@ function FocusedLauncher({
   return (
     <div className="learn-launcher orrery-paper-surface">
       <div className="learn-launcher-inner">
+        <section className="desk-spread">
+        <div className="desk-question">
         <header className="learn-folio-header atlas-header">
           <h1>{busy && initialTopic ? '正在打开讲解…' : scan ? '拍下题目，或粘贴一张截图' : '今天想弄懂什么？'}</h1>
           <button type="button" className="atlas-history" onClick={history?.open}>
@@ -1302,9 +1305,8 @@ function FocusedLauncher({
                 layoutId="launcher-subject-tabs"
                 ariaLabel="选择学科"
               />
-
-              <span className="learn-tool-sep" aria-hidden="true" />
-
+            </div>
+            <div className="desk-tools">
               <button
                 type="button"
                 className="learn-tool-btn"
@@ -1425,6 +1427,24 @@ function FocusedLauncher({
           <Link to="/exams"><ClipboardList size={16} />专题测验</Link>
           <Link to="/me/classes"><Users size={16} />我的班级</Link>
         </nav>
+        </div>
+        <SciencePlate subject={subject} busy={busy} onAsk={text=>{
+          const draft = topic.trimEnd()
+          const alreadyAdded = draft === text || draft.endsWith('\n' + text)
+          const next = alreadyAdded ? draft : draft ? draft + '\n' + text : text
+          if(next.length>2000) {
+            notify('加入读数后超过 2000 字，请先精简原问题。','error')
+            return
+          }
+          setTopic(next)
+          requestAnimationFrame(()=>{
+            const field=promptRef.current
+            field?.focus({preventScroll:true})
+            field?.setSelectionRange(next.length,next.length)
+            field?.scrollIntoView({block:'center'})
+          })
+        }}/>
+        </section>
         <TodayPrescriptionStrip />
 
         <LearningAtlas

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { SciencePlate } from '../design/SciencePlate'
 import { AtlasCard } from '../design/Engraving'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -21,7 +22,7 @@ import {
 import { api, canonicalServerKey, errorMessage, getActiveBaseUrl } from '../api'
 import { loadQuizRecovery } from './quizRecovery'
 import { BarChart } from '../Charts'
-import { NumberTicker, SegmentedControl, TactileButton } from '../design'
+import { NumberTicker, SegmentedControl, SpatialModal, TactileButton } from '../design'
 import {
   isActiveTaskStatus,
   isModelConfigError,
@@ -54,6 +55,7 @@ type ErrorView = 'ledger' | 'chart'
 
 export default function Dashboard() {
   const { navigate, notify, provinces, settings, user } = useWorkspace()
+  const [presenting, setPresenting] = useState(false)
   const [queueTab, setQueueTab] = useState<QueueTab>('all')
   const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('all')
   const [errorView, setErrorView] = useState<ErrorView>('ledger')
@@ -161,6 +163,7 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="tw-masthead__actions">
+          <TactileButton variant="outline" size="sm" onClick={()=>setPresenting(true)}>课堂演示</TactileButton>
           <ExportScores />
           <TactileButton
             variant="outline"
@@ -181,6 +184,9 @@ export default function Dashboard() {
         </div>
       </header>
 
+      {presenting && <SpatialModal open onOpenChange={setPresenting} title="课堂演示" size="xl" className="plate-projector">
+        <SciencePlate />
+      </SpatialModal>}
       {loading && !data ? (
         <DashboardSkeleton teacher />
       ) : error ? (

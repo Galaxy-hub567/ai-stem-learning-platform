@@ -305,6 +305,32 @@ async function welcome({ browser, dist, rows }, guests) {
   return { ...result, guestAccounts: 1, workspaceLoadedAfterLogin: true }
 }
 
+async function sciencePlate(page) {
+  await page.text('行星公转')
+  const from = page.posts.length
+  await page.fill('[aria-label="学习问题"]', '保留这个问题。')
+  await page.js('document.querySelector(".plate-scale input").focus()')
+  for (const type of ['keyDown', 'keyUp']) {
+    await page.call('Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
+  }
+  await page.text('周期约 1033 天')
+  await page.click('数学', '.learn-bar-left [role=tab]')
+  await page.text('5 片花瓣')
+  await page.click('化学', '.learn-bar-left [role=tab]')
+  await page.text('键角 109.5°')
+  await page.click('物理', '.learn-bar-left [role=tab]')
+  await page.text('周期约 1033 天')
+  await page.click('用读数提问')
+  const prompt = await page.js('document.querySelector("[aria-label=学习问题]").value')
+  assert.ok(prompt.startsWith('保留这个问题。\n'))
+  assert.ok(prompt.includes('2.00 个天文单位，公转周期约 1033 天'))
+  assert.ok(!page.posts.slice(from).includes('/api/harness/sessions'))
+  await page.click('还原插图参数')
+  await page.text('周期约 365 天')
+  assert.equal(page.errors, 0)
+  return { independentScales: 3, draftPreserved: true, automaticSubmission: false }
+}
+
 async function atlas(page) {
   await page.text('斜抛运动')
   assert.equal(await page.js('document.documentElement.dataset.theme'), 'night-lamp')
@@ -440,6 +466,7 @@ await runSuite(async fixture => {
   await check('welcomeOff', () => welcome(fixture, false))
   await check('welcomeDesign', () => welcomeDesign(fixture))
   const student = await login(fixture.browser, 'student')
+  await check('sciencePlate', () => sciencePlate(student.page))
   await check('atlas', () => atlas(student.page))
   await check('opening', () => opening(fixture, student.page))
   const { page: teacher } = await login(fixture.browser, 'teacher')
