@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArchiveRestore,
   ArrowUpRight,
-  BookOpen,
   Check,
   CheckCircle2,
   CloudOff,
@@ -27,6 +26,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, download, errorMessage } from '../api'
+import { Engraving } from '../design/Engraving'
 import {
   FolioTabs,
   OriginPopover,
@@ -431,6 +431,7 @@ export default function PersonalVaultPage() {
 
   // Core data state
   const [items, setItems] = useState<PersonalVaultItemOut[]>([])
+  const [savingPermissions, setSavingPermissions] = useState<Set<string>>(new Set())
   itemsRef.current = items
   const [stats, setStats] = useState<VaultStatsOut | null>(null)
   const [memories, setMemories] = useState<PersonalMemoryListOut>({
@@ -905,19 +906,27 @@ export default function PersonalVaultPage() {
       notify('当前处于离线只读模式，恢复连接后可调整 AI 检索权限。', 'error')
       return
     }
+    if (savingPermissions.has(item.id)) return
     const nextVal = !item.allow_ai
-    setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, allow_ai: nextVal } : it)))
+    setSavingPermissions(prev => new Set(prev).add(item.id))
     try {
       const { data } = await api.patch<PersonalVaultItemOut>(
         `/api/vault/items/${encodeURIComponent(item.id)}`,
         { allow_ai: nextVal },
       )
       setItems((prev) => prev.map((it) => (it.id === item.id ? data : it)))
+      setDrawerItem(prev => prev?.id === item.id ? { ...prev, allow_ai: data.allow_ai } : prev)
+      setSearchHits(prev => prev.map(hit => hit.item_id === item.id ? { ...hit, allow_ai: data.allow_ai } : hit))
       notify(nextVal ? '已允许 AI 导师检索此条目' : '已设为仅自留（AI 不再检索）')
       if (offlineMirrorEnabled) void triggerMirrorSync(true)
     } catch (err) {
-      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, allow_ai: item.allow_ai } : it)))
       notify(errorMessage(err), 'error')
+    } finally {
+      setSavingPermissions(prev => {
+        const next = new Set(prev)
+        next.delete(item.id)
+        return next
+      })
     }
   }
 
@@ -1662,13 +1671,13 @@ export default function PersonalVaultPage() {
                                 打开原处
                                 <ArrowUpRight size={13} aria-hidden="true" />
                               </button>
-                              <Link
+                              {hit.allow_ai && !savingPermissions.has(hit.item_id) && !readOnlyMode && <Link
                                 to={buildLearnCitationUrl(hit.item_id, hit.subject, hit.chunk_id)}
                                 className="vault-text-action"
                               >
                                 用这份资料提问
                                 <ArrowUpRight size={13} aria-hidden="true" />
-                              </Link>
+                              </Link>}
                             </div>
                           </div>
                         </article>
@@ -1680,7 +1689,7 @@ export default function PersonalVaultPage() {
             ) : filteredItems.length === 0 ? (
               /* Calm Empty State */
               <div className="vault-empty">
-                <BookOpen size={26} />
+                <div className="study-print"><Engraving instrument="books" /></div>
                 <strong>
                   {filterKind === 'all' ? '个人知识库尚无收录' : `暂无「${FILTER_OPTIONS.find((o) => o.value === filterKind)?.label}」记录`}
                 </strong>
@@ -1762,12 +1771,12 @@ export default function PersonalVaultPage() {
                             role="switch"
                             aria-checked={item.allow_ai}
                             className="vault-ai-pill"
-                            disabled={readOnlyMode}
+                            disabled={readOnlyMode || savingPermissions.has(item.id)}
                             title={item.allow_ai ? '点击关闭 AI 导师检索' : '点击允许 AI 导师检索'}
                             onClick={() => void handleToggleItemAllowAi(item)}
                           >
                             <BookMarked size={11} aria-hidden="true" />
-                            <span>{item.allow_ai ? 'AI 可读' : '仅自留'}</span>
+                            <span>{savingPermissions.has(item.id) ? '正在保存…' : item.allow_ai ? 'AI 可读' : '仅自留'}</span>
                           </button>
 
                           <button
@@ -1779,13 +1788,13 @@ export default function PersonalVaultPage() {
                             查看片段
                           </button>
 
-                          <Link
+                          {item.allow_ai && !savingPermissions.has(item.id) && !readOnlyMode && <Link
                             to={buildLearnCitationUrl(item.id, item.subject)}
                             className="vault-text-action"
                           >
                             用这份资料提问
                             <ArrowUpRight size={13} aria-hidden="true" />
-                          </Link>
+                          </Link>}
 
                           <button
                             type="button"
@@ -2380,16 +2389,19 @@ export default function PersonalVaultPage() {
                       {drawerItem.allow_ai ? 'AI 可检索' : '仅自留'}
                     </span>
                   </div>
-                  <Link
+                  {drawerItem.allow_ai && !savingPermissions.has(drawerItem.id) && !readOnlyMode && <Link
                     to={buildLearnCitationUrl(drawerItem.id, drawerItem.subject)}
                     className="vault-text-action"
                     onClick={() => setDrawerOpen(false)}
                   >
                     用整份资料提问
                     <ArrowUpRight size={13} aria-hidden="true" />
-                  </Link>
+                  </Link>}
                 </div>
 
+                {!drawerItem.allow_ai && <p className="vault-section-meta">
+                  这份资料仅自己可见。要引用它提问，请先回到资料列表，将「仅自留」切换为「AI 可读」。
+                </p>}
                 {drawerItem.chunks.length === 0 ? (
                   <div className="vault-empty">
                     <FileText size={22} />
@@ -2423,7 +2435,7 @@ export default function PersonalVaultPage() {
                                 <strong className="text-[var(--vermilion)]">第 {chunk.ordinal} 段</strong>
                                 {locator ? ` · ${locator}` : ''}
                               </span>
-                              <Link
+                              {drawerItem.allow_ai && !savingPermissions.has(drawerItem.id) && !readOnlyMode && <Link
                                 to={buildLearnCitationUrl(
                                   drawerItem.id,
                                   chunk.subject || drawerItem.subject,
@@ -2434,7 +2446,7 @@ export default function PersonalVaultPage() {
                               >
                                 用这段资料提问
                                 <ArrowUpRight size={13} aria-hidden="true" />
-                              </Link>
+                              </Link>}
                             </div>
                             <div className="vault-chunk-card__body">
                               <MarkdownMath markdown={chunk.text} />

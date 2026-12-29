@@ -50,6 +50,27 @@ const LEVEL_HINTS: Record<number, string> = {
   3: '挑战综合应用与压轴变式',
 }
 
+// Successive polygon constructions, drawn on the same compass circle.
+function LevelPlate({ level }: { level: number }) {
+  const count = [0, 3, 5, 9][level]
+  const points = Array.from({ length: count }, (_, i) => {
+    const theta = i * 2 * Math.PI / count
+    return { x: 100 + 46 * Math.sin(theta), y: 58 - 46 * Math.cos(theta) }
+  })
+  return <svg className="level-plate" aria-hidden="true" viewBox="0 0 200 116" fill="none" stroke="currentColor" strokeWidth=".7">
+    <path d="M18 58H182 M100 2V114 M54 6V110 M146 6V110 M43 12H157 M43 104H157"
+      strokeDasharray="2 3" opacity=".45" />
+    <circle cx="100" cy="58" r="46" />
+    <circle cx="100" cy="58" r="49" strokeDasharray="1 3" opacity=".6" />
+    {points.map((p,i) => <g key={i}>
+      <path d={'M100 58L' + p.x + ' ' + p.y} opacity=".55" />
+      {points.slice(i+1).map((end,j) => <line key={j} x1={p.x} y1={p.y} x2={end.x} y2={end.y}/>)}
+      <circle cx={p.x} cy={p.y} r="1.6" fill="var(--surface)"/>
+    </g>)}
+    <circle cx="100" cy="58" r="3" fill="var(--exam-accent)" stroke="none"/>
+  </svg>
+}
+
 export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
   const { user, provinces, notify, navigate } = useWorkspace()
   const generation = useRef(0)
@@ -195,9 +216,6 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
       if (generation.current !== request) return
       setResponse(data)
       if (data.graded.is_correct) setCorrect((n) => n + 1)
-      if (data.pool_exhausted && !generating && !extra && !retryQuiz) {
-        await topup(data.target_next_difficulty)
-      }
     } catch (e) {
       if (generation.current === request) setError(errorMessage(e))
     } finally {
@@ -258,7 +276,7 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
         void topup(response?.pool_exhausted ? response.target_next_difficulty : (q?.difficulty ?? level))
       }
     >
-      {generating ? '正在补充新题' : extra ? '新题已就绪' : 'AI 补充同难度新题'}
+      {generating ? '正在补充新题' : extra ? '新题已就绪' : '生成 3 道补充题'}
     </TactileButton>
   )
 
@@ -266,7 +284,7 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
     provinces.find((p) => p.code === user.province_code)?.name || user.province_code
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 pb-14">
+    <div className="adaptive-folio mx-auto max-w-6xl space-y-6 pb-14">
       {/* Style C Masthead */}
       <header className="space-y-3 border-b border-[var(--line)] pb-5 pt-1">
         <div className="flex items-center justify-between gap-4">
@@ -287,14 +305,14 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
                 className="m-0 text-[24px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[28px]"
                 style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
               >
-                自适应刷题
+                自适应练习
               </h2>
             ) : (
               <h1
                 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[30px]"
                 style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
               >
-                自适应刷题
+                自适应练习
               </h1>
             )}
             <p className="m-0 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
@@ -342,7 +360,7 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
 
           <fieldset disabled={busy || generating} className="space-y-3 border-0 p-0">
             <legend className="text-[14px] font-medium text-[var(--ink)]">起始难度</legend>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="level-plates">
               {[1, 2, 3].map((n) => {
                 const active = level === n
                 return (
@@ -351,18 +369,15 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
                     type="button"
                     onClick={() => setLevel(n)}
                     aria-pressed={active}
-                    className="rounded-[var(--radius-md)] border px-4 py-4 text-left transition-colors"
-                    style={{
-                      borderColor: active ? 'var(--indigo)' : 'var(--line)',
-                      backgroundColor: active ? 'var(--indigo-soft)' : 'var(--bg)',
-                    }}
+                    className="level-option"
                   >
+                    <LevelPlate level={n}/>
                     <span
                       className="flex items-center justify-between text-[15px] font-semibold"
                       style={{ color: active ? 'var(--indigo)' : 'var(--ink)' }}
                     >
                       <span className="orrery-tabular">
-                        {levels[n]} · Level {n}
+                        <span className="exam-index">0{n}</span> {levels[n]}
                       </span>
                       {active && <Check size={16} />}
                     </span>
@@ -461,7 +476,7 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
 
                 {response.pool_exhausted && !extra && (
                   <p className="orrery-marginalia m-0">
-                    本轮题库已答完，可点击下方补充同难度新题，或重新设置练习参数。
+                    本轮可用题目已答完。可以重设练习，或点下方按钮调用模型补题。
                   </p>
                 )}
               </>
@@ -515,6 +530,9 @@ export default function Adaptive({ embedded = false }: { embedded?: boolean }) {
               </div>
             </div>
             <TrajectoryChart values={chart} />
+            {answered.length > correct && <Link className="link" to="/me/review?kind=wrong">
+              去错题本复习 <ArrowRight size={14} />
+            </Link>}
           </aside>
         </div>
       )}

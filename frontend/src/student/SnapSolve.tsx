@@ -4,13 +4,15 @@ import { ArrowRight, BookOpen, Crop, FilePlus2, ImagePlus, ScanLine, ScanText, T
 import { api, errorMessage } from '../api'
 import { ErrorNotice, MathText, useLoad, useWorkspace } from '../ui'
 import type { SolveImageRequest, SolveImageResponse, StudyNoteCreate, StudyNoteOut } from '../types'
-import { ScrollArea, SegmentedControl, SpatialModal, TactileButton } from '../design'
+import { confirmAction, ScrollArea, SegmentedControl, SpatialModal, TactileButton } from '../design'
+import { Engraving } from '../design/Engraving'
 import { getOverview } from './curriculum'
 import ModelSwitcher from '../ModelSwitcher'
 import DynamicSimPlayer from '../DynamicSimPlayer'
 import Adaptive from './Adaptive'
 import { subjects, useInitialSubject } from './Practice'
 import './snap.css'
+import './examFolio.css'
 
 type Subject = NonNullable<SolveImageRequest['subject']>
 const samples = {
@@ -196,19 +198,41 @@ export default function SnapSolve() {
     window.addEventListener('paste', paste)
     return () => window.removeEventListener('paste', paste)
   }, [busy, adaptive, cropping])
-  async function solve(s = subject, text = problem, img = image, extra = hint) {
+  async function useSample(s: Subject) {
     if (busy) return
+    if (image || problem.trim() || hint.trim()) {
+      const ok = await confirmAction({
+        title: '用例题替换当前题目？',
+        description: '替换会清空当前题图、题干和解题要求。例题填入后可以编辑。',
+        confirmLabel: '填入例题', cancelLabel: '保留原题',
+      })
+      if (!ok) return
+    }
+    choose(s)
+    write(samples[s][1])
+    clearImage()
+    guide('')
+    reset()
+    requestAnimationFrame(() => {
+      const field = document.getElementById('snap-problem')
+      field?.focus({ preventScroll: true })
+      field?.scrollIntoView({ block: 'center' })
+    })
+  }
+  const tooLarge = image.length > 8_000_000
+  async function solve() {
+    if (busy || tooLarge) return
     wait('解析中…')
     reset()
     try {
       const body: SolveImageRequest = {
-        image_data_url: img || null,
-        problem_text: text.trim(),
-        subject: s,
-        hint: extra,
+        image_data_url: image || null,
+        problem_text: problem.trim(),
+        subject,
+        hint,
       }
       const { data } = await api.post<SolveImageResponse>('/api/copilot/solve-image', body)
-      show({ subject: s, data })
+      show({ subject, data })
       if (output.current && output.current.getBoundingClientRect().top > window.innerHeight * 0.55)
         requestAnimationFrame(() => output.current?.scrollIntoView({ block: 'start' }))
     } catch (e) {
@@ -291,7 +315,7 @@ export default function SnapSolve() {
                     <ImagePlus size={30} />
                     <strong>上传题图或拖到这里</strong>
                     <span>按 Ctrl + V 或 ⌘ + V 粘贴截图</span>
-                    <small>支持 PNG、JPEG、WebP（不限大小）</small>
+                    <small>支持 PNG、JPEG、WebP，大图可先裁剪</small>
                   </>
                 )}
               </button>
@@ -305,9 +329,10 @@ export default function SnapSolve() {
                 </div>
               )}
             </div>
+            {tooLarge && <p role="alert" className="snap-size-note">题图超过上传限制。请裁剪到题目区域，或换一张较小的图片。</p>}
             <label className="snap-label">
               题干或补充条件
-              <textarea rows={4} maxLength={4000} className="field w-full" aria-label="题目文本"
+              <textarea id="snap-problem" rows={4} maxLength={4000} className="field w-full" aria-label="题目文本"
                 placeholder="可直接输入题目，或补全图中看不清的数值和条件。支持 LaTeX 公式。"
                 value={problem} onChange={(e) => { write(e.target.value); reset() }} />
             </label>
@@ -318,7 +343,7 @@ export default function SnapSolve() {
             </label>
             <div className="row justify-between">
               <TactileButton variant="primary" size="md" iconLeft={<ScanText size={15} />}
-                disabled={!!busy || (!image && !problem.trim())} onClick={() => void solve()}>
+                disabled={!!busy || tooLarge || (!image && !problem.trim())} onClick={() => void solve()}>
                 {busy && busy !== '转存中…' ? busy : '开始分步解析'}
               </TactileButton>
               {!result && problem.trim() && (
@@ -343,15 +368,10 @@ export default function SnapSolve() {
                 ) : (
                   <>
                     <p className="muted">提交题目后，可在这里核对题干、逐步推导，再练一道变式。</p>
-                    <h3>试一道例题</h3>
+                    <h3>选一道例题，填入后可编辑</h3>
                     {(Object.keys(samples) as Subject[]).map((s) => (
-                      <button className="snap-sample" key={s} onClick={() => {
-                        choose(s)
-                        write(samples[s][1])
-                        clearImage()
-                        guide('')
-                        void solve(s, samples[s][1], '', '')
-                      }}>
+                      <button className="snap-sample" key={s} onClick={() => void useSample(s)}>
+                        <span className="sample-plate"><Engraving instrument={s === 'math' ? 'compass' : s === 'physics' ? 'quadrant' : 'flask'} /></span>
                         <strong>{samples[s][0]} <ArrowRight size={14} /></strong>
                         <span><MathText text={samples[s][1]} /></span>
                       </button>

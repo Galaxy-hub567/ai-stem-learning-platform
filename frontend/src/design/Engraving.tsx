@@ -2,7 +2,7 @@ import { useId, type ReactNode, type PointerEvent } from 'react'
 import { ArrowRight } from 'lucide-react'
 import './atlas.css'
 
-export type Instrument = 'quadrant' | 'compass' | 'flask' | 'books' | 'lens' | 'quill'
+export type Instrument = keyof typeof prints
 const series = (n: number, fn: (i: number) => ReactNode) => Array.from({ length: n }, (_, i) => fn(i))
 
 function Quadrant() {
@@ -116,7 +116,40 @@ function Quill(){
   </>
 }
 
-const prints = {quadrant: Quadrant, compass: CompassPlate, flask: Retort, books: Books, lens: Lens, quill: Quill}
+function Globe() {
+  return <g transform="translate(148 80)">
+    <path className="etch-guide" d="M-115 0H115M0-76V100M-91-53H88M-97 56H80M-87-68V75M86-68V75"/>
+    <path d="M0 71v10m-6-10v10l-28 7h73L6 81v-10M-37 89v4h79v-4M-20 85H20"/>
+    <g transform="rotate(23)">
+      <circle r="72"/><circle r="68"/><circle r="60"/>
+      {series(72,i=><path key={i} transform={'rotate('+i*5+')'} d={i%3?'M0-72v2':'M0-72v4'}/>)}
+      {series(5,i=><ellipse key={i} rx={60*Math.sin((i+1)*Math.PI/12)} ry="60"/>)}
+      {series(9,i=><ellipse key={i} cy={(i-4)*12} rx={Math.sqrt(3600-144*(i-4)**2)} ry={Math.abs(i-4)*1.5+.3}/>)}
+      <path d="M0-79V79M-85 0H85"/>
+      <circle cy="-61" r="3" className="etch-mark"/><circle cx="42" cy="12" r="3" className="etch-mark"/>
+    </g>
+  </g>
+}
+
+function Orrery() {
+  return <g transform="translate(149 85)">
+    <path className="etch-guide" d="M-140 0H140M0-78V91M-110-56H110V52H-110ZM-117 60L120-63"/>
+    <path d="M-5 9V62L-32 74H32L5 62V9M-35 75V80H35V75M-11 66H11M-17 69H17"/>
+    <g transform="rotate(-17)">
+      {series(5,i=><ellipse key={i} rx={30+i*21} ry={10+i*8}/>)}
+      <ellipse rx="118" ry="45"/>
+      {series(60,i=><path key={i} transform={'scale(1 .38) rotate('+i*6+')'} d="M0-118v4"/>)}
+      <path d="M-72 0H94M-65 27L65-27M-32-41L32 41"/>
+      {[[72,0,9],[-65,27,7],[31,40,5],[-93,-24,4]].map(([cx,cy,r])=>
+        <g key={cx} transform={'translate('+cx+' '+cy+')'}><circle r={r} className="etch-fill"/><ellipse rx={r*.54} ry={r}/></g>)}
+      <circle r="15" className="etch-fill"/>
+      {series(6,i=><ellipse key={i} rx={2+i*2} ry="15"/>)}
+      <circle cx="65" cy="-27" r="4" className="etch-mark"/>
+    </g>
+  </g>
+}
+
+const prints = {quadrant: Quadrant, compass: CompassPlate, flask: Retort, books: Books, lens: Lens, quill: Quill, globe: Globe, orrery: Orrery}
 
 export function Engraving({ instrument }: { instrument: Instrument }) {
   const Figure = prints[instrument]

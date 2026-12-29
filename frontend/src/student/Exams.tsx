@@ -46,6 +46,7 @@ import {
   type Question,
 } from './Practice'
 import Scratchpad from './Scratchpad'
+import './examFolio.css'
 
 export type StudentQuiz = QuizSummaryOut & { questions: Question[] }
 
@@ -160,7 +161,7 @@ function buildLearnQuestionUrl(subject: string, answer: Result['answers'][number
   const parts = [
     `请帮我复盘这道${subjects[validSubject] ?? ''}题（考点：${answer.knowledge_point || '综合'}）：${compactStem}`,
   ]
-  if (answer.is_correct === false) {
+  if (answer.is_correct != null && markState(answer) !== 'full') {
     parts.push(
       `我的作答是「${answer.student_answer || '未作答'}」，参考答案是「${answer.correct_answer}」。请指出可能错因并梳理通法。`,
     )
@@ -187,8 +188,16 @@ type LibraryTab = 'catalog' | 'history'
 
 function Library() {
   const { provinces, navigate } = useWorkspace()
-  const [params] = useSearchParams()
-  const [tab, setTab] = useState<LibraryTab>('catalog')
+  const [params, setParams] = useSearchParams()
+  const tab: LibraryTab = params.get('tab') === 'history' ? 'history' : 'catalog'
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyFilter, setHistoryFilter] = useState('all')
+  function setTab(value: LibraryTab) {
+    const next = new URLSearchParams(params)
+    if (value === 'history') next.set('tab', value)
+    else next.delete('tab')
+    setParams(next, { replace: true })
+  }
   const [subject, setSubject] = useState(useInitialSubject())
   const [province, setProvince] = useState(() => {
     const p = params.get('province') || ''
@@ -228,6 +237,11 @@ function Library() {
   }, [grade, quizzes.data, search])
 
   const attempts = history.data ?? []
+  const historyQuery = historySearch.trim().toLowerCase()
+  const records = attempts.filter(row =>
+    (historyFilter === 'all' || gradeState(row.status) === historyFilter) &&
+    (!historyQuery || [row.quiz_title, subjects[row.subject], '#' + row.submission_id, dateLabel(row.submitted_at)]
+      .join(' ').toLowerCase().includes(historyQuery)))
 
   const hasActiveFilter = Boolean(subject || grade || province || search.trim())
 
@@ -265,7 +279,7 @@ function Library() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 pb-14">
+    <div className="exam-library mx-auto max-w-6xl space-y-6 pb-14">
       {/* Style C Editorial Masthead */}
       <header className="space-y-4 border-b border-[var(--line)] pb-5 pt-1">
         <div className="flex items-center justify-between gap-4">
@@ -304,7 +318,7 @@ function Library() {
         />
 
         {tab === 'catalog' && (
-          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+          <div className="exam-filters flex flex-wrap items-center gap-2">
             <div className="w-[106px] shrink-0">
               <SelectField
                 value={subject}
@@ -377,7 +391,7 @@ function Library() {
       {tab === 'catalog' ? (
         <div className="grid grid-cols-1 items-start gap-8 xl:grid-cols-[minmax(0,1fr)_316px]">
           {/* Left: Compact Editorial Ledger */}
-          <section aria-label="试卷目录" className="min-w-0">
+          <section aria-label="试卷目录" className="exam-catalog min-w-0">
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
               <h2
                 className="m-0 text-[15px] font-semibold text-[var(--ink)]"
@@ -405,7 +419,7 @@ function Library() {
               </div>
             ) : (
               <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
-                {visibleQuizzes.map((q) => {
+                {visibleQuizzes.map((q, index) => {
                   const estMin = estimateMinutes(q.question_count)
                   const dotColor = SUBJECT_DOT[q.subject] ?? 'var(--muted)'
                   return (
@@ -413,6 +427,7 @@ function Library() {
                       key={q.id}
                       className="group flex flex-col gap-3 py-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-5 hover:bg-[var(--indigo-wash)]/70 sm:px-2.5 sm:-mx-2.5 sm:rounded-[var(--radius-sm)]"
                     >
+                      <span className="exam-index" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-start gap-2.5">
                           <span
@@ -562,7 +577,17 @@ function Library() {
         </div>
       ) : (
         /* Full History Tab */
-        <section aria-label="全部历史测验记录" className="min-w-0">
+        <section aria-label="全部历史测验记录" className="exam-records min-w-0">
+          {!!attempts.length && <div className="exam-history-tools">
+            <input className="field" type="search" aria-label="搜索历史测验" placeholder="搜索试卷、学科、答卷号或日期"
+              value={historySearch} onChange={e => setHistorySearch(e.target.value)} />
+            <SelectField value={historyFilter} onChange={setHistoryFilter} ariaLabel="批改状态" size="sm"
+              options={[{value:'all', label:'全部状态'}, {value:'pending', label:'待批改'},
+                {value:'failed', label:'批改失败'}, {value:'graded', label:'已批阅'}]} />
+            <span role="status">{records.length} 份答卷</span>
+            {(historySearch || historyFilter !== 'all') && <button className="link" type="button"
+              onClick={() => { setHistorySearch(''); setHistoryFilter('all') }}>清除筛选</button>}
+          </div>}
           {history.error ? (
             <ErrorNotice error={history.error} retry={history.reload} />
           ) : history.loading && !history.data ? (
@@ -574,13 +599,15 @@ function Library() {
                 description="完成第一份试卷后，可在这里回顾每道题的解析与错因。"
               />
             </div>
+          ) : !records.length ? (
+            <Empty title="没有符合条件的答卷" description="换个关键词，或清除批改状态筛选。" />
           ) : (
             <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
-              {attempts.map((row) => (
+              {records.map((row) => (
                 <button
                   key={row.submission_id}
                   type="button"
-                  onClick={() => navigate('/exams/review/' + row.submission_id)}
+                  onClick={() => navigate('/exams/review/' + row.submission_id + '?from=history')}
                   className="group flex w-full items-center justify-between gap-4 py-3.5 text-left transition-colors hover:bg-[var(--indigo-wash)]/70 px-2.5 -mx-2.5 rounded-[var(--radius-sm)]"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
@@ -768,6 +795,16 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   const q = questions[index]
   const answered = questions.filter((item) => answers[item.id]?.trim()).length
   const marked = flagged.includes(q.id)
+  // Start after this question and wrap around so early omissions stay reachable.
+  const nextIndex = (matches: (item: Question) => boolean) => {
+    for (let step = 1; step < total; step++) {
+      const candidate = (index + step) % total
+      if (matches(questions[candidate])) return candidate
+    }
+    return -1
+  }
+  const nextBlank = nextIndex(item => !answers[item.id]?.trim())
+  const nextFlag = nextIndex(item => flagged.includes(item.id))
   const expired = minutes > 0 && elapsed >= minutes * 60
   const seconds = minutes && !expired ? minutes * 60 - elapsed : elapsed
   const duration = [Math.floor(seconds / 60), seconds % 60]
@@ -777,10 +814,10 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   const setAnswer = useCallback(
     (value: string) => {
       if (busy) return
+      clearAutoNext()
       const isFirstMcqAnswer = q.q_type === 'mcq' && !answers[q.id]?.trim() && Boolean(value.trim())
       setDraft((d) => ({ ...d, answers: { ...d.answers, [q.id]: value } }))
-      if (autoNext && isFirstMcqAnswer && index + 1 < total) {
-        clearAutoNext()
+      if (autoNext && isFirstMcqAnswer && !marked && index + 1 < total) {
         autoNextTimer.current = window.setTimeout(() => {
           autoNextTimer.current = null
           setDraft((d) => (d.index === index && index + 1 < total ? { ...d, index: index + 1 } : d))
@@ -788,16 +825,17 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
         }, 260)
       }
     },
-    [answers, autoNext, busy, clearAutoNext, index, q.id, q.q_type, total],
+    [answers, autoNext, busy, clearAutoNext, index, marked, q.id, q.q_type, total],
   )
 
   const toggleFlag = useCallback(() => {
     if (busy) return
+    clearAutoNext()
     setDraft((d) => ({
       ...d,
       flagged: d.flagged.includes(q.id) ? d.flagged.filter((id) => id !== q.id) : [...d.flagged, q.id],
     }))
-  }, [busy, q.id])
+  }, [busy, clearAutoNext, q.id])
 
   const [sheetOpen, setSheetOpen] = useState(false)
   const questionRef = useRef<HTMLElement>(null)
@@ -887,6 +925,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
 
   async function requestLeave() {
     if (busy || dialogOpen) return
+    clearAutoNext()
     setDialogOpen(true)
     try {
       const accepted = await confirmAction({
@@ -906,6 +945,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
 
   async function requestSubmit() {
     if (busy || dialogOpen) return
+    clearAutoNext()
     setError('')
     setDialogOpen(true)
     const unanswered = total - answered
@@ -1097,7 +1137,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
                     className="btn ghost text-[12.5px]"
                     aria-pressed={autoNext}
                     onClick={toggleAutoNext}
-                    title="单选题首次选完后 0.26 秒自动切到下一题"
+                    title="单选题首次选完后自动切到下一题，标记存疑时停留在本题"
                   >
                     <CheckCircle2
                       size={14}
@@ -1130,7 +1170,19 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
               <ShortAnswer key={q.id} value={answers[q.id] || ''} onChange={setAnswer} disabled={busy} />
             )}
 
-            <div className="mt-7 flex justify-between gap-3 border-t border-[var(--line)] pt-5">
+            <div className="exam-checkpoints" role="group" aria-label="检查答案">
+              <button type="button" disabled={busy || nextBlank < 0} onClick={() => jump(nextBlank)}>
+                {nextBlank >= 0 ? '下一道未答' : answered === total ? '已全部作答' : '仅本题未答'}
+                <span>{total - answered}</span>
+              </button>
+              <button type="button" disabled={busy || nextFlag < 0} onClick={() => jump(nextFlag)}>
+                {nextFlag >= 0 ? '下一道存疑' : marked ? '仅本题存疑' : '暂无存疑'}
+                <span>{flagged.length}</span>
+              </button>
+              {q.q_type === 'mcq' && answers[q.id] &&
+                <button type="button" disabled={busy} onClick={() => setAnswer('')}>清除选择</button>}
+            </div>
+            <div className="flex justify-between gap-3 border-t border-[var(--line)] pt-5">
               <TactileButton
                 variant="outline"
                 size="md"
@@ -1181,6 +1233,8 @@ type ReviewFilter = 'mistakes' | 'all'
 
 function Review({ id }: { id: number }) {
   const { user, navigate } = useWorkspace()
+  const [params] = useSearchParams()
+  const fromHistory = params.get('from') === 'history'
   const { state } = useLocation()
   const [task] = useState<string | undefined>(() => {
     if (state?.user === user.id && state.task) return state.task
@@ -1200,6 +1254,7 @@ function Review({ id }: { id: number }) {
   const final = stateOfGrade === 'graded'
   const [pollError, setPollError] = useState('')
   const [viewMode, setViewMode] = useState<ReviewFilter | null>(null)
+  const [focusPoint, setFocusPoint] = useState('')
   const [focusedAnswerId, setFocusedAnswerId] = useState<number | null>(null)
   const focusTimer = useRef<number | null>(null)
 
@@ -1262,15 +1317,16 @@ function Review({ id }: { id: number }) {
     }
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 4)
   }, [missedEntries])
 
-  const activeFilter: ReviewFilter = viewMode ?? (missedEntries.length > 0 ? 'mistakes' : 'all')
+  const activeFilter: ReviewFilter = missedEntries.length ? (viewMode ?? 'mistakes') : 'all'
+  const activePoint = activeFilter === 'mistakes' && weakPoints.some(([kp]) => kp === focusPoint) ? focusPoint : ''
 
   const displayedEntries = useMemo(() => {
-    if (activeFilter === 'mistakes' && missedEntries.length > 0) return missedEntries
+    if (activePoint) return missedEntries.filter(({item}) => item.knowledge_point?.trim() === activePoint)
+    if (activeFilter === 'mistakes') return missedEntries
     return indexedAnswers
-  }, [activeFilter, indexedAnswers, missedEntries])
+  }, [activeFilter, indexedAnswers, missedEntries, activePoint])
 
   const filterOptions = useMemo(
     () => [
@@ -1292,7 +1348,7 @@ function Review({ id }: { id: number }) {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 pb-14">
+    <div className="exam-review mx-auto max-w-5xl space-y-6 pb-14">
       {/* Masthead */}
       <header className="space-y-3 border-b border-[var(--line)] pb-5 pt-1">
         <div className="flex items-center justify-between gap-4">
@@ -1301,9 +1357,9 @@ function Review({ id }: { id: number }) {
             variant="ghost"
             size="sm"
             iconLeft={<ArrowLeft size={14} />}
-            onClick={() => navigate('/exams')}
+            onClick={() => navigate(fromHistory ? '/exams?tab=history' : '/exams')}
           >
-            返回测验目录
+            {fromHistory ? '返回历史记录' : '返回测验目录'}
           </TactileButton>
         </div>
 
@@ -1416,19 +1472,23 @@ function Review({ id }: { id: number }) {
                   <p className="m-0 text-caption text-[var(--muted)] orrery-tabular">
                     满分 {correctCount} 题 · 失分 {missedEntries.length} 题
                     {pendingCount > 0 ? ` · 待批改 ${pendingCount} 题` : ''}
-                    {weakPoints.length > 0 && (
-                      <>
-                        {' '}
-                        · 涉及考点：{weakPoints.map(([kp]) => kp).join('、')}
-                      </>
-                    )}
+                    {weakPoints.length > 0 && ' · 涉及 ' + weakPoints.length + ' 个考点'}
                   </p>
                 </div>
                 <span className="text-caption text-[var(--muted)]">点击题号直达错题解析</span>
               </div>
 
+              {weakPoints.length > 0 && <div className="exam-points" role="group" aria-label="按失分考点筛选">
+                <button type="button" aria-pressed={activeFilter === 'mistakes' && !activePoint}
+                  onClick={() => { setViewMode('mistakes'); setFocusPoint('') }}>全部失分题</button>
+                {weakPoints.map(([kp,count]) =>
+                  <button key={kp} type="button" aria-pressed={activePoint === kp} onClick={() => {
+                    setViewMode('mistakes')
+                    setFocusPoint(activePoint === kp ? '' : kp)
+                  }}><MathText text={kp} /><span>{count}</span></button>)}
+              </div>}
               <div className="flex flex-wrap gap-2">
-                {missedEntries.map(({ item, order }) => (
+                {(activePoint ? displayedEntries : missedEntries).map(({ item, order }) => (
                   <button
                     key={item.answer_id}
                     type="button"
@@ -1469,13 +1529,13 @@ function Review({ id }: { id: number }) {
               <SegmentedControl
                 options={filterOptions}
                 value={activeFilter}
-                onChange={setViewMode}
+                onChange={value => { setViewMode(value); setFocusPoint('') }}
                 size="sm"
                 tone="vermilion"
                 ariaLabel="复盘筛选"
               />
               <span className="text-caption text-[var(--muted)]">
-                {activeFilter === 'mistakes'
+                {activePoint ? '已筛选 ' + activePoint + ' · ' + displayedEntries.length + ' 题' : activeFilter === 'mistakes'
                   ? '默认优先聚焦失分题目，随时可切换查看全卷'
                   : '正在按原卷题号顺序查看全部题目'}
               </span>
@@ -1484,7 +1544,7 @@ function Review({ id }: { id: number }) {
 
           {/* Question Review Ledger */}
           <div className="space-y-4">
-            {displayedEntries.map(({ item: a, order }) => {
+            {displayedEntries.map(({ item: a, order }, index) => {
               const isMissed = a.is_correct != null && markState(a) !== 'full'
               const notes = feedbackText(a.ai_feedback)
               const isFocused = focusedAnswerId === a.answer_id
@@ -1553,6 +1613,13 @@ function Review({ id }: { id: number }) {
                   )}
 
                   <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--line)] pt-3.5">
+                    {displayedEntries.length > 1 && (
+                      <button type="button" className="link mr-auto" onClick={() =>
+                        jumpToAnswer(displayedEntries[(index + 1) % displayedEntries.length].item.answer_id)}>
+                        {index + 1 === displayedEntries.length ? '回到首题' : activeFilter === 'mistakes' ? '下一道失分题' : '下一题'}
+                        <ArrowRight size={14}/>
+                      </button>
+                    )}
                     <TutorTrigger
                       questionId={a.question_id}
                       stem={a.stem}

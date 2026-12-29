@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import { Engraving } from '../design/Engraving'
 import {
   FolioTabs,
   OriginPopover,
@@ -1615,7 +1616,8 @@ export default function KnowledgeGraph() {
               {isGlobalEmpty && (
                 <div className="armillary-empty">
                   <div className="armillary-empty__plate">
-                    <h2 className="armillary-empty__title">还没有知识图谱</h2>
+                    <div className="study-print"><Engraving instrument="orrery" /></div>
+                    <h2 className="armillary-empty__title">从一个知识点开始</h2>
                     <p className="armillary-empty__desc">
                       完成一次提问讲解，或导入课本笔记后，知识点关联会自动整理在这里。
                     </p>

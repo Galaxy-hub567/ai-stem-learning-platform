@@ -1,4 +1,4 @@
-import IndexPrint from './design/IndexPrint'
+import { FolioFigure } from './design/FolioFigure'
 import {
   createContext,
   useContext,
@@ -157,7 +157,7 @@ export function Empty({ title, description, motif = 'pages' }: {
 }) {
   return (
     <div className="empty-state">
-      <IndexPrint motif={motif} />
+      <FolioFigure instrument={({ pages:'books', ruler:'compass', wave:'orrery', lens:'lens' } as const)[motif]} />
       <strong>{title}</strong>
       {description && <span>{description}</span>}
     </div>

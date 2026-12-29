@@ -1,4 +1,7 @@
 import { useMemo, useState } from 'react'
+import { FolioFigure } from '../design/FolioFigure'
+import '../teacher/teacher.css'
+import '../teacher/folio.css'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -33,7 +36,6 @@ import {
   ErrorNotice,
   Loading,
   MathText,
-  PageTitle,
   plainMathLabel,
   useLoad,
   useWorkspace,
@@ -77,6 +79,8 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
   const navigate = useNavigate()
 
   const [selectedId, setSelectedId] = useState<number | undefined>()
+  const [memberQuery, setMemberQuery] = useState('')
+  const [needsPractice, setNeedsPractice] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createName, setCreateName] = useState('')
   const [createSubject, setCreateSubject] =
@@ -137,6 +141,17 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
   )
 
   const room = detail.data
+  const members = useMemo(() => {
+    const term = memberQuery.trim().toLowerCase()
+    return (room?.members ?? []).filter(m =>
+      (!needsPractice || m.unmastered_wrongs > 0) &&
+      (!term || [m.display_name, m.username, m.student_id].some(s => s?.toLowerCase().includes(term))),
+    )
+  }, [room, memberQuery, needsPractice])
+  function resetRoster() {
+    setMemberQuery('')
+    setNeedsPractice(false)
+  }
   const mapData = heatmap.data
   const isRefreshing = list.loading || detail.loading || heatmap.loading
 
@@ -210,6 +225,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
         description: createDesc.trim(),
       }
       const { data } = await api.post<ClassroomOut>(CLASSROOM_API, payload)
+      resetRoster()
       setSelectedId(data.id)
       setCreating(false)
       reloadAll()
@@ -255,6 +271,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
         notify(`已移出 ${student.display_name}`)
       } else {
         setSelectedCell(null)
+        resetRoster()
         setSelectedId(undefined)
         notify('班级已解散')
       }
@@ -337,9 +354,9 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
     }
   }
 
-  const pageHeading = '班级管理与共性误区热力图'
+  const pageHeading = '班级管理'
   const pageDescription =
-    '聚合全班错题与课堂迁移证据，定位高频共性误区并一键向班级派发交互实验。'
+    '在热力图里查看学生的薄弱知识点，为班级布置实验。'
 
   const headerActions = (
     <div className="flex flex-wrap items-center gap-2">
@@ -369,7 +386,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
   )
 
   return (
-    <div className="stack pb-12 md:pb-6">
+    <div className="tw-page tw-folio tw-classes pb-12 md:pb-6">
       {embedded ? (
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0 space-y-1">
@@ -386,9 +403,15 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
           {headerActions}
         </div>
       ) : (
-        <PageTitle title={pageHeading} description={pageDescription}>
-          {headerActions}
-        </PageTitle>
+        <header className="tw-masthead">
+          <FolioFigure instrument="orrery" />
+          <div className="tw-masthead__copy">
+            <div className="tw-masthead__kicker"><span className="orrery-section-num">授课班级</span></div>
+            <h1 className="tw-masthead__title">{pageHeading}</h1>
+            <p className="tw-masthead__desc">{pageDescription}</p>
+          </div>
+          <div className="tw-masthead__actions">{headerActions}</div>
+        </header>
       )}
 
       {/* Create Classroom Modal — v6 SelectField & SearchCombobox */}
@@ -625,8 +648,8 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
 
       {!list.loading && classes.length === 0 && (
         <Empty
-          title="创建你的第一个班级"
-          description="创建班级后可实时追踪学生 × 知识点误区热力矩阵，并一键派发交互实验。"
+          motif="wave" title="创建你的第一个班级"
+          description="邀请学生加入后，可以查看班级的薄弱考点，布置对应的实验。"
         />
       )}
 
@@ -646,6 +669,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                   aria-pressed={isSelected}
                   className="class-choice card text-left !p-4"
                   onClick={() => {
+                    resetRoster()
                     setSelectedCell(null)
                     setSelectedId(c.id)
                   }}
@@ -1395,14 +1419,24 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                         <h3 className="section-title m-0">学生花名册</h3>
                       </div>
                       <span className="text-caption text-[var(--muted)] orrery-tabular">
-                        共 {room.members.length} 人
+                        <span role="status">{members.length} / {room.members.length} 人</span>
                       </span>
                     </div>
 
+                    {!!room.members.length && <div className="tw-roster-filter">
+                      <input type="search" className="field" aria-label="搜索花名册"
+                        placeholder="搜索姓名或账号" value={memberQuery}
+                        onChange={e => setMemberQuery(e.target.value)} />
+                      <label><input type="checkbox" checked={needsPractice}
+                        onChange={e => setNeedsPractice(e.target.checked)} /> 仅看有待巩固错题的学生</label>
+                      {(needsPractice || memberQuery) && <button type="button" className="tw-text-link" onClick={resetRoster}>清除筛选</button>}
+                    </div>}
                     {!room.members.length ? (
                       <p className="m-0 text-sm text-[var(--muted)]">
                         学生凭邀请码加入后会显示在这里。
                       </p>
+                    ) : !members.length ? (
+                      <p className="muted text-sm">没有符合当前筛选条件的学生。</p>
                     ) : (
                       <ScrollArea
                         orientation="horizontal"
@@ -1420,7 +1454,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                             </tr>
                           </thead>
                           <tbody>
-                            {room.members.map((m) => (
+                            {members.map((m) => (
                               <tr key={m.student_id}>
                                 <td className="font-medium text-[var(--ink)]">
                                   <MathText text={m.display_name} />

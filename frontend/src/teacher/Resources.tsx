@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { FolioFigure } from '../design/FolioFigure'
 import {
   BookOpen,
   FilePenLine,
@@ -968,15 +969,16 @@ export default function Resources() {
   }
 
   return (
-    <div className="tw-page">
+    <div className="tw-page tw-folio tw-resources">
       <header className="tw-masthead">
+        <FolioFigure instrument="books" />
         <div className="tw-masthead__copy">
           <div className="tw-masthead__kicker">
             <span className="orrery-section-num">教研资料库</span>
           </div>
-          <h1 className="tw-masthead__title">AI 课本与资源</h1>
+          <h1 className="tw-masthead__title">课本与资源</h1>
           <p className="tw-masthead__desc">
-            支持文件上传、公开网页抓取、AI 按考纲生成讲义与权威平台收录；点击任意条目即在右侧抽屉即时阅览。
+            点击标题阅览讲义，选择知识点查找相关资料。
           </p>
         </div>
         <div className="tw-masthead__actions">
@@ -986,7 +988,7 @@ export default function Resources() {
             iconLeft={<BookOpen size={14} />}
             onClick={() => navigate('/textbooks')}
           >
-            AI 课本精讲
+            课本精讲
           </TactileButton>
           <TactileButton
             variant="outline"
@@ -1002,7 +1004,7 @@ export default function Resources() {
             iconLeft={<Plus size={15} />}
             onClick={() => setEdit('new')}
           >
-            添加 / 抓取 / AI 生成
+            添加资料
           </TactileButton>
         </div>
       </header>
@@ -1068,13 +1070,19 @@ export default function Resources() {
               />
             </div>
           </div>
-          {data && (
-            <span className="font-mono text-caption muted orrery-tabular shrink-0">
-              共 {data.length} 条资源
-            </span>
+        </div>
+        <div className="tw-filter-result">
+          <span role="status">{loading || query.trim() !== search ? '正在筛选…' : `共 ${data?.length ?? 0} 条资源`}</span>
+          {(query || kind || subject || province !== 'ALL') && (
+            <button type="button" onClick={() => {
+              setQuery('')
+              setSearch('')
+              setKind('')
+              setSubject('')
+              setProvince('ALL')
+            }}>清除筛选</button>
           )}
         </div>
-
         {loading && !data ? (
           <Loading />
         ) : error ? (
@@ -1130,9 +1138,11 @@ export default function Resources() {
                             {!!visibleTags.length && (
                               <div className="flex flex-wrap items-center gap-1 mt-1.5">
                                 {visibleTags.map((t) => (
-                                  <span key={t} className="badge text-caption !py-0">
+                                  <button key={t} type="button" className="tw-keyword"
+                                    aria-label={'搜索知识点 ' + t}
+                                    onClick={() => { setQuery(t); setSearch(t.trim()) }}>
                                     <MathText text={t} />
-                                  </span>
+                                  </button>
                                 ))}
                                 {extraTagCount > 0 && (
                                   <span className="text-caption muted font-mono">+{extraTagCount}</span>

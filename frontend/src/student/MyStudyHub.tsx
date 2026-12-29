@@ -3,6 +3,7 @@ import { Link, Route, Routes, useLocation, useNavigate, type Location } from 're
 import { ArrowUpRight } from 'lucide-react'
 import { FolioTabs, type FolioTabItem } from '../design'
 import { Loading, useWorkspace } from '../ui'
+import './studyFolio.css'
 
 const KnowledgeGraph = lazy(() => import('./KnowledgeGraph'))
 const FlashcardsDeck = lazy(() => import('./FlashcardsDeck'))
@@ -117,7 +118,7 @@ export default function MyStudyHub() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1280px]">
+    <div className="study-hub mx-auto w-full max-w-[1280px]">
       <header className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[var(--line)] pb-3">
         <h1 className="m-0 min-w-0 max-w-[70%] truncate font-sans text-[22px] font-medium tracking-tight text-[var(--ink)] sm:max-w-[42%] sm:text-[25px]">
           {(user?.display_name || '我').split(/[（(]/)[0]}的学习
@@ -130,7 +131,7 @@ export default function MyStudyHub() {
               items={tabs}
               value={tab}
               onChange={openTab}
-              variant="pill"
+              variant="underline"
               accent="indigo"
               size="sm"
               ariaLabel="我的栏目"

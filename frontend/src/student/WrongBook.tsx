@@ -241,6 +241,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
   const [activeId, setActiveId] = useState<number | null>(null)
   const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list')
   const [selected, setSelected] = useState<number[]>([])
+  const [batchSubject, setBatchSubject] = useState('')
   const [saving, setSaving] = useState<number>()
   const [redoById, setRedoById] = useState<Record<number, RedoState>>({})
   const [reconciledById, setReconciledById] = useState<
@@ -459,6 +460,14 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
   const toggleSelectId = useCallback(
     (wrongId: number) => {
       if (rem.pending) return
+      const entry = items.find(item => item.wrong_id === wrongId)
+      if (!entry) return
+      // The assignment worker uses the first question's subject for the whole quiz.
+      if (selected.length && batchSubject !== entry.subject) {
+        notify('一份巩固卷只能选同一学科。请先生成或清空已选题目。', 'error')
+        return
+      }
+      if (!selected.length) setBatchSubject(entry.subject)
       setSelected((prev) => {
         if (prev.includes(wrongId)) {
           return prev.filter((id) => id !== wrongId)
@@ -470,7 +479,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
         return [...prev, wrongId]
       })
     },
-    [rem.pending, notify],
+    [rem.pending, notify, selected.length, batchSubject, items],
   )
 
   const updateRedo = useCallback((wrongId: number, patch: Partial<RedoState>) => {
@@ -651,6 +660,10 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
   const activeAttempt = activeRedo.attemptResult ?? null
   const suggestMastered = Boolean(activeAttempt?.suggest_mastered && activeItem && !activeItem.mastered)
   const memoryCandidate = activeAttempt?.memory_candidate ?? null
+  const frequent = useMemo(() => {
+    const pending = items.filter(item => !item.mastered).sort((a, b) => b.wrong_count - a.wrong_count)
+    return pending.filter(item => item.subject === pending[0].subject).slice(0, 5)
+  }, [items])
 
   function clearFilters() {
     setSubject('')
@@ -748,11 +761,12 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       ) : (
         <div className="wrong-batch__row">
           <span className="wrong-batch__label tabular-nums">
-            已选{' '}
+            {SUB_META[batchSubject]?.label}已选{' '}
             <strong className="font-mono text-[var(--indigo)]">
               <NumberTicker value={selected.length} />
             </strong>
             /10
+            {selected.some(id => !items.some(item => item.wrong_id === id)) && '（含筛选外）'}
           </span>
           <div className="wrong-batch__actions">
             <TactileButton
@@ -785,7 +799,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       {/* Calm Editorial Header */}
       <header className="wrong-header">
         <div className="space-y-1">
-          <div className="orrery-section-num">再做一次错题</div>
+          <div className="orrery-section-num">02 / 订正</div>
           {embedded ? (
             <h2
               className="m-0 text-[20px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink)]"
@@ -802,7 +816,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
             </h1>
           )}
           <p className="m-0 text-[13.5px] text-[var(--muted)]">
-            逐题重做核对解析，勾选薄弱错题可生成同知识点变式巩固卷。
+            先重做，再核对解析。勾选同科错题，还能生成一份巩固卷。
           </p>
         </div>
         {data && (
@@ -862,7 +876,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
 
           <section className="wrong-empty-folio">
             <Empty
-              title={filtered ? '没有符合筛选条件的错题' : '还没有错题'}
+              motif="lens" title={filtered ? '没有符合筛选条件的错题' : '还没有错题'}
               description={
                 filtered
                   ? '试试切换学科、状态或清除搜索词。'
@@ -944,6 +958,17 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                   ariaLabel="掌握情况"
                 />
 
+                {!showBatchStrip && frequent.length > 0 && (
+                  <button className="study-link" type="button" disabled={loading || !!loadError}
+                    onClick={() => {
+                      setBatchSubject(frequent[0].subject)
+                      setSelected(frequent.map(item => item.wrong_id))
+                      selectItem(frequent[0].wrong_id)
+                      window.requestAnimationFrame(() => scrollIndexRowIntoView(frequent[0].wrong_id))
+                    }}>
+                    勾选易错题 · {SUB_META[frequent[0].subject]?.label} {frequent.length} 道
+                  </button>
+                )}
                 <AnimatePresence initial={false}>{batchStrip}</AnimatePresence>
               </div>
 

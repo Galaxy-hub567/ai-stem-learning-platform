@@ -1,3 +1,4 @@
+import { FolioFigure } from "./design/FolioFigure"
 import { useCallback, useEffect, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { motion } from "motion/react"
@@ -69,6 +70,8 @@ export default function ShareArtifactPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [forking, setForking] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [manualLink, setManualLink] = useState("")
   const [copied, setCopied] = useState(false)
 
   const normalizedSlug = slug.trim().toLowerCase()
@@ -81,6 +84,7 @@ export default function ShareArtifactPage() {
     setLoading(true)
     setItem(null)
     setCopied(false)
+    setManualLink("")
     setError("")
     setLiveState(null)
     api
@@ -100,7 +104,7 @@ export default function ShareArtifactPage() {
     return () => {
       live = false
     }
-  }, [slug])
+  }, [slug, retry])
 
   const handleChemistryChange = useCallback((state: ChemistrySceneLiveState) => {
     setLiveState({
@@ -130,11 +134,12 @@ export default function ShareArtifactPage() {
     const url = window.location.href
     try {
       await navigator.clipboard.writeText(url)
+      setManualLink("")
       setCopied(true)
       toast.success("已复制交互实验链接")
       window.setTimeout(() => setCopied(false), 2000)
     } catch {
-      toast.info(url)
+      setManualLink(url)
     }
   }
 
@@ -154,8 +159,8 @@ export default function ShareArtifactPage() {
       )
       toast.success(
         liveState?.dirty
-          ? "已携带你调整后的参数复刻进书房"
-          : "已复刻进书房，正在展开交互推演",
+          ? "已将调整后的参数带入课堂"
+          : "实验已加入课堂",
       )
       navigate(`/learn/${data.session_id}`)
     } catch (e) {
@@ -192,6 +197,7 @@ export default function ShareArtifactPage() {
             <TactileButton
               variant="outline"
               size="sm"
+              disabled={!item || loading || !slugMatches}
               onClick={() => void copyLink()}
               iconLeft={copied ? <Check size={14} /> : <Copy size={14} />}
             >
@@ -206,7 +212,7 @@ export default function ShareArtifactPage() {
               iconLeft={<GitFork size={14} />}
               iconRight={<ArrowRight size={13} />}
             >
-              {forking ? "正在复刻…" : isDirty ? "按当前参数复刻" : "复刻进书房"}
+              {forking ? "正在加入…" : isDirty ? "带上当前参数" : "加入课堂"}
             </TactileButton>
           </div>
         </div>
@@ -214,7 +220,13 @@ export default function ShareArtifactPage() {
 
       <main className="orrery-share-main">
         {loading && <Loading />}
-        {!loading && error && <ErrorNotice error={error} />}
+        {manualLink && <label className="block text-center text-sm">浏览器未允许自动复制，请选中链接手动复制
+          <input className="field w-full" readOnly value={manualLink} onFocus={e=>e.target.select()} onClick={e=>e.currentTarget.select()} /></label>}
+        {!loading && error && <div className="folio-blank">
+          <div className="empty-state"><FolioFigure instrument="lens"/><strong>暂时无法查看实验</strong></div>
+          <ErrorNotice error={error} retry={()=>setRetry(n=>n+1)} />
+          <div className="folio-empty-action mt-4"><Link to="/explore">浏览其他实验 →</Link></div>
+        </div>}
         {!loading && item && (
           <motion.article
             key={item.slug}
@@ -225,6 +237,7 @@ export default function ShareArtifactPage() {
           >
             {/* Editorial Folio Header — Single H1 + Quiet Metadata + Live Verification Status */}
             <header className="orrery-share-head">
+              <FolioFigure instrument="orrery" />
               <div className="orrery-share-head__left">
                 <div className="orrery-share-meta">
                   <span className="orrery-section-num">

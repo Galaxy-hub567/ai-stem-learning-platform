@@ -1,4 +1,5 @@
 import { gradeLabel, gradeState } from '../grading'
+import { FolioFigure } from '../design/FolioFigure'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -92,6 +93,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
   const [joining, setJoining] = useState(false)
   const [joinError, setJoinError] = useState('')
   const [leaving, setLeaving] = useState(false)
+  const [unopenedOnly, setUnopenedOnly] = useState(false)
   const [openingSlug, setOpeningSlug] = useState('')
 
   const list = useLoad(
@@ -430,7 +432,9 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
       <div className={embedded ? 'py-6' : 'mx-auto max-w-[820px] py-8'}>
         <ErrorNotice error={list.error} retry={list.reload} />
 
-        <section className="mx-auto max-w-[500px] rounded-[var(--radius-lg)] border border-[var(--line)] bg-[var(--surface)] px-7 py-8 shadow-[var(--shadow-sm)]">
+        <section className="folio-class-entry">
+          <FolioFigure instrument="orrery" />
+          <div>
           <div className="orrery-section-num mb-2">我的班级</div>
           <h2
             className="m-0 text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink)]"
@@ -480,6 +484,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
             </div>
             <div id="join-error"><ErrorNotice error={joinError} /></div>
           </form>
+          </div>
         </section>
       </div>
     )
@@ -641,6 +646,9 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
               </div>
               {assignments.length > 0 && (
                 <span className="text-caption text-[var(--muted)] orrery-tabular">
+                  <button className="link mr-3" aria-pressed={unopenedOnly} onClick={()=>setUnopenedOnly(v=>!v)}>
+                    {unopenedOnly ? '查看全部' : '只看未加入'}
+                  </button>
                   共 {assignments.length} 项
                 </span>
               )}
@@ -653,8 +661,10 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                 老师暂未发布新的实验任务
               </div>
             ) : (
-              <div className="space-y-3">
-                {assignments.map((a) => {
+              <div className="folio-tasks">
+                {unopenedOnly && assignments.every(a=>forkedSessionBySlug.has(a.share_slug)) &&
+                  <p className="folio-status bg-[var(--bg)] px-3">全部实验都已加入学习记录。<button onClick={()=>setUnopenedOnly(false)}>查看全部</button></p>}
+                {assignments.filter(a=>!unopenedOnly || !forkedSessionBySlug.has(a.share_slug)).map((a) => {
                   const subjTone = subjectBadgeTone(a.subject)
                   const existingSession = forkedSessionBySlug.get(a.share_slug)
                   const isOpening = openingSlug === a.share_slug
@@ -722,7 +732,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                             iconRight={<ArrowUpRight size={14} />}
                             onClick={() => void openAssignment(a)}
                           >
-                            {isOpening ? '正在打开…' : '打开实验'}
+                            {isOpening ? '正在打开…' : existingSession ? '继续实验' : '打开实验'}
                           </TactileButton>
                           <button
                             type="button"

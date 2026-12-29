@@ -1,4 +1,6 @@
 import { feedbackText, gradeLabel, gradeState, markState } from '../grading'
+import { FolioFigure } from '../design/FolioFigure'
+import { nextUnreviewedShort } from './reviewQueue'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -132,7 +134,7 @@ function defaultQuestionIndex(answers: Answer[]): number {
 
 export default function Review() {
   const [params, setParams] = useSearchParams()
-  const { notify, provinces } = useWorkspace()
+  const { notify, provinces, navigate } = useWorkspace()
 
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all')
   const [studentQuery, setStudentQuery] = useState('')
@@ -262,15 +264,13 @@ export default function Review() {
 
   const paramSubId = Number(params.get('submission'))
   const activeSubId = useMemo(() => {
-    if (!submissions.length && submissionsReq.loading) {
-      return paramSubId > 0 ? paramSubId : 0
-    }
+    if (!submissionsReq.data) return 0
     if (!filteredSubmissions.length) return 0
     if (paramSubId > 0 && filteredSubmissions.some((s) => s.submission_id === paramSubId)) {
       return paramSubId
     }
     return filteredSubmissions[0].submission_id
-  }, [paramSubId, submissions.length, submissionsReq.loading, filteredSubmissions])
+  }, [paramSubId, submissionsReq.data, filteredSubmissions])
 
   const selectSubmission = useCallback(
     (subId: number) => {
@@ -308,6 +308,7 @@ export default function Review() {
       ? `${paper.submission_id}:${activeAnswer.answer_id}`
       : null
   const saving = Boolean(activeSaveKey && savingKey === activeSaveKey)
+  const nextShort = nextUnreviewedShort(paper?.answers ?? [], activeQIndex)
 
   // Sync grading form whenever the active question changes
   useEffect(() => {
@@ -374,7 +375,7 @@ export default function Review() {
   )
 
   const submitOverride = useCallback(
-    async (advanceNext: boolean) => {
+    async (advanceNext: boolean | 'question') => {
       if (detailReq.loading || !activeAnswer || !paper || paper.submission_id !== activeSubId) return
       const targetSubmissionId = paper.submission_id
       const targetAnswerId = activeAnswer.answer_id
@@ -464,7 +465,9 @@ export default function Review() {
           ? '本题已复核，仍有题目待批改'
           : `已复核，总分更新为 ${data.new_total_score} / ${data.max_score} 分`)
 
-        if (advanceNext && stillSameSubmission) {
+        if (advanceNext === 'question' && stillSameAnswer) {
+          if (nextShort >= 0) setActiveQIndex(nextShort)
+        } else if (advanceNext === true && stillSameAnswer) {
           if (hasNextSub) {
             const nextItem = filteredSubmissions[activeSubIndex + 1]
             if (nextItem) selectSubmission(nextItem.submission_id)
@@ -489,6 +492,7 @@ export default function Review() {
     },
     [
       activeAnswer,
+      nextShort,
       activeSubIndex,
       comment,
       filteredSubmissions,
@@ -573,8 +577,9 @@ export default function Review() {
   )
 
   return (
-    <div className="tw-page">
+    <div className="tw-page tw-folio tw-marking">
       <header className="tw-masthead">
+        <FolioFigure instrument="lens" />
         <div className="tw-masthead__copy">
           <div className="tw-masthead__kicker">
             <span className="orrery-section-num">批阅工作台</span>
@@ -625,7 +630,9 @@ export default function Review() {
         <ErrorNotice error={quizzesReq.error} retry={quizzesReq.reload} />
       ) : !selectedQuiz ? (
         <section className="tw-panel tw-panel--padded">
-          <Empty title="还没有可复核的试卷" description="请先在试卷工坊创建并发布试卷，学生提交后即可在此批阅。" />
+          <Empty motif="lens" title="还没有可复核的试卷" description="请先在试卷工坊创建并发布试卷，学生提交后即可在此批阅。" />
+          <div className="text-center"><button type="button" className="tw-text-link"
+            onClick={() => navigate('/teacher/studio')}>前往试卷工坊 →</button></div>
         </section>
       ) : (
         <>
@@ -638,7 +645,14 @@ export default function Review() {
                   size="sm"
                   ariaLabel="选择可复核试卷"
                   value={String(selectedQuiz.id)}
-                  onChange={(nextId) => setParams({ quiz: nextId }, { replace: true })}
+                  onChange={(nextId) => {
+                    if (nextId === String(selectedQuiz.id)) return
+                    setSubmissions([])
+                    setStudentQuery('')
+                    setQueueFilter('all')
+                    setSelectedRosterClassId('all')
+                    setParams({ quiz: nextId }, { replace: true })
+                  }}
                   options={quizOptions}
                   placeholder="选择试卷…"
                   searchPlaceholder="搜索试卷标题或学科…"
@@ -756,7 +770,12 @@ export default function Review() {
                 </div>
                 <div className="tw-review-col__scroll" data-scroll-area="true">
                   {!filteredSubmissions.length ? (
-                    <div className="p-4 text-center text-caption muted">当前筛选条件下无匹配答卷</div>
+                    <div className="p-4 text-center text-caption muted">当前筛选条件下无匹配答卷
+                      <button type="button" className="tw-text-link" onClick={() => {
+                        setQueueFilter('all')
+                        setStudentQuery('')
+                      }}>清除筛选</button>
+                    </div>
                   ) : (
                     filteredSubmissions.map((s) => {
                       const active = s.submission_id === activeSubId
@@ -1251,6 +1270,12 @@ export default function Review() {
 
                     {/* Sticky Footer Actions */}
                     <div className="tw-review-footer">
+                      {(activeIsShort || allowMcqOverride) && nextShort >= 0 && (
+                        <TactileButton type="button" variant="outline" size="sm" className="w-full"
+                          loading={saving} onClick={() => void submitOverride('question')}>
+                          保存并复核本卷第 {nextShort + 1} 题
+                        </TactileButton>
+                      )}
                       {activeIsShort || allowMcqOverride ? (
                         <div className="grid grid-cols-[auto_1fr] gap-2">
                           <TactileButton

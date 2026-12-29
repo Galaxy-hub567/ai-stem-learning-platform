@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowRight,
-  CheckCircle2,
+  Search,
   Lightbulb,
   Plus,
   RefreshCw,
@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
+import { Engraving } from '../design/Engraving'
 import {
   FolioTabs,
   NumberTicker,
@@ -237,6 +238,9 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
   const { notify } = useWorkspace()
   const [searchParams, setSearchParams] = useSearchParams()
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const stageRef = useRef<HTMLElement | null>(null)
+  const [catalogSearch, setCatalogSearch] = useState('')
+  const [catalogLimit, setCatalogLimit] = useState(12)
   const [subjectFilter, setSubjectFilter] = useState<FilterSubject>('all')
   const [flipped, setFlipped] = useState(false)
   const [showHint, setShowHint] = useState(false)
@@ -278,6 +282,21 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
 
   const due = data?.due ?? []
   const allCards = data?.all_cards ?? []
+  const needle = catalogSearch.trim().toLowerCase()
+  const catalog = needle ? allCards.filter(card =>
+    [card.front_md, card.back_md, card.hint_md].some(text => text?.toLowerCase().includes(needle)),
+  ) : allCards
+
+  function openCard(id: number) {
+    const next = new URLSearchParams(searchParams)
+    next.set('kind', 'cards')
+    next.set('card', String(id))
+    setFlipped(false)
+    setShowHint(false)
+    setSearchParams(next, { replace: true })
+    stageRef.current?.focus({ preventScroll: true })
+    stageRef.current?.scrollIntoView({ block: 'start' })
+  }
   const stats = data?.stats ?? { due_count: 0, total_count: 0, reviewed_today: 0, mastered_count: 0 }
   const dueHeadId = data?.due?.[0]?.id ?? null
 
@@ -555,14 +574,14 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                   <span>
                     {stats.reviewed_today > 0 ? (
                       <>
-                        连续打卡（今日已巩固{' '}
+                        今日已巩固{' '}
                         <strong className="font-mono font-semibold text-[var(--ink,#1B1A17)]">
                           <NumberTicker value={stats.reviewed_today} />
                         </strong>{' '}
-                        张）
+                        张
                       </>
                     ) : (
-                      '连续打卡'
+                      '今日尚未复习'
                     )}
                   </span>
                 </p>
@@ -604,6 +623,8 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
             onChange={(sub) => {
               if (targetCardId !== null) clearCardParam()
               setSubjectFilter(sub)
+              setCatalogSearch('')
+              setCatalogLimit(12)
               setFlipped(false)
               setShowHint(false)
             }}
@@ -622,7 +643,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
 
       {/* Tactile Archival Paper Flashcard Stage */}
       {data && !waitingForDeepLink && (
-        <section aria-label="复习卡台面">
+        <section ref={stageRef} tabIndex={-1} className="study-stage" aria-label="复习卡台面">
           <AnimatePresence mode="wait">
             {activeCard && activeMeta ? (
               <motion.article
@@ -672,13 +693,13 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                     </div>
 
                     <div className="inline-flex items-center gap-3 text-[var(--muted,#7B7263)]">
-                      {isDeepLinkedActive && due.length > 0 && due[0]?.id !== activeCard.id && (
+                      {isDeepLinkedActive && (
                         <button
                           type="button"
-                          onClick={clearCardParam}
+                          onClick={() => { setFlipped(false); setShowHint(false); clearCardParam() }}
                           className="text-caption text-[var(--indigo,#23486A)] bg-transparent border-0 p-0 cursor-pointer underline underline-offset-4 hover:opacity-80"
                         >
-                          返回待复习队列
+                          返回今日复习
                         </button>
                       )}
                       <span className="tabular-nums font-mono text-caption">
@@ -848,7 +869,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                 transition={SPRING_MORPH}
                 className="rounded-[var(--radius-lg,14px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] py-12 px-6 text-center space-y-3 shadow-[var(--shadow-sm)]"
               >
-                <CheckCircle2 size={30} className="mx-auto text-[var(--emerald,#2B6E57)]" />
+                <div className="study-print"><Engraving instrument="books" /></div>
                 <h3
                   className="m-0 text-[20px] font-semibold text-[var(--ink,#1B1A17)]"
                   style={{ fontFamily: 'var(--font-serif)' }}
@@ -857,8 +878,8 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                 </h3>
                 <p className="m-0 text-[14px] text-[var(--muted,#7B7263)] max-w-md mx-auto leading-relaxed">
                   {stats.total_count > 0
-                    ? '所有概念都已按记忆曲线安排下次复测，可以趁热去重做待巩固错题，或回到书房继续探索。'
-                    : '在书房完成探究并点亮个人星图后，点击「同步星图卡片」即可自动生成复习卡。'}
+                    ? '下次复习已安排好。想提前巩固某个概念，可以在下方目录选一张卡片。'
+                    : '新建卡片，正面写问题，背面写答案。已有知识图谱时，也可以直接同步卡片。'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                   <TactileButton
@@ -885,7 +906,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                     to="/learn"
                     className="orrery-btn orrery-btn--primary orrery-btn--sm no-underline"
                   >
-                    前往书房学习
+                    去课堂学习
                   </Link>
                 </div>
               </motion.div>
@@ -904,19 +925,25 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
             >
               藏卡目录
             </h2>
-            <span className="text-caption text-[var(--muted,#7B7263)] font-mono tabular-nums">
-              共 {allCards.length} 张
+            <span role="status" className="text-caption text-[var(--muted,#7B7263)] font-mono tabular-nums">
+              {needle ? `匹配 ${catalog.length} 张` : `共 ${stats.total_count} 张`}
+              {stats.total_count > allCards.length && ` · 仅列出最早到期的 ${allCards.length} 张`}
             </span>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {allCards.slice(0, 24).map((c) => {
+          <label className="study-find">
+            <Search size={15} aria-hidden="true" />
+            <input type="search" value={catalogSearch} placeholder="搜索卡片正面、答案或提示" aria-label="搜索藏卡目录"
+              onChange={event => { setCatalogSearch(event.target.value); setCatalogLimit(12) }} />
+          </label>
+          {!catalog.length && <button type="button" className="study-link" onClick={() => setCatalogSearch('')}>没有匹配的卡片，清空搜索</button>}
+          <div className="study-catalog">
+            {catalog.slice(0, catalogLimit).map((c) => {
               const sm = SUB_META[c.subject] ?? SUB_META.math
               const previewText = formatCatalogPreview(c.front_md)
               return (
                 <div
                   key={c.id}
-                  className="rounded-[var(--radius-md,10px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] px-4 py-3 flex items-start justify-between gap-3 transition-colors hover:border-[var(--line-strong,#C5B9A1)]"
+                  className="study-catalog-row"
                 >
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-caption">
@@ -936,7 +963,7 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                             : 'text-[var(--muted,#7B7263)]')
                         }
                       >
-                        {c.is_due ? '今日待复习' : `${c.interval_days} 天后复测`}
+                        {c.is_due ? '今日待复习' : '可提前复习'}
                       </span>
                       <span className="text-[var(--muted,#7B7263)] font-mono tabular-nums">
                         {c.repetitions} 次
@@ -953,13 +980,17 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
                     <div className="flashcard-catalog-preview">
                       <MathText text={previewText} />
                     </div>
+                    <button type="button" className="study-link" disabled={reviewing || loading}
+                      aria-label={`复习这张卡片 · ${previewText}`} onClick={() => openCard(c.id)}>
+                      复习这张 <ArrowRight size={14} aria-hidden="true" />
+                    </button>
                   </div>
                   <TactileButton
                     variant="ghost"
                     size="xs"
                     className="!px-1.5 shrink-0 text-[var(--muted,#7B7263)] hover:!text-[var(--crimson,#B43C38)]"
                     onClick={() => void removeCard(c.id)}
-                    aria-label="删除卡片"
+                    aria-label={`删除卡片 · ${previewText}`}
                     title="删除卡片"
                   >
                     <Trash2 size={13} />
@@ -968,6 +999,10 @@ export default function FlashcardsDeck({ embedded = false }: { embedded?: boolea
               )
             })}
           </div>
+          {catalog.length > catalogLimit && <button type="button" className="study-link"
+            onClick={() => setCatalogLimit(limit => limit + 12)}>
+            继续查看 · 还有 {catalog.length - catalogLimit} 张
+          </button>}
         </section>
       )}
 

@@ -15,6 +15,7 @@ import {
 import { ErrorNotice, useWorkspace } from '../ui'
 import type { ProvinceOut } from '../types'
 import './teacher.css'
+import './folio.css'
 
 export const subjects: Record<string, string> = {
   math: '数学',

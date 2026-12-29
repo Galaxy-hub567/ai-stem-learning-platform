@@ -152,6 +152,10 @@ async function generate({ state, rows }, teacher) {
   state.retryQuiz = true
   await teacher.click('确认并重新生成')
   await teacher.text('发布试卷')
+  await teacher.click('隐藏答案与解析')
+  await teacher.text('显示答案与解析')
+  await teacher.click('', '[aria-label^="跳至第 2 题"]')
+  await teacher.click('显示答案与解析')
   assert.deepEqual(tasks().map(t => t.status), ['failed', 'succeeded'])
   assert.deepEqual(JSON.parse(tasks()[1].payload_json), payload)
   assert.equal(rows("SELECT id FROM quizzes WHERE status='draft'").length, 1)
@@ -186,6 +190,13 @@ async function resubmit({ rows, state }, student) {
   await student.go('/exams?subject=physics')
   await student.text(quiz.title)
   await student.click('开始作答')
+  await student.text(stems[0])
+  await student.click('标记存疑')
+  await student.click('下一道未答', '.exam-checkpoints button', true)
+  await student.text(stems[1])
+  await student.click('下一道存疑', '.exam-checkpoints button', true)
+  await student.text(stems[0])
+  await student.click('取消存疑')
   for (let i = 0; i < 2; i++) {
     await student.text(stems[i])
     await student.fill('[aria-label="简答题答案"]', answers[i])
@@ -237,6 +248,9 @@ async function withdraw({ rows }, teacher, { page: student, token }) {
   const history = async () => {
     await student.go('/exams?subject=physics')
     await student.click('历史测验记录', 'button,[role=tab]', true)
+    await student.fill('[aria-label="搜索历史测验"]', '不存在的题目')
+    await student.text('0 份答卷')
+    await student.click('清除筛选')
     await student.click(quiz.title, '[aria-label="全部历史测验记录"] button', true)
     await student.text('测验复盘与错题归因')
     assert.equal(await student.js('location.pathname'), '/exams/review/' + id)
@@ -244,13 +258,13 @@ async function withdraw({ rows }, teacher, { page: student, token }) {
   await history()
   await student.text(stems[0])
   await student.text(answers[0])
-  await teacher.go('/teacher/review')
+  await teacher.click('历史答卷', 'button', true)
   await teacher.text('（已撤回）')
   await teacher.text(answers[0])
   await teacher.fill('[aria-label="复核分数"]', '4')
   await teacher.fill('textarea[placeholder^="补充点评"]', feedback)
-  await teacher.click('仅保存')
-  await teacher.text('教师已复核')
+  await teacher.click('保存并复核本卷第 2 题')
+  await teacher.text(answers[1])
   await history()
   await student.text('教师复核与评分反馈')
   await student.text(feedback)
@@ -355,6 +369,47 @@ async function gallery(page) {
   return { experiments: 6, physics: 2 }
 }
 
+async function folio({ page, token }) {
+  await page.go('/learn')
+  await page.click('最近课堂')
+  await page.fill('[aria-label="搜索最近课堂"]', '未出现的主题')
+  await page.click('清除搜索')
+  await page.click('', '.orrery-session-row')
+  await page.text(lesson)
+  await page.click('打开最近学习记录')
+  await page.fill('[aria-label="搜索最近课堂"]', '物理')
+  await page.text('1 / 1')
+  await page.go('/subjects/physics')
+  await page.click('换成我的题目')
+  const input = '#lab-question textarea'
+  await page.fill(input, '请保留我原有的条件。')
+  const count = page.posts.length
+  await page.click('', '#lab-question button.link.text-caption')
+  const value = await page.js("document.querySelector('#lab-question textarea').value")
+  assert.ok(value.startsWith('请保留我原有的条件。\n') && value.length > 20)
+  assert.equal(page.posts.length, count)
+  const body = { title: '牛顿力学实验讲义', subject: 'physics', province_code: 'GD', grade_hint: '高一',
+    content_text: ['第一章 受力分析','第二章 匀加速运动'].map(t=>t+'\n'+'先选择研究对象，再根据初始条件，求不同时间小车所处的位置与速度。'.repeat(18)).join('\n\n') }
+  await request('/api/textbooks/import-text', {token, body, status:201})
+  await page.go('/textbooks')
+  await page.text(body.title)
+  await page.fill('[aria-label="搜索书架"]','找不到的课本')
+  await page.click('清除筛选')
+  await page.click(body.title, '.shelf-cover', true)
+  await page.fill('[aria-label="搜索章节"]', '没有匹配项')
+  await page.click('清除搜索')
+  await page.click('', '.gpt-chapter-btn')
+  await page.go('/knowledge')
+  await page.fill('[aria-label="搜索考纲章节"]', '找不到的章节')
+  await page.click('清除筛选')
+  await page.go('/provinces')
+  await page.fill('[aria-label="搜索考区"]', '不存在的考区')
+  await page.click('清除搜索和筛选')
+  await page.text('考情档案 · 1')
+  assert.equal(page.errors,0)
+  return { examplePrefilled:true, automaticRequests:0, textbookOpened:true, clearedSearches:4 }
+}
+
 async function welcomeDesign({ browser }) {
   const page = await browser.page()
   await page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
@@ -396,6 +451,7 @@ await runSuite(async fixture => {
     }
   } else console.error('SKIP remaining dependent quiz checks')
   await check('gallery', () => gallery(student.page))
+  await check('folio', () => folio(student))
   await fixture.startApi(true)
   await check('welcomeOn', () => welcome(fixture, true))
 })

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { FolioFigure } from '../design/FolioFigure'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import {
   FilePenLine,
@@ -241,8 +242,9 @@ export default function Studio() {
   if (quiz) return <QuizEditor key={quiz} id={quiz} close={list} />
 
   return (
-    <div className="tw-page">
+    <div className="tw-page tw-folio tw-papers">
       <header className="tw-masthead">
+        <FolioFigure instrument="quill" />
         <div className="tw-masthead__copy">
           <div className="tw-masthead__kicker">
             <span className="orrery-section-num">试卷工坊</span>
@@ -390,6 +392,14 @@ export default function Studio() {
           </div>
         </div>
 
+        {hasFilters && <div className="tw-filter-result">
+          <span role="status">{loading ? '正在筛选…' : `匹配 ${filtered.length} 份试卷`}</span>
+          <button type="button" onClick={() => {
+            setSubject('')
+            setSearchQuery('')
+            setParams(buildParams({ province: 'ALL', status: '' }), { replace: true })
+          }}>清除筛选</button>
+        </div>}
         {loading && !data ? (
           <Loading />
         ) : error ? (
@@ -450,16 +460,18 @@ export default function Studio() {
                     </td>
                     <td>
                       <div className="teacher-actions">
-                        {q.status === 'published' && (
-                          <>
+                        {(q.status === 'published' || (q.submission_count ?? 0) > 0) && (
                             <TactileButton
                               variant="ghost"
                               size="xs"
                               iconLeft={<ClipboardCheck size={13} />}
                               onClick={() => navigate('/teacher/review?quiz=' + q.id)}
                             >
-                              答卷
+                              {q.status === 'published' ? '答卷' : '历史答卷'}
+                              {!!q.submission_count && <span className="font-mono">{q.submission_count}</span>}
                             </TactileButton>
+                        )}
+                        {q.status === 'published' && (
                             <TactileButton
                               variant="ghost"
                               size="xs"
@@ -470,7 +482,6 @@ export default function Studio() {
                             >
                               撤回
                             </TactileButton>
-                          </>
                         )}
                         <TactileButton
                           variant="outline"

@@ -23,9 +23,11 @@ import { SearchCombobox } from './design'
 import { palette, usePlot } from './plot'
 import { Empty, ErrorNotice, Loading, MathText, useLoad, useWorkspace } from './ui'
 import type { ProvinceOut, UserOut } from './types'
+import { FolioFigure } from './design/FolioFigure'
 import './atlas.css'
 
 use([GeoComponent, MapChart, ScatterChart])
+
 const regions = ['', '新课标 I 卷', '新课标 II 卷', '自主命题']
 const paper = {
   fill: ['#E7E1D5', '#B3C4CE', '#BDCBBA', '#DCC8A7'],
@@ -84,7 +86,11 @@ async function geography() {
   registerMap('china', geo)
   return centers
 }
-const short = (name: string) => name.replace(/(壮族|回族|维吾尔)?自治区$|[省市]$/, '').split('（')[0]
+const short = (name: string) => name.split('（')[0].replace(/(壮族|回族|维吾尔)?自治区$|特别行政区$|[省市]$/, '')
+// Imported profiles sometimes use a short name while the map uses the administrative name.
+function geoName(centers: Centers, name: string) {
+  return centers[name] ? name : Object.keys(centers).find(key=>short(key)===short(name)) || name
+}
 function MapView({
   centers,
   selected,
@@ -102,8 +108,8 @@ function MapView({
       (width: number, height: number) => {
         const c = palette()
         const current = provinces.find((p) => p.code === user.province_code)
-        const points =
-          current && centers[current.name] ? [{ name: current.name, value: centers[current.name] }] : []
+        const pin = current && geoName(centers, current.name)
+        const points = pin && centers[pin] ? [{ name: pin, value: centers[pin] }] : []
         const span = Math.min(width, height)
         const compact = span < 410
         const colors = c.dark || document.documentElement.dataset.theme === 'night-lamp' ? lamp : paper
@@ -150,7 +156,7 @@ function MapView({
                   textBorderWidth: 0,
                 }
                 return {
-                  name: p.name,
+                  name: geoName(centers, p.name),
                   tooltip: { show: true, formatter: () => describe(p) },
                   itemStyle: {
                     areaColor,
@@ -195,7 +201,7 @@ function MapView({
       [provinces, centers, region, selected, user.province_code],
     ),
     (name) => {
-      const p = provinces.find((p) => p.name === name)
+      const p = provinces.find((p) => geoName(centers,p.name) === name)
       if (p) pick(p)
     },
   )
@@ -272,7 +278,7 @@ function Compare({ pair, set }: { pair: ProvinceOut[]; set: (items: ProvinceOut[
             searchPlaceholder="输入省名或拼音"
             value={p.code}
             align={i ? 'end' : 'start'}
-            options={provinceOptions(provinces)}
+            options={provinceOptions(provinces.filter(p=>p.code!=='ALL'))}
             onChange={(code) => choose(i, code)}
           />
         ))}
@@ -325,35 +331,43 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
   const [params, setParams] = useSearchParams()
   const region = regions.find((r) => r === params.get('region')) || ''
   const query = params.get('q') || ''
-  const [selection, select] = useState('')
-  const [compare, setCompare] = useState<ProvinceOut[]>()
+  const selection = params.get('area')
   const [busy, save] = useState(false)
   const [all, expand] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
   const comparator = useRef<HTMLDivElement>(null)
   const list = provinces.filter((p) => p.code !== 'ALL')
-  const eligible = region ? list.filter((p) => p.exam_region === region) : provinces
+  const eligible = region ? list.filter((p) => p.exam_region === region) : list
   const detail =
     eligible.find((p) => p.code === selection) ||
     eligible.find((p) => p.code !== 'ALL' && p.code === user.province_code) ||
     eligible.find((p) => p.code !== 'ALL') ||
     list[0] ||
     provinces[0]
-  if (!detail) return <Empty title="暂无考区档案" />
+  if (!list.length || !detail) return <Empty title="暂无考区档案" description="可在考区设置中选择全国通用。" />
   const peer = (p: ProvinceOut) =>
     list.find((x) => x.code === (p.code === 'ZJ' ? 'BJ' : 'ZJ')) || list.find((x) => x.code !== p.code) || p
-  const pair = compare || [detail, peer(detail)]
+  const [left, right] = (params.get('compare') || '').split(',')
+  const first = list.find(p=>p.code===left)
+  const second = list.find(p=>p.code===right)
+  const pair = first && second && first !== second ? [first,second] : [detail,peer(detail)]
+  function setCompare(items: ProvinceOut[]) {
+    const next = new URLSearchParams(params)
+    next.set('compare',items.map(p=>p.code).join(','))
+    setParams(next, {replace:true})
+  }
   function filter(key: string, value: string) {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
     else next.delete(key)
+    if (key === 'region' && value && value !== detail.exam_region) next.delete('area')
     setParams(next, { replace: true })
-    if (key === 'region' && value && value !== detail.exam_region)
-      select(list.find((p) => p.exam_region === value)?.code || '')
   }
   function pick(p: ProvinceOut) {
-    select(p.code)
-    if (region && p.exam_region !== region) filter('region', '')
+    const next = new URLSearchParams(params)
+    next.set('area',p.code)
+    if (region && p.exam_region !== region) next.delete('region')
+    setParams(next,{replace:true})
   }
   async function activate() {
     save(true)
@@ -389,9 +403,10 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
       <nav className="atlas-trail" aria-label="面包屑">
         <Link to="/explore">探索</Link><span aria-hidden="true">/</span><span aria-current="page">考情图册</span>
       </nav>
-      <div className="row justify-between">
+      <div className="folio-heading">
+        <FolioFigure instrument="globe"/>
         <h1>全国高考考情地图</h1>
-        <button className="link" onClick={() => comparator.current?.scrollIntoView()}>
+        <button className="link" disabled={list.length<2} onClick={() => comparator.current?.scrollIntoView()}>
           <ArrowRightLeft size={16} />
           双省对比
         </button>
@@ -400,6 +415,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
         {regions.map((r, i) => (
           <button
             key={r}
+            disabled={Boolean(r && !list.some(p=>p.exam_region===r))}
             style={{ '--day': paper.fill[i], '--night': lamp.fill[i] } as React.CSSProperties}
             aria-pressed={region === r}
             onClick={() => filter('region', r === region ? '' : r)}
@@ -420,7 +436,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
               align="end"
               searchPlaceholder="输入省名或拼音"
               value={detail.code}
-              options={provinceOptions(provinces)}
+              options={provinceOptions(list)}
               onChange={(code) => {
                 const province = provinces.find((p) => p.code === code)
                 if (province) pick(province)
@@ -466,7 +482,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
                   <Icon size={16} />
                   {label}
                 </strong>
-                <MathText text={detail[style]} />
+                <MathText text={detail[style] || (detail.high_freq_topics[s]?.length ? '' : '暂无考点说明')} />
               </p>
               <Tags items={detail.high_freq_topics[s] || []} />
             </section>
@@ -493,6 +509,7 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
           <div className="row justify-between mt-3">
             <button
               className="link text-caption"
+              disabled={list.length<2 || detail.code === 'ALL'}
               onClick={() => {
                 setCompare([detail, pair[1].code === detail.code ? peer(detail) : pair[1]])
                 comparator.current?.scrollIntoView()
@@ -521,7 +538,8 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
         </article>
       </div>
       <div ref={comparator}>
-        <Compare pair={pair} set={setCompare} />
+        {list.length>1 ? <Compare pair={pair} set={setCompare} /> :
+          <p className="folio-status">至少收录两个省份后，可对比考卷、教材和共同考点。</p>}
       </div>
       <section className="stack">
         <div className="row justify-between">
@@ -554,7 +572,13 @@ export default function ProvincesHub({ onProfileSaved }: { onProfileSaved: (user
           ))}
         </div>
         {!filtered.length ? (
-          <Empty title="没有匹配的考情档案" />
+          <div><Empty motif="lens" title="没有匹配的考情档案" />
+            <div className="folio-empty-action"><button onClick={()=>{
+              const next=new URLSearchParams(params)
+              next.delete('q')
+              next.delete('region')
+              setParams(next,{replace:true})
+            }}>清除搜索和筛选</button></div></div>
         ) : (
           filtered.length > 8 && (
             <button className="link self-center" onClick={() => expand(!all)}>

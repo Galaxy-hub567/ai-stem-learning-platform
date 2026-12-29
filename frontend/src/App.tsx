@@ -184,6 +184,10 @@ function TasksDrawer({
     async () => (open ? (await api.get<AsyncTaskOut[]>('/api/tasks')).data : []),
     [open],
   )
+  const [taskScope, setTaskScope] = useState<'all' | 'active' | 'failed'>('all')
+  const visibleTasks = data?.filter(t=>taskScope==='all' || (taskScope==='active'
+    ? isActiveTaskStatus(t.status) : t.status==='failed' || t.status==='cancelled'))
+  useEffect(()=>{if (!open) setTaskScope('all')},[open])
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const go = useNavigate()
 
@@ -216,7 +220,10 @@ function TasksDrawer({
       description="查看最近后台出题、讲义生成与简答题评分状态"
     >
       <div className="row justify-between mb-4">
-        <span className="muted text-[13px]">最近的后台任务</span>
+        <div className="atlas-filter folio-task-scope" role="group" aria-label="筛选任务">
+          {([['all','全部'],['active','进行中'],['failed','失败或取消']] as const).map(([key,label])=>
+            <button key={key} aria-pressed={key===taskScope} onClick={()=>setTaskScope(key)}>{label}</button>)}
+        </div>
         <button type="button" className="btn" onClick={reload} disabled={loading}>
           <RefreshCw size={14} />
           刷新
@@ -227,7 +234,9 @@ function TasksDrawer({
       {!loading && data?.length === 0 && (
         <Empty title="还没有后台任务" description="出题、讲义和简答题评分进度会显示在这里。" />
       )}
-      {data?.map((t) => {
+      {!loading && !!data?.length && visibleTasks?.length===0 &&
+        <p className="folio-status" role="status">没有符合条件的任务<button onClick={()=>setTaskScope('all')}>查看全部</button></p>}
+      {visibleTasks?.map((t) => {
         const { submission_id, quiz_id, resource_id } = t.result ?? {}
         const statusMeta = taskStatusMeta(t.status)
         const isCancelled = t.status === 'cancelled'
@@ -425,6 +434,8 @@ export default function App({
   const [contextCommands, setContextCommands] = useState<CommandPaletteItem[] | null>(null)
   const cmdkOpen = contextCommands !== null
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false)
+  const [historySearch, setHistorySearch] = useState('')
+  useEffect(()=>{ if (!historyDrawerOpen) setHistorySearch('') },[historyDrawerOpen])
   // Lives only in this mounted session. Signing out or changing servers discards it.
   const questionDraft = useRef<QuestionDraft | null>(null)
   const [accountOpen, setAccountOpen] = useState(false)
@@ -479,20 +490,20 @@ export default function App({
 
   // Load recent study sessions cleanly for CommandPalette & Account history drawer (NOT dumped into rail!)
   useEffect(() => {
-    if (isTeacher || health !== 'ready' || needsLogin) return
+    if ((isTeacher && !pathname.startsWith('/learn')) || health !== 'ready' || needsLogin) return
     let live = true
     api
       .get<{ id: number; title: string; subject: string }[]>('/api/harness/sessions')
       .then((res) => {
         if (live && Array.isArray(res.data)) {
-          setRecentSessions(res.data.slice(0, 14))
+          setRecentSessions(res.data.slice(0, 16))
         }
       })
       .catch(() => {})
     return () => {
       live = false
     }
-  }, [isTeacher, health, pathname, id])
+  }, [isTeacher, health, pathname, id, needsLogin, historyDrawerOpen])
 
   const openCommands = useCallback(() => {
     if (isExamFocus) return
@@ -1049,6 +1060,8 @@ export default function App({
     </Suspense>
   )
 
+  const matchingHistory = recentSessions.filter(s =>
+    [s.title,subjectCn[s.subject],s.subject].join(' ').toLowerCase().includes(historySearch.trim().toLowerCase()))
   const mainBody = (
     <>
       {offline && (
@@ -1507,8 +1520,7 @@ export default function App({
         </Suspense>
       )}
 
-      {/* Clean On-Demand Recent Study Sessions Drawer */}
-      {!isTeacher && (
+      {(!isTeacher || pathname.startsWith('/learn')) && (
         <SpatialDrawer
           open={historyDrawerOpen}
           onOpenChange={setHistoryDrawerOpen}
@@ -1519,7 +1531,13 @@ export default function App({
             <Empty title="还没有学习记录" description="提问后，历史记录会自动保存在这里。" />
           ) : (
             <div className="orrery-session-list">
-              {recentSessions.map((s) => {
+              <label className="folio-history-search">
+                <input type="search" className="field" aria-label="搜索最近课堂" placeholder="按课堂标题或学科查找" value={historySearch}
+                  onChange={e=>setHistorySearch(e.target.value)} />
+                <span role="status">{matchingHistory.length} / {recentSessions.length}</span>
+              </label>
+              {!matchingHistory.length && <p className="folio-status">最近的课堂中没有匹配记录<button onClick={()=>setHistorySearch('')}>清除搜索</button></p>}
+              {matchingHistory.map((s) => {
                 const isActive = pathname === `/learn/${s.id}`
                 return (
                   <button

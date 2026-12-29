@@ -33,6 +33,7 @@ import {
 } from '../design'
 import { ResourceList } from '../ResourcePreview'
 import type { ProvinceOut, ResourceSummaryOut } from '../types'
+import { FolioFigure } from '../design/FolioFigure'
 import { Empty, ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
 import { getOverview } from './curriculum'
 import { ChoiceList, levels, subjects, type Question } from './Practice'
@@ -224,7 +225,7 @@ export default function Knowledge({
     SECTION_TABS.find((t) => t.id === activeSection)?.label || '公开资源与题库'
 
   return (
-    <div className={embedded ? 'space-y-5' : 'mx-auto max-w-6xl space-y-6 pb-14'}>
+    <div className={embedded ? 'folio-catalogue space-y-5' : 'folio-catalogue mx-auto max-w-6xl space-y-6 pb-14'}>
       {embedded ? (
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-3">
           <h2
@@ -270,16 +271,17 @@ export default function Knowledge({
             </Link>
           </div>
 
-          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div className="folio-heading">
+            <FolioFigure instrument="orrery" />
             <div className="max-w-2xl space-y-1.5">
               <h1
                 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[30px]"
                 style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
               >
-                知识库与资源中心
+                公共知识库
               </h1>
               <p className="m-0 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
-                查阅新课标考纲教材体系、权威公开课目录、本校共享讲义与全量数理化题库。
+                从课本章节找到考点，查看对应的例题和讲义。
               </p>
             </div>
 
@@ -339,11 +341,13 @@ export default function Knowledge({
 function CurriculumTree({ subject, update }: { subject: string; update: Update }) {
   const { navigate } = useWorkspace()
   const [grade, setGrade] = useState('')
+  const [query, setQuery] = useState('')
   const overview = useLoad(getOverview, [])
 
   const grouped = useMemo(() => {
     const rows = (overview.data?.chapters ?? []).filter(
-      (ch) => (!subject || ch.subject === subject) && (!grade || ch.grade_hint === grade),
+      (ch) => (!subject || ch.subject === subject) && (!grade || ch.grade_hint === grade)
+        && [ch.title, ch.book_name, ...ch.key_points].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
     )
     const map = new Map<string, typeof rows>()
     for (const ch of rows) {
@@ -353,7 +357,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
       map.set(key, arr)
     }
     return Array.from(map.entries())
-  }, [overview.data, grade, subject])
+  }, [overview.data, grade, subject, query])
 
   return (
     <div className="space-y-7">
@@ -372,8 +376,9 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
             ariaLabel="按年级筛选教材册次"
           />
         </div>
+        <div className="folio-search"><input type="search" className="field" aria-label="搜索考纲章节" placeholder="章节、教材或知识点" value={query} onChange={e=>setQuery(e.target.value)}/></div>
         {overview.data && (
-          <span className="orrery-tabular text-caption text-[var(--muted)]">
+          <span role="status" className="orrery-tabular text-caption text-[var(--muted)]">
             当前 {grouped.reduce((count, [, rows]) => count + rows.length, 0)} 章 · 全库{' '}
             {overview.data.total_pool_questions} 题 · {overview.data.total_published_quizzes} 套专题卷
           </span>
@@ -384,7 +389,11 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
       <ErrorNotice error={overview.error} retry={overview.reload} />
       {overview.data && !grouped.length && (
         <div className="border-y border-[var(--line)] py-6">
-          <Empty title="当前筛选下暂无章节" description="请切换学科或年级查看完整新课标体系。" />
+          <Empty motif="lens" title={overview.data.chapters.length ? '没有匹配的章节' : '暂时没有收录章节'} description={overview.data.chapters.length ? '可以换个关键词，或清除学科和年级限制。' : '你可以先查看公开的教学资源。'} />
+          <div className="folio-empty-action">
+            {(query || grade || subject) && <button onClick={()=>{setQuery('');setGrade('');update({subject:''})}}>清除筛选</button>}
+            <button onClick={()=>update({section:'resources', topic:''})}>查看学习资料 →</button>
+          </div>
         </div>
       )}
 
@@ -403,7 +412,7 @@ function CurriculumTree({ subject, update }: { subject: string; update: Update }
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="folio-chapters grid grid-cols-1 md:grid-cols-2">
             {chapters.map((ch) => (
               <article
                 key={ch.id}
@@ -582,7 +591,7 @@ function OpenDirectory({ subject, province }: { subject: string; province: strin
       )}
 
       {dir.data && dir.data.length > 0 && (
-        <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <section className="folio-public-grid grid grid-cols-1 md:grid-cols-2">
           {dir.data.map((item) => (
             <article
               key={item.id}

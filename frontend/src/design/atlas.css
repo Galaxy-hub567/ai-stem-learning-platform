@@ -80,6 +80,7 @@
 .orrery-main .learn-launcher .learn-box textarea { min-height:54px; font-size:16px }
 .orrery-main .learn-launcher .learn-go-btn { border-radius:50%; width:36px; height:36px }
 [data-theme=night-lamp] :is(.learn-launcher,.shell,.orrery-shell,.atlas-lab) {
+  --blue:var(--indigo); --soft:var(--indigo-soft); --primary:var(--action); --on-indigo:var(--action-ink);
   --indigo: #ff8559; --vermilion: #ff743d; --indigo-soft: #ff743d17; --vermilion-soft:#ff743d17;
   --indigo-wash: #ff743d0d; --surface:#121110; --surface-2:#1b1918; --line:#302e2b; --line-strong:#514e48;
 }

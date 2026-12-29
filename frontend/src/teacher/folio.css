@@ -1,0 +1,158 @@
+/* A ruled register for lists and grading, with one accent for navigation. */
+.tw-folio {
+  --folio-mark: #b84114;
+  --folio-paper: #fcfbf8;
+  --folio-hairline: #d9d6cf;
+  --folio-hover: #f5f1e9;
+}
+[data-theme=night-lamp] .tw-folio {
+  --folio-mark: #ff7948;
+  --folio-paper: #0e0d0c;
+  --folio-hairline: #302d29;
+  --folio-hover: #171513;
+}
+.shell .tw-folio :is(.tw-panel,.tw-review-shell,.tw-question-card,.tw-review-bar,.class-layout .card) {
+  background: var(--folio-paper);
+  border: 1px solid var(--folio-hairline);
+  border-radius: 6px;
+  box-shadow: none;
+}
+.tw-folio :is(.tw-toolbar,.tw-panel__header,.tw-question-card__head,.tw-review-col__head,.tw-review-footer) {
+  background: transparent;
+  border-color: var(--folio-hairline);
+}
+.tw-folio .tw-table thead th {
+  font: 400 12px/1.5 var(--font-mono);
+  background: var(--folio-hover);
+  border-color: var(--folio-hairline);
+  letter-spacing: 0;
+}
+.tw-folio .tw-table tbody td { padding-block: 17px; border-color: var(--folio-hairline); }
+.tw-folio .tw-table tbody tr { counter-increment: folio-row; }
+.tw-folio .tw-table tbody tr:is(:hover,:focus-within) { background: var(--folio-hover); }
+.tw-folio .tw-table tbody tr:is(:hover,:focus-within) .teacher-title,
+.tw-folio .tw-table tbody tr:is(:hover,:focus-within) .teacher-title::before { color: var(--folio-mark); }
+.tw-folio .teacher-title { font-size: 15px; font-weight: 480; line-height: 1.55; }
+.tw-folio .teacher-title::before {
+  content: counter(folio-row, decimal-leading-zero) '  /';
+  margin-right: 9px;
+  color: var(--muted);
+  font: 400 11px/1.4 var(--font-mono);
+}
+.tw-folio .teacher-actions { flex-wrap: wrap; }
+.tw-folio :is(.tw-resource-icon,.tw-subject-tag,.tw-preset-chip,.tw-qnav__pill,.tw-answer-box,.tw-kbd,.tw-rubric-step,.tw-status,.badge) {
+  border-radius: 3px;
+  box-shadow: none;
+}
+.tw-folio .tw-toolbar { padding: 16px; }
+.tw-folio .tw-search-input input { min-height: 36px; border-radius: 4px; box-shadow: none; background: transparent; }
+.tw-folio .tw-search-input input:focus { border-color: var(--folio-mark); }
+.tw-folio .tw-search-input:focus-within svg { color: var(--folio-mark); }
+.tw-folio .tw-review-col__title, .tw-folio .tw-section-head__title {
+  font-family: var(--font-sans);
+  font-weight: 500;
+}
+.tw-folio .tw-filter-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 2px 16px;
+  border-bottom: 1px solid var(--folio-hairline);
+  color: var(--muted);
+  font: 400 12px/1.6 var(--font-mono);
+}
+.tw-folio :is(.tw-filter-result button,.tw-text-link,.tw-keyword) {
+  border: 0;
+  background: transparent;
+  color: var(--folio-mark);
+  cursor: pointer;
+  font: 440 13px/1.5 var(--font-sans);
+  padding: 4px 0;
+  min-height: 32px;
+}
+.tw-folio .tw-keyword {
+  color: var(--muted);
+  text-align: left;
+  font-size: 12px;
+  margin-right: 6px;
+  overflow-wrap: anywhere;
+}
+.tw-folio .tw-keyword::before { content: '# '; font-family: var(--font-mono); }
+.tw-folio :is(.tw-filter-result button,.tw-text-link,.tw-keyword):enabled:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: var(--folio-mark);
+}
+.tw-folio .tw-text-link:disabled { opacity: .55; cursor: default; }
+.tw-folio :is(.tw-text-link,.tw-keyword,.tw-filter-result button,.tw-folio-index button):focus-visible,
+.tw-folio :is(.tw-folio-index,.tw-question-card):focus {
+  outline: 1px solid var(--folio-mark);
+  outline-offset: 2px;
+}
+.tw-folio :is(.tw-folio-index,.tw-question-card) { scroll-margin-top: 88px; }
+.tw-folio .tw-folio-index {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  border-block: 1px solid var(--folio-hairline);
+  padding-block: 6px;
+}
+.tw-folio-index button {
+  border: 0;
+  border-right: 1px solid var(--folio-hairline);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  min-width: 42px;
+  min-height: 36px;
+  font: 430 13px var(--font-mono);
+}
+.tw-folio-index button:is(:hover,[data-editing=true]) { background: var(--folio-hover); color: var(--folio-mark); }
+.tw-folio .tw-question-card__index { color: var(--folio-mark); }
+.tw-folio .tw-sub-row[data-active=true] { background: var(--folio-hover); }
+.tw-folio .tw-sub-row[data-active=true]::before { background: var(--folio-mark); }
+.tw-folio .tw-review-col--rubric { background: transparent; }
+.tw-folio :is(.tw-review-col,.tw-paper-body,.tw-rubric-body,.tw-question-card__body,.tw-question-card__head,.tw-masthead__copy) {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.tw-classes .class-layout aside { align-self: start; gap: 0 !important; }
+.tw-classes .class-layout aside > div:first-child { padding-block: 10px; font-family: var(--font-mono); }
+.shell .tw-classes .class-layout .class-choice { border-radius: 0; margin-top: -1px; text-align: left; overflow-wrap: anywhere; }
+.shell .tw-classes .class-layout .class-choice:is(:hover,[aria-pressed=true]) {
+  background: var(--folio-hover);
+  box-shadow: inset 2px 0 var(--folio-mark);
+}
+.tw-roster-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; font-size: 13px; }
+.tw-roster-filter .field { flex: 1 1 180px; min-width: 0; }
+.tw-roster-filter label { cursor: pointer; }
+.tw-roster-filter input { accent-color: var(--folio-mark); }
+@container teacher (max-width: 760px) {
+  .tw-folio .tw-toolbar { padding: 12px; }
+  .tw-folio .tw-toolbar__controls .tw-search-input { flex: 1 1 100%; max-width: none; min-width: 0; }
+  .tw-folio .tw-toolbar__controls :is(.tw-filter-chip,.tw-filter-chip--wide) { min-width: 0; flex: 1 1 118px; }
+  .tw-folio .tw-toolbar__controls .tw-filter-chip--wide { flex-basis: 142px; }
+  .tw-folio .tw-toolbar__controls input { min-height: 42px; }
+  .tw-folio .tw-review-bar__quiz { min-width: 0; max-width: 100%; }
+  .tw-folio .tw-review-bar__right { max-width: 100%; }
+  .tw-folio .tw-table, .tw-folio .tw-table tbody { display: block; }
+  .tw-folio .tw-table thead { display: none; }
+  .tw-folio .tw-table tbody tr {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    padding: 16px;
+    border-bottom: 1px solid var(--folio-hairline);
+  }
+  .tw-folio .tw-table tbody tr:last-child { border-bottom: none; }
+  .tw-folio .tw-table tbody td { border: 0; padding: 0; max-width: 100%; text-align: left; }
+  .tw-folio .tw-table tbody td:is(:first-child,:last-child) { flex-basis: 100%; padding: 0; }
+  .tw-folio .tw-table .teacher-actions { justify-content: flex-start; flex-wrap: wrap; }
+  .tw-folio .teacher-actions .orrery-btn, .tw-folio .tw-text-link, .tw-folio-index button { min-height: 40px; }
+  .tw-folio .tw-section-head { flex-wrap: wrap; }
+  .tw-classes .class-layout { grid-template-columns: minmax(0,1fr); }
+}

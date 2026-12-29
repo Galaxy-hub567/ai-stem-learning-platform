@@ -1,4 +1,4 @@
-import IndexPrint from '../design/IndexPrint'
+import { Engraving } from '../design/Engraving'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
@@ -99,6 +99,16 @@ const FORMULA_CHIPS: ReadonlyArray<{
 }> = [
   { label: '行内公式', snippet: '$x^2$', select: 'x^2' },
   { label: '独立公式', snippet: '\n$$\nF = ma\n$$\n', select: 'F = ma' },
+  {
+    label: '实验记录',
+    snippet: '\n## 实验记录\n\n要验证的问题\n\n保持不变的条件：\n\n| 组别 | 改变的参数与单位 | 观察结果 |\n| --- | --- | --- |\n| 对照组 |  |  |\n| 实验组 |  |  |\n\n我的解释：\n\n下一步验证：\n',
+    select: '要验证的问题',
+  },
+  {
+    label: '错题订正',
+    snippet: '\n## 错题订正\n\n题目与已知条件\n\n最先出错的一步：\n\n正确推导：\n\n下次如何检查：\n',
+    select: '题目与已知条件',
+  },
   {
     label: '化学可逆',
     snippet: '\n$$2\\mathrm{SO_2} + \\mathrm{O_2} \\rightleftharpoons 2\\mathrm{SO_3}$$\n',
@@ -591,8 +601,11 @@ export default function NotesStudio() {
     setHandbooksOpen(true)
     if (candidate?.handbook_resource_id) {
       openHandbook(candidate.handbook_resource_id)
+    } else {
+      notify('当前没有可读讲义，可从课本与章节开始。')
+      navigate('/textbooks')
     }
-  }, [chapters, initialSubject, openHandbook, subjectFilter])
+  }, [chapters, initialSubject, navigate, notify, openHandbook, subjectFilter])
 
   const handleNoteCreated = useCallback(
     (created: StudyNoteOut, originKey?: string) => {
@@ -1049,7 +1062,8 @@ export default function NotesStudio() {
           </div>
         ) : (
           <WelcomeFolio
-            chapterCount={chapters.length}
+            chapterCount={chapters.filter(chapter => chapter.handbook_resource_id).length}
+            loading={overviewQuery.loading}
             onOpenDrawer={() => setDrawerOpen(true)}
             onStartWriting={startNewDraft}
             onBrowseHandbooks={openFirstHandbook}
@@ -1117,11 +1131,13 @@ function MobileToolbarStub({ onOpenDrawer }: { onOpenDrawer: () => void }) {
 
 function WelcomeFolio({
   chapterCount,
+  loading,
   onOpenDrawer,
   onStartWriting,
   onBrowseHandbooks,
 }: {
   chapterCount: number
+  loading: boolean
   onOpenDrawer: () => void
   onStartWriting: () => void
   onBrowseHandbooks: () => void
@@ -1130,10 +1146,11 @@ function WelcomeFolio({
     <div className="notes-state-pane">
       <MobileToolbarStub onOpenDrawer={onOpenDrawer} />
       <div className="notes-welcome">
-        <IndexPrint motif="pages" />
+        <div className="study-print"><Engraving instrument="quill" /></div>
         <h2 className="notes-welcome-title">写下你的第一篇笔记</h2>
         <p className="notes-welcome-desc">
-          用 Markdown 和 LaTeX 记录公式与推导，或从 {chapterCount || 30} 章讲义中挑一章开始读。
+          写下推导，或用「实验记录」「错题订正」模板整理思路。
+          {chapterCount > 0 && `也可以从 ${chapterCount} 章讲义中挑一章开始读。`}
         </p>
         <div className="notes-welcome-actions">
           <TactileButton
@@ -1149,8 +1166,9 @@ function WelcomeFolio({
             size="md"
             iconLeft={<BookOpenText size={15} />}
             onClick={onBrowseHandbooks}
+            disabled={loading}
           >
-            翻阅精读讲义
+            {loading ? '正在读取目录…' : chapterCount ? '翻阅精读讲义' : '查看课本与章节'}
           </TactileButton>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { FolioFigure } from '../design/FolioFigure'
 import { useBlocker } from 'react-router-dom'
 import { ArrowLeft, Eye, Pencil, Plus, Save, Send, Trash2, Undo2, X } from 'lucide-react'
 import { api, errorMessage, getActiveBaseUrl } from '../api'
@@ -30,7 +31,7 @@ const CHOICE_OPTIONS = [
   { value: 'D', label: 'D' },
 ] as const
 
-function Preview({ question: q }: { question: Required<QuestionCreate> | Question }) {
+function Preview({ question: q, hideAnswers = false }: { question: Required<QuestionCreate> | Question; hideAnswers?: boolean }) {
   return (
     <div className="space-y-4 min-w-0">
       <div className="stem">
@@ -40,7 +41,7 @@ function Preview({ question: q }: { question: Required<QuestionCreate> | Questio
         <div className="tw-mcq-grid">
           {q.options.map((text, i) => {
             const letter = 'ABCD'[i] ?? String(i + 1)
-            const isAnswer = letter === q.answer
+            const isAnswer = !hideAnswers && letter === q.answer
             return (
               <div
                 key={i}
@@ -60,11 +61,11 @@ function Preview({ question: q }: { question: Required<QuestionCreate> | Questio
           })}
         </div>
       )}
-      <div className="leading-7 text-[13.5px]">
+      {!hideAnswers && <div className="leading-7 text-[13.5px]">
         <strong className="mr-3 text-[var(--emerald)]">参考答案</strong>
         <MathText text={q.answer || '—'} />
-      </div>
-      {q.q_type === 'short' && !!q.rubric.length && (
+      </div>}
+      {!hideAnswers && q.q_type === 'short' && !!q.rubric.length && (
         <div className="teacher-inset space-y-2">
           <div className="text-caption font-semibold muted">评分采分点</div>
           {q.rubric.map((s, i) => (
@@ -80,7 +81,7 @@ function Preview({ question: q }: { question: Required<QuestionCreate> | Questio
           ))}
         </div>
       )}
-      {q.explanation && (
+      {!hideAnswers && q.explanation && (
         <div className="text-[13.5px] leading-7 text-[var(--ink-2)]">
           <strong className="mr-3 text-[var(--ink)]">解析</strong>
           <MathText text={q.explanation} />
@@ -382,7 +383,11 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
   const [subject, setSubject] = useState(saved?.subject ?? quiz.subject)
   const [province, setProvince] = useState(saved?.province ?? quiz.province_code)
   const [questions, setQuestions] = useState(quiz.questions)
+  const [hideAnswers, setHideAnswers] = useState(false)
   const [editing, setEditing] = useState<number | 'new' | undefined>(saved?.editing)
+  useEffect(() => {
+    if (editing === 'new') document.getElementById('tw-new-question')?.scrollIntoView({ block: 'start' })
+  }, [editing])
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const { busy, error, run } = useAction()
 
@@ -509,12 +514,13 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
   const colliding = editing !== undefined || busy || deletingId !== null
 
   return (
-    <div className="tw-page">
+    <div className="tw-page tw-folio tw-editor">
       {hasDraft && <p role="status" className="tw-callout text-sm">
         {storageError ? '浏览器无法暂存草稿，请在离开前保存。' :
           (saved ? '已恢复本标签页的草稿。请检查并保存。' : '改动暂存在本标签页，请在关闭前保存。')}
       </p>}
       <header className="tw-masthead">
+        <FolioFigure instrument="quill" />
         <div className="tw-masthead__copy">
           <div className="tw-masthead__kicker">
             <span className="orrery-section-num">试卷编校</span>
@@ -597,6 +603,10 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
             <h2 className="tw-section-head__title">试题明细</h2>
             <span className="text-caption muted orrery-tabular">({questions.length})</span>
           </div>
+          {questions.length > 0 && <button className="tw-text-link" type="button"
+            aria-pressed={hideAnswers} disabled={colliding} onClick={() => setHideAnswers(!hideAnswers)}>
+            {hideAnswers ? '显示答案与解析' : '隐藏答案与解析'}
+          </button>}
           {questions.length > 0 && editing !== 'new' && (
             <TactileButton
               variant="outline"
@@ -610,8 +620,18 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
           )}
         </div>
 
+        {questions.length > 1 && <nav aria-label="试卷题号索引" className="tw-folio-index" id="tw-question-index" tabIndex={-1}>
+          {questions.map((q, i) => <button type="button" key={q.id}
+            aria-label={`跳至第 ${i + 1} 题，${q.knowledge_point}，${q.max_score} 分`}
+            title={q.knowledge_point} data-editing={editing === q.id}
+            onClick={() => {
+              const el = document.getElementById('tw-question-' + q.id)
+              el?.focus({ preventScroll: true })
+              el?.scrollIntoView({ block: 'start' })
+            }}>{String(i + 1).padStart(2, '0')}</button>)}
+        </nav>}
         {questions.map((q, i) => (
-          <article key={q.id} className="tw-question-card">
+          <article key={q.id} className="tw-question-card" id={'tw-question-' + q.id} tabIndex={-1}>
             <div className="tw-question-card__head">
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                 <span className="tw-question-card__index">
@@ -625,11 +645,14 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
               </div>
               {editing !== q.id && (
                 <div className="teacher-actions">
+                  {questions.length > 1 && <button type="button" className="tw-text-link"
+                    onClick={() => document.getElementById('tw-question-index')?.focus()}>题号索引 ↑</button>}
                   <TactileButton
                     variant="ghost"
                     size="xs"
-                    disabled={colliding}
+                    disabled={colliding || hideAnswers}
                     iconLeft={<Pencil size={13} />}
+                    title={hideAnswers ? '显示答案与解析后可编辑' : '编辑题目'}
                     onClick={() => setEditing(q.id)}
                   >
                     编辑
@@ -657,14 +680,14 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
                   draft={fields} change={setFields} cancel={() => void cancelQuestion()}
                 />
               ) : (
-                <Preview question={q} />
+                <Preview question={q} hideAnswers={hideAnswers} />
               )}
             </div>
           </article>
         ))}
 
         {editing === 'new' ? (
-          <section className="tw-question-card">
+          <section className="tw-question-card" id="tw-new-question">
             <div className="tw-question-card__head">
               <div className="flex items-center gap-2">
                 <span className="tw-question-card__index">

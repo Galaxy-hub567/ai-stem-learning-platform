@@ -179,7 +179,7 @@ export default function GalleryPage() {
     setCardBusy(key, true)
     try {
       const { data } = await api.post<{ session_id: number }>(`/api/shares/${card.slug}/fork`)
-      notify(`已复刻「${plainMathLabel(card.title)}」到你的书房讲堂`)
+      notify(`已将「${plainMathLabel(card.title)}」加入课堂`)
       navigate(`/learn/${data.session_id}`)
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -205,7 +205,7 @@ export default function GalleryPage() {
 
   function openAssignModal(card: GalleryCard) {
     setAssignCard(card)
-    setAssignInstructions('请先拖动实验参数观察临界变化，再复刻进自己的书房完成推导记录。')
+    setAssignInstructions('请先调整实验参数，观察临界变化，再加入课堂记录推导过程。')
     const firstId = classrooms.data?.[0]?.id
     setTargetClassroomId(firstId ? String(firstId) : '')
   }
@@ -336,7 +336,7 @@ export default function GalleryPage() {
                 value={sort}
                 options={[
                   { value: 'featured', label: '精选排序' },
-                  { value: 'popular', label: '复刻热度' },
+                  { value: 'popular', label: '加入次数' },
                   { value: 'newest', label: '最新发布' },
                 ]}
                 onChange={(key) => updateParam((next) => {
@@ -355,7 +355,7 @@ export default function GalleryPage() {
       {!gallery.loading && gallery.data && items.length === 0 && (
         <Empty
           motif="lens" title="没有匹配的实验"
-          description="试试放宽学科筛选或更换检索词，也可以在书房中推演新的交互实验并分享到这里。"
+          description="试试放宽学科筛选或更换检索词，也可以从课堂分享新的实验。"
         />
       )}
 
@@ -430,7 +430,7 @@ export default function GalleryPage() {
                           <Eye size={11.5} />
                           {card.view_count}
                         </span>
-                        <span className="inline-flex items-center gap-1" title="复刻次数">
+                        <span className="inline-flex items-center gap-1" title="加入课堂次数">
                           <GitFork size={11.5} />
                           {card.fork_count}
                         </span>

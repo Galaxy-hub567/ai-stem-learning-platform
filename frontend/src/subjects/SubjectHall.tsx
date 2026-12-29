@@ -5,6 +5,7 @@ import { api, errorMessage } from '../api'
 import ChemistryScene, { type ChemistrySceneSpec, type ChemistryVerificationBadge } from '../ChemistryScene'
 import PhysicsScene, { type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
 import StemScene, { type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
+import { FolioFigure } from '../design/FolioFigure'
 import { SegmentedControl, TactileButton } from '../design'
 import { getDroppedImageFile, getPastedImageFile, readImageFileAsDataUrl } from '../imagePaste'
 import ModelSwitcher from '../ModelSwitcher'
@@ -300,17 +301,13 @@ function Laboratory({ subject }: { subject: SubjectKey }) {
     setProgress('')
   }
 
-  async function run(kind: Task, example?: string) {
-    const text = (example ?? prompt).trim()
-    const screenshot = example ? undefined : image || undefined
+  async function run(kind: Task) {
+    const text = prompt.trim()
+    const screenshot = image || undefined
     if (busy || request.current || (text.length < 2 && !screenshot)) return
     if (kind === 'lesson' && text.length > 2000) {
       setError('讲堂题干最多可带入 2000 字，请精简文字或上传题图。')
       return
-    }
-    if (example) {
-      setPrompt(example)
-      setImage('')
     }
     const controller = new AbortController()
     request.current = controller
@@ -371,7 +368,7 @@ function Laboratory({ subject }: { subject: SubjectKey }) {
   }
 
   return (
-    <div className="mx-auto max-w-6xl min-w-0 space-y-4">
+    <div className="folio-lab mx-auto max-w-6xl min-w-0 space-y-4">
       <header className="row justify-between">
         <nav className="row text-[13px] muted" aria-label="面包屑">
           <Link to="/explore" className="hover:underline">探索</Link>
@@ -404,7 +401,8 @@ function Laboratory({ subject }: { subject: SubjectKey }) {
           }
         }}
       >
-        <div className="row justify-between">
+        <div className="folio-heading">
+          <FolioFigure instrument={subject === 'chemistry' ? 'flask' : subject === 'physics' ? 'quadrant' : 'compass'} />
           <div className="flex-[1_1_17rem] min-w-0 [overflow-wrap:anywhere]">
             <h1 className="m-0"><MathText text={output?.artifact.title || preset.title} /></h1>
             <p className="mt-1 line-clamp-2 text-[13.5px] text-[var(--ink-2)] [overflow-wrap:anywhere]">
@@ -454,13 +452,19 @@ function Laboratory({ subject }: { subject: SubjectKey }) {
             <TactileButton size="sm" variant="outline" disabled={!canRun} onClick={() => void run('video')}
               iconLeft={<Video size={14} />}>生成讲解动画</TactileButton>
             <TactileButton size="sm" variant="ghost" disabled={!canRun} onClick={() => void run('lesson')}
-              iconRight={<ArrowRight size={14} />}>进入递进讲堂</TactileButton>
+              iconRight={<ArrowRight size={14} />}>进入课堂</TactileButton>
             {open && <div className="ml-auto"><ModelSwitcher align="down" compact /></div>}
           </div>
           <div className="row text-caption muted">
-            <span>试一道例题</span>
+            <span>{prompt.trim() ? "追加例题" : "填入例题"}</span>
             {meta.examples.map((ex) => (
-              <button key={ex.label} disabled={busy} className="link text-caption" onClick={() => void run('sim', ex.prompt)}>
+              <button key={ex.label} disabled={busy} className="link text-caption" onClick={() => {
+                const next = [prompt.trimEnd(), ex.prompt].filter(Boolean).join('\n')
+                if (next.length > 4000) { setError('追加后超过 4000 字，请先精简题目。'); return }
+                setPrompt(next)
+                setError('')
+                document.querySelector<HTMLTextAreaElement>('#lab-question textarea')?.focus()
+              }}>
                 {ex.label}
               </button>
             ))}
@@ -473,6 +477,7 @@ function Laboratory({ subject }: { subject: SubjectKey }) {
           </div>
         )}
         <ErrorNotice error={error} />
+        {error && !busy && <button className="link text-sm" onClick={()=>setOpen(true)}>检查题目和模型设置</button>}
       </section>
 
       {(outputs.sim || outputs.video) && (

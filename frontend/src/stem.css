@@ -370,7 +370,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   Compact Single-Row Live Telemetry Strip (Narrow Mode, ~40px)
+   Compact live readings on narrow screens
    Updates on the exact same frame as slider drag with immediate baseline delta.
    -------------------------------------------------------------------------- */
 .orrery-telemetry-strip {
@@ -421,6 +421,17 @@
   text-overflow: ellipsis;
 }
 
+/* Never crop significant digits or the sign of a coordinate. */
+.orrery-telemetry-strip :is(.orrery-telemetry-cell__val,.orrery-telemetry-cell__label) {
+  flex-wrap:wrap;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  overflow:visible;
+}
+@media(max-width:500px) {
+  .orrery-telemetry-strip { grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr)); }
+  .orrery-telemetry-strip .orrery-telemetry-cell:last-child:nth-child(odd) { grid-column:1 / -1; border-top:1px solid var(--line); }
+}
 .orrery-telemetry-cell__val--changed {
   color: var(--vermilion);
 }

@@ -46,6 +46,7 @@ import type {
   TextbookLectureMessageOut,
 } from './types'
 import { streamLecture } from './lecture'
+import { FolioFigure } from './design/FolioFigure'
 import './textbooks.css'
 
 type Subject = NonNullable<TextbookImportTextRequest['subject']>
@@ -335,28 +336,20 @@ function lastRead(userId: string, baseUrl: string = getActiveBaseUrl()): Reading
   }
 }
 
-function ShelfBook({ book, read }: { book: Book; read: (book: Book, index?: number) => void }) {
-  const [preview, setPreview] = useState<'closed' | 'peek' | 'open'>('closed')
+function ShelfBook({ book, read, number }: { number: number; book: Book; read: (book: Book, index?: number) => void }) {
+  const [preview, setPreview] = useState<'closed' | 'open'>('closed')
   const [requested, setRequested] = useState(false)
   const contents = useLoad(async () => {
     if (!requested) return
     const { data } = await api.get<Detail>(root + '/' + book.id)
     return data.chapters.map(({ index, title }) => ({ index, title }))
   }, [book.id, requested])
-  function reveal() {
-    setRequested(true)
-    setPreview((current) => current === 'open' ? current : 'peek')
-  }
   const builtIn = book.source_origin.includes('内置')
   const title = builtIn ? book.title.replace(/^.*? · /, '').replace(/全本精讲（.*）$/, '') : book.title
   const topics = builtIn ? book.title.match(/全本精讲（(.*)）$/)?.[1] : undefined
   return (
     <article
       className={'shelf-book shelf-book--' + book.subject}
-      onPointerEnter={(event) => { if (event.pointerType === 'mouse') reveal() }}
-      onPointerLeave={(event) => {
-        if (event.pointerType === 'mouse' && !event.currentTarget.contains(document.activeElement)) setPreview('closed')
-      }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setPreview('closed') }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -365,8 +358,10 @@ function ShelfBook({ book, read }: { book: Book; read: (book: Book, index?: numb
         }
       }}
     >
-      <button className="shelf-cover" onFocus={reveal} onClick={() => read(book)} title={book.title}>
+      <button className="shelf-cover" onClick={() => read(book)} title={book.title}>
+        <FolioFigure instrument={book.subject === 'math' ? 'compass' : book.subject === 'chemistry' ? 'flask' : 'quadrant'}/>
         <span className="shelf-byline">
+          <span>fig. {String(number).padStart(2,'0')}</span>
           {subjects[book.subject]} · {builtIn ? book.title.split(' · ')[0] : book.is_public ? '教师共享' : '我的课本'}
           <BookOpenText size={17} />
         </span>
@@ -406,6 +401,7 @@ export default function TextbookStudio() {
   const subject = useInitialSubject()
   const id = Number(params.get('book'))
   const [show, open] = useState(false)
+  const [search, setSearch] = useState('')
   const books = useLoad(
     async () =>
       id > 0 ? undefined : (await api.get<Book[]>(root, { params: { subject: subject || undefined } })).data,
@@ -423,6 +419,8 @@ export default function TextbookStudio() {
     return <Reader key={`${canonicalServerKey(activeBaseUrl)}:${user.id}:${id}`} id={id} back={() => set(shelf)} />
   }
 
+  const matching = books.data?.filter(b => [b.title,b.grade_hint,subjects[b.subject],b.source_origin]
+    .join(' ').toLowerCase().includes(search.trim().toLowerCase()))
   const place = lastRead(user.id, activeBaseUrl)
   const recent = place && books.data?.find((b) => b.id === place.bookId && place.index < b.chapter_count)
   return (
@@ -432,7 +430,8 @@ export default function TextbookStudio() {
         <span aria-hidden="true">/</span>
         <span aria-current="page">选课本与章节</span>
       </nav>
-      <header className="row justify-between">
+      <header className="folio-heading">
+        <FolioFigure instrument="books" />
         <h1>我的书架</h1>
         <TactileButton variant="outline" iconLeft={<Plus size={15} />} onClick={() => open(true)}>
           导入课本
@@ -454,15 +453,23 @@ export default function TextbookStudio() {
           value={subject || 'all'}
           onChange={(value) => set(value === 'all' ? {} : { subject: value })}
         />
-        {books.data && <span className="muted text-sm">共 {books.data.length} 册</span>}
+        <div className="folio-search">
+          <input className="field" type="search" aria-label="搜索书架" placeholder="书名、年级或来源" value={search} onChange={e=>setSearch(e.target.value)}/>
+          <span role="status">{matching?.length ?? 0} 册</span>
+        </div>
       </div>
       <ErrorNotice error={books.error} retry={books.reload} />
       {books.loading && <Loading />}
-      {books.data?.length === 0 && (
-        <Empty title="这个学科还没有课本" description="导入课本后，系统会自动划分章节。" />
-      )}
+      {!books.loading && !books.error && matching?.length === 0 && <section className="folio-blank">
+        <Empty motif={search ? 'lens' : 'ruler'} title={search ? '没有匹配的课本' : subject ? '这门学科还没有课本' : '书架上还没有课本'}
+          description={search ? '试试更短的书名，或查看所有学科。' : '导入电子课本后，就可以按章节阅读、提问和整理笔记。'} />
+        <div className="folio-empty-action">
+          {(subject || search) && <button onClick={() => {setSearch(''); set({})}}>清除筛选</button>}
+          <Link to={user.role === 'teacher' ? '/teacher/resources' : '/knowledge'}>浏览教学资源 <ArrowRight size={16}/></Link>
+        </div>
+      </section>}
       <div className="textbook-shelf">
-        {books.data?.map((book) => <ShelfBook key={book.id} book={book} read={read} />)}
+        {matching?.map((book,i) => <ShelfBook number={i+1} key={book.id} book={book} read={read} />)}
       </div>
       {show && <ImportBook subject={subject} close={() => open(false)} done={read} />}
     </div>
@@ -481,6 +488,7 @@ function Reader({ id, back }: { id: number; back: () => void }) {
   const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia('(max-width: 820px)').matches)
   const [sourceOpen, setSourceOpen] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
+  const [chapterQuery, setChapterQuery] = useState('')
   const [showImportBook, setShowImportBook] = useState(false)
 
   const report = analysis ?? b?.analysis
@@ -566,6 +574,8 @@ function Reader({ id, back }: { id: number; back: () => void }) {
     )
   }
   if (!b) return null
+  const matches = b.chapters.filter(c => [String(c.index+1).padStart(2,'0'),c.title]
+    .join(' ').toLowerCase().includes(chapterQuery.trim().toLowerCase()))
 
   return (
     <div className={'gpt-studio' + (fullscreen ? ' is-fullscreen' : '')}>
@@ -613,9 +623,13 @@ function Reader({ id, back }: { id: number; back: () => void }) {
             </Link>
           </div>
 
-          <div className="gpt-chapter-heading">章节目录</div>
+          <div className="gpt-chapter-heading">章节目录 · {matches.length}
+            <input type="search" className="field" placeholder="查找章节名或序号" aria-label="搜索章节" value={chapterQuery}
+              onChange={e => setChapterQuery(e.target.value)} />
+          </div>
           <nav className="gpt-chapter-list">
-            {b.chapters.map((c) => {
+            {!matches.length && <div className="folio-status">没有匹配章节<button onClick={()=>setChapterQuery('')}>清除搜索</button></div>}
+            {matches.map((c) => {
               const active = !analyzing && chapter?.index === c.index
               return (
                 <button

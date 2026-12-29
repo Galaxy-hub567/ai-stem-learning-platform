@@ -58,7 +58,6 @@ import {
   SPRING_POPOVER,
   SPRING_TACTILE,
   ScholarCitation,
-  SpatialDrawer,
   TAP_PRESS,
   TactileButton,
   useTactileFeedback,
@@ -80,7 +79,7 @@ import ChemistryScene, {
 import DrawingPadModal from '../DrawingPadModal'
 import PhysicsScene, { type PhysicsSceneLiveState, type PhysicsSceneSpec, type PhysicsVerificationBadge } from '../PhysicsScene'
 import StemScene, { type StemSceneLiveState, type StemSceneSpec, type StemVerificationBadge } from '../StemScene'
-import { Empty, ErrorNotice, Loading, MathText, plainMathLabel, useLoad, useWorkspace } from '../ui'
+import { ErrorNotice, Loading, MathText, plainMathLabel, useLoad, useWorkspace } from '../ui'
 import { isUnconfiguredModelTurn } from '../taskStatus'
 import { openingState, openingVaultChoice } from './openingRecovery'
 import TodayPrescriptionStrip from '../personal/TodayPrescriptionStrip'
@@ -1467,7 +1466,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
     new URLSearchParams(location.search).get('plan_item')?.trim() ||
     navState?.planItemId ||
     ''
-  const { notify, settings } = useWorkspace()
+  const { notify, settings, history } = useWorkspace()
   const feedback = useTactileFeedback()
   const isDesktop = useMinWidth(900)
   const placeholder = useComposerPlaceholder()
@@ -1483,10 +1482,6 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
 
   const [session, setSession] = useState<SessionDetail | null>(null)
   const opening = session && openingState(session)
-  const [recentSessions, setRecentSessions] = useState<
-    { id: number; title: string; subject: string }[]
-  >([])
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -1578,20 +1573,6 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
     }
   }, [data])
 
-  // Load recent study sessions when history drawer opens
-  useEffect(() => {
-    if (!historyOpen) return
-    let live = true
-    api
-      .get<{ id: number; title: string; subject: string }[]>('/api/harness/sessions')
-      .then((res) => {
-        if (live && Array.isArray(res.data)) setRecentSessions(res.data.slice(0, 16))
-      })
-      .catch(() => {})
-    return () => {
-      live = false
-    }
-  }, [historyOpen])
 
   // Wait for a drag to finish. A viewport change must never select a new turn.
   useLayoutEffect(() => {
@@ -2569,7 +2550,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
             className="learn-top-btn"
             onClick={() => {
               feedback.thunk()
-              setHistoryOpen(true)
+              history?.open()
             }}
             aria-label="打开最近学习记录"
             title="打开最近学习记录"
@@ -2822,40 +2803,6 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
         onConfirm={removeSession}
       />
 
-      {/* Recent Study Sessions Drawer */}
-      <SpatialDrawer
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        direction="left"
-        title="最近学习记录"
-      >
-        {recentSessions.length === 0 ? (
-          <Empty title="暂无更多记录" description="提问后会自动保存在这里。" />
-        ) : (
-          <div className="orrery-session-list">
-            {recentSessions.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className={'orrery-session-row' + (s.id === sessionId ? ' is-active' : '')}
-                onClick={() => {
-                  feedback.click()
-                  setHistoryOpen(false)
-                  navigate(`/learn/${s.id}`)
-                }}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <BookOpen size={14} className="text-[var(--muted)] shrink-0" />
-                  <span className="truncate text-[14px]">
-                    <MathText text={s.title} />
-                  </span>
-                </div>
-                <span className="badge shrink-0">{subCn[s.subject as Subject] || s.subject}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </SpatialDrawer>
 
       {chatSketchOpen && (
         <DrawingPadModal
