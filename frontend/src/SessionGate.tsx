@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useTactileFeedback } from './design/feedback'
@@ -206,9 +206,15 @@ function useSession({ id, initialUserData, switchUser }: SessionProps) {
   const [failure, setFailure] = useState('')
   const [attempt, retry] = useState(0)
   const [panel, settings] = useState<'model' | 'province' | 'tasks' | 'server' | null>(null)
-  const [theme, setTheme] = useState<ThemeWorld>(() =>
-    normalizeTheme(document.documentElement.dataset.theme),
-  )
+  // Keep the public cover and the signed-in reading surface independent.
+  const themeKey = signedIn ? 'study.workspace.theme' : 'study.theme'
+  const [theme, setTheme] = useState<ThemeWorld>(() => {
+    try {
+      const saved = localStorage.getItem(themeKey)
+      if (saved) return normalizeTheme(saved)
+    } catch { /* Storage is optional. */ }
+    return signedIn ? 'night-lamp' : 'paper'
+  })
   const feedback = useTactileFeedback()
   const navigate = useNavigate()
   const isNightLamp = theme === 'night-lamp'
@@ -287,17 +293,17 @@ function useSession({ id, initialUserData, switchUser }: SessionProps) {
   }, [attempt])
 
   // Sync theme to documentElement + theme-color meta + storage
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', theme === 'night-lamp' ? '#0d0c0c' : '#ffffff')
     try {
-      localStorage.setItem('study.theme', theme)
+      localStorage.setItem(themeKey, theme)
     } catch {
       /* ignore */
     }
-  }, [theme])
+  }, [theme, themeKey])
 
   const reload = () => {
     if (!provinces.length) setHealth('loading')

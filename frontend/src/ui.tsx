@@ -16,11 +16,20 @@ import type { AsyncTaskOut, UserOut, ProvinceOut } from './types'
 import { MathText, plainMathLabel } from './MathText'
 export { MathText, plainMathLabel }
 
+export interface QuestionDraft {
+  topic: string
+  subject: 'math' | 'physics' | 'chemistry'
+  image: string | null
+  skipProbe: boolean
+}
+
 export interface Workspace {
+  questionDraft?: { current: QuestionDraft | null }
   user: UserOut
   provinces: ProvinceOut[]
   navigate: (path: string) => void
   notify: (message: string, tone?: 'ok' | 'error') => void
+  history?: { sessions: { id: number; title: string; subject: string }[]; open: () => void }
   offline: boolean
   settings: (kind: 'province' | 'model' | 'tasks' | 'server') => void
 }

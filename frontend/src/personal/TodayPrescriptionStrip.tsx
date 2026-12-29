@@ -286,23 +286,7 @@ export default function TodayPrescriptionStrip({
 
   if (!plan) return null
 
-  // Zero-Fake-Data Honesty Rule: no real history and no items -> single quiet 1-line archival note
-  if (!plan.has_real_history && visibleItems.length === 0) {
-    return (
-      <section
-        className={['learn-rx-empty', className].filter(Boolean).join(' ')}
-        aria-label="今天复习什么"
-      >
-        <p className="learn-rx-empty__text">
-          完成首次提问、错题重做或导入资料后，这里会自动安排今天要复习的内容
-        </p>
-        <Link to="/me/vault" className="learn-rx-empty__link">
-          <span>前往个人资料库</span>
-          <ArrowUpRight size={13} />
-        </Link>
-      </section>
-    )
-  }
+  if (!plan.has_real_history && visibleItems.length === 0) return null
 
   // Real history exists, but all items for today were completed/deferred/dismissed
   if (visibleItems.length === 0) {

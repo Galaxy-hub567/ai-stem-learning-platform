@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+import { AtlasCard } from '../design/Engraving'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
@@ -9,15 +11,12 @@ import {
   FilePenLine,
   FileSpreadsheet,
   Files,
-  Globe2,
   ListChecks,
-  Map as MapIcon,
   NotebookPen,
   PenLine,
   Plus,
   RotateCcw,
   Settings2,
-  Users,
 } from 'lucide-react'
 import { api, canonicalServerKey, errorMessage, getActiveBaseUrl } from '../api'
 import { loadQuizRecovery } from './quizRecovery'
@@ -37,7 +36,7 @@ type TeacherStats = {
   total_quizzes: number
   published_quizzes: number
   pending_short_review_count: number
-  high_error_knowledge_points: { knowledge_point: string; error_rate: number; wrong: number; total: number }[]
+  high_error_knowledge_points: { subject?: string; knowledge_point: string; error_rate: number; wrong: number; total: number }[]
   quiz_summaries: {
     quiz_id: number
     title: string
@@ -97,6 +96,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (activeTasks.length > 0) {
       hadActiveTasksRef.current = true
+      if (aux.loading) return
       const timer = window.setTimeout(() => aux.reload(), 4000)
       return () => window.clearTimeout(timer)
     }
@@ -104,7 +104,7 @@ export default function Dashboard() {
       hadActiveTasksRef.current = false
       reload()
     }
-  }, [activeTasks.length, aux.reload, reload])
+  }, [activeTasks.length, aux.loading, aux.reload, reload])
 
   async function handleCancelTask(taskId: string) {
     setCancellingTaskId(taskId)
@@ -265,7 +265,22 @@ export default function Dashboard() {
               </button>
             </section>
 
-            {/* Primary Action Queue + Quick Workspace Jumps */}
+            <section className="atlas-grid teacher-atlas" aria-label="教学工作">
+              <AtlasCard instrument="books" caption="fig. 01 · 班级" action="管理" title="班级与邀请码"
+                description={classrooms.length ? `${classrooms.length} 个班级 · ${totalStudents} 名学生` : '邀请学生加入，分发学习任务。'}
+                onClick={() => navigate('/teacher/classes')} />
+              <AtlasCard instrument="quill" caption="fig. 02 · 备课" action="编写" title="试卷工坊"
+                description={draftQuizzes.length ? `${draftQuizzes.length} 份草稿待编辑或发布` : '导入试卷，或用自己的讲义出题。'}
+                onClick={() => navigate('/teacher/studio')} />
+              <AtlasCard instrument="lens" caption="fig. 03 · 批改" action="核分" title="答卷复核"
+                description={pendingShort ? `还有 ${pendingShort} 道简答题待复核` : '核对学生作答，逐题评分和点评。'}
+                onClick={() => navigate('/teacher/review')} />
+            </section>
+            <nav aria-label="备课资料" className="atlas-secondary">
+              <Link to="/teacher/resources">课本与资源</Link>
+              <Link to="/teacher/provinces">全国考情库</Link>
+              <Link to="/explore">实验展馆</Link>
+            </nav>
             <div className="tw-dash-grid">
               {/* Left Column: Action Queue */}
               <section className="tw-panel">
@@ -517,116 +532,6 @@ export default function Dashboard() {
 
               {/* Right Column: Quick Workspace Jumps + High-Error Knowledge Points */}
               <div className="flex flex-col gap-4 min-w-0">
-                <section className="tw-panel">
-                  <div className="tw-panel__header">
-                    <div className="tw-section-head__title-row">
-                      <h2 className="tw-section-head__title">常用工具</h2>
-                    </div>
-                  </div>
-                  <div className="tw-jump-list">
-                    <button
-                      type="button"
-                      className="tw-jump-item"
-                      onClick={() => navigate('/teacher/classes')}
-                    >
-                      <span className="tw-jump-item__left">
-                        <Users size={15} className="tw-jump-item__icon" />
-                        <span className="min-w-0">
-                          <span className="tw-jump-item__title block">班级管理与邀请码</span>
-                          <span className="tw-jump-item__sub block">
-                            {classrooms.length > 0
-                              ? `${classrooms.length} 个班级 · ${totalStudents} 名学生`
-                              : '邀请学生加入，查看学习进度'}
-                          </span>
-                        </span>
-                      </span>
-                      <span className="tw-jump-item__right">
-                        <ArrowUpRight size={14} />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="tw-jump-item"
-                      onClick={() => navigate('/teacher/studio')}
-                    >
-                      <span className="tw-jump-item__left">
-                        <PenLine size={15} className="tw-jump-item__icon" />
-                        <span className="min-w-0">
-                          <span className="tw-jump-item__title block">试卷工坊</span>
-                          <span className="tw-jump-item__sub block">
-                            出题、导入或编辑试卷
-                          </span>
-                        </span>
-                      </span>
-                      <span className="tw-jump-item__right">
-                        <span>{data.total_quizzes} 卷</span>
-                        <ArrowUpRight size={14} />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="tw-jump-item"
-                      onClick={() => navigate('/teacher/review')}
-                    >
-                      <span className="tw-jump-item__left">
-                        <FileCheck2 size={15} className="tw-jump-item__icon" />
-                        <span className="min-w-0">
-                          <span className="tw-jump-item__title block">答卷复核</span>
-                          <span className="tw-jump-item__sub block">
-                            对照原卷逐题核分，添加评语
-                          </span>
-                        </span>
-                      </span>
-                      <span className="tw-jump-item__right">
-                        {pendingShort > 0 && (
-                          <span className="text-[var(--vermilion)] font-medium">{pendingShort} 待核</span>
-                        )}
-                        <ArrowUpRight size={14} />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="tw-jump-item"
-                      onClick={() => navigate('/teacher/resources')}
-                    >
-                      <span className="tw-jump-item__left">
-                        <Globe2 size={15} className="tw-jump-item__icon" />
-                        <span className="min-w-0">
-                          <span className="tw-jump-item__title block">课本与资源</span>
-                          <span className="tw-jump-item__sub block">
-                            收藏网页，整理课本与专题讲义
-                          </span>
-                        </span>
-                      </span>
-                      <span className="tw-jump-item__right">
-                        <ArrowUpRight size={14} />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="tw-jump-item"
-                      onClick={() => navigate('/teacher/provinces')}
-                    >
-                      <span className="tw-jump-item__left">
-                        <MapIcon size={15} className="tw-jump-item__icon" />
-                        <span className="min-w-0">
-                          <span className="tw-jump-item__title block">全国 31 省市考情库</span>
-                          <span className="tw-jump-item__sub block">
-                            新课标 I / II 卷与自主命题风格对照
-                          </span>
-                        </span>
-                      </span>
-                      <span className="tw-jump-item__right">
-                        <ArrowUpRight size={14} />
-                      </span>
-                    </button>
-                  </div>
-                </section>
-
                 {/* High-error Knowledge Points */}
                 <section className="tw-panel">
                   <div className="tw-panel__header">
@@ -668,7 +573,7 @@ export default function Dashboard() {
                                 : 'emerald'
                           return (
                             <div
-                              key={item.knowledge_point + idx}
+                              key={item.subject + item.knowledge_point + idx}
                               className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-[13px]"
                             >
                               <div className="min-w-0 flex-1">
@@ -676,7 +581,7 @@ export default function Dashboard() {
                                   <MathText text={item.knowledge_point} />
                                 </div>
                                 <div className="text-caption muted orrery-tabular">
-                                  错 {item.wrong} / 共 {item.total} 题次
+                                  {item.subject && <SubjectTag subject={item.subject} />} 错 {item.wrong} / 共 {item.total} 题次
                                 </div>
                               </div>
                               <div className="tw-meter shrink-0">
@@ -690,6 +595,13 @@ export default function Dashboard() {
                                   {item.error_rate}%
                                 </span>
                               </div>
+                              {item.subject && item.wrong > 0 && (
+                                <Link className="drill-link" aria-label={'针对' + item.knowledge_point + '出题'}
+                                  to={'/teacher/studio?create=ai&subject=' + encodeURIComponent(item.subject)}
+                                  state={{ drill: item.knowledge_point, teacher: user.id, server: canonicalServerKey(getActiveBaseUrl()) }}>
+                                  出题 <ArrowUpRight size={13}/>
+                                </Link>
+                              )}
                             </div>
                           )
                         })}

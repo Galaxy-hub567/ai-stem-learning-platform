@@ -1,4 +1,4 @@
-import { SubjectPrint } from '../design/OrreryPlate'
+import LearningAtlas from './LearningAtlas'
 import {
   useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState,
   useSyncExternalStore, type Ref,
@@ -24,7 +24,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Circle,
-  Compass,
   ExternalLink,
   FileUp,
   Film,
@@ -292,39 +291,6 @@ const subjectTabs: ReadonlyArray<FolioTabItem<Subject>> = [
   { id: 'physics', label: '物理' },
   { id: 'math', label: '数学' },
   { id: 'chemistry', label: '化学' },
-]
-
-interface EditorialSpecimen {
-  id: string
-  subject: Subject
-  title: string
-  preview: string
-  prompt: string
-}
-
-const curatedSpecimens: EditorialSpecimen[] = [
-  {
-    id: 'specimen-physics',
-    subject: 'physics',
-    title: '带电粒子为什么会偏转？',
-    preview: '先看粒子在电场里的运动，再算它进入磁场后的轨道半径。',
-    prompt:
-      '带电粒子以初速度 v0=5m/s 垂直进入匀强电场 E=2N/C 再进入匀强磁场 B=1.2T 的组合场运动',
-  },
-  {
-    id: 'specimen-math',
-    subject: 'math',
-    title: '参数如何影响函数的零点？',
-    preview: '观察 f(x) = a·eˣ − x² 的极值，判断图像与横轴的交点个数。',
-    prompt: '含参函数 f(x)=a·e^x - x^2 的单调性、极值与零点个数讨论',
-  },
-  {
-    id: 'specimen-chemistry',
-    subject: 'chemistry',
-    title: '怎样提高氨的平衡产率？',
-    preview: '比较温度、压强和催化剂对反应的影响。',
-    prompt: '可逆反应速率变化、化学平衡建立与温度压强扰动图像',
-  },
 ]
 
 function subscribeViewport(sync: () => void) {
@@ -934,16 +900,26 @@ function FocusedLauncher({
 }) {
   const placeholder = useComposerPlaceholder()
   const navigate = useNavigate()
-  const { notify } = useWorkspace()
+  const promptRef = useRef<HTMLTextAreaElement>(null)
+  const { notify, history, questionDraft } = useWorkspace()
+  const { search } = useLocation()
+  // A lesson opened from a study plan or vault has its own source and question.
+  const draft = !search ? questionDraft : undefined
+  const [restored, setRestored] = useState(() => draft?.current ?? null)
   const feedback = useTactileFeedback()
   const vault = usePersonalVaultControl()
-  const [subject, setSubject] = useState<Subject>(initialSubject)
-  const [topic, setTopic] = useState(initialTopic)
-  const [pastedImg, setPastedImg] = useState<string | null>(null)
+  const [subject, setSubject] = useState<Subject>(restored?.subject ?? initialSubject)
+  const [topic, setTopic] = useState(restored?.topic ?? initialTopic)
+  const [pastedImg, setPastedImg] = useState<string | null>(restored?.image ?? null)
   const hasVaultParam = Boolean(vaultChunkId || vaultItemId)
   const [attachedVaultRef, setAttachedVaultRef] = useState<AttachedVaultRef | null>(null)
   const [vaultRefReady, setVaultRefReady] = useState(!hasVaultParam)
-  const [skipProbe, setSkipProbe] = useState(true)
+  const [skipProbe, setSkipProbe] = useState(restored?.skipProbe ?? true)
+  useEffect(() => {
+    if (!draft) return
+    draft.current = topic.trim() || pastedImg ? { topic, subject, image: pastedImg, skipProbe } : null
+    if (restored && (restored.topic !== topic || restored.image !== pastedImg)) setRestored(null)
+  }, [draft, topic, subject, pastedImg, skipProbe, restored])
   const [busy, setBusy] = useState(false)
   const [sketchOpen, setSketchOpen] = useState(false)
   const [ocrBusy, setOcrBusy] = useState(false)
@@ -1158,6 +1134,7 @@ function FocusedLauncher({
           initialVaultActive: effectiveVaultActive,
           vaultPaused: vault.pausedForTurn,
         }
+        if (draft && !customTopic) draft.current = null
         navigate('/learn/' + data.id, {
           replace: fromLink || Boolean(initialTopic),
           state: navState,
@@ -1178,8 +1155,11 @@ function FocusedLauncher({
   return (
     <div className="learn-launcher orrery-paper-surface">
       <div className="learn-launcher-inner">
-        <header className="learn-folio-header">
+        <header className="learn-folio-header atlas-header">
           <h1>{busy && initialTopic ? '正在打开讲解…' : scan ? '拍下题目，或粘贴一张截图' : '今天想弄懂什么？'}</h1>
+          <button type="button" className="atlas-history" onClick={history?.open}>
+            最近课堂 <ArrowUpRight size={16} />
+          </button>
         </header>
 
         <form
@@ -1194,6 +1174,17 @@ function FocusedLauncher({
             void launch()
           }}
         >
+          {restored && (
+            <div className="atlas-restored">
+              <span role="status">已恢复未发送的问题</span>
+              <button type="button" disabled={busy} onClick={() => {
+                setTopic('')
+                setPastedImg(null)
+                setRestored(null)
+                promptRef.current?.focus()
+              }}>清空草稿</button>
+            </div>
+          )}
           {attachedVaultRef && (
             <div className="learn-vault-ref-chip" role="note" aria-label="已引用个人资料">
               <div className="learn-vault-ref-chip__head">
@@ -1251,8 +1242,9 @@ function FocusedLauncher({
 
           <textarea
             autoFocus={scan && !initialTopic}
+            ref={promptRef}
             aria-label="学习问题"
-            rows={3}
+            rows={2}
             maxLength={2000}
             value={topic}
             disabled={busy}
@@ -1430,42 +1422,27 @@ function FocusedLauncher({
         )}
 
         <nav className="learn-foot-links learn-study-links" aria-label="学习入口">
-          <Link to="/textbooks"><BookOpen size={16} />选课本与章节</Link>
+          <Link to="/me/review?kind=cards"><BookOpen size={16} />复习卡片</Link>
           <Link to="/exams"><ClipboardList size={16} />专题测验</Link>
           <Link to="/me/classes"><Users size={16} />我的班级</Link>
         </nav>
         <TodayPrescriptionStrip />
 
-        <section className="learn-specimen-grid" aria-label="推荐示例问题">
-          {curatedSpecimens.map((spec) => (
-            <button
-              key={spec.id}
-              type="button"
-              disabled={busy}
-              className="learn-specimen-card"
-              onClick={() => void launch(spec.prompt, spec.subject)}
-            >
-              <div className="print-field"><SubjectPrint subject={spec.subject} /></div>
-              <div className="learn-specimen-card__meta">
-                <span className="learn-specimen-card__sub">{subCn[spec.subject]}</span>
-                <ArrowUpRight size={18} />
-              </div>
-              <h2 className="learn-specimen-card__title">{spec.title}</h2>
-              <p className="learn-specimen-card__preview">{spec.preview}</p>
-            </button>
-          ))}
-        </section>
-
-        <div className="learn-foot-links">
-          <Link to="/explore">
-            <Compass size={14} />
-            <span>探索科学展馆</span>
-          </Link>
-          <Link to="/me">
-            <Orbit size={14} />
-            <span>个人知识图谱</span>
-          </Link>
-        </div>
+        <LearningAtlas
+          busy={busy}
+          topic={topic}
+          subject={subject}
+          recent={history?.sessions[0]}
+          onUse={(question, nextSubject) => {
+            setTopic(question)
+            setSubject(nextSubject)
+            requestAnimationFrame(() => {
+              promptRef.current?.focus({ preventScroll: true })
+              promptRef.current?.scrollIntoView({ block: 'center' })
+              promptRef.current?.setSelectionRange(question.length, question.length)
+            })
+          }}
+        />
       </div>
 
       {sketchOpen && (

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import {
   FilePenLine,
   ClipboardCheck,
@@ -44,6 +44,9 @@ export default function Studio() {
   const [recoveryRevision, setRecoveryRevision] = useState(0)
 
   const serverKey = canonicalServerKey(getActiveBaseUrl())
+  const { state } = useLocation()
+  const drill = state?.teacher === user.id && state.server === serverKey && typeof state.drill === 'string'
+    ? state.drill.trim().slice(0, 200) : undefined
   const province = params.get('province') || 'ALL'
   const status = (params.get('status') || '') as StatusTab
   const rawQuiz = Number(params.get('quiz'))
@@ -507,6 +510,7 @@ export default function Studio() {
           initial={create.id}
           initialResourceId={modalRecovery ? undefined : initialCreateResourceId}
           initialSubject={modalRecovery ? undefined : initialCreateSubject}
+          initialFocus={create.id === 'ai' && !modalRecovery ? drill : undefined}
           recovery={modalRecovery}
           close={closeCreateModal}
           queued={handleTaskQueued}

@@ -176,10 +176,11 @@ def build_student_stats(session: Session, student: User, subject: Optional[str] 
 
 def build_teacher_stats(session: Session, teacher: User) -> dict:
     quizzes = session.exec(select(Quiz).where(Quiz.teacher_id == teacher.id).order_by(Quiz.id.desc())).all()
-    quiz_ids = [q.id for q in quizzes if q.id is not None]
+    quiz_subjects = {q.id: q.subject for q in quizzes if q.id is not None}
+    quiz_ids = list(quiz_subjects)
 
     quiz_summaries = []
-    kp_errors: dict[str, dict[str, int]] = defaultdict(lambda: {"total": 0, "wrong": 0})
+    kp_errors: dict[tuple[str, str], dict[str, int]] = defaultdict(lambda: {"total": 0, "wrong": 0})
     pending_review_count = 0
 
     for qz in quizzes:
@@ -206,18 +207,19 @@ def build_teacher_stats(session: Session, teacher: User) -> dict:
             .where(Question.quiz_id.in_(quiz_ids))
         ).all()
         for ans, q in ans_rows:
-            kp_errors[q.knowledge_point]["total"] += 1
+            key = (quiz_subjects[q.quiz_id], q.knowledge_point)
+            kp_errors[key]["total"] += 1
             eff = ans.teacher_override_score if ans.teacher_override_score is not None else ans.score
             if ans.is_correct is False or (ans.max_score > 0 and eff < ans.max_score * 0.6):
-                kp_errors[q.knowledge_point]["wrong"] += 1
+                kp_errors[key]["wrong"] += 1
             if q.q_type == "short" and ans.teacher_override_score is None:
                 pending_review_count += 1
 
     high_error_kps = []
-    for kp, st in kp_errors.items():
+    for (subject, kp), st in kp_errors.items():
         err_rate = round((st["wrong"] / st["total"]) * 100, 1) if st["total"] > 0 else 0.0
         high_error_kps.append(
-            {"knowledge_point": kp, "total": st["total"], "wrong": st["wrong"], "error_rate": err_rate}
+            {"subject": subject, "knowledge_point": kp, "total": st["total"], "wrong": st["wrong"], "error_rate": err_rate}
         )
     high_error_kps.sort(key=lambda x: (-x["error_rate"], -x["wrong"]))
 

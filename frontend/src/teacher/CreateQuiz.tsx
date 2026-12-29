@@ -61,6 +61,7 @@ interface Props {
   initial: Method
   initialResourceId?: number
   initialSubject?: string
+  initialFocus?: string
   recovery?: CreateQuizRecovery
   close: () => void
   created: (id: number, status?: string) => void
@@ -71,6 +72,7 @@ export default function CreateQuiz({
   initial,
   initialResourceId,
   initialSubject,
+  initialFocus,
   recovery,
   close,
   created,
@@ -100,8 +102,9 @@ export default function CreateQuiz({
         : undefined,
   )
   const [manualCopy, setManualCopy] = useState(false)
-  const [topic, setTopic] = useState(() => recoveredDraft?.topic_text ?? '')
-  const [focus, setFocus] = useState(() => recoveredDraft?.knowledge_focus ?? '')
+  const [topic, setTopic] = useState(() => recoveredDraft?.topic_text ?? (initialFocus
+    ? `围绕「${initialFocus}」设计一组巩固练习。先辨析常见误区，再变换情境检验能否独立运用。` : ''))
+  const [focus, setFocus] = useState(() => recoveredDraft?.knowledge_focus ?? initialFocus ?? '')
   const [mcq, setMcq] = useState(() =>
     recoveredDraft ? String(recoveredDraft.mcq_count) : '3',
   )

@@ -68,7 +68,7 @@ import {
   type CommandPaletteItem,
   type FolioTabItem,
 } from './design'
-import { DashboardSkeleton, ErrorNotice, Empty, Loading, MathText, useLoad, WorkspaceContext } from './ui'
+import { DashboardSkeleton, ErrorNotice, Empty, Loading, MathText, useLoad, WorkspaceContext, type QuestionDraft } from './ui'
 import { isActiveTaskStatus, isModelConfigError, taskStatusMeta, taskTypeLabel } from './taskStatus'
 import type { AsyncTaskOut, UserOut } from './types'
 import CopilotDrawer, { askCopilot } from './CopilotDrawer'
@@ -425,6 +425,8 @@ export default function App({
   const [contextCommands, setContextCommands] = useState<CommandPaletteItem[] | null>(null)
   const cmdkOpen = contextCommands !== null
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false)
+  // Lives only in this mounted session. Signing out or changing servers discards it.
+  const questionDraft = useRef<QuestionDraft | null>(null)
   const [accountOpen, setAccountOpen] = useState(false)
   const [mobileAccountOpen, setMobileAccountOpen] = useState(false)
   const closeAccounts = useCallback(() => {
@@ -1100,7 +1102,8 @@ export default function App({
   )
 
   return (
-    <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline }}>
+    <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline, questionDraft,
+      history: { sessions: recentSessions, open: () => setHistoryDrawerOpen(true) } }}>
       {isTeacher ? (
         /* ==================== ISOLATED TEACHER WORKSPACE ==================== */
         <div

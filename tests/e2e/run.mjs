@@ -291,6 +291,59 @@ async function welcome({ browser, dist, rows }, guests) {
   return { ...result, guestAccounts: 1, workspaceLoadedAfterLogin: true }
 }
 
+async function atlas(page) {
+  await page.text('斜抛运动')
+  assert.equal(await page.js('document.documentElement.dataset.theme'), 'night-lamp')
+  await page.fill('[aria-label="学习问题"]', '为什么高度不一样？')
+  await page.click('互动实验', '.atlas-filter button')
+  assert.equal(await page.js('document.querySelectorAll(".atlas-cell").length'), 3)
+  await page.click('斜抛运动', '.atlas-cell', true)
+  await page.click('30°', '.orrery-specimen__preset', true)
+  await page.click('记录读数')
+  await page.click('60°', '.orrery-specimen__preset', true)
+  await page.text('两组读数会一起带入问题')
+  await page.click('追加到问题')
+  await until('compare readings in draft', () => page.js('document.querySelector("[aria-label=学习问题]").value.includes("60°")'))
+  const prompt = await page.js('document.querySelector("[aria-label=学习问题]").value')
+  assert.ok(prompt.startsWith('为什么高度不一样？'))
+  assert.equal(prompt.match(/34\.6 m/g)?.length, 2)
+  assert.equal(page.posts.filter(p => p === '/api/harness/sessions').length, 0)
+  await page.click('斜抛运动', '.atlas-cell', true)
+  await page.click('重置', '.lab-clear')
+  await page.text('45°，射程 40.0 m')
+  await page.click('关闭窗口')
+  await page.click('自习工具', '.atlas-filter button')
+  await page.text('错题重做')
+  await page.click('学习笔记', '.atlas-cell', true)
+  await page.text('新建笔记')
+  await page.js('history.back()')
+  await page.text('已恢复未发送的问题')
+  assert.equal(await page.js('document.querySelector("[aria-label=学习问题]").value'), prompt)
+  await page.click('清空草稿')
+  await until('draft cleared', () => page.js('document.querySelector("[aria-label=学习问题]").value === ""'))
+  assert.equal(page.errors, 0)
+  return { savedDraft: true, readings: 2, automaticRequests: 0 }
+}
+
+async function followUp({ rows }, teacher, student) {
+  await student.go('/learn')
+  await student.click('继续学习', '.atlas-resume', true)
+  await student.text(lesson)
+  const count = () => rows("SELECT id FROM async_tasks WHERE task_type='generate_quiz'").length
+  const before = count()
+  await teacher.go('/teacher')
+  await teacher.click('针对' + quiz.knowledge_focus + '出题', '.drill-link')
+  await teacher.text('AI 自动出题')
+  const draft = await snapshot(teacher)
+  assert.ok(draft.subject.includes('物理'))
+  assert.ok(draft.inputs.includes(quiz.knowledge_focus))
+  assert.ok(draft.inputs.some(value => value.includes('巩固练习') && value.includes(quiz.knowledge_focus)))
+  await teacher.click('取消', 'button')
+  assert.equal(count(), before)
+  assert.equal(teacher.errors + student.errors, 0)
+  return { resumed: true, subject: quiz.subject, newTasks: 0 }
+}
+
 async function gallery(page) {
   await page.go('/explore')
   const count = () => page.js('document.querySelectorAll(\'button[aria-label^="打开实验："]\').length')
@@ -332,12 +385,15 @@ await runSuite(async fixture => {
   await check('welcomeOff', () => welcome(fixture, false))
   await check('welcomeDesign', () => welcomeDesign(fixture))
   const student = await login(fixture.browser, 'student')
+  await check('atlas', () => atlas(student.page))
   await check('opening', () => opening(fixture, student.page))
   const { page: teacher } = await login(fixture.browser, 'teacher')
   if (await check('quizRecovery', () => generate(fixture, teacher)) &&
       await check('returnToStudio', () => backToStudio(fixture, teacher)) &&
       await check('resubmit', () => resubmit(fixture, student.page))) {
-    await check('withdrawAndReview', () => withdraw(fixture, teacher, student))
+    if (await check('withdrawAndReview', () => withdraw(fixture, teacher, student))) {
+      await check('followUp', () => followUp(fixture, teacher, student.page))
+    }
   } else console.error('SKIP remaining dependent quiz checks')
   await check('gallery', () => gallery(student.page))
   await fixture.startApi(true)

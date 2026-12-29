@@ -10,8 +10,9 @@ from sqlmodel import Session, SQLModel
 
 from app.config import settings
 from app.database import _build_engine, get_session
-from app.models import CurriculumChapter, ProvinceProfile, Question, Quiz, Resource, Submission, User
+from app.models import Answer, CurriculumChapter, ProvinceProfile, Question, Quiz, Resource, Submission, User
 from app.routers.quizzes import router
+from app.services.stats_report import build_teacher_stats
 
 
 @pytest.fixture
@@ -80,6 +81,24 @@ def listed(client, uid, **filters):
     response = client.get("/api/quizzes", headers={"X-User-Id": uid}, params=filters)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_teacher_drills_keep_same_named_topics_separate_by_subject_and_owner(quiz_api, catalog):
+    _, engine = quiz_api
+    with Session(engine) as db:
+        for quiz_id, score in [(1, 5), (5, 0), (3, 0)]:
+            question = Question(quiz_id=quiz_id, stem="Test", answer="A", knowledge_point="向量")
+            submission = Submission(quiz_id=quiz_id, student_id="s1")
+            db.add_all([question, submission])
+            db.flush()
+            db.add(Answer(submission_id=submission.id, question_id=question.id,
+                          score=score, max_score=5, is_correct=score == 5))
+        db.commit()
+        rows = build_teacher_stats(db, db.get(User, "t1"))["high_error_knowledge_points"]
+        assert rows == [
+            {"subject": "physics", "knowledge_point": "向量", "wrong": 1, "total": 1, "error_rate": 100.0},
+            {"subject": "math", "knowledge_point": "向量", "wrong": 0, "total": 1, "error_rate": 0.0},
+        ]
 
 
 def test_visibility_filters_and_tied_timestamps(catalog):

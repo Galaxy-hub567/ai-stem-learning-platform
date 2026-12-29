@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { motion } from 'motion/react'
+import './design/atlas.css'
 import {
   Award,
   Check,
@@ -16,11 +16,9 @@ import {
 import { api, errorMessage } from './api'
 import {
   FolioTabs,
-  SPRING_CARD,
   SelectField,
   SpatialModal,
   TactileButton,
-  useHoverCapable,
   type FolioTabItem,
 } from './design'
 import SpecimenPreview, { type SpecimenPreviewData } from './SpecimenPreview'
@@ -98,7 +96,6 @@ function tidyCardTitle(raw: string): string {
 export default function GalleryPage() {
   const { user, notify } = useWorkspace()
   const navigate = useNavigate()
-  const canHover = useHoverCapable()
   const isTeacher = user.role === 'teacher'
 
   const [searchParams, setSearchParams] = useSearchParams()
@@ -364,18 +361,16 @@ export default function GalleryPage() {
 
       {/* Visual-First Exhibition Specimen Grid */}
       {items.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {items.map((card) => {
+        <div className="atlas-exhibits">
+          {items.map((card, index) => {
             const sm = SUBJECT_META[card.subject] ?? SUBJECT_META.math
             const isForking = !!busyMap[`fork:${card.slug}`]
             const isEndorsing = !!busyMap[`endorse:${card.slug}`]
 
             return (
-              <motion.article
+              <article
                 key={card.slug}
-                whileHover={canHover ? { y: -3 } : undefined}
-                transition={SPRING_CARD}
-                className="group flex flex-col rounded-[var(--radius-lg,14px)] border border-[var(--line,#DFD7C5)] bg-[var(--surface,#FCF9F2)] p-3.5 shadow-[var(--shadow-sm)] transition-[border-color,box-shadow] duration-200 hover:border-[var(--line-strong,#C5B9A1)] hover:shadow-[var(--shadow-hover)]"
+                className="atlas-exhibit flex flex-col"
               >
                 {/* Live Copperplate Specimen Preview */}
                 <button
@@ -402,7 +397,7 @@ export default function GalleryPage() {
                         className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
                         style={{ backgroundColor: sm.dot }}
                       />
-                      {sm.label}
+                      <span className="font-mono">fig. {String(index+1).padStart(2,'0')}</span> · {sm.label}
                     </span>
                     {card.teacher_verified && (
                       <span className="inline-flex items-center gap-1 text-caption font-medium text-[var(--emerald,#2B6E57)]/90">
@@ -427,7 +422,7 @@ export default function GalleryPage() {
                   </h2>
 
                   {/* Layer 3: Subtle footer metadata + two tactile actions */}
-                  <div className="mt-auto pt-2.5 border-t border-[var(--line,#DFD7C5)]/80 space-y-2.5">
+                  <div className="mt-auto pt-2.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2 text-caption text-[var(--muted,#7B7263)]">
                       <span className="truncate">{card.author_name}</span>
                       <span className="inline-flex items-center gap-2.5 shrink-0 tabular-nums font-mono text-caption opacity-85">
@@ -453,14 +448,14 @@ export default function GalleryPage() {
                         打开实验
                       </TactileButton>
                       <TactileButton
-                        variant="primary"
+                        variant="outline"
                         size="xs"
                         className="flex-1 !min-h-[30px]"
                         loading={isForking}
                         iconLeft={<Telescope size={12} />}
                         onClick={() => void forkArtifact(card)}
                       >
-                        {isForking ? '复刻中…' : '复刻进书房'}
+                        {isForking ? '正在加入…' : '加入课堂'}
                       </TactileButton>
                     </div>
 
@@ -491,7 +486,7 @@ export default function GalleryPage() {
                     )}
                   </div>
                 </div>
-              </motion.article>
+              </article>
             )
           })}
         </div>
