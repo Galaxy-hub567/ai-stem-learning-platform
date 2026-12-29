@@ -573,14 +573,23 @@ def execute_harness_turn(
             "detail": ", ".join(c["page_hint"] for c in citations[:4]),
         })
 
-    def _commit_reply(candidate=None):
-        if cancel_event and cancel_event.is_set():
+    def _cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    def _commit_generated() -> bool:
+        # Each delivered stage survives a disconnect. Discard only the unfinished stage.
+        if _cancelled():
             db.rollback()
-            return
+            return False
+        db.commit()
+        return True
+
+    def _commit_reply(candidate=None):
         reply = next(t for t in db.new if isinstance(t, LearningTurn) and t.role == "assistant")
         db.flush()
         persist_citations(db, user_id, reply, personal)
-        db.commit()
+        if not _commit_generated():
+            return
         refs = citations_for(db, user_id, [reply.id]).get(reply.id, [])
         if refs:
             emit("citations", {"turn_id": reply.id, "citations": refs})
@@ -598,6 +607,8 @@ def execute_harness_turn(
         img_url: Optional[str],
         phase_name: str,
     ) -> None:
+        if _cancelled():
+            return
         use_native_math = should_use_native_mafs(
             ls.subject, f"{ls.title} {title} {brief}", explicit_native=request_native_lab and ls.subject == "math"
         )
@@ -626,7 +637,7 @@ def execute_harness_turn(
                     mode="native_mafs",
                 )
             )
-            db.commit()
+            _commit_generated()
             return
 
         use_native_phys = should_use_native_physics(
@@ -657,7 +668,7 @@ def execute_harness_turn(
                     mode="native_rk4",
                 )
             )
-            db.commit()
+            _commit_generated()
             return
 
         use_native_chem = should_use_native_chemistry(
@@ -688,7 +699,7 @@ def execute_harness_turn(
                     mode="native_chemistry",
                 )
             )
-            db.commit()
+            _commit_generated()
             return
 
         if cfg.source == "unconfigured" and not allow_offline_fallback:
@@ -731,7 +742,7 @@ def execute_harness_turn(
                     mode="skill_notice",
                 )
             )
-        db.commit()
+        _commit_generated()
 
     # ── CASE A: Initial Deferred Run (opened via defer_run=True) ──
     if initial_run:
@@ -839,7 +850,7 @@ def execute_harness_turn(
                     on_event=emit,
                     cancel_event=cancel_event,
                 )
-                if cancel_event and cancel_event.is_set():
+                if _cancelled():
                     return serialize_session(db, ls, _fetch_turns(db, session_id)), usage.snapshot()
                 demo_brief = None
                 usage.add_completion(lesson_md)
@@ -1296,7 +1307,7 @@ def execute_harness_turn(
             on_event=emit,
             cancel_event=cancel_event,
         )
-        if cancel_event and cancel_event.is_set():
+        if _cancelled():
             return serialize_session(db, ls, _fetch_turns(db, session_id)), usage.snapshot()
         inline_widget = (
             demo_brief.get("_inline_widget")
@@ -1437,7 +1448,7 @@ def execute_harness_turn(
                 phase_name=ls.phase,
             )
 
-        if request_video:
+        if request_video and not _cancelled():
             usage.record_tool("explainer-video-director")
             emit("status", {
                 "stage": "video",
@@ -1474,11 +1485,12 @@ def execute_harness_turn(
                         mode="skill_notice",
                     )
                 )
-            db.commit()
+            _commit_generated()
 
         teacher_turns = [t for t in prior_turns if t.role == "assistant" and t.phase == "teaching"]
         if (
-            mode not in {"unconfigured", "llm_error"}
+            not _cancelled()
+            and mode not in {"unconfigured", "llm_error"}
             and (has_transfer_pass or ls.phase == "completed")
             and ls.extracted_at is None
         ):
@@ -1497,6 +1509,7 @@ def execute_harness_turn(
                 source_type="session",
                 source_ref=f"session:{session_id}",
                 prose_text=prose,
+                commit=False,
             )
             ls.extracted_at = utc_now()
             db.add(ls)
@@ -1514,7 +1527,7 @@ def execute_harness_turn(
                         mode="knowledge-chain-extractor",
                     )
                 )
-            db.commit()
+            _commit_generated()
 
     final_turns = _fetch_turns(db, session_id)
     snap = usage.snapshot()

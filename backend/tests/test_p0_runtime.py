@@ -9,6 +9,9 @@ P0 Engineering Sprint Integration Tests for Orrery v4:
 from __future__ import annotations
 
 import json
+import threading
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
@@ -87,6 +90,61 @@ def _demo_headers() -> dict[str, str]:
         u = db.exec(select(User).where(User.role == "student")).first() or db.exec(select(User)).first()
         assert u is not None
         return {"X-User-Id": u.id}
+
+
+@pytest.mark.parametrize("stop_at", ["demo", "video", "extract", None])
+def test_stream_stop_preserves_reply_and_discards_unfinished_extras(monkeypatch, stop_at):
+    from app.llm.providers import ResolvedLLMConfig
+    from app.services import harness_engine, harness_runtime
+
+    cancelled = threading.Event()
+    stages = []
+
+    def visit(stage):
+        stages.append(stage)
+        if stop_at == stage:
+            cancelled.set()
+
+    def demo(**kwargs):
+        visit("demo")
+        return {"title": "导数", "scene": {}}
+
+    def video(*args, **kwargs):
+        visit("video")
+        return {"title": "讲解", "artifact": {"engine_mode": "test"}}
+
+    def extract(*args, **kwargs):
+        visit("extract")
+        return {"nodes": [{"title": f"取消测试 {sid}", "slug": f"cancel-test-{sid}"}]}
+
+    monkeypatch.setattr(harness_runtime, "generate_teacher_next_step",
+                        lambda *args, **kwargs: ("已生成讲解", None, None, False, "live_llm"))
+    monkeypatch.setattr(harness_runtime, "materialize_native_math_scene", demo)
+    monkeypatch.setattr(harness_runtime, "materialize_video_widget", video)
+    monkeypatch.setattr(harness_engine, "_llm_json", extract)
+    uid = _demo_headers()["X-User-Id"]
+    cfg = ResolvedLLMConfig(provider="none", model_name="mock", base_url="", api_key="",
+                            temperature=0.3, source="unconfigured")
+    with Session(engine) as db:
+        lesson = LearningSession(user_id=uid, title="导数", subject="math", phase="completed")
+        db.add(lesson)
+        db.commit()
+        sid = lesson.id
+        harness_runtime.execute_harness_turn(
+            db, session_id=sid, user_id=uid, province_code="GD", cfg=cfg,
+            message="再讲一次", request_native_lab=True, request_video=True, cancel_event=cancelled,
+        )
+
+    with Session(engine) as db:
+        turns = db.exec(select(LearningTurn).where(LearningTurn.session_id == sid).order_by(LearningTurn.id)).all()
+        assert [t.role for t in turns[:2]] == ["user", "assistant"]
+        expected = ["demo", "video", "extract"]
+        completed = expected.index(stop_at) if stop_at else len(expected)
+        assert stages == expected[:completed + 1]
+        assert len(turns) == 2 + completed
+        assert (db.get(LearningSession, sid).extracted_at is not None) == (stop_at is None)
+        node = db.exec(select(ExtractedConceptNode).where(ExtractedConceptNode.slug == f"cancel-test-{sid}")).first()
+        assert (node is not None) == (stop_at is None)
 
 
 def test_verify_math_endpoint_and_unified_poet_loop(monkeypatch):

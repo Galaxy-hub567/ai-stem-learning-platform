@@ -1036,6 +1036,7 @@ def run_extraction_pipeline(
     source_type: str,
     source_ref: str,
     prose_text: str,
+    commit: bool = True,
 ) -> dict:
     """
     LearnHarness-inspired 3-stage Extraction Pipeline:
@@ -1150,7 +1151,8 @@ def run_extraction_pipeline(
         existing_edges.add((src, dst))
         added_edges += 1
 
-    db.commit()
+    if commit:
+        db.commit()
     return {
         "cluster_label": cluster_label,
         "added_nodes": added_nodes,
