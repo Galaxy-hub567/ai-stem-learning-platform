@@ -275,6 +275,76 @@ def list_quiz_submissions(
     ]
 
 
+@router.get("/submissions/quiz/{quiz_id}/roster", summary="教师查看指定试卷在各班级的已交与未交学生名单")
+def get_quiz_submission_roster(
+    quiz_id: int,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    qz = session.get(Quiz, quiz_id)
+    if not qz:
+        raise HTTPException(status_code=404, detail="试卷不存在或无权查看")
+    is_system_quiz = (
+        qz.teacher_id == "system_ai"
+        or (qz.source_origin or "").strip() in SYSTEM_QUIZ_ORIGINS
+    )
+    if qz.teacher_id != teacher.id and not (is_system_quiz and qz.status == "published"):
+        raise HTTPException(status_code=404, detail="试卷不存在或无权查看")
+
+    submitted_ids = set(
+        session.exec(select(Submission.student_id).where(Submission.quiz_id == quiz_id)).all()
+    )
+    classrooms = session.exec(
+        select(Classroom).where(Classroom.teacher_id == teacher.id).order_by(Classroom.created_at.desc())
+    ).all()
+
+    classroom_rosters = []
+    all_enrolled: dict[str, dict] = {}
+    for cls in classrooms:
+        member_rows = session.exec(
+            select(User)
+            .join(ClassroomMember, ClassroomMember.student_id == User.id)
+            .where(ClassroomMember.classroom_id == cls.id)
+            .order_by(User.display_name)
+        ).all()
+        cls_submitted = []
+        cls_unsubmitted = []
+        for stu in member_rows:
+            item = {
+                "student_id": stu.id,
+                "student_name": stu.display_name,
+                "student_province": stu.province_code,
+                "grade": stu.grade,
+            }
+            all_enrolled[stu.id] = item
+            if stu.id in submitted_ids:
+                cls_submitted.append(item)
+            else:
+                cls_unsubmitted.append(item)
+        classroom_rosters.append(
+            {
+                "classroom_id": cls.id,
+                "classroom_name": cls.name,
+                "invite_code": cls.invite_code,
+                "total_students": len(member_rows),
+                "submitted_count": len(cls_submitted),
+                "unsubmitted_count": len(cls_unsubmitted),
+                "unsubmitted_students": cls_unsubmitted,
+            }
+        )
+
+    all_unsubmitted = [v for sid, v in all_enrolled.items() if sid not in submitted_ids]
+    all_submitted_count = len(all_enrolled) - len(all_unsubmitted)
+    return {
+        "quiz_id": quiz_id,
+        "total_students": len(all_enrolled),
+        "submitted_count": all_submitted_count,
+        "unsubmitted_count": len(all_unsubmitted),
+        "unsubmitted_students": all_unsubmitted,
+        "classrooms": classroom_rosters,
+    }
+
+
 @router.get("/submissions/{submission_id}", summary="查看单次测验详细成绩与逐题解析")
 def get_submission_detail(
     submission_id: int,
@@ -319,6 +389,8 @@ def override_answer_score(
     new_is_correct = new_score >= ans.max_score * 0.6
     ans.teacher_override_score = new_score
     ans.is_correct = new_is_correct
+    if (ans.ai_feedback or "").startswith("等待后台 AI"):
+        ans.ai_feedback = ans.ai_feedback.partition("\n")[2]
     if body.teacher_comment:
         ans.ai_feedback = (ans.ai_feedback + "\n" if ans.ai_feedback else "") + f"【教师复核】{body.teacher_comment.strip()}"
     session.add(ans)

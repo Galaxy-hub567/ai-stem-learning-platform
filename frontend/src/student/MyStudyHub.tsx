@@ -139,7 +139,7 @@ export default function MyStudyHub() {
         </div>
         {page !== 'classes' && (
           <Link to="/me/classes" className="ml-auto inline-flex items-center gap-1 py-1 text-sm text-[var(--ink-2)] hover:text-[var(--indigo)]">
-            班级 <ArrowUpRight size={15} aria-hidden="true" />
+            我的班级 <ArrowUpRight size={15} aria-hidden="true" />
           </Link>
         )}
       </header>

@@ -67,6 +67,22 @@ MODEL_META: dict[str, tuple[str, str, str]] = {
 }
 
 
+def _is_ollama_reachable(base_url: str) -> bool:
+    """Fast non-blocking check whether a local/configured Ollama endpoint is actually listening."""
+    if not base_url:
+        return False
+    try:
+        parsed = urlparse(base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return False
+        probe_url = f"{parsed.scheme}://{parsed.netloc}/api/tags"
+        with httpx.Client(timeout=0.35, trust_env=False) as client:
+            resp = client.get(probe_url)
+            return resp.status_code < 500
+    except Exception:
+        return False
+
+
 def _meta_for(model_id: str, channel: str) -> tuple[str, str, str]:
     if model_id in MODEL_META:
         return MODEL_META[model_id]
@@ -236,6 +252,11 @@ def get_llm_catalog(
                 merged_models.append(m)
 
         channel = "local" if pid == "ollama" else "api"
+        if pid == "ollama":
+            ollama_ok = _is_ollama_reachable(effective_base)
+            is_configured = bool(ollama_ok and effective_base)
+        else:
+            is_configured = has_key and bool(effective_base)
         api_providers.append(
             {
                 "id": pid,
@@ -243,13 +264,20 @@ def get_llm_catalog(
                 "category": preset.category,
                 "channel": channel,
                 "requires_api_key": preset.requires_api_key,
-                "configured": has_key and bool(effective_base),
+                "configured": is_configured,
                 "base_url": effective_base,
                 "masked_api_key": mask_api_key(effective_key) if preset.requires_api_key else "",
                 "models": merged_models,
-                "notes": preset.notes,
+                "notes": (
+                    preset.notes
+                    if pid != "ollama" or is_configured
+                    else "仅在当前电脑本机已启动 Ollama 服务（11434 端口）时可用；云端在线版无法访问您的本机 Ollama。"
+                ),
             }
         )
+        # Hide unreachable Ollama local models from the quick switcher unless currently selected
+        if pid == "ollama" and not is_configured and eff.provider != "ollama":
+            continue
         for mid in merged_models:
             disp, price, ctx_win = _meta_for(mid, channel)
             flat_models.append(
@@ -262,7 +290,7 @@ def get_llm_catalog(
                     "label": disp,
                     "price": price,
                     "context": ctx_win,
-                    "available": has_key and bool(effective_base),
+                    "available": is_configured,
                     "active": eff.source != "unconfigured" and eff.provider == pid and eff.model_name == mid,
                 }
             )

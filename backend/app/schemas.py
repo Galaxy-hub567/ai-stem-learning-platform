@@ -307,6 +307,7 @@ class QuizSummaryOut(BaseModel):
     source_origin: str = "教师自建试卷"
     status: str
     question_count: int
+    submission_count: int = 0
     created_at: datetime
     updated_at: datetime
 

@@ -1,3 +1,4 @@
+import { gradeLabel } from '../grading'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Download, Trash2 } from 'lucide-react'
 import { api, download, errorMessage } from '../api'
@@ -356,11 +357,11 @@ export function Status({ status }: { status: string }) {
       </span>
     )
   }
-  if (status === 'pending_short_grading') {
+  if (status === 'pending_short_grading' || status === 'grading_failed') {
     return (
       <span className="tw-status tw-status--pending">
         <span className="tw-status__dot" aria-hidden="true" />
-        待复核
+        {gradeLabel(status)}
       </span>
     )
   }
@@ -375,7 +376,7 @@ export function Status({ status }: { status: string }) {
   return (
     <span className="tw-status tw-status--draft">
       <span className="tw-status__dot" aria-hidden="true" />
-      草稿
+      {status === 'draft' ? '草稿' : '状态待确认'}
     </span>
   )
 }

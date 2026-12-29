@@ -52,6 +52,8 @@ Thumbs.db
 
 # Compiled desktop binaries & downloaded SDK DLLs (built via desktop/windows-native/build-windows-installer.ps1)
 desktop/dist/
+desktop/build/
+desktop/dist-lite/
 desktop/windows-native/vendor/
 desktop/windows-native/stage/
 desktop/windows-native/portable_stage/

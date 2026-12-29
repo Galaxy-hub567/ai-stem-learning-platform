@@ -221,6 +221,34 @@ function Tags({ items, common = [] }: { items: string[]; common?: string[] }) {
   )
 }
 
+const TOPIC_SPLIT_RE = /[\s、，,。；;·/／+&＆()（）【】\[\]与和及的]+/
+
+function topicTokens(raw: string): string[] {
+  const cleaned = raw.trim().toLowerCase()
+  if (!cleaned) return []
+  const parts = cleaned.split(TOPIC_SPLIT_RE).filter((part) => part.length >= 2)
+  if (!parts.length) return [cleaned]
+  return parts
+}
+
+function topicsOverlap(a: string, b: string): boolean {
+  const na = a.trim().toLowerCase()
+  const nb = b.trim().toLowerCase()
+  if (!na || !nb) return false
+  if (na === nb) return true
+  if ((na.length >= 2 && nb.includes(na)) || (nb.length >= 2 && na.includes(nb))) return true
+  const ta = topicTokens(na)
+  const tb = topicTokens(nb)
+  for (const wa of ta) {
+    for (const wb of tb) {
+      if (wa === wb || (wa.length >= 2 && wb.includes(wa)) || (wb.length >= 2 && wa.includes(wb))) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 function Compare({ pair, set }: { pair: ProvinceOut[]; set: (items: ProvinceOut[]) => void }) {
   const { provinces } = useWorkspace()
   const choose = (i: number, code: string) => {
@@ -266,20 +294,22 @@ function Compare({ pair, set }: { pair: ProvinceOut[]; set: (items: ProvinceOut[
         </div>
       ))}
       {subjects.map(([s, label, , style]) => {
-        const shared = (pair[0].high_freq_topics[s] || []).filter((t) =>
-          pair[1].high_freq_topics[s]?.includes(t),
-        )
+        const leftItems = pair[0].high_freq_topics[s] || []
+        const rightItems = pair[1].high_freq_topics[s] || []
+        const sharedLeft = leftItems.filter((t) => rightItems.some((r) => topicsOverlap(t, r)))
+        const sharedRight = rightItems.filter((t) => leftItems.some((l) => topicsOverlap(t, l)))
+        const sharedCount = Math.min(sharedLeft.length, sharedRight.length)
         return (
           <div key={s} className="pair">
             {pair.map((p, i) => (
               <div key={i}>
                 <small>
-                  {label} · 共同考点 {shared.length} 项
+                  {label} · 共同考点 {sharedCount} 项
                 </small>
                 <p className="mb-3">
                   <MathText text={p[style]} />
                 </p>
-                <Tags items={p.high_freq_topics[s] || []} common={shared} />
+                <Tags items={p.high_freq_topics[s] || []} common={i === 0 ? sharedLeft : sharedRight} />
               </div>
             ))}
           </div>

@@ -235,7 +235,7 @@ export default function GalleryPage() {
   const items = gallery.data?.items ?? []
   const destinations = [
     ['/explore', '实验展馆'],
-    ['/textbooks', '课本精读'],
+    ['/textbooks', '选课本与章节'],
     [isTeacher ? '/teacher/provinces' : '/provinces', '考情图册'],
     [isTeacher ? '/teacher/studio' : '/exams', '专题测验'],
     [isTeacher ? '/teacher/resources' : '/knowledge', '公开文库'],

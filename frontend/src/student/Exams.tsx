@@ -1,3 +1,4 @@
+import { feedbackText, gradeLabel, gradeState, isPerfect, markState } from '../grading'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -41,7 +42,6 @@ import {
   ShortAnswer,
   subjects,
   useInitialSubject,
-  Verdict,
   type Question,
 } from './Practice'
 import Scratchpad from './Scratchpad'
@@ -297,7 +297,6 @@ function Library() {
       {/* Style C Editorial Masthead */}
       <header className="space-y-4 border-b border-[var(--line)] pb-5 pt-1">
         <div className="flex items-center justify-between gap-4">
-          <div className="orrery-section-num">专题与真题测验</div>
           <Link
             to="/explore"
             className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--muted)] transition-colors hover:text-[var(--indigo)]"
@@ -312,10 +311,10 @@ function Library() {
             className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink)] sm:text-[30px]"
             style={{ fontFamily: 'var(--font-serif)', textWrap: 'balance' }}
           >
-            真题与专题测验
+            专题测验
           </h1>
           <p className="m-0 text-[14.5px] leading-relaxed text-[var(--ink-2)]">
-            按学科、年级与目标考区检索数理化专题试卷；交卷后自动评分、沉淀错题，并支持带原题直入讲堂追问。
+            按学科、年级和考区查找真题与专题卷。交卷后可查看批改进度、复盘失分题，或带原题去讲堂追问。
           </p>
         </div>
       </header>
@@ -561,9 +560,9 @@ function Library() {
                       </div>
                     </div>
                     <div className="shrink-0 text-right orrery-tabular">
-                      {row.status === 'pending_short_grading' ? (
+                      {gradeState(row.status) !== 'graded' ? (
                         <span className="rounded-[var(--radius-xs)] border border-[var(--line)] bg-[var(--surface-2)] px-1.5 py-0.5 text-caption text-[var(--muted)]">
-                          待批改
+                          {gradeLabel(row.status)}
                         </span>
                       ) : (
                         <>
@@ -640,8 +639,8 @@ function Library() {
                   </div>
 
                   <div className="flex shrink-0 items-center gap-4 orrery-tabular">
-                    {row.status === 'pending_short_grading' ? (
-                      <span className="badge">待批改</span>
+                    {gradeState(row.status) !== 'graded' ? (
+                      <span className="badge">{gradeLabel(row.status)}</span>
                     ) : (
                       <div className="text-right">
                         <div className="text-[15px] font-semibold text-[var(--ink)]">
@@ -754,6 +753,34 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   const [error, setError] = useState('')
   const [canSave, setCanSave] = useState(true)
   const [elapsed, setElapsed] = useState(() => Math.floor((Date.now() - started) / 1000))
+  const [autoNext, setAutoNext] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('orrery:auto-next') !== '0'
+    } catch {
+      return true
+    }
+  })
+  const autoNextTimer = useRef<number | null>(null)
+  const clearAutoNext = useCallback(() => {
+    if (autoNextTimer.current !== null) {
+      window.clearTimeout(autoNextTimer.current)
+      autoNextTimer.current = null
+    }
+  }, [])
+  useEffect(() => clearAutoNext, [clearAutoNext])
+
+  const toggleAutoNext = useCallback(() => {
+    setAutoNext((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem('orrery:auto-next', next ? '1' : '0')
+      } catch {
+        /* ignore storage restrictions */
+      }
+      if (!next) clearAutoNext()
+      return next
+    })
+  }, [clearAutoNext])
 
   useEffect(() => {
     const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000)
@@ -780,9 +807,18 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   const setAnswer = useCallback(
     (value: string) => {
       if (busy) return
+      const isFirstMcqAnswer = q.q_type === 'mcq' && !answers[q.id]?.trim() && Boolean(value.trim())
       setDraft((d) => ({ ...d, answers: { ...d.answers, [q.id]: value } }))
+      if (autoNext && isFirstMcqAnswer && index + 1 < total) {
+        clearAutoNext()
+        autoNextTimer.current = window.setTimeout(() => {
+          autoNextTimer.current = null
+          setDraft((d) => (d.index === index && index + 1 < total ? { ...d, index: index + 1 } : d))
+          window.scrollTo(0, 0)
+        }, 260)
+      }
     },
-    [busy, q.id],
+    [answers, autoNext, busy, clearAutoNext, index, q.id, q.q_type, total],
   )
 
   const toggleFlag = useCallback(() => {
@@ -793,13 +829,18 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
     }))
   }, [busy, q.id])
 
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const questionRef = useRef<HTMLElement>(null)
   const jump = useCallback(
     (to: number) => {
       if (busy || to < 0 || to >= total) return
+      clearAutoNext()
       setDraft((d) => ({ ...d, index: to }))
+      setSheetOpen(false)
+      questionRef.current?.focus({ preventScroll: true })
       window.scrollTo(0, 0)
     },
-    [busy, total],
+    [busy, clearAutoNext, total],
   )
 
   useEffect(() => {
@@ -816,6 +857,8 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
           ))
       )
         return
+      if (!(target instanceof HTMLElement) || !questionRef.current?.contains(target) ||
+          document.querySelector('[aria-modal="true"]')) return
       const k = event.key
       if (k === 'ArrowLeft' || k === 'ArrowRight') {
         jump(index + (k === 'ArrowLeft' ? -1 : 1))
@@ -901,7 +944,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
             )}
           </div>
         ),
-        confirmLabel: '确认交卷',
+        confirmLabel: unanswered ? '仍交卷（' + unanswered + ' 题留空）' : '确认交卷',
         cancelLabel: '继续作答',
         tone: unanswered > 0 ? 'danger' : 'default',
       })
@@ -989,7 +1032,13 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
       <Scratchpad open={scratch} close={() => toggleScratch(false)} />
 
       <div className="exam-layout">
-        <aside className="card exam-sheet" data-scroll-area="true">
+        <aside className="card exam-sheet" data-scroll-area="true" data-expanded={sheetOpen}>
+          <button type="button" className="exam-sheet-toggle" aria-expanded={sheetOpen}
+            aria-controls="exam-sheet-content" onClick={() => setSheetOpen(open => !open)}>
+            <strong>答题卡 · 第 {index + 1}/{total} 题</strong>
+            <span>{flagged.length > 0 && flagged.length + ' 题存疑 · '}{sheetOpen ? '收起' : '展开'}</span>
+          </button>
+          <div id="exam-sheet-content">
           <div className="flex items-center justify-between">
             <h2 className="section-title">答题卡</h2>
             <span className="orrery-tabular text-caption text-[var(--muted)]">共 {total} 题</span>
@@ -1022,6 +1071,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
               存疑
             </span>
           </div>
+          </div>
         </aside>
 
         <div className="min-w-0 max-w-3xl space-y-4">
@@ -1037,7 +1087,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
 
           {error && <ErrorNotice error={error} />}
 
-          <section className="card exam-question">
+          <section ref={questionRef} tabIndex={0} aria-label={"第 " + (index + 1) + " 题答题区"} className="card exam-question">
             <div className="row justify-between border-b border-[var(--line)] pb-4">
               <div className="row">
                 <strong
@@ -1051,19 +1101,36 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
                   {levels[q.difficulty]} · {q.max_score} 分
                 </span>
               </div>
-              <button
-                type="button"
-                className="btn ghost"
-                disabled={busy}
-                aria-pressed={marked}
-                onClick={toggleFlag}
-              >
-                <Flag
-                  size={15}
-                  className={marked ? 'fill-[var(--vermilion)] text-[var(--vermilion)]' : ''}
-                />
-                {marked ? '取消存疑' : '标记存疑'}
-              </button>
+              <div className="flex items-center gap-2">
+                {q.q_type === 'mcq' && (
+                  <button
+                    type="button"
+                    className="btn ghost text-[12.5px]"
+                    aria-pressed={autoNext}
+                    onClick={toggleAutoNext}
+                    title="单选题首次选完后 0.26 秒自动切到下一题"
+                  >
+                    <CheckCircle2
+                      size={14}
+                      className={autoNext ? 'text-[var(--emerald)]' : 'text-[var(--muted)]'}
+                    />
+                    {autoNext ? '自动下一题：开' : '自动下一题：关'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={busy}
+                  aria-pressed={marked}
+                  onClick={toggleFlag}
+                >
+                  <Flag
+                    size={15}
+                    className={marked ? 'fill-[var(--vermilion)] text-[var(--vermilion)]' : ''}
+                  />
+                  {marked ? '取消存疑' : '标记存疑'}
+                </button>
+              </div>
             </div>
 
             <MathText text={q.stem} className="stem my-6 block" />
@@ -1109,7 +1176,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
 
           <div className="space-y-1 text-center text-caption text-[var(--muted)]">
             <p className="m-0 leading-5">
-              ← / → 切换题目{q.q_type === 'mcq' && ' · 1–4 或 A–D 选择答案'} · F 标记或取消存疑
+              聚焦答题区后，← / → 切换题目{q.q_type === 'mcq' && ' · 1–4 或 A–D 选择答案'} · F 标记或取消存疑
             </p>
             <p className="m-0">
               {canSave ? '答案已暂存在当前浏览器标签页' : '浏览器未启用暂存，离开页面后答案可能丢失'}
@@ -1138,8 +1205,10 @@ function Review({ id }: { id: number }) {
     async () => (await api.get<Result>('/api/submissions/' + id)).data,
     [id],
   )
-  const pending = data?.status === 'pending_short_grading'
-  const [failed, setFailed] = useState(false)
+  const stateOfGrade = data && gradeState(data.status, data.answers)
+  const pending = stateOfGrade === 'pending'
+  const failed = stateOfGrade === 'failed'
+  const final = stateOfGrade === 'graded'
   const [pollError, setPollError] = useState('')
   const [viewMode, setViewMode] = useState<ReviewFilter | null>(null)
   const [focusedAnswerId, setFocusedAnswerId] = useState<number | null>(null)
@@ -1185,11 +1254,11 @@ function Review({ id }: { id: number }) {
   )
 
   const missedEntries = useMemo(
-    () => indexedAnswers.filter(({ item }) => item.is_correct === false),
+    () => indexedAnswers.filter(({ item }) => item.is_correct != null && markState(item) !== 'full'),
     [indexedAnswers],
   )
   const correctCount = useMemo(
-    () => indexedAnswers.filter(({ item }) => item.is_correct === true).length,
+    () => indexedAnswers.filter(({ item }) => markState(item) === 'full').length,
     [indexedAnswers],
   )
   const pendingCount = useMemo(
@@ -1228,7 +1297,8 @@ function Review({ id }: { id: number }) {
     focusTimer.current = window.setTimeout(() => setFocusedAnswerId(null), 2400)
     window.requestAnimationFrame(() => {
       const el = document.getElementById('review-q-' + answerId)
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      el?.focus({ preventScroll: true })
+      el?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' })
     })
   }
 
@@ -1268,7 +1338,7 @@ function Review({ id }: { id: number }) {
             <div className="flex shrink-0 items-baseline gap-7 orrery-tabular">
               <div>
                 <div className="text-caption text-[var(--muted)]">
-                  {pending ? '当前得分' : '总得分'}
+                  {final ? '总得分' : '已批部分得分'}
                 </div>
                 <div className="mt-0.5 text-[24px] font-semibold leading-none text-[var(--ink)]">
                   {data.total_score}
@@ -1279,20 +1349,20 @@ function Review({ id }: { id: number }) {
               </div>
               <div>
                 <div className="text-caption text-[var(--muted)]">
-                  {pending ? '当前得分率' : '得分率'}
+                  {final ? '得分率' : '最终成绩'}
                 </div>
                 <div
                   className="mt-0.5 text-[24px] font-semibold leading-none"
                   style={{
                     color:
-                      data.accuracy_pct >= 80
+                      !final ? 'var(--muted)' : data.accuracy_pct >= 80
                         ? 'var(--emerald)'
                         : data.accuracy_pct < 60
                           ? 'var(--vermilion)'
                           : 'var(--indigo)',
                   }}
                 >
-                  {data.accuracy_pct}%
+                  {final ? data.accuracy_pct + '%' : '待定'}
                 </div>
               </div>
             </div>
@@ -1306,16 +1376,23 @@ function Review({ id }: { id: number }) {
       {data && (
         <>
           {pending && task && (
-            <TaskProgress id={task} onSuccess={reload} onFailure={() => setFailed(true)} />
+            <TaskProgress id={task} onSuccess={reload} onFailure={reload} hideFailure />
           )}
           {pending && pollError && <ErrorNotice error={pollError} />}
-          {pending && (!task || failed) && (
+          {!final && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm">
-              <p className="m-0 text-[var(--ink-2)]">
+              <p role="status" className="m-0 text-[var(--ink-2)]">
                 {failed
-                  ? '简答题未能完成自动评分，可联系教师复核。'
-                  : '简答题待批改，结果会自动刷新。'}
+                  ? '自动批改失败，已保留作答。请联系教师复核，最终成绩待定。'
+                  : '简答题待批改，最终成绩待定。'}
               </p>
+              {pendingCount > 0 && (
+                <button className="link" type="button" onClick={() => {
+                  setViewMode('all')
+                  const first = data.answers.find(a => a.is_correct == null)
+                  if (first) jumpToAnswer(first.answer_id)
+                }}>查看未批题（{pendingCount}）</button>
+              )}
               <TactileButton
                 variant="outline"
                 size="sm"
@@ -1348,7 +1425,7 @@ function Review({ id }: { id: number }) {
                     题值得复盘
                   </h2>
                   <p className="m-0 text-caption text-[var(--muted)] orrery-tabular">
-                    答对 {correctCount} 题 · 失分 {missedEntries.length} 题
+                    满分 {correctCount} 题 · 失分 {missedEntries.length} 题
                     {pendingCount > 0 ? ` · 待批改 ${pendingCount} 题` : ''}
                     {weakPoints.length > 0 && (
                       <>
@@ -1383,7 +1460,7 @@ function Review({ id }: { id: number }) {
               </div>
             </section>
           ) : (
-            !pending && (
+            isPerfect(data.status, data.answers, data.total_score, data.max_score) && (
               <section
                 aria-label="全卷满分摘要"
                 className="flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--line)] border-l-[3px] border-l-[var(--emerald)] bg-[var(--surface)] px-5 py-3.5"
@@ -1419,11 +1496,15 @@ function Review({ id }: { id: number }) {
           {/* Question Review Ledger */}
           <div className="space-y-4">
             {displayedEntries.map(({ item: a, order }) => {
-              const isMissed = a.is_correct === false
+              const isMissed = a.is_correct != null && markState(a) !== 'full'
+              const notes = feedbackText(a.ai_feedback)
               const isFocused = focusedAnswerId === a.answer_id
               return (
                 <article
                   id={'review-q-' + a.answer_id}
+                  tabIndex={-1}
+                  aria-label={'第 ' + order + ' 题，' + (a.is_correct == null ? '待复核' :
+                    (isMissed ? '失分，' : '满分，') + a.score + ' / ' + a.max_score + ' 分')}
                   key={a.answer_id}
                   className="card stack scroll-mt-24 transition-colors"
                   style={
@@ -1448,7 +1529,9 @@ function Review({ id }: { id: number }) {
                       <span className="badge">
                         <MathText text={a.knowledge_point} />
                       </span>
-                      <Verdict correct={a.is_correct} />
+                      <span className="badge">{a.teacher_override_score != null && '已复核 · '}
+                        {markState(a) === 'partial' ? '部分得分' : a.is_correct == null
+                          ? (failed ? '待教师复核' : '待批改') : a.is_correct ? '满分' : '未得分'}</span>
                     </div>
                     <strong className="orrery-tabular text-sm text-[var(--ink)]">
                       {a.is_correct == null ? '—' : a.score} / {a.max_score} 分
@@ -1471,12 +1554,12 @@ function Review({ id }: { id: number }) {
                     explanation={a.explanation}
                   />
 
-                  {a.q_type === 'short' && a.ai_feedback && a.is_correct != null && (
+                  {a.q_type === 'short' && notes && a.is_correct != null && (
                     <div className="border-t border-[var(--line)] pt-4">
                       <h3 className="mb-2 text-sm font-semibold text-[var(--ink)]">
                         {a.teacher_override_score != null ? '教师复核与评分反馈' : '分步评分反馈'}
                       </h3>
-                      <MathText className="leading-7 text-[var(--ink-2)]" text={a.ai_feedback} />
+                      <MathText className="leading-7 text-[var(--ink-2)]" text={notes} />
                     </div>
                   )}
 

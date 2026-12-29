@@ -628,7 +628,7 @@
 
   .orrery-welcome__main {
     order: 1;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     padding: 18px 16px 12px;
     gap: 16px;
   }
@@ -711,4 +711,24 @@
   .orrery-welcome__secondary-cta {
     transition: none;
   }
+}
+
+@media (max-width: 760px) {
+  .orrery-welcome__spine, .orrery-welcome__folio, .orrery-welcome__folio-top,
+  .orrery-welcome__folio-tabs { min-width: 0; max-width: 100%; }
+  .orrery-welcome__ghost-btn { white-space: nowrap; flex-shrink: 0; }
+  .orrery-welcome__header { flex-wrap: wrap; gap: 8px; }
+  .orrery-welcome__folio { padding: 14px; }
+  .orrery-welcome__folio-tabs {
+    width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible;
+  }
+  .orrery-welcome__folio-tab {
+    white-space: normal; height: auto; min-height: 44px; justify-content: center;
+    padding: 5px 2px; line-height: 1.45; text-wrap: balance;
+  }
+  .orrery-welcome__lead, .orrery-welcome__folio-desc { overflow-wrap: anywhere; }
+}
+@media (max-width: 440px) {
+  .orrery-welcome__folio-tab { flex-direction: column; gap: 2px; border-radius: var(--radius-sm); }
+  .orrery-welcome__header .orrery-welcome__ghost-btn { padding-inline: 8px; }
 }

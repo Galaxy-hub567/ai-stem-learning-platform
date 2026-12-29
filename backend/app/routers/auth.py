@@ -99,6 +99,39 @@ def logout():
     return {"ok": True}
 
 
+class GuestLoginRequest(BaseModel):
+    province_code: str = Field(default="GD", max_length=12)
+    grade: str = Field(default="高三", max_length=16)
+
+
+@router.post("/guest", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED, summary="免注册快速体验（创建临时学生体验账号并签发令牌）")
+def guest_login(
+    body: GuestLoginRequest | None = None,
+    session: Session = Depends(get_session),
+):
+    req = body or GuestLoginRequest()
+    prov_code = (req.province_code or "GD").strip().upper()
+    if not session.get(ProvinceProfile, prov_code):
+        prov_code = "GD" if session.get(ProvinceProfile, "GD") else "ALL"
+    grade = req.grade if req.grade in {"高一", "高二", "高三"} else "高三"
+    suffix = uuid.uuid4().hex[:8]
+    uid = f"guest_{suffix}"
+    user = User(
+        id=uid,
+        username=f"guest_{suffix}",
+        display_name="体验同学",
+        role="student",
+        province_code=prov_code,
+        grade=grade,
+        password_hash=hash_password(uuid.uuid4().hex),
+    )
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    token = create_access_token(user.id, user.role)
+    return AuthTokenResponse(access_token=token, user=_user_out(user))
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str = Field(min_length=6, max_length=128)

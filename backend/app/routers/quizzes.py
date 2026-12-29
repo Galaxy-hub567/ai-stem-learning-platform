@@ -76,6 +76,7 @@ def _q_to_teacher(q: Question) -> QuestionTeacherOut:
 
 def _quiz_to_summary(session: Session, qz: Quiz) -> QuizSummaryOut:
     q_count = len(session.exec(select(Question.id).where(Question.quiz_id == qz.id)).all())
+    sub_count = len(session.exec(select(Submission.id).where(Submission.quiz_id == qz.id)).all())
     return QuizSummaryOut(
         id=qz.id,  # type: ignore[arg-type]
         teacher_id=qz.teacher_id,
@@ -88,6 +89,7 @@ def _quiz_to_summary(session: Session, qz: Quiz) -> QuizSummaryOut:
         source_origin=qz.source_origin,
         status=qz.status,
         question_count=q_count,
+        submission_count=sub_count,
         created_at=qz.created_at,
         updated_at=qz.updated_at,
     )
@@ -420,6 +422,27 @@ def update_quiz(
                 raise HTTPException(status_code=400, detail="空试卷无法发布，请至少保留 1 道题目")
         qz.status = body.status
 
+    qz.updated_at = utc_now()
+    session.add(qz)
+    session.commit()
+    session.refresh(qz)
+    return _quiz_to_summary(session, qz)
+
+
+@router.post("/{quiz_id}/withdraw", response_model=QuizSummaryOut, summary="教师撤回已发布试卷（保留已交答卷，学生端立即可见消失）")
+def withdraw_quiz(
+    quiz_id: int,
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    qz = session.get(Quiz, quiz_id)
+    if not qz:
+        raise HTTPException(status_code=404, detail="试卷不存在")
+    if qz.teacher_id != teacher.id:
+        raise HTTPException(status_code=403, detail="仅试卷创建者可撤回")
+    if qz.status != "published":
+        return _quiz_to_summary(session, qz)
+    qz.status = "draft"
     qz.updated_at = utc_now()
     session.add(qz)
     session.commit()

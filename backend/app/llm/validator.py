@@ -1,7 +1,55 @@
 import json
+import random
 import re
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator
+
+
+BANNED_QUESTION_PHRASES: tuple[str, ...] = (
+    "题目有误",
+    "题目可能有误",
+    "题干有误",
+    "选项有误",
+    "重新检查",
+    "请重新检查",
+    "无法确定",
+    "存在争议",
+    "条件不足",
+    "答案不唯一",
+    "以上都对",
+    "以上都不对",
+    "上述均正确",
+    "上述均不正确",
+    "没有正确选项",
+    "无正确选项",
+)
+
+_OPT_PREFIX_RE = re.compile(r"^\s*[A-Da-d]\s*[\.、．:：\)]\s*")
+
+
+def find_banned_question_phrase(q: "GeneratedQuestion") -> str | None:
+    """Return the first banned self-doubt / invalid phrase found in a generated question, if any."""
+    haystack = "\n".join([q.stem, q.explanation, *q.options])
+    for phrase in BANNED_QUESTION_PHRASES:
+        if phrase in haystack:
+            return phrase
+    return None
+
+
+def shuffle_mcq_options(q: "GeneratedQuestion", rng: random.Random | None = None) -> "GeneratedQuestion":
+    """Shuffle MCQ options on the backend and remap answer letter A-D to eliminate LLM positional bias."""
+    if q.q_type != "mcq" or len(q.options) != 4:
+        return q
+    letters = "ABCD"
+    ans_idx = letters.find(q.answer.strip().upper())
+    if ans_idx < 0 or ans_idx >= 4:
+        return q
+    cleaned = [_OPT_PREFIX_RE.sub("", opt).strip() or opt.strip() for opt in q.options]
+    indexed = list(enumerate(cleaned))
+    (rng or random).shuffle(indexed)
+    new_options = [text for _, text in indexed]
+    new_ans_idx = next(i for i, (orig_i, _) in enumerate(indexed) if orig_i == ans_idx)
+    return q.model_copy(update={"options": new_options, "answer": letters[new_ans_idx]})
 
 
 class RubricStep(BaseModel):
@@ -395,12 +443,28 @@ def extract_and_parse_json(raw_text: str) -> dict:
     raise ValueError("未能从模型输出中提取有效 JSON 对象")
 
 
-def validate_generated_questions(raw_text: str) -> list[GeneratedQuestion]:
+def validate_generated_questions(
+    raw_text: str,
+    *,
+    reject_banned: bool = True,
+    shuffle_mcq: bool = False,
+) -> list[GeneratedQuestion]:
     data = extract_and_parse_json(raw_text)
     if isinstance(data, list):
         data = {"questions": data}
     payload = GeneratedQuizPayload.model_validate(data)
-    return payload.questions
+    valid: list[GeneratedQuestion] = []
+    banned_hits: list[str] = []
+    for q in payload.questions:
+        if reject_banned:
+            hit = find_banned_question_phrase(q)
+            if hit:
+                banned_hits.append(hit)
+                continue
+        valid.append(shuffle_mcq_options(q) if shuffle_mcq else q)
+    if not valid and banned_hits:
+        raise ValueError(f"生成题目未通过质量校验（包含无效或自我怀疑表述：{banned_hits[0]}）")
+    return valid
 
 
 class StepScoreItem(BaseModel):

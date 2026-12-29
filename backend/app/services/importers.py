@@ -297,41 +297,92 @@ def _parse_rubric_text(raw: str) -> list[RubricStep]:
     return steps
 
 
+_CSV_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
+    "q_type": ("q_type", "type", "题型", "题目类型"),
+    "stem": ("stem", "question", "题干", "题目", "题目内容"),
+    "option_a": ("option_a", "a", "a选项", "选项a"),
+    "option_b": ("option_b", "b", "b选项", "选项b"),
+    "option_c": ("option_c", "c", "c选项", "选项c"),
+    "option_d": ("option_d", "d", "d选项", "选项d"),
+    "answer": ("answer", "key", "答案", "正确答案", "正确选项", "参考答案"),
+    "explanation": ("explanation", "analysis", "解析", "解答", "详解", "思路"),
+    "knowledge_point": ("knowledge_point", "point", "topic", "知识点", "考点", "专题"),
+    "difficulty": ("difficulty", "level", "难度", "难度等级"),
+    "max_score": ("max_score", "score", "points", "分值", "满分"),
+    "rubric": ("rubric", "采分点", "评分标准"),
+}
+
+_MCQ_NUM_TO_LETTER = {"1": "A", "2": "B", "3": "C", "4": "D"}
+_DIFF_CN_MAP = {"基础": 1, "简单": 1, "送分": 1, "中档": 2, "中等": 2, "综合": 2, "压轴": 3, "困难": 3, "拔高": 3}
+
+
+def _normalize_csv_row(raw_row: dict[str | None, str | None]) -> dict[str, str]:
+    normalized: dict[str, str] = {}
+    for raw_k, raw_v in raw_row.items():
+        if raw_k is None:
+            continue
+        k = re.sub(r"[\s_\-]+", "", raw_k.strip().lower())
+        v = (raw_v or "").strip()
+        for canonical, aliases in _CSV_HEADER_ALIASES.items():
+            if any(re.sub(r"[\s_\-]+", "", a.lower()) == k for a in aliases):
+                if canonical not in normalized or not normalized[canonical]:
+                    normalized[canonical] = v
+                break
+    return normalized
+
+
 def parse_bulk_csv(raw_text: str) -> list[GeneratedQuestion]:
     text = (raw_text or "").lstrip("\ufeff").strip()
     if not text:
-        raise HTTPException(status_code=400, detail="CSV 内容为空")
+        raise HTTPException(status_code=400, detail="CSV / 表格内容为空")
 
-    reader = csv.DictReader(io.StringIO(text))
+    first_line = text.splitlines()[0] if text.splitlines() else ""
+    delimiter = "\t" if "\t" in first_line and first_line.count("\t") >= first_line.count(",") else ","
+
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
     questions: list[GeneratedQuestion] = []
-    for idx, row in enumerate(reader, start=2):
-        stem = (row.get("stem") or "").strip()
+    for idx, raw_row in enumerate(reader, start=2):
+        row = _normalize_csv_row(raw_row)
+        stem = row.get("stem", "").strip()
         if not stem:
             continue
-        q_type = (row.get("q_type") or "mcq").strip().lower()
-        if q_type not in {"mcq", "short"}:
+        raw_type = row.get("q_type", "").strip().lower()
+        if raw_type in {"short", "简答", "简答题", "解答", "解答题", "计算", "计算题", "主观", "主观题"}:
+            q_type = "short"
+        elif raw_type in {"mcq", "choice", "单选", "单选题", "选择", "选择题", "客观", "客观题"}:
             q_type = "mcq"
-        options = []
+        else:
+            has_opts = any(row.get(k, "").strip() for k in ("option_a", "option_b", "option_c", "option_d"))
+            q_type = "mcq" if has_opts else "short"
+
+        options: list[str] = []
         if q_type == "mcq":
             options = [
-                (row.get("option_a") or "").strip(),
-                (row.get("option_b") or "").strip(),
-                (row.get("option_c") or "").strip(),
-                (row.get("option_d") or "").strip(),
+                re.sub(r"^\s*[A-Da-d]\s*[\.、．:：\)]\s*", "", row.get(k, "").strip())
+                for k in ("option_a", "option_b", "option_c", "option_d")
             ]
-        answer = (row.get("answer") or "").strip()
-        explanation = (row.get("explanation") or "见标准参考解析。").strip()
-        kp = (row.get("knowledge_point") or "综合").strip()
-        try:
-            diff = int(row.get("difficulty") or 2)
-        except ValueError:
-            diff = 2
+
+        answer = row.get("answer", "").strip()
+        if q_type == "mcq":
+            clean_ans = answer.upper().replace("、", "").replace("．", "").replace(".", "").strip()
+            answer = _MCQ_NUM_TO_LETTER.get(clean_ans, clean_ans)
+
+        explanation = row.get("explanation", "").strip() or "见标准参考解析。"
+        kp = row.get("knowledge_point", "").strip() or "综合"
+        raw_diff = row.get("difficulty", "").strip()
+        if raw_diff in _DIFF_CN_MAP:
+            diff = _DIFF_CN_MAP[raw_diff]
+        else:
+            try:
+                diff = int(raw_diff or 2)
+            except ValueError:
+                diff = 2
         diff = min(3, max(1, diff))
         try:
             score = float(row.get("max_score") or (5.0 if q_type == "mcq" else 10.0))
         except ValueError:
             score = 5.0 if q_type == "mcq" else 10.0
-        rubric = _parse_rubric_text(row.get("rubric") or "") if q_type == "short" else []
+        rubric = _parse_rubric_text(row.get("rubric", "")) if q_type == "short" else []
 
         try:
             questions.append(
@@ -348,10 +399,13 @@ def parse_bulk_csv(raw_text: str) -> list[GeneratedQuestion]:
                 )
             )
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"CSV 第 {idx} 行校验失败：{exc}") from exc
+            raise HTTPException(status_code=400, detail=f"表格第 {idx} 行校验失败：{exc}") from exc
 
     if not questions:
-        raise HTTPException(status_code=400, detail="未能从 CSV 中解析出有效题目，请先下载标准模板核对表头")
+        raise HTTPException(
+            status_code=400,
+            detail="未能从 CSV/Excel 表格中解析出有效题目，请确认表头包含「题干 / A / B / C / D / 答案」或下载标准模板",
+        )
     return questions
 
 

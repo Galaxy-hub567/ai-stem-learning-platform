@@ -43,6 +43,8 @@
   --indigo: #23486A;
   --vermilion: #B84A32;
   --brass: #B67822;
+  --brass-text: #774609;
+  --vermilion-text: #9D3924;
   --emerald: #2B6E57;
   --crimson: #B43C38;
 
@@ -141,7 +143,6 @@
 
   /* --- Motion Curves --- */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-spring-css: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 
   /* --- Layout & Radii --- */
@@ -218,6 +219,8 @@
   --indigo: #6E9EC9;
   --vermilion: #E0785E;
   --brass: #D8A34F;
+  --brass-text: var(--brass);
+  --vermilion-text: var(--vermilion);
   --emerald: #5AB895;
   --crimson: #E06B67;
 
@@ -697,7 +700,7 @@
 
 .orrery-tab[aria-selected='true'] .orrery-tab__badge {
   background: var(--vermilion-soft);
-  color: var(--vermilion);
+  color: var(--vermilion-text);
 }
 
 /* Gliding indicators */
@@ -2032,7 +2035,7 @@ body,
 
 .orrery-segmented--tone-vermilion .orrery-segmented__item[data-selected='true'] .orrery-segmented__badge {
   background: var(--vermilion-soft);
-  color: var(--vermilion);
+  color: var(--vermilion-text);
 }
 
 .orrery-segmented--tone-brass .orrery-segmented__item[data-selected='true'] .orrery-segmented__badge {
@@ -2365,4 +2368,12 @@ body,
   .orrery-btn__spinner {
     animation-duration: 2.5s;
   }
+}
+
+.exam-toolbar .btn.ghost:focus, .orrery-confirm-popup__footer .orrery-btn:focus,
+.btn:focus-visible, .btn.ghost:focus-visible, .exam-grid button:focus-visible,
+.exam-toolbar .orrery-select-trigger:focus-visible, .exam-question:focus, [id^="review-q-"]:focus,
+.exam-sheet-toggle:focus-visible, .orrery-welcome__folio-tab:focus {
+  outline: 2px solid var(--indigo);
+  outline-offset: 3px;
 }

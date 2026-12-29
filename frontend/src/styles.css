@@ -966,14 +966,16 @@ p {
 
   .orrery-mobile-bar .orrery-tabs {
     width: 100%;
-    max-width: 420px;
+    max-width: 480px;
     justify-content: space-around;
+    gap: 2px;
   }
 
   .orrery-mobile-bar .orrery-tab {
     flex: 1;
-    padding: 6px 8px;
-    font-size: 13px;
+    padding: 6px 4px;
+    font-size: 12.5px;
+    white-space: nowrap;
   }
 
   .orrery-shell.has-mobile-bar .content {
@@ -1104,19 +1106,35 @@ p {
   position: relative;
 }
 
+html {
+  scroll-padding-top: 76px;
+}
+
 .topbar {
   position: sticky;
   top: 0;
   z-index: 30;
   height: 58px;
-  padding: 0 clamp(20px, 2.6vw, 44px);
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  padding: 0 clamp(14px, 2.6vw, 44px);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
   display: flex;
-  gap: 12px;
+  gap: 10px;
   align-items: center;
+}
+
+@media (max-width: 900px) {
+  .topbar {
+    height: 52px;
+  }
+  .topbar .crumb {
+    display: none;
+  }
+  .shell-body .content {
+    padding-top: 18px;
+  }
 }
 
 .crumb,

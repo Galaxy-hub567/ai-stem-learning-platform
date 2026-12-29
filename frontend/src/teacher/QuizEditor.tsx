@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useBlocker } from 'react-router-dom'
 import { ArrowLeft, Eye, Pencil, Plus, Save, Send, Trash2, Undo2, X } from 'lucide-react'
-import { api, errorMessage } from '../api'
+import { api, errorMessage, getActiveBaseUrl } from '../api'
 import {
   confirmAction,
   NumberTicker,
@@ -89,26 +90,58 @@ function Preview({ question: q }: { question: Required<QuestionCreate> | Questio
   )
 }
 
+function questionDraft(item?: Question) {
+  return {
+    type: (item?.q_type === 'short' ? 'short' : 'mcq') as 'short' | 'mcq',
+    stem: item?.stem ?? '',
+    options: Array.from('ABCD', (_, i) => item?.options[i] ?? ''),
+    choice: item?.q_type === 'mcq' ? item.answer : 'A',
+    response: item?.q_type === 'short' ? item.answer : '',
+    explanation: item?.explanation ?? '',
+    knowledge: item?.knowledge_point ?? '综合',
+    difficulty: item?.difficulty ?? 2,
+    points: String(item?.max_score ?? 5),
+    rubric: (item?.rubric ?? []).map(s => ({ step: s.step, points: String(s.points) })),
+  }
+}
+
+type QuestionDraft = ReturnType<typeof questionDraft>
+type Draft = {
+  title: string
+  subject: string
+  province: string
+  editing?: number | 'new'
+  fields?: QuestionDraft
+}
+
+function readDraft(key: string, quiz: Quiz): Draft | undefined {
+  try {
+    const saved: Draft | null = JSON.parse(sessionStorage.getItem(key) || 'null')
+    if (!saved || typeof saved.title !== 'string' || !saved.subject || !saved.province) return
+    if (typeof saved.editing === 'number' && !quiz.questions.some(q => q.id === saved.editing)) {
+      return { title: saved.title, subject: saved.subject, province: saved.province }
+    }
+    return saved
+  } catch {
+    return undefined
+  }
+}
+
 interface EditProps {
+  draft?: QuestionDraft
+  change: (draft: QuestionDraft) => void
   quizId: number
   item?: Question
   finish: (q: Question) => void
   cancel: () => void
 }
 
-function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
-  const [type, setType] = useState<'mcq' | 'short'>(item?.q_type === 'short' ? 'short' : 'mcq')
-  const [stem, setStem] = useState(item?.stem ?? '')
-  const [options, setOptions] = useState(Array.from('ABCD', (_, i) => item?.options[i] ?? ''))
-  const [choice, setChoice] = useState(item?.q_type === 'mcq' ? item.answer : 'A')
-  const [response, setResponse] = useState(item?.q_type === 'short' ? item.answer : '')
-  const [explanation, setExplanation] = useState(item?.explanation ?? '')
-  const [knowledge, setKnowledge] = useState(item?.knowledge_point ?? '综合')
-  const [difficulty, setDifficulty] = useState(item?.difficulty ?? 2)
-  const [points, setPoints] = useState(String(item?.max_score ?? 5))
-  const [rubric, setRubric] = useState(
-    (item?.rubric ?? []).map((s) => ({ step: s.step, points: String(s.points) })),
-  )
+function EditQuestion({ quizId, item, finish, cancel, draft, change }: EditProps) {
+  const fields = draft ?? questionDraft(item)
+  const { type, stem, options, choice, response, explanation, knowledge, difficulty, points, rubric } = fields
+  function field<K extends keyof QuestionDraft>(name: K) {
+    return (value: QuestionDraft[K]) => change({ ...fields, [name]: value })
+  }
   const { busy, error, run } = useAction()
 
   const question: Required<QuestionCreate> = {
@@ -153,7 +186,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
             ariaLabel="题型"
             disabled={busy}
             value={type}
-            onChange={(val) => setType(val === 'short' ? 'short' : 'mcq')}
+            onChange={(val) => field('type')(val === 'short' ? 'short' : 'mcq')}
             options={QUESTION_TYPE_OPTIONS}
           />
         </Field>
@@ -164,11 +197,11 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
             disabled={busy}
             className="field"
             value={knowledge}
-            onChange={(e) => setKnowledge(e.target.value)}
+            onChange={(e) => field('knowledge')(e.target.value)}
           />
         </Field>
         <Field label="难度" as="div">
-          <Difficulty disabled={busy} value={difficulty} change={setDifficulty} />
+          <Difficulty disabled={busy} value={difficulty} change={field('difficulty')} />
         </Field>
         <Field label="分值">
           <input
@@ -179,20 +212,21 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
             min={0.1}
             step={0.1}
             value={points}
-            onChange={(e) => setPoints(e.target.value)}
+            onChange={(e) => field('points')(e.target.value)}
           />
         </Field>
       </div>
 
       <Field label="题干">
         <textarea
+          autoFocus
           required
           minLength={4}
           rows={3}
           disabled={busy}
           className="field"
           value={stem}
-          onChange={(e) => setStem(e.target.value)}
+          onChange={(e) => field('stem')(e.target.value)}
           placeholder="输入题干，支持行内 $...$ 与独立 $$...$$ LaTeX 公式。"
         />
       </Field>
@@ -208,7 +242,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
                   disabled={busy}
                   value={s}
                   onChange={(e) =>
-                    setOptions(options.map((t, index) => (index === i ? e.target.value : t)))
+                    field('options')(options.map((t, index) => (index === i ? e.target.value : t)))
                   }
                 />
               </Field>
@@ -221,7 +255,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
               tone="indigo"
               ariaLabel="正确答案"
               value={choice}
-              onChange={setChoice}
+              onChange={field('choice')}
               options={CHOICE_OPTIONS}
             />
           </div>
@@ -235,7 +269,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
               className="field"
               rows={3}
               value={response}
-              onChange={(e) => setResponse(e.target.value)}
+              onChange={(e) => field('response')(e.target.value)}
             />
           </Field>
           <div className="flex items-center justify-between gap-2">
@@ -247,7 +281,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
               iconLeft={<Plus size={14} />}
               onClick={() => {
                 const remaining = Math.max(0.5, Number((+points - sum).toFixed(1)))
-                setRubric([...rubric, { step: '', points: String(remaining) }])
+                field('rubric')([...rubric, { step: '', points: String(remaining) }])
               }}
             >
               添加步骤
@@ -264,7 +298,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
                 aria-label={'第 ' + (i + 1) + ' 步评分标准'}
                 value={r.step}
                 onChange={(e) =>
-                  setRubric(rubric.map((s, j) => (i === j ? { ...s, step: e.target.value } : s)))
+                  field('rubric')(rubric.map((s, j) => (i === j ? { ...s, step: e.target.value } : s)))
                 }
               />
               <input
@@ -277,7 +311,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
                 aria-label={'第 ' + (i + 1) + ' 步分值'}
                 value={r.points}
                 onChange={(e) =>
-                  setRubric(rubric.map((s, j) => (i === j ? { ...s, points: e.target.value } : s)))
+                  field('rubric')(rubric.map((s, j) => (i === j ? { ...s, points: e.target.value } : s)))
                 }
               />
               <TactileButton
@@ -286,7 +320,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
                 disabled={busy}
                 aria-label="移除步骤"
                 title="移除步骤"
-                onClick={() => setRubric(rubric.filter((_, j) => i !== j))}
+                onClick={() => field('rubric')(rubric.filter((_, j) => i !== j))}
               >
                 <X size={15} />
               </TactileButton>
@@ -310,7 +344,7 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
           disabled={busy}
           rows={3}
           value={explanation}
-          onChange={(e) => setExplanation(e.target.value)}
+          onChange={(e) => field('explanation')(e.target.value)}
           placeholder="说明解题过程、推导关键与易错点"
         />
       </Field>
@@ -338,19 +372,75 @@ function EditQuestion({ quizId, item, finish, cancel }: EditProps) {
 }
 
 function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
-  const { notify } = useWorkspace()
+  const { notify, user } = useWorkspace()
+  const draftKey = JSON.stringify(['orrery.quiz.v1', getActiveBaseUrl(), user.id, quiz.id])
+  const [saved] = useState(() => readDraft(draftKey, quiz))
+  const [fields, setFields] = useState(saved?.fields)
+  const [storageError, setStorageError] = useState(false)
   const [meta, setMeta] = useState<QuizSummaryOut>(quiz)
-  const [title, setTitle] = useState(quiz.title)
-  const [subject, setSubject] = useState(quiz.subject)
-  const [province, setProvince] = useState(quiz.province_code)
+  const [title, setTitle] = useState(saved?.title ?? quiz.title)
+  const [subject, setSubject] = useState(saved?.subject ?? quiz.subject)
+  const [province, setProvince] = useState(saved?.province ?? quiz.province_code)
   const [questions, setQuestions] = useState(quiz.questions)
-  const [editing, setEditing] = useState<number | 'new'>()
+  const [editing, setEditing] = useState<number | 'new' | undefined>(saved?.editing)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const { busy, error, run } = useAction()
 
   const published = meta.status === 'published'
   const dirty = title !== meta.title || subject !== meta.subject || province !== meta.province_code
   const total = Number(questions.reduce((n, q) => n + q.max_score, 0).toFixed(3))
+
+  const hasDraft = dirty || Boolean(fields)
+  // Cover in-app navigation (including popstate), and keep a tab-local copy for reloads.
+  const blocker = useBlocker(hasDraft)
+  const confirming = useRef(false)
+  function clearDraft() {
+    try { sessionStorage.removeItem(draftKey) } catch { /* storage may be unavailable */ }
+  }
+  useEffect(() => {
+    if (!hasDraft) {
+      clearDraft()
+      return
+    }
+    try {
+      const draft: Draft = { title, subject, province, editing, fields }
+      sessionStorage.setItem(draftKey, JSON.stringify(draft))
+      setStorageError(false)
+    } catch {
+      setStorageError(true)
+    }
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [hasDraft, draftKey, title, subject, province, editing, fields])
+  useEffect(() => {
+    if (blocker.state !== 'blocked' || confirming.current) return
+    confirming.current = true
+    void confirmAction({
+      title: '放弃未保存的改动并离开？',
+      description: '本卷尚未保存的试卷信息和题目会被清除。已经保存的题目不受影响。',
+      confirmLabel: '放弃并离开',
+      cancelLabel: '继续编辑',
+      tone: 'danger',
+    }).then(leave => {
+      confirming.current = false
+      if (leave) {
+        clearDraft()
+        blocker.proceed()
+      } else blocker.reset()
+    })
+  }, [blocker])
+  async function cancelQuestion() {
+    if (fields && !(await confirmAction({
+      title: '放弃本题的改动？', description: '试卷信息和其他题目会保留。',
+      confirmLabel: '放弃本题', cancelLabel: '继续编辑', tone: 'danger',
+    }))) return
+    setFields(undefined)
+    setEditing(undefined)
+  }
 
   async function update(toggle: boolean) {
     if (!title.trim()) throw new Error('请填写试卷标题。')
@@ -370,22 +460,9 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
     setQuestions((old) =>
       editing === 'new' ? [...old, next] : old.map((q) => (q.id === next.id ? next : q)),
     )
+    setFields(undefined)
     setEditing(undefined)
     notify('题目已保存')
-  }
-
-  async function handleBack() {
-    if (dirty || editing !== undefined) {
-      const ok = await confirmAction({
-        title: '离开当前编辑页？',
-        description: '当前仍有尚未保存的试卷元信息或题目改动，返回试卷工坊将不会保留未提交的修改。',
-        confirmLabel: '放弃并返回',
-        cancelLabel: '继续编辑',
-        tone: 'danger',
-      })
-      if (!ok) return
-    }
-    close()
   }
 
   async function handleDeleteQuestion(q: Question, idx: number) {
@@ -433,6 +510,10 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
 
   return (
     <div className="tw-page">
+      {hasDraft && <p role="status" className="tw-callout text-sm">
+        {storageError ? '浏览器无法暂存草稿，请在离开前保存。' :
+          (saved ? '已恢复本标签页的草稿。请检查并保存。' : '改动暂存在本标签页，请在关闭前保存。')}
+      </p>}
       <header className="tw-masthead">
         <div className="tw-masthead__copy">
           <div className="tw-masthead__kicker">
@@ -454,7 +535,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
             size="sm"
             disabled={busy}
             iconLeft={<ArrowLeft size={14} />}
-            onClick={() => void handleBack()}
+            onClick={close}
           >
             返回工坊
           </TactileButton>
@@ -474,7 +555,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
       <section className="tw-panel">
         <div className="tw-panel__header">
           <div className="tw-section-head__title-row">
-            <h2 className="tw-section-head__title">试卷元信息</h2>
+            <h2 className="tw-section-head__title">试卷信息</h2>
           </div>
           <TactileButton
             variant={dirty ? 'primary' : 'outline'}
@@ -484,7 +565,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
             iconLeft={<Save size={13} />}
             onClick={() => void run(() => update(false))}
           >
-            保存元信息
+            保存试卷信息
           </TactileButton>
         </div>
         <div className="tw-panel__body space-y-3">
@@ -516,7 +597,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
             <h2 className="tw-section-head__title">试题明细</h2>
             <span className="text-caption muted orrery-tabular">({questions.length})</span>
           </div>
-          {editing !== 'new' && (
+          {questions.length > 0 && editing !== 'new' && (
             <TactileButton
               variant="outline"
               size="xs"
@@ -573,7 +654,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
                   item={q}
                   quizId={quiz.id}
                   finish={finish}
-                  cancel={() => setEditing(undefined)}
+                  draft={fields} change={setFields} cancel={() => void cancelQuestion()}
                 />
               ) : (
                 <Preview question={q} />
@@ -589,14 +670,14 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
                 <span className="tw-question-card__index">
                   #{String(questions.length + 1).padStart(2, '0')}
                 </span>
-                <strong className="text-sm font-serif">新增试题</strong>
+                <strong className="text-sm font-serif">新增题目</strong>
               </div>
             </div>
             <div className="tw-question-card__body">
               <EditQuestion
                 quizId={quiz.id}
                 finish={finish}
-                cancel={() => setEditing(undefined)}
+                draft={fields} change={setFields} cancel={() => void cancelQuestion()}
               />
             </div>
           </section>
@@ -612,7 +693,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
               iconLeft={<Plus size={15} />}
               onClick={() => setEditing('new')}
             >
-              添加新题目
+              新增题目
             </TactileButton>
           </div>
         )}

@@ -1942,3 +1942,10 @@
     border-top: 1px solid var(--line);
   }
 }
+
+.learn-study-links { gap: 4px clamp(12px, 4vw, 40px); }
+.learn-study-links a { min-height: 44px; font-weight: 500; font-size: 14px; color: var(--indigo); }
+@media (max-width: 420px) {
+  .learn-study-links { width: 100%; max-width: 340px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .learn-study-links a { flex-direction: column; font-size: 13px; }
+}

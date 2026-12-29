@@ -18,7 +18,7 @@ export interface ClassroomMemberRow {
 
 export interface ClassroomDetail extends ClassroomOut {
   members: ClassroomMemberRow[]
-  class_weak_points: { knowledge_point: string; student_wrong_count: number }[]
+  class_weak_points: { knowledge_point: string; subject?: string; student_wrong_count: number }[]
 }
 
 export interface HeatmapConcept {

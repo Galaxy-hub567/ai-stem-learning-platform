@@ -575,3 +575,243 @@ def test_textbook_analyze_merges_partial_llm_json_and_stream_empty_emits_error(m
     )
     assert r_st.status_code == 200
     assert '"error"' in r_st.text
+
+
+def test_ai_question_quality_gate_banned_phrases_shuffle_and_verify(monkeypatch):
+    import random
+    from app.routers import llm as llm_router
+
+    # 1. Banned self-doubt phrase must be rejected cleanly
+    bad_payload = json.dumps(
+        {
+            "questions": [
+                {
+                    "q_type": "mcq",
+                    "stem": "已知函数 f(x) = x^2，求导数",
+                    "options": ["2x", "x", "x^2", "1"],
+                    "answer": "A",
+                    "explanation": "经验证本题题目有误，请重新检查选项。",
+                    "knowledge_point": "导数",
+                    "difficulty": 1,
+                    "max_score": 5,
+                }
+            ]
+        },
+        ensure_ascii=False,
+    )
+    with pytest.raises(ValueError, match="质量校验"):
+        llm_validator.validate_generated_questions(bad_payload, reject_banned=True)
+
+    # 2. Backend MCQ option shuffling preserves the exact correct option text
+    q_orig = llm_validator.GeneratedQuestion(
+        q_type="mcq",
+        stem="求解方程 2x = 6 的解为",
+        options=["A. 3", "B. 2", "C. 4", "D. 6"],
+        answer="A",
+        explanation="两边除以 2 得 x = 3。",
+        knowledge_point="一元一次方程",
+        difficulty=1,
+        max_score=5,
+    )
+    q_shuf = llm_validator.shuffle_mcq_options(q_orig, rng=random.Random(42))
+    assert q_shuf.options["ABCD".index(q_shuf.answer)] == "3"
+    assert set(q_shuf.options) == {"3", "2", "4", "6"}
+
+    # 3. Independent MCQ re-solve verification drops mismatched items and retries
+    cfg = llm_providers.ResolvedLLMConfig(
+        source="user_byok",
+        provider="deepseek",
+        base_url="https://api.deepseek.com/v1",
+        model_name="deepseek-chat",
+        api_key="sk-test",
+        temperature=0.2,
+    )
+    gen_calls = iter(
+        [
+            json.dumps(
+                {
+                    "questions": [
+                        {
+                            "q_type": "mcq",
+                            "stem": "第一道有问题力学题干",
+                            "options": ["1N", "2N", "3N", "4N"],
+                            "answer": "A",
+                            "explanation": "按牛顿第二定律计算",
+                            "knowledge_point": "力学",
+                            "difficulty": 2,
+                            "max_score": 5,
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            '{"letter":"NONE","note":"条件不足"}',
+            json.dumps(
+                {
+                    "questions": [
+                        {
+                            "q_type": "mcq",
+                            "stem": "第二道严谨力学题干测试",
+                            "options": ["10N", "20N", "30N", "40N"],
+                            "answer": "A",
+                            "explanation": "F=ma=10N",
+                            "knowledge_point": "力学",
+                            "difficulty": 2,
+                            "max_score": 5,
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            '{"letter":"A","note":"唯一正确"}',
+        ]
+    )
+    monkeypatch.setattr(llm_service, "_call_chat_json", lambda *_a, **_k: next(gen_calls))
+    qs = llm_service.generate_questions_with_llm(
+        cfg,
+        "sys",
+        "usr",
+        max_retries=2,
+        expected_mcq=1,
+        expected_short=0,
+        require_mcq_only=True,
+        verify_mcqs=True,
+        shuffle_mcq=False,
+    )
+    assert len(qs) == 1
+    assert "第二道严谨" in qs[0].stem
+
+    # 4. Unreachable Ollama is hidden from /api/llm/catalog flat models
+    _, h_stu = _register_user("student", "cat")
+    monkeypatch.setattr(llm_router, "_is_ollama_reachable", lambda _url: False)
+    r_cat = client.get("/api/llm/catalog", headers=h_stu)
+    assert r_cat.status_code == 200
+    cat_body = r_cat.json()
+    assert not any(m["provider"] == "ollama" for m in cat_body["models"])
+    ollama_prov = next((p for p in cat_body["api_providers"] if p["id"] == "ollama"), None)
+    assert ollama_prov is not None and ollama_prov["configured"] is False
+
+
+def test_quiz_withdraw_roster_and_guest_login():
+    t_id, h_t = _register_user("teacher", "wdr")
+    s1_id, h_s1 = _register_user("student", "wdr1")
+    s2_id, _ = _register_user("student", "wdr2")
+
+    # Guest login endpoint works out-of-the-box
+    r_guest = client.post("/api/auth/guest", json={"province_code": "GD", "grade": "高三"})
+    assert r_guest.status_code == 201, r_guest.text
+    g_data = r_guest.json()
+    assert g_data["access_token"]
+    assert g_data["user"]["role"] == "student"
+
+    # Setup classroom with 2 students + published quiz
+    with Session(engine) as db:
+        cls = Classroom(
+            teacher_id=t_id,
+            name="高三(1)班",
+            grade="高三",
+            province_code="GD",
+            invite_code=f"W{uuid.uuid4().hex[:5].upper()}",
+        )
+        db.add(cls)
+        db.flush()
+        db.add(ClassroomMember(classroom_id=cls.id, student_id=s1_id))
+        db.add(ClassroomMember(classroom_id=cls.id, student_id=s2_id))
+        qz = Quiz(
+            teacher_id=t_id,
+            title="撤回与名单测试卷",
+            subject="math",
+            province_code="GD",
+            status="published",
+        )
+        db.add(qz)
+        db.flush()
+        q = Question(
+            quiz_id=qz.id,
+            q_type="mcq",
+            stem="1 + 2 = ?",
+            options_json=json.dumps(["3", "4", "5", "6"]),
+            answer="A",
+            explanation="1 + 2 = 3",
+            knowledge_point="加法",
+            difficulty=1,
+            max_score=5.0,
+        )
+        db.add(q)
+        db.commit()
+        qz_id = qz.id
+        q_id = q.id
+
+    # Only s1 submits
+    r_sub = client.post(
+        f"/api/quizzes/{qz_id}/submit",
+        headers=h_s1,
+        json={"mode": "exam", "answers": [{"question_id": q_id, "student_answer": "A"}]},
+    )
+    assert r_sub.status_code == 201, r_sub.text
+
+    # Roster shows s1 submitted and s2 unsubmitted
+    r_roster = client.get(f"/api/submissions/quiz/{qz_id}/roster", headers=h_t)
+    assert r_roster.status_code == 200, r_roster.text
+    roster = r_roster.json()
+    assert roster["total_students"] == 2
+    assert roster["submitted_count"] == 1
+    assert roster["unsubmitted_count"] == 1
+    assert [u["student_id"] for u in roster["unsubmitted_students"]] == [s2_id]
+
+    # Withdraw quiz sets status to draft while preserving s1's submission
+    r_wd = client.post(f"/api/quizzes/{qz_id}/withdraw", headers=h_t)
+    assert r_wd.status_code == 200, r_wd.text
+    assert r_wd.json()["status"] == "draft"
+
+    r_subs = client.get(f"/api/submissions/quiz/{qz_id}", headers=h_t)
+    assert r_subs.status_code == 200
+    assert len(r_subs.json()) == 1
+
+
+def test_task_cancel_tsv_chinese_headers_and_submission_count():
+    from app.services.importers import parse_bulk_csv
+
+    # 1. Task cancel endpoint atomically cancels queued/running tasks
+    t_id, h_t = _register_user("teacher", "cncl")
+    tid = f"cancel_{uuid.uuid4().hex[:8]}"
+    with Session(engine) as db:
+        db.add(
+            AsyncTask(
+                id=tid,
+                user_id=t_id,
+                task_type="generate_quiz",
+                status="running",
+                payload_json="{}",
+            )
+        )
+        db.commit()
+
+    r_cancel = client.post(f"/api/tasks/{tid}/cancel", headers=h_t)
+    assert r_cancel.status_code == 200, r_cancel.text
+    assert r_cancel.json()["status"] == "cancelled"
+
+    # Other users cannot cancel someone else's task
+    _, h_other = _register_user("teacher", "cncl2")
+    r_forbid = client.post(f"/api/tasks/{tid}/cancel", headers=h_other)
+    assert r_forbid.status_code == 403
+
+    # 2. Excel TSV copy-paste with Chinese headers & numeric 1-4 answers works cleanly
+    tsv = (
+        "题干\tA\tB\tC\tD\t答案\t解析\t考点\t难度\n"
+        "函数 y=x^2 的导数为（  ）\tA. x\tB. 2x\tC. x^2\tD. 2\t2\t求导得 y'=2x\t导数\t基础\n"
+    )
+    parsed = parse_bulk_csv(tsv)
+    assert len(parsed) == 1
+    assert parsed[0].q_type == "mcq"
+    assert parsed[0].answer == "B"
+    assert parsed[0].options == ["x", "2x", "x^2", "2"]
+    assert parsed[0].difficulty == 1
+    assert parsed[0].knowledge_point == "导数"
+
+    # 3. Quiz list returns accurate submission_count
+    r_list = client.get("/api/quizzes", headers=h_t)
+    assert r_list.status_code == 200
+    for item in r_list.json():
+        assert "submission_count" in item
+        assert isinstance(item["submission_count"], int)

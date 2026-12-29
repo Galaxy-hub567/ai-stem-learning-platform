@@ -11,6 +11,8 @@ import {
   type ImperativePanelHandle,
 } from 'react-resizable-panels'
 import {
+  ClipboardList,
+  Users,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -1468,6 +1470,11 @@ function FocusedLauncher({
           </div>
         )}
 
+        <nav className="learn-foot-links learn-study-links" aria-label="学习入口">
+          <Link to="/textbooks"><BookOpen size={16} />选课本与章节</Link>
+          <Link to="/exams"><ClipboardList size={16} />专题测验</Link>
+          <Link to="/me/classes"><Users size={16} />我的班级</Link>
+        </nav>
         <TodayPrescriptionStrip />
 
         <section className="learn-specimen-grid" aria-label="推荐示例问题">
@@ -1489,10 +1496,6 @@ function FocusedLauncher({
         </section>
 
         <div className="learn-foot-links">
-          <Link to="/textbooks">
-            <BookOpen size={14} />
-            <span>课本选章精讲</span>
-          </Link>
           <Link to="/explore">
             <Compass size={14} />
             <span>探索科学展馆</span>

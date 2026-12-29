@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
@@ -27,6 +28,7 @@ export default function Studio() {
   const [subject, setSubject] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [withdrawingId, setWithdrawingId] = useState<number | null>(null)
 
   const province = params.get('province') || 'ALL'
   const status = (params.get('status') || '') as StatusTab
@@ -94,15 +96,50 @@ export default function Studio() {
     setParams(buildParams({ quiz: undefined, create: undefined, task: undefined }))
   }
 
-  async function handleDeleteQuiz(item: QuizSummaryOut) {
+  async function handleWithdrawQuiz(item: QuizSummaryOut) {
     const ok = await confirmAction({
-      title: '删除试卷',
+      title: '撤回已发布试卷',
       description: (
         <>
-          确定删除《<MathText text={item.title} />》吗？相关试题、学生答卷和错题记录都将被永久清除，无法恢复。
+          确定撤回《<MathText text={item.title} />》至草稿状态吗？撤回后学生端将立即不再显示该卷，但已提交的学生答卷与成绩记录会完整保留。
         </>
       ),
-      confirmLabel: '确认删除',
+      confirmLabel: '确认撤回',
+      cancelLabel: '取消',
+      tone: 'default',
+      icon: <Undo2 size={17} strokeWidth={1.9} />,
+    })
+    if (!ok) return
+    setWithdrawingId(item.id)
+    try {
+      await api.post('/api/quizzes/' + item.id + '/withdraw')
+      notify('试卷已撤回至草稿（已交答卷已保留）')
+      reload()
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    } finally {
+      setWithdrawingId(null)
+    }
+  }
+
+  async function handleDeleteQuiz(item: QuizSummaryOut) {
+    const subCount = item.submission_count ?? 0
+    const ok = await confirmAction({
+      title: subCount > 0 ? `删除试卷（含 ${subCount} 份学生答卷）` : '删除试卷',
+      description: (
+        <>
+          {subCount > 0 ? (
+            <>
+              《<MathText text={item.title} />》已有 <strong>{subCount} 份学生答卷</strong>。如果只是想停止向学生开放，建议点行内「撤回」以保留成绩；确认删除将永久清除所有试题、答卷与错题记录，无法恢复。
+            </>
+          ) : (
+            <>
+              确定删除《<MathText text={item.title} />》吗？相关试题和草稿内容将被永久清除，无法恢复。
+            </>
+          )}
+        </>
+      ),
+      confirmLabel: subCount > 0 ? '仍要永久删除' : '确认删除',
       cancelLabel: '取消',
       tone: 'danger',
       icon: <Trash2 size={17} strokeWidth={1.9} />,
@@ -134,7 +171,7 @@ export default function Studio() {
             支持 AI 按考点出题、CSV/Markdown 成套真题秒级导入、网页模型 JSON 导入与逐题校订发布。
           </p>
         </div>
-        <div className="tw-masthead__actions">
+        <div className="tw-masthead__actions tw-studio-actions">
           <TactileButton
             variant="outline"
             size="sm"
@@ -149,7 +186,7 @@ export default function Studio() {
             iconLeft={<FileJson size={14} />}
             onClick={() => setParams(buildParams({ create: 'import' }))}
           >
-            导入 JSON
+            辅助导入
           </TactileButton>
           <TactileButton
             variant="outline"
@@ -304,14 +341,26 @@ export default function Studio() {
                     <td>
                       <div className="teacher-actions">
                         {q.status === 'published' && (
-                          <TactileButton
-                            variant="ghost"
-                            size="xs"
-                            iconLeft={<ClipboardCheck size={13} />}
-                            onClick={() => navigate('/teacher/review?quiz=' + q.id)}
-                          >
-                            答卷
-                          </TactileButton>
+                          <>
+                            <TactileButton
+                              variant="ghost"
+                              size="xs"
+                              iconLeft={<ClipboardCheck size={13} />}
+                              onClick={() => navigate('/teacher/review?quiz=' + q.id)}
+                            >
+                              答卷
+                            </TactileButton>
+                            <TactileButton
+                              variant="ghost"
+                              size="xs"
+                              loading={withdrawingId === q.id}
+                              iconLeft={<Undo2 size={13} />}
+                              title="撤回至草稿（保留已交答卷）"
+                              onClick={() => void handleWithdrawQuiz(q)}
+                            >
+                              撤回
+                            </TactileButton>
+                          </>
                         )}
                         <TactileButton
                           variant="outline"

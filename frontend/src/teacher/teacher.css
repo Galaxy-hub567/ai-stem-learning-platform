@@ -5,6 +5,7 @@
 
 /* --- Page Container & Editorial Masthead --- */
 .tw-page {
+  container: teacher / inline-size;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -58,7 +59,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* --- Section Header --- */
@@ -268,13 +270,13 @@
 
 .tw-status--draft {
   background: var(--brass-soft);
-  color: var(--brass);
+  color: var(--brass-text);
   border-color: color-mix(in srgb, var(--brass) 28%, transparent);
 }
 
 .tw-status--pending {
   background: var(--vermilion-soft);
-  color: var(--vermilion);
+  color: var(--vermilion-text);
   border-color: color-mix(in srgb, var(--vermilion) 28%, transparent);
 }
 
@@ -310,7 +312,7 @@
 
 .tw-subject-tag--chemistry {
   background: var(--brass-soft);
-  color: var(--brass);
+  color: var(--brass-text);
   border-color: color-mix(in srgb, var(--brass) 24%, transparent);
 }
 
@@ -369,13 +371,13 @@
 
 .tw-queue-row__marker--vermilion {
   background: var(--vermilion-soft);
-  color: var(--vermilion);
+  color: var(--vermilion-text);
   border-color: color-mix(in srgb, var(--vermilion) 26%, transparent);
 }
 
 .tw-queue-row__marker--brass {
   background: var(--brass-soft);
-  color: var(--brass);
+  color: var(--brass-text);
   border-color: color-mix(in srgb, var(--brass) 26%, transparent);
 }
 
@@ -929,6 +931,8 @@ button.teacher-title:hover {
 }
 
 .tw-review-col__head {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1049,18 +1053,6 @@ button.teacher-title:hover {
   border-color: var(--indigo);
   background: var(--indigo);
   color: var(--on-indigo);
-}
-
-.tw-qnav__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-.tw-qnav__pill[data-active='true'] .tw-qnav__dot {
-  background: currentColor !important;
-  opacity: 0.9;
 }
 
 .tw-paper-body {
@@ -1364,4 +1356,46 @@ button.teacher-title:hover {
   .tw-table .teacher-actions {
     justify-content: flex-start;
   }
+}
+
+/* Use space remaining after navigation, including when text zoom changes the rail. */
+.tw-review-col__head > * { max-width: 100%; flex-wrap: wrap; }
+.tw-paper-body { overflow-wrap: anywhere; }
+.tw-paper-body .katex-display { overflow-x: auto; overflow-y: hidden; padding-block: 4px; }
+.tw-qnav__pill:focus { outline: 2px solid var(--indigo); outline-offset: 2px; }
+@container teacher (max-width: 995px) {
+  .tw-review-shell {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 40%);
+    height: auto;
+    overflow: visible;
+  }
+  .tw-review-col:first-child { grid-column: 1 / -1; border: 0; border-bottom: 1px solid var(--line); }
+  .tw-review-col:first-child .tw-review-col__scroll { max-height: 175px; }
+  .tw-review-col:not(:first-child) .tw-review-col__scroll { max-height: none; overflow: visible; }
+}
+@container teacher (max-width: 690px) {
+  .tw-review-shell { grid-template-columns: minmax(0, 1fr); }
+  .tw-review-col { border: 0; border-bottom: 1px solid var(--line); }
+  .tw-qnav__pill { min-height: 36px; }
+}
+@container teacher (max-width: 510px) {
+  .tw-studio-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); width: 100%; }
+  .tw-studio-actions .orrery-btn { min-height: 44px; padding-inline: 6px; }
+}
+.tw-create-methods { container: methods / inline-size; min-width: 0; }
+@container methods (max-width: 570px) {
+  .tw-create-methods .orrery-tabs { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .tw-create-methods .orrery-tab { white-space: normal; height: auto; min-height: 44px; padding: 6px 2px; }
+  .tw-create-methods .orrery-tab__content { white-space: normal; line-height: 1.45; }
+  .tw-create-methods .orrery-tab[aria-selected='true'] { background: var(--vermilion-soft); color: var(--vermilion-text); }
+  .tw-create-methods .orrery-btn__icon { display: none; }
+}
+
+.tw-qnav__pill[data-active='true'] { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 520px) {
+  .shell .topbar { gap: 4px; padding-inline: 10px; }
+  .shell .topbar > strong { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .shell .topbar .top-actions { gap: 2px; }
+  .shell .topbar .top-btn { padding-inline: 7px; }
+  .shell .topbar .account { padding-left: 4px; }
 }

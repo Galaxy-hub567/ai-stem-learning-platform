@@ -39,7 +39,7 @@ export function ConfirmDialog({
   className,
 }: ConfirmDialogProps): React.JSX.Element {
   const actionsRef = useRef<AlertDialog.Root.Actions | null>(null)
-  const confirmBtnRef = useRef<HTMLButtonElement | null>(null)
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null)
   const feedback = useTactileFeedback()
   const wasOpenRef = useRef(false)
   const [submitting, setSubmitting] = useState(false)
@@ -103,17 +103,9 @@ export function ConfirmDialog({
         event.stopPropagation()
         return
       }
-      if (event.key === 'Enter' && !busy) {
-        const target = event.target as HTMLElement | null
-        // Let buttons handle their own native Enter activation (especially Cancel!)
-        if (target && target.closest('button, a, input, textarea, select')) {
-          return
-        }
-        event.preventDefault()
-        void handleConfirm()
-      }
+      // Only native button activation may confirm. The safe action receives initial focus.
     },
-    [busy, handleConfirm],
+    [],
   )
 
   const resolvedIcon =
@@ -153,7 +145,7 @@ export function ConfirmDialog({
               data-orrery-confirm-dialog="true"
             >
               <AlertDialog.Popup
-                initialFocus={confirmBtnRef}
+                initialFocus={cancelBtnRef}
                 finalFocus
                 onKeyDown={handlePopupKeyDown}
                 className={[
@@ -194,6 +186,7 @@ export function ConfirmDialog({
 
                 <div className="orrery-confirm-popup__footer">
                   <TactileButton
+                    ref={cancelBtnRef}
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -203,7 +196,6 @@ export function ConfirmDialog({
                     {cancelLabel}
                   </TactileButton>
                   <TactileButton
-                    ref={confirmBtnRef}
                     type="button"
                     variant={tone === 'danger' ? 'danger' : 'primary'}
                     size="sm"

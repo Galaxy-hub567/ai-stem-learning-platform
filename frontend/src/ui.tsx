@@ -200,6 +200,7 @@ export function ErrorNotice({ error, retry }: { error: unknown; retry?: () => vo
 }
 
 type TaskProps = {
+  hideFailure?: boolean
   id: string
   onSuccess?: (task: AsyncTaskOut) => void
   onFailure?: (task: AsyncTaskOut) => void
@@ -245,14 +246,25 @@ export function ProvinceOptions({
   )
 }
 
-function PollTask({ id, onSuccess, onFailure }: TaskProps) {
+function PollTask({ id, onSuccess, onFailure, hideFailure }: TaskProps) {
   const workspace = useContext(WorkspaceContext)
   const [task, setTask] = useState<AsyncTaskOut>()
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
   const [slow, setSlow] = useState(false)
+  const [elapsedSec, setElapsedSec] = useState(0)
+  const [cancelling, setCancelling] = useState(false)
   const callbacks = useRef({ onSuccess, onFailure })
   callbacks.current = { onSuccess, onFailure }
+  useEffect(() => {
+    if (!id) return
+    setElapsedSec(0)
+    const startedAt = Date.now()
+    const tick = window.setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
+    }, 1000)
+    return () => clearInterval(tick)
+  }, [id, attempt])
   useEffect(() => {
     if (!id) return
     let alive = true
@@ -265,7 +277,7 @@ function PollTask({ id, onSuccess, onFailure }: TaskProps) {
         const { data } = await api.get<AsyncTaskOut>('/api/tasks/' + encodeURIComponent(id))
         if (!alive) return
         setTask(data)
-        if (data.status === 'succeeded' || data.status === 'failed') {
+        if (data.status === 'succeeded' || data.status === 'failed' || data.status === 'cancelled') {
           clearTimeout(wait)
           if (data.status === 'succeeded') callbacks.current.onSuccess?.(data)
           else callbacks.current.onFailure?.(data)
@@ -281,6 +293,20 @@ function PollTask({ id, onSuccess, onFailure }: TaskProps) {
       clearTimeout(wait)
     }
   }, [id, attempt])
+  async function handleCancel() {
+    if (!id || cancelling) return
+    setCancelling(true)
+    try {
+      const { data } = await api.post<AsyncTaskOut>('/api/tasks/' + encodeURIComponent(id) + '/cancel')
+      setTask(data)
+      workspace?.notify('后台任务已取消')
+      callbacks.current.onFailure?.(data)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setCancelling(false)
+    }
+  }
   if (!id) return null
   if (error)
     return (
@@ -292,7 +318,16 @@ function PollTask({ id, onSuccess, onFailure }: TaskProps) {
         }}
       />
     )
+  if (task?.status === 'cancelled') {
+    if (hideFailure) return null
+    return (
+      <div className="row muted text-[13px]" role="status">
+        任务已取消
+      </div>
+    )
+  }
   if (task?.status === 'failed') {
+    if (hideFailure) return null
     const msg = task.error_msg || '请检查模型配置后重试。'
     const needsKey = /api[\s_-]?key|模型设置|未配置|密钥|401|鉴权/i.test(msg)
     return (
@@ -320,12 +355,25 @@ function PollTask({ id, onSuccess, onFailure }: TaskProps) {
     )
   return (
     <div role="status" className="task-progress">
-      <div className="row">
-        <LoaderCircle size={16} className="animate-spin" />
-        {task?.status === 'running' ? '正在处理' : '任务排队中'}
+      <div className="row justify-between">
+        <div className="row">
+          <LoaderCircle size={16} className="animate-spin" />
+          <span>
+            {task?.status === 'running' ? '正在处理' : '任务排队中'}
+            {elapsedSec > 0 ? ` · 已等待 ${elapsedSec} 秒` : ''}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="link text-[13px] text-[var(--crimson)]"
+          disabled={cancelling}
+          onClick={() => void handleCancel()}
+        >
+          {cancelling ? '取消中…' : '取消任务'}
+        </button>
       </div>
       <progress aria-label="任务进度" />
-      {slow && <p className="muted">处理时间较长，请确认后台 Worker 已启动。可在任务中心查看进度。</p>}
+      {slow && <p className="muted">处理时间较长，可在任务中心查看进度或随时取消。</p>}
     </div>
   )
 }

@@ -354,7 +354,9 @@ export default function TodayPrescriptionStrip({
                 ? '快忘了'
                 : '间隔复习'
               : KIND_MARKERS[item.kind] ?? '复习建议'
-          const primaryEvidence = item.evidence?.[0]?.detail || item.subtitle
+          const detail = item.evidence?.[0]?.detail || item.subtitle || ''
+          const primaryEvidence = detail.includes('个人库') && detail.includes(item.title)
+            ? '来自个人库' : detail
           const hasSparkline =
             item.retrievability != null &&
             Array.isArray(item.sparkline) &&

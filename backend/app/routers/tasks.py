@@ -1,10 +1,11 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import update
 from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
-from app.models import AsyncTask, User
+from app.models import AsyncTask, User, utc_now
 from app.schemas import AsyncTaskOut
 
 router = APIRouter(prefix="/api/tasks", tags=["Async Tasks"])
@@ -55,4 +56,35 @@ def get_task_status(
         raise HTTPException(status_code=404, detail="异步任务不存在")
     if task.user_id != user.id:
         raise HTTPException(status_code=403, detail="无权查看其他用户的任务状态")
+    return _to_task_out(task)
+
+
+@router.post("/{task_id}/cancel", response_model=AsyncTaskOut, summary="取消排队中或进行中的异步任务（运行中任务返回后自动放弃入库）")
+def cancel_task(
+    task_id: str,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    task = session.get(AsyncTask, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="异步任务不存在")
+    if task.user_id != user.id:
+        raise HTTPException(status_code=403, detail="无权取消其他用户的任务")
+    if task.status in {"queued", "running"}:
+        now = utc_now()
+        session.exec(
+            update(AsyncTask)
+            .where(
+                AsyncTask.id == task_id,
+                AsyncTask.status.in_(["queued", "running"]),  # type: ignore[union-attr]
+            )
+            .values(
+                status="cancelled",
+                error_msg="任务已由用户主动取消",
+                finished_at=now,
+                lease_expires_at=None,
+            )
+        )
+        session.commit()
+        session.refresh(task)
     return _to_task_out(task)

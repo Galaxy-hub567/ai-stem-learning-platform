@@ -51,14 +51,21 @@ def _gen_invite_code(session: Session) -> str:
     return "ZX" + secrets.token_hex(3).upper()
 
 
+def _class_submissions(session: Session, cls: Classroom, student_ids: list[str]):
+    query = select(Submission).where(Submission.student_id.in_(student_ids))
+    if cls.subject and cls.subject != "all":
+        query = query.join(Quiz, Submission.quiz_id == Quiz.id).where(Quiz.subject == cls.subject)
+    return session.exec(query).all()
+
+
 def _classroom_summary(session: Session, cls: Classroom) -> ClassroomOut:
     teacher = session.get(User, cls.teacher_id)
     members = session.exec(select(ClassroomMember).where(ClassroomMember.classroom_id == cls.id)).all()
     student_ids = [m.student_id for m in members]
     avg_acc = None
     if student_ids:
-        subs = session.exec(select(Submission).where(Submission.student_id.in_(student_ids))).all()
-        valid = [s for s in subs if s.max_score > 0]
+        subs = _class_submissions(session, cls, student_ids)
+        valid = [s for s in subs if s.max_score > 0 and s.status == "graded"]
         if valid:
             avg_acc = round(sum((s.total_score / s.max_score) * 100 for s in valid) / len(valid), 1)
     return ClassroomOut(
@@ -177,24 +184,29 @@ def get_classroom_detail(
 
     summary = _classroom_summary(session, cls).model_dump()
     roster = []
-    kp_wrong_counts: dict[str, int] = defaultdict(int)
+    kp_wrong_counts: dict[tuple[str, str], int] = defaultdict(int)
 
     for m in members:
-        wrongs = session.exec(
-            select(Question.knowledge_point)
+        wrong_query = (
+            select(Question.knowledge_point, Quiz.subject)
+            .select_from(Question)
+            .join(Quiz, Question.quiz_id == Quiz.id)
             .join(WrongQuestion, WrongQuestion.question_id == Question.id)
             .where(WrongQuestion.student_id == m.student_id, WrongQuestion.mastered == False)  # noqa: E712
-        ).all()
-        for kp in wrongs:
-            kp_wrong_counts[kp] += 1
+        )
+        if cls.subject and cls.subject != "all":
+            wrong_query = wrong_query.where(Quiz.subject == cls.subject)
+        wrongs = session.exec(wrong_query).all()
+        for kp, subject in set(wrongs):
+            kp_wrong_counts[(kp, subject)] += 1
 
         if user.role != "teacher" and m.student_id != user.id:
             continue
         stu = session.get(User, m.student_id)
         if not stu:
             continue
-        subs = session.exec(select(Submission).where(Submission.student_id == stu.id)).all()
-        valid = [s for s in subs if s.max_score > 0]
+        subs = _class_submissions(session, cls, [stu.id])
+        valid = [s for s in subs if s.max_score > 0 and s.status == "graded"]
         acc = round(sum((s.total_score / s.max_score) * 100 for s in valid) / len(valid), 1) if valid else None
         roster.append(
             {
@@ -211,8 +223,8 @@ def get_classroom_detail(
         )
 
     weak_kps = [
-        {"knowledge_point": kp, "student_wrong_count": cnt}
-        for kp, cnt in sorted(kp_wrong_counts.items(), key=lambda x: -x[1])[:8]
+        {"knowledge_point": kp, "subject": subject, "student_wrong_count": cnt}
+        for (kp, subject), cnt in sorted(kp_wrong_counts.items(), key=lambda x: (-x[1], x[0]))[:8]
     ]
     return {
         **summary,
@@ -283,6 +295,8 @@ def get_classroom_heatmap(
             .where(WrongQuestion.student_id.in_(student_ids))
         ).all()
         for w, q, qz in wrong_rows:
+            if cls.subject and cls.subject != "all" and qz.subject != cls.subject:
+                continue
             kp = (q.knowledge_point or "").strip()
             if not kp:
                 continue
@@ -321,6 +335,8 @@ def get_classroom_heatmap(
             select(ExtractedConceptNode).where(ExtractedConceptNode.user_id.in_(student_ids))
         ).all()
         for gn in graph_nodes:
+            if cls.subject and cls.subject != "all" and gn.subject != cls.subject:
+                continue
             kp = _normalize_heatmap_concept(gn.title)
             if not kp:
                 continue
@@ -337,6 +353,8 @@ def get_classroom_heatmap(
             .where(LearningEvidence.user_id.in_(student_ids))
         ).all()
         for ev, ls in ev_rows:
+            if cls.subject and cls.subject != "all" and ls.subject != cls.subject:
+                continue
             kp = _normalize_heatmap_concept(ls.title or ev.node_id or "")
             if not kp:
                 continue

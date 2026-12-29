@@ -1,3 +1,4 @@
+import { feedbackText, gradeLabel, gradeState, markState } from '../grading'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -12,6 +13,7 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Users,
 } from 'lucide-react'
 import { api, errorMessage } from '../api'
 import {
@@ -69,8 +71,35 @@ type Detail = Omit<Summary, 'student_province'> & { quiz_title: string; answers:
 interface ScoreUpdate {
   answer_id: number
   teacher_override_score: number
+  submission_status: string
   new_total_score: number
   max_score: number
+}
+
+interface RosterStudent {
+  student_id: string
+  student_name: string
+  student_province: string
+  grade: string
+}
+
+interface ClassroomRoster {
+  classroom_id: number
+  classroom_name: string
+  invite_code: string
+  total_students: number
+  submitted_count: number
+  unsubmitted_count: number
+  unsubmitted_students: RosterStudent[]
+}
+
+interface QuizRosterOut {
+  quiz_id: number
+  total_students: number
+  submitted_count: number
+  unsubmitted_count: number
+  unsubmitted_students: RosterStudent[]
+  classrooms: ClassroomRoster[]
 }
 
 type QueueFilter = 'all' | 'pending' | 'graded'
@@ -163,6 +192,43 @@ export default function Review() {
     [selectedQuiz?.id],
   )
 
+  const rosterReq = useLoad(
+    async () =>
+      selectedQuiz
+        ? (await api.get<QuizRosterOut>('/api/submissions/quiz/' + selectedQuiz.id + '/roster')).data
+        : null,
+    [selectedQuiz?.id],
+  )
+  const [selectedRosterClassId, setSelectedRosterClassId] = useState<number | 'all'>('all')
+
+  const activeRosterView = useMemo(() => {
+    const r = rosterReq.data
+    if (!r || r.total_students === 0) return null
+    if (selectedRosterClassId === 'all') {
+      return {
+        label: '全部班级',
+        submitted: r.submitted_count,
+        total: r.total_students,
+        unsubmitted: r.unsubmitted_students,
+      }
+    }
+    const cls = r.classrooms.find((c) => c.classroom_id === selectedRosterClassId)
+    if (!cls) {
+      return {
+        label: '全部班级',
+        submitted: r.submitted_count,
+        total: r.total_students,
+        unsubmitted: r.unsubmitted_students,
+      }
+    }
+    return {
+      label: cls.classroom_name,
+      submitted: cls.submitted_count,
+      total: cls.total_students,
+      unsubmitted: cls.unsubmitted_students,
+    }
+  }, [rosterReq.data, selectedRosterClassId])
+
   useEffect(() => {
     if (submissionsReq.data) {
       setSubmissions(submissionsReq.data)
@@ -173,7 +239,7 @@ export default function Review() {
     let pending = 0
     let graded = 0
     for (const s of submissions) {
-      if (s.status === 'pending_short_grading') pending += 1
+      if (gradeState(s.status) !== 'graded') pending += 1
       else graded += 1
     }
     return { all: submissions.length, pending, graded }
@@ -182,8 +248,8 @@ export default function Review() {
   const filteredSubmissions = useMemo(() => {
     const q = studentQuery.trim().toLowerCase()
     return submissions.filter((s) => {
-      if (queueFilter === 'pending' && s.status !== 'pending_short_grading') return false
-      if (queueFilter === 'graded' && s.status === 'pending_short_grading') return false
+      if (queueFilter === 'pending' && gradeState(s.status) === 'graded') return false
+      if (queueFilter === 'graded' && gradeState(s.status) !== 'graded') return false
       if (q) {
         const hay = `${s.student_name} ${s.student_id} ${provinceName(s.student_province)}`.toLowerCase()
         if (!hay.includes(q)) return false
@@ -251,12 +317,12 @@ export default function Review() {
       setSaveError('')
       return
     }
-    setScoreInput(String(activeAnswer.score))
+    setScoreInput(activeAnswer.is_correct == null ? '' : String(activeAnswer.score))
     setComment('')
     setCheckedSteps([])
     setAllowMcqOverride(false)
     setSaveError('')
-  }, [activeAnswer?.answer_id, activeAnswer?.score])
+  }, [activeAnswer?.answer_id, activeAnswer?.score, activeAnswer?.is_correct])
 
   const activeSubIndex = useMemo(
     () => filteredSubmissions.findIndex((s) => s.submission_id === activeSubId),
@@ -347,7 +413,7 @@ export default function Review() {
                   ...s,
                   total_score: data.new_total_score,
                   accuracy_pct: newPct,
-                  status: 'graded',
+                  status: data.submission_status,
                 }
               : s,
           ),
@@ -364,7 +430,7 @@ export default function Review() {
               ? {
                   ...prev,
                   total_score: data.new_total_score,
-                  status: 'graded',
+                  status: data.submission_status,
                   accuracy_pct: newPct,
                   answers: prev.answers.map((a) =>
                     a.answer_id === data.answer_id
@@ -374,7 +440,7 @@ export default function Review() {
                           teacher_override_score: data.teacher_override_score,
                           is_correct: data.teacher_override_score >= a.max_score * 0.6,
                           ai_feedback: [
-                            a.ai_feedback,
+                            feedbackText(a.ai_feedback),
                             trimmedComment ? '【教师复核】' + trimmedComment : '',
                           ]
                             .filter(Boolean)
@@ -392,7 +458,9 @@ export default function Review() {
           setComment('')
         }
 
-        notify(`已复核，总分更新为 ${data.new_total_score} / ${data.max_score} 分`)
+        notify(gradeState(data.submission_status) !== 'graded'
+          ? '本题已复核，仍有题目待批改'
+          : `已复核，总分更新为 ${data.new_total_score} / ${data.max_score} 分`)
 
         if (advanceNext && stillSameSubmission) {
           if (hasNextSub) {
@@ -439,6 +507,7 @@ export default function Review() {
       if (document.querySelector('[aria-modal="true"]')) return
 
       const target = event.target as HTMLElement | null
+      if (!target?.closest('.tw-review-shell')) return
       const inEditable = Boolean(
         target && (target.closest('input, textarea, select') || target.isContentEditable),
       )
@@ -493,14 +562,8 @@ export default function Review() {
 
   const activeIsShort = activeAnswer?.q_type === 'short'
   const activeReviewed = activeAnswer?.teacher_override_score != null
-  const activeWaitingAi = Boolean(activeAnswer?.ai_feedback?.startsWith('等待后台 AI'))
-  const displayFeedback = useMemo(() => {
-    if (!activeAnswer) return ''
-    if (activeReviewed && activeWaitingAi) {
-      return activeAnswer.ai_feedback.split('\n').slice(1).join('\n').trim()
-    }
-    return activeAnswer.ai_feedback
-  }, [activeAnswer, activeReviewed, activeWaitingAi])
+  const displayFeedback = feedbackText(activeAnswer?.ai_feedback ?? '')
+  const final = paper && gradeState(paper.status, paper.answers) === 'graded'
 
   const presets = useMemo(
     () => (activeAnswer ? buildPresets(activeAnswer.max_score) : []),
@@ -516,7 +579,7 @@ export default function Review() {
           </div>
           <h1 className="tw-masthead__title">答卷复核</h1>
           <p className="tw-masthead__desc">
-            三栏对照批阅：左栏切换学生队列，中栏阅览原卷与 LaTeX 作答，右栏核对采分点并一键保存跳下一份。
+            选择答卷，对照原题和采分点复核。自动批改失败的答卷也在待处理队列中。
           </p>
         </div>
         <div className="tw-masthead__actions">
@@ -544,6 +607,7 @@ export default function Review() {
               iconLeft={<RefreshCw size={14} />}
               onClick={() => {
                 submissionsReq.reload()
+                rosterReq.reload()
                 if (activeSubId > 0) detailReq.reload()
               }}
             >
@@ -593,12 +657,63 @@ export default function Review() {
                 onChange={setQueueFilter}
                 options={[
                   { value: 'all', label: '全部', badge: counts.all },
-                  { value: 'pending', label: '待批改', badge: counts.pending || undefined },
-                  { value: 'graded', label: '已批阅', badge: counts.graded || undefined },
+                  { value: 'pending', label: '待处理', badge: counts.pending },
+                  { value: 'graded', label: '已完成', badge: counts.graded },
                 ]}
               />
             </div>
           </div>
+
+          {activeRosterView && rosterReq.data && (
+            <section className="tw-panel px-4 py-3 flex flex-col gap-2" aria-label="班级提交进度与未交名单">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[13px]">
+                  <Users size={14} className="text-[var(--indigo)] shrink-0" />
+                  <strong className="font-medium text-[var(--ink)]">班级提交进度</strong>
+                  <span className="orrery-tabular text-caption muted">
+                    {activeRosterView.label}：已交 {activeRosterView.submitted}/{activeRosterView.total}
+                    {activeRosterView.unsubmitted.length > 0
+                      ? ` · 未交 ${activeRosterView.unsubmitted.length} 人`
+                      : ' · 全员已交'}
+                  </span>
+                </div>
+                {rosterReq.data.classrooms.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      className={'chip text-caption' + (selectedRosterClassId === 'all' ? ' border-[var(--indigo)] text-[var(--indigo)]' : '')}
+                      onClick={() => setSelectedRosterClassId('all')}
+                    >
+                      全部班级
+                    </button>
+                    {rosterReq.data.classrooms.map((c) => (
+                      <button
+                        key={c.classroom_id}
+                        type="button"
+                        className={'chip text-caption' + (selectedRosterClassId === c.classroom_id ? ' border-[var(--indigo)] text-[var(--indigo)]' : '')}
+                        onClick={() => setSelectedRosterClassId(c.classroom_id)}
+                      >
+                        {c.classroom_name} ({c.submitted_count}/{c.total_students})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {activeRosterView.unsubmitted.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-caption">
+                  <span className="text-[var(--crimson)] font-medium shrink-0">未交名单：</span>
+                  {activeRosterView.unsubmitted.map((stu) => (
+                    <span
+                      key={stu.student_id}
+                      className="inline-flex items-center rounded-md border border-[var(--line)] bg-[var(--surface-2)] px-2 py-0.5 text-[var(--ink-2)]"
+                    >
+                      {stu.student_name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {submissionsReq.error ? (
             <ErrorNotice error={submissionsReq.error} retry={submissionsReq.reload} />
@@ -608,7 +723,7 @@ export default function Review() {
             <section className="tw-panel tw-panel--padded">
               <Empty
                 title="这份试卷还没有学生提交答卷"
-                description="学生提交作答后，答卷会自动汇入左侧队列供逐题核分。"
+                description="学生提交作答后，答卷会自动汇入待阅队列供逐题核分。"
               />
             </section>
           ) : (
@@ -643,7 +758,7 @@ export default function Review() {
                   ) : (
                     filteredSubmissions.map((s) => {
                       const active = s.submission_id === activeSubId
-                      const isPending = s.status === 'pending_short_grading'
+                      const isPending = gradeState(s.status) !== 'graded'
                       return (
                         <button
                           key={s.submission_id}
@@ -669,14 +784,14 @@ export default function Review() {
                           </div>
                           <div className="tw-sub-row__score">
                             <div className="text-[13px] font-semibold text-[var(--ink)]">
-                              {s.total_score}
+                              {isPending && '暂计 '}{s.total_score}
                               <span className="font-normal muted text-caption"> / {s.max_score}</span>
                             </div>
                             <div
                               className="text-caption"
-                              style={{ color: isPending ? 'var(--vermilion)' : 'var(--muted)' }}
+                              style={{ color: isPending ? 'var(--vermilion-text)' : 'var(--muted)' }}
                             >
-                              {isPending ? '简答待复核' : `${s.accuracy_pct}%`}
+                              {isPending ? gradeLabel(s.status) : `${s.accuracy_pct}%`}
                             </div>
                           </div>
                         </button>
@@ -696,7 +811,7 @@ export default function Review() {
                   <Loading />
                 ) : !paper || !activeAnswer ? (
                   <div className="p-6">
-                    <Empty title="请从左侧选择一份答卷" />
+                    <Empty title="请选择一份答卷" />
                   </div>
                 ) : (
                   <>
@@ -713,10 +828,10 @@ export default function Review() {
                       <div className="flex items-center gap-2 shrink-0">
                         <div className="text-sm font-mono orrery-tabular" aria-live="polite">
                           <strong className="text-base text-[var(--ink)]">
-                            <NumberTicker value={paper.total_score} />
+                            {!final && '暂计 '}<NumberTicker value={paper.total_score} />
                           </strong>
                           <span className="muted"> / {paper.max_score}</span>
-                          <span className="ml-1.5 badge blue">{paper.accuracy_pct}%</span>
+                          {final && <span className="ml-1.5 badge blue">{paper.accuracy_pct}%</span>}
                         </div>
                         <div className="inline-flex items-center gap-0.5">
                           <TactileButton
@@ -744,39 +859,46 @@ export default function Review() {
                     </div>
 
                     {/* Question Navigator Strip */}
-                    <div className="tw-qnav" role="tablist" aria-label="题号切换">
-                      {paper.answers.map((ans, idx) => {
-                        const isCur = idx === activeQIndex
-                        const needsReview = ans.q_type === 'short' && ans.teacher_override_score == null
-                        const dotColor = needsReview
-                          ? 'var(--vermilion)'
-                          : ans.is_correct === true
-                            ? 'var(--emerald)'
-                            : ans.is_correct === false
-                              ? 'var(--crimson)'
-                              : 'var(--brass)'
-                        return (
-                          <button
-                            key={ans.answer_id}
-                            type="button"
-                            role="tab"
-                            aria-selected={isCur}
-                            data-active={isCur ? 'true' : undefined}
-                            className="tw-qnav__pill"
-                            onClick={() => setActiveQIndex(idx)}
-                          >
-                            <span
-                              className="tw-qnav__dot"
-                              style={{ background: dotColor }}
-                              aria-hidden="true"
-                            />
-                            <span>{idx + 1}</span>
-                            {ans.q_type === 'short' && (
-                              <span className="text-caption opacity-80">简</span>
-                            )}
-                          </button>
-                        )
-                      })}
+                    <div className="tw-qnav">
+                      <div role="tablist" className="flex min-w-0 flex-wrap gap-1.5" aria-label="题号切换">
+                        {paper.answers.map((ans, idx) => {
+                          const isCur = idx === activeQIndex
+                          const mark = markState(ans)
+                          const result = { full: '满分', partial: '部分得分', wrong: '未得分', unmarked: '待复核' }[mark]
+                          const symbol = { full: '✓', partial: '部分', wrong: '×', unmarked: '…' }[mark]
+                          return (
+                            <button
+                              key={ans.answer_id}
+                              type="button"
+                              role="tab"
+                              aria-selected={isCur}
+                              tabIndex={isCur ? 0 : -1}
+                              aria-label={'第 ' + (idx + 1) + ' 题，' + (ans.q_type === 'short' ? '简答题' : '选择题')
+                                + (ans.teacher_override_score != null ? '，已复核' : '') + '，' + result}
+                              aria-controls="review-question-panel"
+                              id={'review-tab-' + ans.answer_id}
+                              onKeyDown={event => {
+                                const count = paper.answers.length
+                                const next = { ArrowLeft: (idx + count - 1) % count, ArrowRight: (idx + 1) % count,
+                                  Home: 0, End: count - 1 }[event.key]
+                                if (next === undefined) return
+                                event.preventDefault()
+                                setActiveQIndex(next)
+                                document.getElementById('review-tab-' + paper.answers[next].answer_id)?.focus()
+                              }}
+                              data-active={isCur ? 'true' : undefined}
+                              className="tw-qnav__pill"
+                              onClick={() => setActiveQIndex(idx)}
+                            >
+                              <span aria-hidden="true">{symbol}</span>
+                              <span>{idx + 1}</span>
+                              {mark === 'unmarked' ? <span className="text-caption">待复核</span> : ans.q_type === 'short' && (
+                                <span className="text-caption opacity-80">简</span>
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
                       <div className="ml-auto inline-flex items-center gap-1">
                         <TactileButton
                           variant="ghost"
@@ -803,7 +925,7 @@ export default function Review() {
 
                     {/* Original Question + Student Answer + KaTeX */}
                     <div className="tw-review-col__scroll" data-scroll-area="true">
-                      <article className="tw-paper-body">
+                      <article className="tw-paper-body" id="review-question-panel" role="tabpanel" aria-labelledby={"review-tab-" + activeAnswer.answer_id}>
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--line)]">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="orrery-section-num">
@@ -825,7 +947,7 @@ export default function Review() {
                                     : 'var(--crimson)',
                             }}
                           >
-                            {activeAnswer.score} / {activeAnswer.max_score} 分
+                            {activeAnswer.is_correct == null ? '—' : activeAnswer.score} / {activeAnswer.max_score} 分
                           </span>
                         </div>
 
@@ -928,7 +1050,7 @@ export default function Review() {
                 </div>
 
                 {detailReq.error ? (
-                  <div className="p-5 text-caption muted text-center">答卷详情加载失败，请在中栏点击重试</div>
+                  <div className="p-5 text-caption muted text-center">答卷详情加载失败，请在原题区域重试</div>
                 ) : switchingPaper ? (
                   <Loading />
                 ) : !activeAnswer ? (
@@ -939,16 +1061,17 @@ export default function Review() {
                       <div className="tw-rubric-body">
                         {/* AI Grading & Feedback Record */}
                         <div className="tw-callout">
-                          <div className="flex items-center justify-between gap-2 text-caption font-semibold text-[var(--ink)]">
-                            <span>AI 批改与复核记录</span>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-caption font-semibold text-[var(--ink)]">
+                            <span>批改与复核记录</span>
                             <span className="font-mono text-caption muted">
-                              {activeWaitingAi || activeAnswer.is_correct === null
-                                ? 'AI 待评'
-                                : `AI 评 ${activeAnswer.ai_score} 分`}
+                              {activeReviewed ? '教师已复核 · ' + activeAnswer.teacher_override_score + ' 分'
+                                : activeAnswer.is_correct == null
+                                  ? (paper?.status === 'grading_failed' ? '自动批改失败，待复核' : '待批改')
+                                  : 'AI 评 ' + activeAnswer.ai_score + ' 分'}
                             </span>
                           </div>
                           <div className="text-caption leading-6 whitespace-pre-wrap text-[var(--ink-2)]">
-                            <MathText text={displayFeedback || '暂无 AI 评语，请直接对照采分点人工核分。'} />
+                            <MathText text={displayFeedback || (activeReviewed ? '教师未填写评语。' : '暂无评语，请对照采分点人工核分。')} />
                           </div>
                         </div>
 

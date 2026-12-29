@@ -131,7 +131,7 @@ function resolvePageLabel(
   if (path === '/subjects/physics') return '物理实验室'
   if (path === '/subjects/chemistry') return '化学实验室'
   if (path.startsWith('/subjects/')) return '学科实验室'
-  if (path.startsWith('/exams')) return '真题与专题测验'
+  if (path.startsWith('/exams')) return '专题测验'
   if (path === '/snap' || path === '/adaptive') return '识题与巩固'
   if (path === '/textbooks') return '课本精讲'
   if (path === '/provinces' || path === '/teacher/provinces') return '全国考情地图'

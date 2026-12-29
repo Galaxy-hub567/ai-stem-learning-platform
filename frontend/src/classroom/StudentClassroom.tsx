@@ -1,3 +1,4 @@
+import { gradeLabel, gradeState } from '../grading'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -268,6 +269,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
 
     if (myRow) {
       for (const cell of myRow.cells) {
+        if (room?.subject && room.subject !== 'all' && conceptMetaByKey.get(cell.concept_key)?.subject !== room.subject) continue
         if (cell.state === 3) {
           masteredKeys.add(cell.concept_key)
           continue
@@ -311,10 +313,11 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
     for (const w of room?.class_weak_points ?? []) {
       const kp = (w.knowledge_point || '').trim()
       if (!kp || seen.has(kp) || masteredKeys.has(kp)) continue
-      seen.add(kp)
       const meta = conceptMetaByKey.get(kp)
+      if (room?.subject && room.subject !== 'all' && (w.subject || meta?.subject) !== room.subject) continue
+      seen.add(kp)
       const subj =
-        meta?.subject ||
+        w.subject || meta?.subject ||
         (room && room.subject !== 'all' ? room.subject : undefined)
       items.push({
         key: `class-${kp}`,
@@ -333,7 +336,8 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
   const myMasteredConcepts = useMemo(() => {
     if (!myRow) return []
     return myRow.cells
-      .filter((c) => c.state === 3)
+      .filter(c => c.state === 3 && (!room?.subject || room.subject === 'all' ||
+        conceptMetaByKey.get(c.concept_key)?.subject === room.subject))
       .map((c) => {
         const meta = conceptMetaByKey.get(c.concept_key)
         return {
@@ -342,7 +346,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
           subject: meta?.subject,
         }
       })
-  }, [conceptMetaByKey, myRow])
+  }, [conceptMetaByKey, myRow, room])
 
   // 我的近期记录: real chronological timeline from own sessions & submissions
   const recentRecords = useMemo<TimelineRecord[]>(() => {
@@ -383,7 +387,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
         tag: '测验记录',
         title: sub.quiz_title,
         subject: sub.subject,
-        meta: `实得 ${sub.total_score} / ${sub.max_score} 分（${sub.accuracy_pct}%）`,
+        meta: gradeState(sub.status) !== 'graded' ? gradeLabel(sub.status) : `实得 ${sub.total_score} / ${sub.max_score} 分（${sub.accuracy_pct}%）`,
         href: `/exams/review/${sub.submission_id}`,
       })
     }
@@ -455,6 +459,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                   maxLength={6}
                   placeholder="例如 ZX8K2M"
                   aria-label="6 位班级邀请码"
+                  aria-invalid={Boolean(joinError)} aria-describedby={joinError ? "join-error" : undefined}
                   autoComplete="off"
                   spellCheck={false}
                   value={inviteCode}
@@ -473,7 +478,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                 </TactileButton>
               </div>
             </div>
-            <ErrorNotice error={joinError} />
+            <div id="join-error"><ErrorNotice error={joinError} /></div>
           </form>
         </section>
       </div>
@@ -567,6 +572,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                     maxLength={6}
                     placeholder="6 位邀请码"
                     aria-label="其他班级邀请码"
+                    aria-invalid={Boolean(joinError)} aria-describedby={joinError ? "join-error" : undefined}
                     autoComplete="off"
                     spellCheck={false}
                     value={inviteCode}
@@ -577,7 +583,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                       )
                     }}
                   />
-                  <ErrorNotice error={joinError} />
+                  <div id="join-error"><ErrorNotice error={joinError} /></div>
                   <div className="flex justify-end gap-2 pt-0.5">
                     <TactileButton
                       type="button"

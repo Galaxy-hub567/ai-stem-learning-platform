@@ -101,6 +101,43 @@ def _call_chat_json(cfg: ResolvedLLMConfig, messages: list[dict]) -> str:
     return content
 
 
+def verify_mcq_with_llm(cfg: ResolvedLLMConfig, q: GeneratedQuestion) -> tuple[bool, str]:
+    """Independently re-solve a generated MCQ at temperature 0 to catch flawed stems or wrong answer keys."""
+    if q.q_type != "mcq" or len(q.options) != 4:
+        return True, q.answer
+    letters = "ABCD"
+    opts_text = "\n".join(f"{letters[i]}. {opt}" for i, opt in enumerate(q.options))
+    verify_cfg = ResolvedLLMConfig(
+        source=cfg.source,
+        provider=cfg.provider,
+        base_url=cfg.base_url,
+        model_name=cfg.model_name,
+        api_key=cfg.api_key,
+        temperature=0.0,
+        reasoning_effort="low",
+        user_id=cfg.user_id,
+    )
+    raw = _call_chat_json(
+        verify_cfg,
+        [
+            {
+                "role": "system",
+                "content": (
+                    "你是高中数理化审题老师。请独立审题并计算，只输出严格 JSON："
+                    '{"letter":"A|B|C|D|NONE","note":"一句话理由"}。'
+                    '如果题目条件不足、答案不唯一、或四个选项均不正确，letter 必须输出 "NONE"。'
+                ),
+            },
+            {"role": "user", "content": f"{q.stem}\n\n{opts_text}"},
+        ],
+    )
+    parsed = extract_and_parse_json(raw)
+    got = str(parsed.get("letter") or "").strip().upper() if isinstance(parsed, dict) else ""
+    if got not in {"A", "B", "C", "D", "NONE"}:
+        return True, "SKIP"
+    return got == q.answer.strip().upper(), got
+
+
 def generate_questions_with_llm(
     cfg: ResolvedLLMConfig,
     system_prompt: str,
@@ -110,8 +147,10 @@ def generate_questions_with_llm(
     expected_mcq: Optional[int] = None,
     expected_short: Optional[int] = None,
     require_mcq_only: bool = False,
+    verify_mcqs: bool = False,
+    shuffle_mcq: bool = True,
 ) -> list[GeneratedQuestion]:
-    """Call LLM and validate structured STEM questions with count/type checks and automatic repair retries."""
+    """Call LLM and validate structured STEM questions with count/type checks, banned-phrase filtering, and optional independent MCQ re-solve."""
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
@@ -126,13 +165,30 @@ def generate_questions_with_llm(
     for attempt in range(max_retries + 1):
         raw = _call_chat_json(cfg, messages)
         try:
-            batch = validate_generated_questions(raw)
+            batch = validate_generated_questions(raw, reject_banned=True, shuffle_mcq=shuffle_mcq)
             if require_mcq_only:
                 non_mcq = [q for q in batch if q.q_type != "mcq"]
                 valid_mcqs = [q for q in batch if q.q_type == "mcq"]
                 if non_mcq and not valid_mcqs:
                     raise ValueError("本次任务仅支持标准 4 选 1 选择题，不能返回简答题")
                 batch = valid_mcqs
+
+            if verify_mcqs and batch:
+                verified_batch: list[GeneratedQuestion] = []
+                for q in batch:
+                    if q.q_type != "mcq":
+                        verified_batch.append(q)
+                        continue
+                    try:
+                        ok, _got = verify_mcq_with_llm(cfg, q)
+                        if ok:
+                            verified_batch.append(q)
+                    except Exception:
+                        # If the verification call itself fails due to transient network error, keep the validated item.
+                        verified_batch.append(q)
+                if not verified_batch:
+                    raise ValueError("生成的选择题未通过独立复核验算，正在自动重新出题")
+                batch = verified_batch
 
             if want_mcq is None and want_short is None:
                 if not batch:

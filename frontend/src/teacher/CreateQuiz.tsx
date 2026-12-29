@@ -38,8 +38,8 @@ type ChapterItem = {
 
 export const methods = [
   { id: 'ai', label: 'AI 自动出题', icon: Bot },
-  { id: 'bulk', label: '批量导入 CSV/MD', icon: FileSpreadsheet },
-  { id: 'import', label: '网页版辅助导入', icon: MessageSquareText },
+  { id: 'bulk', label: '批量导入', icon: FileSpreadsheet },
+  { id: 'import', label: '辅助导入', icon: MessageSquareText },
   { id: 'manual', label: '手工创建', icon: FilePlus2 },
 ] as const
 
@@ -340,7 +340,7 @@ export default function CreateQuiz({
           void run(submit)
         }}
       >
-        <div className="overflow-x-auto -mx-1 px-1" data-scroll-area="true">
+        <div className="tw-create-methods">
           <FolioTabs<Method>
             variant="underline"
             accent="vermilion"
@@ -404,9 +404,9 @@ export default function CreateQuiz({
           <div className="teacher-form">
             <div className="tw-callout flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="space-y-0.5 min-w-0">
-                <strong className="text-[13px] text-[var(--ink)]">成套真题 / 作业秒级导入</strong>
+                <strong className="text-[13px] text-[var(--ink)]">成套真题 / Excel 表格秒级导入</strong>
                 <p className="muted text-caption">
-                  下载标准 Markdown 或 CSV 模板整理题目，自动解析 LaTeX 公式、采分点 rubric 与难度等级。
+                  支持直接粘贴 Excel 复制的表格（中文表头自动映射）、CSV 或 Markdown 模板，自动解析 LaTeX 公式与采分点。
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">

@@ -1,3 +1,4 @@
+import { commandShortcut } from '../../platform'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Command } from 'cmdk'
@@ -401,7 +402,7 @@ export function CommandPalette({
                       <kbd className="orrery-kbd">↵</kbd> 执行
                     </span>
                     <span className="orrery-cmdk__footer-hint">
-                      <kbd className="orrery-kbd">⌘K</kbd> 唤起
+                      <kbd className="orrery-kbd">{commandShortcut}</kbd> 唤起
                     </span>
                   </div>
                 </div>

@@ -340,6 +340,7 @@ export interface QuizSummaryOut {
   source_origin?: string
   status: string
   question_count: number
+  submission_count?: number
   created_at: string
   updated_at: string
 }

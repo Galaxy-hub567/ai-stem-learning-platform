@@ -1,3 +1,4 @@
+import { commandShortcut } from './platform'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
@@ -98,7 +99,7 @@ const Review = lazy(() => import('./teacher/Review'))
 const ProvincesHub = lazy(() => import('./ProvincesHub'))
 
 type ThemeWorld = 'paper' | 'night-lamp'
-type StudentSpace = 'learn' | 'explore' | 'me'
+type StudentSpace = 'learn' | 'exams' | 'explore' | 'me'
 type NavItem = [string, string, LucideIcon]
 
 function normalizeTheme(raw: string | null | undefined): ThemeWorld {
@@ -113,6 +114,13 @@ const studentSpaces: ReadonlyArray<FolioTabItem<StudentSpace>> = [
     title: '学习',
     ariaLabel: '学习',
     icon: <BookOpenText size={18} strokeWidth={1.75} />,
+  },
+  {
+    id: 'exams',
+    label: '测验',
+    title: '测验与作业',
+    ariaLabel: '测验与作业',
+    icon: <FileCheck2 size={18} strokeWidth={1.75} />,
   },
   {
     id: 'explore',
@@ -132,6 +140,7 @@ const studentSpaces: ReadonlyArray<FolioTabItem<StudentSpace>> = [
 
 const spacePathMap: Record<StudentSpace, string> = {
   learn: '/learn',
+  exams: '/exams',
   explore: '/explore',
   me: '/me',
 }
@@ -173,6 +182,7 @@ const taskStates: Record<string, string> = {
   running: '处理中',
   succeeded: '已完成',
   failed: '失败',
+  cancelled: '已取消',
 }
 
 function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
@@ -180,7 +190,21 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
     async () => (open ? (await api.get<AsyncTaskOut[]>('/api/tasks')).data : []),
     [open],
   )
+  const [cancellingId, setCancellingId] = useState<string | null>(null)
   const go = useNavigate()
+
+  async function handleCancelTask(taskId: string) {
+    setCancellingId(taskId)
+    try {
+      await api.post('/api/tasks/' + encodeURIComponent(taskId) + '/cancel')
+      toast.success('已取消该后台任务')
+      reload()
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      setCancellingId(null)
+    }
+  }
 
   useEffect(() => {
     if (!open || !data?.some((t) => ['queued', 'running'].includes(t.status))) return
@@ -224,14 +248,32 @@ function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (nex
           <div key={t.task_id} className="border-t border-[var(--line)] py-3.5">
             <div className="row justify-between">
               <strong className="text-sm">{taskNames[t.task_type] ?? t.task_type}</strong>
-              <span
-                className={
-                  'badge ' +
-                  (t.status === 'succeeded' ? 'teal' : t.status === 'failed' ? 'rose' : 'blue')
-                }
-              >
-                {taskStates[t.status] ?? t.status}
-              </span>
+              <div className="row gap-2">
+                {['queued', 'running'].includes(t.status) && (
+                  <button
+                    type="button"
+                    className="link text-[12.5px] text-[var(--crimson)]"
+                    disabled={cancellingId === t.task_id}
+                    onClick={() => void handleCancelTask(t.task_id)}
+                  >
+                    {cancellingId === t.task_id ? '取消中…' : '取消'}
+                  </button>
+                )}
+                <span
+                  className={
+                    'badge ' +
+                    (t.status === 'succeeded'
+                      ? 'teal'
+                      : t.status === 'failed'
+                        ? 'rose'
+                        : t.status === 'cancelled'
+                          ? ''
+                          : 'blue')
+                  }
+                >
+                  {taskStates[t.status] ?? t.status}
+                </span>
+              </div>
             </div>
             <p className="muted text-[13px] my-1.5 orrery-tabular">
               {new Date(
@@ -315,7 +357,8 @@ function StudyRoute() {
 }
 
 function resolveStudentSpace(pathname: string): StudentSpace {
-  if (/^\/(learn|snap|adaptive|exams)(\/|$)/.test(pathname) || pathname === '/') return 'learn'
+  if (/^\/exams(\/|$)/.test(pathname)) return 'exams'
+  if (/^\/(learn|snap|adaptive)(\/|$)/.test(pathname) || pathname === '/') return 'learn'
   if (/^\/(explore|gallery|subjects|textbooks|provinces|knowledge)(\/|$)/.test(pathname)) return 'explore'
   return 'me'
 }
@@ -340,7 +383,7 @@ function resolvePageTitle(pathname: string, isTeacher: boolean): string {
   if (pathname === '/me/classes') return '我的班级'
   if (pathname === '/textbooks') return 'AI 课本精讲'
   if (pathname === '/provinces') return '全国考情地图'
-  if (pathname.startsWith('/exams')) return '真题与专题测验'
+  if (pathname.startsWith('/exams')) return '专题测验'
   if (pathname === '/snap' || pathname === '/adaptive') return '识题与巩固'
   if (pathname === '/knowledge') return '知识点清单'
   return '学习'
@@ -393,6 +436,46 @@ export default function App({ initialUser }: { initialUser: string }) {
       initialUserData: undefined,
     }))
   }
+
+  // Desktop single-exe heartbeat so closing the window cleanly shuts down the local process
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const { hostname, port } = window.location
+    const isLocalDesktop =
+      (hostname === '127.0.0.1' || hostname === 'localhost') &&
+      port !== '5173' &&
+      port !== '5174'
+    if (!isLocalDesktop) return
+    let alive = true
+    let timer: number | undefined
+    async function beat() {
+      if (!alive) return
+      try {
+        const res = await fetch('/api/desktop/beat', { cache: 'no-store' })
+        if (!res.ok) return
+        if (alive) timer = window.setTimeout(beat, 5000)
+      } catch {
+        if (alive) timer = window.setTimeout(beat, 10000)
+      }
+    }
+    void beat()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void fetch('/api/desktop/beat', { cache: 'no-store' }).catch(() => {})
+      }
+    }
+    const onFocus = () => {
+      void fetch('/api/desktop/beat', { cache: 'no-store' }).catch(() => {})
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      alive = false
+      if (timer !== undefined) window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [])
 
   // Cross-tab auth synchronization for the active server's scoped token key
   useEffect(() => {
@@ -774,7 +857,7 @@ function Session({
         {
           id: 'mod-textbooks',
           group: '学习工具',
-          label: 'AI 课本选章精讲',
+          label: '选课本与章节',
           description: '按教材章节结构化展开学习',
           icon: <LibraryBig size={15} strokeWidth={1.8} />,
           keywords: ['textbooks', 'keben', '课本', '教材'],
@@ -783,7 +866,7 @@ function Session({
         {
           id: 'mod-exams',
           group: '学习工具',
-          label: '真题与专题测验',
+          label: '专题测验',
           description: '限时自测与简答题逐点批阅',
           icon: <FileCheck2 size={15} strokeWidth={1.8} />,
           keywords: ['exams', 'quiz', 'zhenti', '真题', '测验'],
@@ -1373,10 +1456,10 @@ function Session({
                     type="button"
                     className="top-btn"
                     onClick={openCommands}
-                    title="指令面板 (⌘K)"
+                    title={'指令面板 (' + commandShortcut + ')'}
                   >
                     <CommandIcon size={15} />
-                    <span className="hidden sm:inline text-[13px] text-[var(--muted)]">⌘K</span>
+                    <span className="hidden sm:inline text-[13px] text-[var(--muted)]">{commandShortcut}</span>
                   </button>
                   <button
                     type="button"
@@ -1478,7 +1561,7 @@ function Session({
                     variant="rail"
                     accent="vermilion"
                     layoutId="orrery-student-rail"
-                    ariaLabel="学习、探索、我的"
+                    ariaLabel="学习、测验、探索、我的"
                   />
                 </nav>
 
@@ -1499,7 +1582,7 @@ function Session({
                   <button
                     type="button"
                     className="orrery-rail__btn"
-                    title="快捷指令 (⌘K)"
+                    title={'快捷指令 (' + commandShortcut + ')'}
                     aria-label="打开快捷指令"
                     onClick={openCommands}
                   >
@@ -1627,7 +1710,7 @@ function Session({
                     accent="vermilion"
                     size="sm"
                     layoutId="orrery-mobile-tabs"
-                    ariaLabel="学习、探索、我的"
+                    ariaLabel="学习、测验、探索、我的"
                   />
                 </nav>
               )}

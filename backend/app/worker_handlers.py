@@ -294,6 +294,7 @@ def _handle_generate_quiz(session: Session, task: AsyncTask, payload: dict) -> d
         user_p,
         expected_mcq=mcq_count,
         expected_short=short_count,
+        verify_mcqs=(0 < mcq_count <= 10),
     )
 
     quiz = Quiz(
@@ -388,6 +389,7 @@ def _handle_remediate_wrong(session: Session, task: AsyncTask, payload: dict) ->
         user_p,
         expected_mcq=len(wrong_items),
         expected_short=0,
+        verify_mcqs=(0 < len(wrong_items) <= 8),
         require_mcq_only=True,
     )
     if any(gq.q_type != "mcq" or len(gq.options) != 4 for gq in generated):

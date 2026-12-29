@@ -170,6 +170,7 @@ export default function WelcomeLanding({
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [guestBusy, setGuestBusy] = useState(false)
   const [error, setError] = useState('')
   const [downloads, setDownloads] = useState<DownloadAsset[]>([])
   const [downloadModalOpen, setDownloadModalOpen] = useState(false)
@@ -246,6 +247,25 @@ export default function WelcomeLanding({
     feedback.click()
     setError('')
     setSheetMode('login')
+  }
+
+  async function handleGuestEntry() {
+    if (guestBusy || busy) return
+    feedback.click()
+    setError('')
+    setGuestBusy(true)
+    try {
+      const { data } = await api.post<{ access_token: string; user: UserOut }>('/api/auth/guest', {
+        province_code: provinceCode,
+        grade,
+      })
+      onAuthenticated(data.user, data.access_token, true)
+    } catch (err) {
+      setError(errorMessage(err))
+      setSheetMode('login')
+    } finally {
+      setGuestBusy(false)
+    }
   }
 
   function selectExhibit(idx: number) {
@@ -477,6 +497,15 @@ export default function WelcomeLanding({
             >
               <span>登录</span>
             </button>
+
+            <button
+              type="button"
+              className="orrery-welcome__secondary-cta"
+              disabled={guestBusy}
+              onClick={() => void handleGuestEntry()}
+            >
+              <span>{guestBusy ? '正在进入…' : '免登录先体验'}</span>
+            </button>
           </div>
 
           {/* Interactive Folio Exhibit Walkthrough (synced with pins 01 / 02 / 03) */}
@@ -489,6 +518,16 @@ export default function WelcomeLanding({
                     type="button"
                     role="tab"
                     aria-selected={idx === activeExhibit}
+                    tabIndex={idx === activeExhibit ? 0 : -1}
+                    onKeyDown={event => {
+                      const count = EXHIBITS.length
+                      const next = { ArrowLeft: (idx + count - 1) % count, ArrowRight: (idx + 1) % count,
+                        Home: 0, End: count - 1 }[event.key]
+                      if (next === undefined) return
+                      event.preventDefault()
+                      selectExhibit(next)
+                      event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
+                    }}
                     className={'orrery-welcome__folio-tab' + (idx === activeExhibit ? ' is-active' : '')}
                     onClick={() => selectExhibit(idx)}
                   >

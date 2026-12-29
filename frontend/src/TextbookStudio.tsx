@@ -431,7 +431,7 @@ export default function TextbookStudio() {
       <nav className="row text-[13px] muted" aria-label="面包屑">
         <Link to="/explore" className="hover:underline">探索</Link>
         <span aria-hidden="true">/</span>
-        <span aria-current="page">课本精读</span>
+        <span aria-current="page">选课本与章节</span>
       </nav>
       <header className="row justify-between">
         <h1>我的书架</h1>
