@@ -1,6 +1,7 @@
 import { FolioFigure } from "./design/FolioFigure"
 import { useCallback, useEffect, useState } from "react"
-import { Link, useNavigate, useParams } from "react-router-dom"
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
+import { previewSource } from "./classroom/assignment"
 import { motion } from "motion/react"
 import { toast } from "sonner"
 import {
@@ -75,6 +76,7 @@ export default function ShareArtifactPage() {
   const [copied, setCopied] = useState(false)
 
   const normalizedSlug = slug.trim().toLowerCase()
+  const assignment = previewSource(useLocation().state, normalizedSlug)
   const slugMatches = Boolean(
     item && item.slug.trim().toLowerCase() === normalizedSlug,
   )
@@ -155,7 +157,7 @@ export default function ShareArtifactPage() {
         : {}
       const { data } = await api.post<{ session_id: number }>(
         `/api/shares/${encodeURIComponent(item.slug)}/fork`,
-        body,
+        { ...body, ...assignment },
       )
       toast.success(
         liveState?.dirty
@@ -212,7 +214,7 @@ export default function ShareArtifactPage() {
               iconLeft={<GitFork size={14} />}
               iconRight={<ArrowRight size={13} />}
             >
-              {forking ? "正在加入…" : isDirty ? "带上当前参数" : "加入课堂"}
+              {forking ? "正在加入…" : assignment ? "加入本次任务" : isDirty ? "带上当前参数" : "加入课堂"}
             </TactileButton>
           </div>
         </div>

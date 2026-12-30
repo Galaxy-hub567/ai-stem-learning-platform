@@ -51,12 +51,29 @@ export interface HeatmapAssignment {
   artifact_kind: string
   teacher_verified: boolean
   instructions: string
-  forked_students: number
   total_students: number
   created_at: string
 }
 
-export interface HeatmapPayload {
+export interface TeacherAssignment extends HeatmapAssignment {
+  ever_forked_students: number
+  forked_students: number
+  interacted_students: number
+  observed_students: number
+  transfer_passed_students: number
+}
+
+export interface StudentAssignment extends HeatmapAssignment {
+  ever_forked: boolean
+  my_progress: {
+    session_id: number
+    interacted: boolean
+    observed: boolean
+    transfer_passed: boolean
+  } | null
+}
+
+export interface HeatmapPayload<T extends HeatmapAssignment = TeacherAssignment> {
   classroom_id: number
   classroom_name: string
   concepts: HeatmapConcept[]
@@ -66,7 +83,7 @@ export interface HeatmapPayload {
     grade: string
     cells: HeatmapCell[]
   }[]
-  assignments: HeatmapAssignment[]
+  assignments: T[]
   summary: {
     student_count: number
     concept_count: number
@@ -91,14 +108,6 @@ export interface StudentSessionSummary {
   extracted_at?: string | null
   created_at: string
   updated_at: string
-  plan?: {
-    share_source?: {
-      slug?: string
-      author_name?: string
-      version?: number
-    }
-    nodes?: { id: string; title: string; status: string }[]
-  }
 }
 
 export interface StudentSubmissionSummary {

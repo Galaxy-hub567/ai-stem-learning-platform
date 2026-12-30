@@ -1,19 +1,19 @@
 import json
 import re
 import secrets
-import string
 from collections import defaultdict
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user, require_student, require_teacher
 from app.models import (
-    Answer,
     Classroom,
     ClassroomAssignment,
     ClassroomMember,
@@ -51,37 +51,45 @@ def _gen_invite_code(session: Session) -> str:
     return "ZX" + secrets.token_hex(3).upper()
 
 
-def _class_submissions(session: Session, cls: Classroom, student_ids: list[str]):
-    query = select(Submission).where(Submission.student_id.in_(student_ids))
-    if cls.subject and cls.subject != "all":
-        query = query.join(Quiz, Submission.quiz_id == Quiz.id).where(Quiz.subject == cls.subject)
-    return session.exec(query).all()
+def _submission_subject():
+    # A quiz can move to another subject after a student submits it.
+    return func.coalesce(func.nullif(Submission.quiz_subject, ""), Quiz.subject)
+
+
+def _graded_average(*conditions):
+    eligible = and_(Submission.status == "graded", Submission.max_score > 0, *conditions)
+    return func.avg(case((eligible, (Submission.total_score / Submission.max_score) * 100)))
+
+
+def _classroom_summaries(session: Session, scope) -> list[ClassroomOut]:
+    # Keep subject/grade filters inside AVG so even empty classes and members
+    # without a graded attempt survive the outer joins.
+    matching = or_(Classroom.subject.in_(["", "all"]), _submission_subject() == Classroom.subject)
+    rows = session.exec(
+        select(Classroom, User.display_name, func.count(func.distinct(ClassroomMember.student_id)),
+               _graded_average(matching))
+        .select_from(Classroom)
+        .outerjoin(User, User.id == Classroom.teacher_id)
+        .outerjoin(ClassroomMember, ClassroomMember.classroom_id == Classroom.id)
+        .outerjoin(Submission, Submission.student_id == ClassroomMember.student_id)
+        .outerjoin(Quiz, Quiz.id == Submission.quiz_id)
+        .where(scope)
+        .group_by(Classroom.id, User.display_name)
+        .order_by(Classroom.created_at.desc(), Classroom.id.desc())
+    )
+    return [
+        ClassroomOut(
+            **cls.model_dump(),
+            teacher_name=teacher_name if teacher_name is not None else cls.teacher_id,
+            member_count=count,
+            avg_accuracy_pct=round(average, 1) if average is not None else None,
+        )
+        for cls, teacher_name, count, average in rows
+    ]
 
 
 def _classroom_summary(session: Session, cls: Classroom) -> ClassroomOut:
-    teacher = session.get(User, cls.teacher_id)
-    members = session.exec(select(ClassroomMember).where(ClassroomMember.classroom_id == cls.id)).all()
-    student_ids = [m.student_id for m in members]
-    avg_acc = None
-    if student_ids:
-        subs = _class_submissions(session, cls, student_ids)
-        valid = [s for s in subs if s.max_score > 0 and s.status == "graded"]
-        if valid:
-            avg_acc = round(sum((s.total_score / s.max_score) * 100 for s in valid) / len(valid), 1)
-    return ClassroomOut(
-        id=cls.id,  # type: ignore[arg-type]
-        name=cls.name,
-        invite_code=cls.invite_code,
-        teacher_id=cls.teacher_id,
-        teacher_name=teacher.display_name if teacher else cls.teacher_id,
-        subject=cls.subject,
-        province_code=cls.province_code,
-        grade=cls.grade,
-        description=cls.description,
-        member_count=len(student_ids),
-        avg_accuracy_pct=avg_acc,
-        created_at=cls.created_at,
-    )
+    return _classroom_summaries(session, Classroom.id == cls.id)[0]
 
 
 @router.get("", response_model=list[ClassroomOut], summary="获取当前用户的班级列表（教师看自建班级，学生看已加入班级）")
@@ -90,18 +98,12 @@ def list_classrooms(
     session: Session = Depends(get_session),
 ):
     if user.role == "teacher":
-        rows = session.exec(
-            select(Classroom).where(Classroom.teacher_id == user.id).order_by(Classroom.created_at.desc())
-        ).all()
+        scope = Classroom.teacher_id == user.id
     else:
-        memberships = session.exec(select(ClassroomMember).where(ClassroomMember.student_id == user.id)).all()
-        ids = [m.classroom_id for m in memberships]
-        rows = (
-            session.exec(select(Classroom).where(Classroom.id.in_(ids)).order_by(Classroom.created_at.desc())).all()
-            if ids
-            else []
+        scope = Classroom.id.in_(
+            select(ClassroomMember.classroom_id).where(ClassroomMember.student_id == user.id)
         )
-    return [_classroom_summary(session, c) for c in rows]
+    return _classroom_summaries(session, scope)
 
 
 @router.post("", response_model=ClassroomOut, status_code=status.HTTP_201_CREATED, summary="教师创建新班级并生成 6 位邀请码")
@@ -186,28 +188,40 @@ def get_classroom_detail(
     roster = []
     kp_wrong_counts: dict[tuple[str, str], int] = defaultdict(int)
 
-    for m in members:
-        wrong_query = (
-            select(Question.knowledge_point, Quiz.subject)
-            .select_from(Question)
-            .join(Quiz, Question.quiz_id == Quiz.id)
-            .join(WrongQuestion, WrongQuestion.question_id == Question.id)
-            .where(WrongQuestion.student_id == m.student_id, WrongQuestion.mastered == False)  # noqa: E712
+    ids = [m.student_id for m in members]
+    visible_ids = ids if user.role == "teacher" else [user.id]
+    students = {s.id: s for s in session.exec(
+        select(User.id, User.username, User.display_name, User.province_code, User.grade)
+        .where(User.id.in_(visible_ids))
+    )}
+    wrong_query = (
+        select(WrongQuestion.student_id, Question.knowledge_point, Quiz.subject, func.count())
+        .select_from(WrongQuestion)
+        .join(Question, WrongQuestion.question_id == Question.id)
+        .join(Quiz, Question.quiz_id == Quiz.id)
+        .where(WrongQuestion.student_id.in_(ids), WrongQuestion.mastered == False)  # noqa: E712
+        .group_by(WrongQuestion.student_id, Question.knowledge_point, Quiz.subject)
+    )
+    scores_query = (
+        select(Submission.student_id, func.count(), _graded_average())
+        .where(Submission.student_id.in_(visible_ids))
+        .group_by(Submission.student_id)
+    )
+    if cls.subject and cls.subject != "all":
+        wrong_query = wrong_query.where(Quiz.subject == cls.subject)
+        scores_query = scores_query.outerjoin(Quiz, Quiz.id == Submission.quiz_id).where(
+            _submission_subject() == cls.subject
         )
-        if cls.subject and cls.subject != "all":
-            wrong_query = wrong_query.where(Quiz.subject == cls.subject)
-        wrongs = session.exec(wrong_query).all()
-        for kp, subject in set(wrongs):
-            kp_wrong_counts[(kp, subject)] += 1
-
-        if user.role != "teacher" and m.student_id != user.id:
-            continue
-        stu = session.get(User, m.student_id)
+    wrong_counts: dict[str, int] = defaultdict(int)
+    for sid, kp, subject, count in session.exec(wrong_query):
+        kp_wrong_counts[(kp, subject)] += 1
+        wrong_counts[sid] += count
+    scores = {sid: (count, avg) for sid, count, avg in session.exec(scores_query)}
+    for m in members:
+        stu = students.get(m.student_id)
         if not stu:
             continue
-        subs = _class_submissions(session, cls, [stu.id])
-        valid = [s for s in subs if s.max_score > 0 and s.status == "graded"]
-        acc = round(sum((s.total_score / s.max_score) * 100 for s in valid) / len(valid), 1) if valid else None
+        count, average = scores.get(stu.id, (0, None))
         roster.append(
             {
                 "student_id": stu.id,
@@ -215,9 +229,9 @@ def get_classroom_detail(
                 "display_name": stu.display_name,
                 "province_code": stu.province_code,
                 "grade": stu.grade,
-                "submission_count": len(subs),
-                "avg_accuracy_pct": acc,
-                "unmastered_wrongs": len(wrongs),
+                "submission_count": count,
+                "avg_accuracy_pct": round(average, 1) if average is not None else None,
+                "unmastered_wrongs": wrong_counts[stu.id],
                 "joined_at": m.joined_at,
             }
         )
@@ -261,6 +275,100 @@ def remove_classroom_member(
     return {"removed": True, "classroom_id": classroom_id, "student_id": student_id}
 
 
+def _as_utc(value: datetime) -> datetime:
+    # SQLite returns the stored UTC timestamps without tzinfo.
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _classroom_assignments(
+    session: Session,
+    classroom_id: int,
+    user: User,
+    joined: dict[str, datetime],
+    stages: dict[int, set[str]],
+) -> list[dict]:
+    rows = session.exec(
+        select(ClassroomAssignment, SharedArtifact.artifact_kind, SharedArtifact.teacher_verified)
+        .outerjoin(SharedArtifact, SharedArtifact.slug == ClassroomAssignment.share_slug)
+        .where(ClassroomAssignment.classroom_id == classroom_id)
+        .order_by(ClassroomAssignment.created_at.desc(), ClassroomAssignment.id.desc())
+    ).all()
+    tasks = {task.id: task for task, _, _ in rows}
+    if not tasks:
+        return []
+
+    # Historical coverage is per artifact. Task evidence is per current member
+    # and assignment. Students only need their own sessions, including those
+    # outside the recent-session list's limit.
+    ever_forked: dict[str, set[str]] = defaultdict(set)
+    progress: dict[int, dict[str, dict]] = defaultdict(dict)
+    ids = list(joined) if user.role == "teacher" else [user.id]
+    forks = session.exec(
+        select(LearningSession.id, LearningSession.user_id, LearningSession.created_at,
+               LearningSession.plan_json, LearningTurn.content_md)
+        .join(LearningTurn, LearningTurn.session_id == LearningSession.id)
+        .where(LearningSession.user_id.in_(ids), LearningTurn.mode == "share_fork", LearningTurn.role == "assistant")
+        .order_by(LearningSession.updated_at.desc(), LearningSession.id.desc())
+    )
+    for session_id, sid, created_at, raw_plan, opening in forks:
+        try:
+            plan = json.loads(raw_plan)
+        except (TypeError, ValueError):
+            plan = {}
+        source = plan.get("share_source") if isinstance(plan, dict) else None
+        slug = source.get("slug") if isinstance(source, dict) else None
+        if not slug:
+            # Pre-v6 opening lines can establish history, never task progress.
+            match = re.search(r"分享的实验(?:卡片|手稿)（v[0-9]+，\s*`?/share/([\w-]+)`?）", opening)
+            if match:
+                ever_forked[match.group(1)].add(sid)
+            continue
+        if not isinstance(slug, str):
+            continue
+        ever_forked[slug].add(sid)
+        task_id = source.get("assignment_id")
+        task = tasks.get(task_id) if type(task_id) is int else None
+        if (
+            not task or slug != task.share_slug
+            or type(source.get("classroom_id")) is not int or source["classroom_id"] != classroom_id
+            or sid not in joined
+            or _as_utc(created_at) < max(_as_utc(task.created_at), _as_utc(joined[sid]))
+        ):
+            continue
+        # Resume the most recently used valid copy, but deduplicate evidence
+        # across all copies of this same task for the same student.
+        record = progress[task_id].setdefault(sid, {
+            "session_id": session_id, "interacted": False, "observed": False, "transfer_passed": False,
+        })
+        signals = stages.get(session_id, set())
+        record["interacted"] |= bool(signals)
+        record["observed"] |= "observe" in signals
+        record["transfer_passed"] |= "transfer_passed" in signals
+
+    assignments = []
+    for task, kind, verified in rows:
+        records = progress[task.id]
+        item = {
+            "id": task.id, "classroom_id": task.classroom_id,
+            "share_slug": task.share_slug, "share_url": f"/share/{task.share_slug}",
+            "title": task.title, "subject": task.subject, "artifact_kind": kind or "stem_scene",
+            "teacher_verified": bool(verified), "instructions": task.instructions,
+            "total_students": len(joined), "created_at": task.created_at.isoformat(),
+        }
+        if user.role == "teacher":
+            item.update(
+                ever_forked_students=len(ever_forked[task.share_slug]),
+                forked_students=len(records),
+                interacted_students=sum(r["interacted"] for r in records.values()),
+                observed_students=sum(r["observed"] for r in records.values()),
+                transfer_passed_students=sum(r["transfer_passed"] for r in records.values()),
+            )
+        else:
+            item.update(my_progress=records.get(user.id), ever_forked=user.id in ever_forked[task.share_slug])
+        assignments.append(item)
+    return assignments
+
+
 @router.get("/{classroom_id}/heatmap", summary="班级多租户共性误区热力图与互动实验作业进度（学生 × 知识点矩阵）")
 def get_classroom_heatmap(
     classroom_id: int,
@@ -270,12 +378,12 @@ def get_classroom_heatmap(
     cls, members = _classroom_for_reader(session, classroom_id, user)
     student_ids = [m.student_id for m in members]
 
-    # Collect cohort students
-    students = []
-    for m in members:
-        stu = session.get(User, m.student_id)
-        if stu:
-            students.append(stu)
+    by_id = {s.id: s for s in session.exec(
+        select(User.id, User.display_name, User.grade).where(User.id.in_(student_ids))
+    )}
+    joined = {m.student_id: m.joined_at for m in members if m.student_id in by_id}
+    students = [by_id[sid] for sid in joined]
+    assignment_stages: dict[int, set[str]] = defaultdict(set)
 
     # Aggregate misconception & mastery signals per (student, concept)
     concept_meta: dict[str, dict] = {}
@@ -288,19 +396,20 @@ def get_classroom_heatmap(
     stu_transfer_pass: dict[tuple[str, str], int] = defaultdict(int)
 
     if student_ids:
-        wrong_rows = session.exec(
-            select(WrongQuestion, Question, Quiz)
+        wrong_query = (
+            select(WrongQuestion.student_id, WrongQuestion.mastered, Question.knowledge_point, Quiz.subject)
+            .select_from(WrongQuestion)
             .join(Question, WrongQuestion.question_id == Question.id)
             .join(Quiz, Question.quiz_id == Quiz.id)
             .where(WrongQuestion.student_id.in_(student_ids))
-        ).all()
-        for w, q, qz in wrong_rows:
-            if cls.subject and cls.subject != "all" and qz.subject != cls.subject:
-                continue
-            kp = (q.knowledge_point or "").strip()
+        )
+        if cls.subject and cls.subject != "all":
+            wrong_query = wrong_query.where(Quiz.subject == cls.subject)
+        for w in session.exec(wrong_query):
+            kp = (w.knowledge_point or "").strip()
             if not kp:
                 continue
-            concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": qz.subject or cls.subject or "physics"})
+            concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": w.subject or cls.subject or "physics"})
             visible_labels.add(kp)
             if not w.mastered:
                 stu_wrong_map[(w.student_id, kp)] += 1
@@ -331,12 +440,14 @@ def get_classroom_heatmap(
                 return ""
             return kp[:26]
 
-        graph_nodes = session.exec(
-            select(ExtractedConceptNode).where(ExtractedConceptNode.user_id.in_(student_ids))
-        ).all()
-        for gn in graph_nodes:
-            if cls.subject and cls.subject != "all" and gn.subject != cls.subject:
-                continue
+        graph_query = (
+            select(ExtractedConceptNode.user_id, ExtractedConceptNode.title,
+                   ExtractedConceptNode.subject, ExtractedConceptNode.mastery)
+            .where(ExtractedConceptNode.user_id.in_(student_ids))
+        )
+        if cls.subject and cls.subject != "all":
+            graph_query = graph_query.where(ExtractedConceptNode.subject == cls.subject)
+        for gn in session.exec(graph_query):
             kp = _normalize_heatmap_concept(gn.title)
             if not kp:
                 continue
@@ -348,17 +459,27 @@ def get_classroom_heatmap(
                 stu_mastery_map[(gn.user_id, kp)] = gn.mastery
 
         ev_rows = session.exec(
-            select(LearningEvidence, LearningSession)
+            select(LearningEvidence.session_id, LearningEvidence.user_id, LearningEvidence.node_id,
+                   LearningEvidence.stage, LearningEvidence.is_verified, LearningSession.subject, LearningSession.title)
             .join(LearningSession, LearningEvidence.session_id == LearningSession.id)
-            .where(LearningEvidence.user_id.in_(student_ids))
-        ).all()
-        for ev, ls in ev_rows:
-            if cls.subject and cls.subject != "all" and ls.subject != cls.subject:
+            .where(
+                LearningEvidence.user_id.in_(student_ids),
+                LearningEvidence.user_id == LearningSession.user_id,
+                LearningEvidence.created_at >= LearningSession.created_at,
+            )
+        )
+        for ev in ev_rows:
+            # An explicitly assigned experiment may be outside the class subject.
+            if ev.stage in {"predict", "observe", "explain", "transfer"}:
+                assignment_stages[ev.session_id].add(ev.stage)
+                if ev.stage == "transfer" and ev.is_verified:
+                    assignment_stages[ev.session_id].add("transfer_passed")
+            if cls.subject and cls.subject != "all" and ev.subject != cls.subject:
                 continue
-            kp = _normalize_heatmap_concept(ls.title or ev.node_id or "")
+            kp = _normalize_heatmap_concept(ev.title or ev.node_id or "")
             if not kp:
                 continue
-            concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": ls.subject or "physics"})
+            concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": ev.subject or "physics"})
             if ev.user_id == user.id:
                 visible_labels.add(kp)
             if ev.stage == "transfer":
@@ -463,54 +584,7 @@ def get_classroom_heatmap(
             }
         )
 
-    # Interactive Artifact Assignments + Cohort Fork Coverage
-    raw_assignments = session.exec(
-        select(ClassroomAssignment)
-        .where(ClassroomAssignment.classroom_id == classroom_id)
-        .order_by(ClassroomAssignment.created_at.desc())
-    ).all()
-    # A teacher may rename a task and a student may rename their copy. Count
-    # distinct members by the actual source, without querying private titles.
-    forked_by: dict[str, set[str]] = defaultdict(set)
-    if raw_assignments and student_ids:
-        fork_rows = session.exec(
-            select(LearningSession.user_id, LearningSession.plan_json, LearningTurn.content_md)
-            .join(LearningTurn, LearningTurn.session_id == LearningSession.id)
-            .where(LearningSession.user_id.in_(student_ids), LearningTurn.mode == "share_fork")
-        )
-        for student_id, raw_plan, opening in fork_rows:
-            try:
-                plan = json.loads(raw_plan)
-            except (TypeError, ValueError):
-                plan = {}
-            source = plan.get("share_source") if isinstance(plan, dict) else None
-            slug = source.get("slug") if isinstance(source, dict) else None
-            if not slug:
-                # Pre-v6 copies recorded their origin in the opening line.
-                match = re.search(r"分享的实验(?:卡片|手稿)（v[0-9]+，\s*`?/share/([\w-]+)`?）", opening)
-                slug = match.group(1) if match else None
-            if isinstance(slug, str):
-                forked_by[slug].add(student_id)
-
-    assignments_out = []
-    for a in raw_assignments:
-        sh = session.exec(select(SharedArtifact).where(SharedArtifact.slug == a.share_slug)).first()
-        assignments_out.append(
-            {
-                "id": a.id,
-                "classroom_id": a.classroom_id,
-                "share_slug": a.share_slug,
-                "share_url": f"/share/{a.share_slug}",
-                "title": a.title,
-                "subject": a.subject,
-                "artifact_kind": sh.artifact_kind if sh else "stem_scene",
-                "teacher_verified": bool(sh.teacher_verified) if sh else False,
-                "instructions": a.instructions,
-                "forked_students": len(forked_by[a.share_slug]),
-                "total_students": len(students),
-                "created_at": a.created_at.isoformat(),
-            }
-        )
+    assignments_out = _classroom_assignments(session, classroom_id, user, joined, assignment_stages)
 
     return {
         "classroom_id": classroom_id,

@@ -10,7 +10,7 @@ Orrery v4 P3 Integration Tests:
        and a Student x Concept matrix with states 0..3.
   4. Classroom Interactive Artifact Assignments (`POST/DELETE /api/classrooms/{id}/assignments`):
      - Teacher-only creation/deletion (403 for students).
-     - Tracks live cohort `forked_students` when enrolled students fork the assigned share slug.
+     - Tracks enrolled students' explicit task opens separately from public forks.
 """
 from __future__ import annotations
 
@@ -271,8 +271,10 @@ def test_classroom_heatmap_rbac_matrix_and_interactive_assignment_fork_tracking(
         assignment = r_assign.json()
         aid = assignment["id"]
 
-        # Student A forks the assigned interactive artifact -> cohort progress updates to 1/1
-        r_fork = client.post("/api/shares/phys-em-03/fork", headers=_headers("student_a"))
+        # Student A opens the assigned artifact, without submitting any evidence.
+        r_fork = client.post("/api/shares/phys-em-03/fork", headers=_headers("student_a"),
+                             json={"assignment_id": aid, "classroom_id": cid,
+                                   "assignment_created_at": assignment["created_at"]})
         assert r_fork.status_code == 201
         forked_session_id = r_fork.json()["session_id"]
 
@@ -282,6 +284,8 @@ def test_classroom_heatmap_rbac_matrix_and_interactive_assignment_fork_tracking(
         assert len(assignments) == 1
         assert assignments[0]["share_slug"] == "phys-em-03"
         assert assignments[0]["forked_students"] == 1
+        assert assignments[0]["interacted_students"] == assignments[0]["observed_students"] == 0
+        assert assignments[0]["transfer_passed_students"] == 0
         assert assignments[0]["total_students"] == 1
 
         # Teacher deletes assignment

@@ -20,7 +20,10 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user, require_teacher
-from app.models import LearningSession, LearningTurn, SharedArtifact, User
+from app.models import (
+    Classroom, ClassroomAssignment, ClassroomMember, LearningSession, LearningTurn,
+    SharedArtifact, User, utc_now,
+)
 
 router = APIRouter(prefix="/api/shares", tags=["Orrery Shareable Interactive Artifacts"])
 
@@ -37,6 +40,9 @@ class ShareCreateRequest(BaseModel):
 
 
 class ShareForkRequest(BaseModel):
+    assignment_id: Optional[int] = Field(default=None, gt=0, strict=True)
+    classroom_id: Optional[int] = Field(default=None, gt=0, strict=True)
+    assignment_created_at: Optional[str] = Field(default=None, max_length=48)
     payload_override: Optional[dict[str, Any]] = None
     verification_override: Optional[dict[str, Any]] = None
     title_override: Optional[str] = Field(default=None, max_length=200)
@@ -456,6 +462,35 @@ def fork_share_to_session(
     if not row:
         raise HTTPException(status_code=404, detail="该实验分享链接不存在或已失效")
 
+    created_at = utc_now()
+    source = {"slug": row.slug, "author_name": row.author_name, "version": row.version}
+    if body and body.assignment_id is not None:
+        # Resolve the class on the server. A public link alone never identifies
+        # an assignment, even when the student has only one matching task.
+        task = db.exec(
+            select(ClassroomAssignment)
+            .join(Classroom, Classroom.id == ClassroomAssignment.classroom_id)
+            .join(ClassroomMember, ClassroomMember.classroom_id == Classroom.id)
+            .where(
+                ClassroomAssignment.id == body.assignment_id,
+                ClassroomAssignment.teacher_id == Classroom.teacher_id,
+                ClassroomAssignment.share_slug == row.slug,
+                ClassroomAssignment.created_at <= created_at,
+                ClassroomMember.student_id == user.id,
+                ClassroomMember.joined_at <= created_at,
+            )
+        ).first()
+        if (
+            user.role != "student" or not task
+            or (body.classroom_id is not None and task.classroom_id != body.classroom_id)
+            # SQLite may reuse a deleted task's numeric id. Reject stale classroom links.
+            or (body.assignment_created_at is not None and task.created_at.isoformat() != body.assignment_created_at)
+        ):
+            raise HTTPException(status_code=403, detail="任务已变更或无权打开，请刷新班级任务")
+        source.update(assignment_id=task.id, classroom_id=task.classroom_id)
+    elif body and (body.classroom_id is not None or body.assignment_created_at is not None):
+        raise HTTPException(status_code=422, detail="班级实验需提供任务编号")
+
     payload = _safe_json(row.payload_json, {})
     if body and isinstance(body.payload_override, dict) and body.payload_override:
         payload = dict(body.payload_override)
@@ -463,7 +498,7 @@ def fork_share_to_session(
         payload = {**payload, "verification": body.verification_override}
     effective_title = (body.title_override.strip() if body and body.title_override and body.title_override.strip() else row.title)
     plan = {
-        "share_source": {"slug": row.slug, "author_name": row.author_name, "version": row.version},
+        "share_source": source,
         "nodes": [
             {"id": "n1-observe", "title": "观察初始条件与变化", "status": "current"},
             {"id": "n2-explain", "title": "用观察结果解释原因", "status": "upcoming"},
@@ -483,6 +518,7 @@ def fork_share_to_session(
         phase="teaching",
         plan_json=json.dumps(plan, ensure_ascii=False),
         current_node_id="n1-observe",
+        created_at=created_at,
     )
     db.add(ls)
     db.flush()
