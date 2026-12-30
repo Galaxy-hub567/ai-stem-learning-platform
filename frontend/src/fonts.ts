@@ -1,20 +1,24 @@
 import '@fontsource-variable/inter'
+// Keep the unicode-range fallback local. The installed CJK faces in tokens.css
+// satisfy most text without requesting any of these shards.
 import '@fontsource-variable/noto-sans-sc'
 import '@fontsource-variable/jetbrains-mono'
+import wenkaiUrl from 'lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css?url'
 
 export type ReadingFontMode = 'sans' | 'wenkai'
 
 const READING_FONT_KEY = 'study.font'
-let wenkaiLoaded = false
 
-async function ensureWenkaiLoaded() {
-  if (wenkaiLoaded) return
-  wenkaiLoaded = true
-  try {
-    await import('lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css')
-  } catch {
-    wenkaiLoaded = false
-  }
+function ensureWenkaiLoaded() {
+  // Vite can remember a failed CSS preload for the lifetime of the page.
+  // Own the link so selecting WenKai again after an outage can retry.
+  if (document.head.querySelector('link[data-font="wenkai"]')) return
+  const sheet = document.createElement('link')
+  sheet.rel = 'stylesheet'
+  sheet.href = wenkaiUrl
+  sheet.dataset.font = 'wenkai'
+  sheet.onerror = () => sheet.remove()
+  document.head.append(sheet)
 }
 
 export function getReadingFont(): ReadingFontMode {
@@ -33,9 +37,7 @@ export function applyReadingFont(mode: ReadingFontMode) {
   } catch {
     /* ignore */
   }
-  if (next === 'wenkai') {
-    void ensureWenkaiLoaded()
-  }
+  if (next === 'wenkai') ensureWenkaiLoaded()
 }
 
 export function initReadingFont() {
