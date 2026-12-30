@@ -83,6 +83,42 @@ def listed(client, uid, **filters):
     return response.json()
 
 
+def test_studio_pagination_uses_owner_and_stable_ties(catalog):
+    path = "/api/quizzes/teacher/page"
+    teacher = {"X-User-Id": "t1"}
+    assert catalog.get(path, headers={"X-User-Id": "s1"}).status_code == 403
+    for invalid in ({"page": 0}, {"page_size": 101}, {"q": "x" * 201}):
+        assert catalog.get(path, headers=teacher, params=invalid).status_code == 422
+    pages = [
+        catalog.get(path, headers=teacher, params={"page": page, "page_size": 1}).json()
+        for page in [1, 2, 3, 99]
+    ]
+    assert [p["page"] for p in pages] == [1, 2, 3, 3]
+    assert all(p["total"] == 3 and len(p["items"]) == 1 for p in pages)
+    assert [p["items"][0] for p in pages[:3]] == listed(catalog, "t1")
+
+
+def test_studio_search_matches_all_pages_and_escapes_wildcards(quiz_api, catalog):
+    _, engine = quiz_api
+    with Session(engine) as db:
+        db.get(ProvinceProfile, "ZJ").name = "浙江"
+        db.get(Quiz, 5).title = "STEM_50%"
+        db.commit()
+
+    def ids(q, **params):
+        response = catalog.get("/api/quizzes/teacher/page", headers={"X-User-Id": "t1"},
+                               params={"q": q, **params})
+        assert response.status_code == 200
+        return [row["id"] for row in response.json()["items"]]
+
+    for term in ("浙江", " % ", "_", "stem"):
+        assert ids(term) == [5]
+    assert ids("高二", province_code="GD") == [2, 1]
+    assert ids("校本", subject="math", status="published") == [1]
+    assert ids("全国通用") == [2]
+    assert ids("卷 3") == []
+
+
 def test_teacher_drills_keep_same_named_topics_separate_by_subject_and_owner(quiz_api, catalog):
     _, engine = quiz_api
     with Session(engine) as db:

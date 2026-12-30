@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { isAxiosError } from 'axios'
 import { FolioFigure } from '../design/FolioFigure'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import {
@@ -32,12 +33,19 @@ import {
 } from './quizRecovery'
 
 type StatusTab = '' | 'draft' | 'published'
+type QuizPage = { items: QuizSummaryOut[]; page: number; page_size: number; total: number }
+const PAGE_SIZE = 20
 
 export default function Studio() {
   const [params, setParams] = useSearchParams()
   const { notify, provinces, navigate, user } = useWorkspace()
   const [subject, setSubject] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const [position, setPosition] = useState({ filter: '', page: 1 })
+  const returnToQuiz = useRef<number | null>(null)
+  const table = useRef<HTMLDivElement>(null)
+  const paging = useRef(false)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [withdrawingId, setWithdrawingId] = useState<number | null>(null)
   const [terminalTask, setTerminalTask] = useState<AsyncTaskOut | null>(null)
@@ -97,43 +105,68 @@ export default function Studio() {
     recoveryRevision,
   ])
 
-  const { data, error, reload, loading } = useLoad(
-    async () =>
-      quiz
-        ? []
-        : (
-            await api.get<QuizSummaryOut[]>('/api/quizzes', {
-              params: {
-                province_code: province && province !== 'ALL' ? province : undefined,
-                status: status || undefined,
-                subject: subject || undefined,
-              },
-            })
-          ).data,
-    [status, subject, quiz, province],
-  )
-
   const provinceName = useMemo(() => {
     const map = new Map(provinces.map((p) => [p.code, p.name]))
     return (code: string) => map.get(code) ?? (code === 'ALL' ? '全国通用' : code)
   }, [provinces])
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setKeyword(searchQuery.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [searchQuery])
+  const filter = JSON.stringify([serverKey, user.id, status, subject, province, keyword])
+  const page = position.filter === filter ? position.page : 1
+  const searching = keyword !== searchQuery.trim()
   const hasFilters = Boolean(status || subject || province !== 'ALL' || searchQuery.trim())
-  const filtered = useMemo(() => {
-    const rows = data ?? []
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return rows
-    return rows.filter((item) => {
-      const hay = `${item.title} ${item.source_origin ?? ''} ${item.grade_hint ?? ''} ${provinceName(item.province_code)}`.toLowerCase()
-      return hay.includes(q)
-    })
-  }, [data, searchQuery, provinceName])
+  const { data, error, reload, loading } = useLoad<QuizPage | null>(async () => {
+    if (quiz) return null
+    const filters = {
+      province_code: province !== 'ALL' ? province : undefined,
+      status: status || undefined,
+      subject: subject || undefined,
+    }
+    try {
+      return (await api.get<QuizPage>('/api/quizzes/teacher/page', {
+        params: { ...filters, q: keyword || undefined, page, page_size: PAGE_SIZE },
+      })).data
+    } catch (e) {
+      // Desktop clients may connect to an earlier classroom server.
+      if (!isAxiosError(e) || e.response?.status !== 404) throw e
+      const rows = (await api.get<QuizSummaryOut[]>('/api/quizzes', { params: filters })).data
+      const term = keyword.toLowerCase()
+      const matches = rows.filter(item => [item.title, item.source_origin, item.grade_hint, provinceName(item.province_code)]
+        .some(value => value?.toLowerCase().includes(term)))
+      const current = Math.min(page, Math.max(1, Math.ceil(matches.length / PAGE_SIZE)))
+      return { items: matches.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE), total: matches.length,
+        page: current, page_size: PAGE_SIZE }
+    }
+  }, [filter, page, quiz])
+  const filtered = data?.items ?? []
+  const pages = data ? Math.ceil(data.total / data.page_size) : 0
+  useEffect(() => {
+    if (quiz || !data || loading || searching) return
+    if (position.filter !== filter || position.page !== data.page) setPosition({ filter, page: data.page })
+    if (returnToQuiz.current !== null || paging.current) {
+      const button = table.current?.querySelector<HTMLButtonElement>(`[data-paper="${returnToQuiz.current}"]`)
+      const target = button ?? table.current
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: button ? 'center' : 'start' })
+      returnToQuiz.current = null
+      paging.current = false
+    }
+  }, [data, filter, loading, position, quiz, searching])
+
+  function turnPage(next: number) {
+    paging.current = true
+    setPosition({ filter, page: next })
+  }
 
   function buildParams(overrides: Record<string, string | undefined>) {
     return buildStudioSearchParams({ province, status, taskId }, overrides)
   }
 
   function edit(id: number) {
+    returnToQuiz.current = id
     setRecoverTaskId(null)
     setParams(buildParams({ quiz: String(id), create: undefined }))
   }
@@ -373,6 +406,7 @@ export default function Studio() {
               <input
                 type="search"
                 aria-label="筛选试卷标题"
+                maxLength={200}
                 placeholder="筛选标题、出处或考区…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -393,14 +427,15 @@ export default function Studio() {
         </div>
 
         {hasFilters && <div className="tw-filter-result">
-          <span role="status">{loading ? '正在筛选…' : `匹配 ${filtered.length} 份试卷`}</span>
+          <span role="status">{loading || searching ? '正在筛选…' : error ? '筛选失败' : `匹配 ${data?.total ?? 0} 份试卷`}</span>
           <button type="button" onClick={() => {
             setSubject('')
             setSearchQuery('')
+            setKeyword('')
             setParams(buildParams({ province: 'ALL', status: '' }), { replace: true })
           }}>清除筛选</button>
         </div>}
-        {loading && !data ? (
+        {searching || (loading && !data) ? (
           <Loading />
         ) : error ? (
           <div className="p-4">
@@ -414,7 +449,7 @@ export default function Studio() {
             />
           </div>
         ) : (
-          <div className="tw-table-wrap" data-scroll-area="true">
+          <div ref={table} tabIndex={-1} className="tw-table-wrap" data-scroll-area="true">
             <table className="tw-table">
               <thead>
                 <tr>
@@ -430,7 +465,7 @@ export default function Studio() {
                 {filtered.map((q) => (
                   <tr key={q.id}>
                     <td className="max-w-[400px]">
-                      <button type="button" className="teacher-title" onClick={() => edit(q.id)}>
+                      <button type="button" data-paper={q.id} className="teacher-title" onClick={() => edit(q.id)}>
                         <MathText text={q.title} />
                       </button>
                       {(q.grade_hint || q.source_origin) && (
@@ -508,6 +543,13 @@ export default function Studio() {
               </tbody>
             </table>
           </div>
+        )}
+        {data && pages > 1 && !error && !searching && (
+          <nav className="tw-filter-result" aria-label="试卷分页">
+            <button type="button" disabled={loading || data.page <= 1} onClick={() => turnPage(data.page - 1)}>上一页</button>
+            <span role="status">第 {data.page} / {pages} 页 · 共 {data.total} 份</span>
+            <button type="button" disabled={loading || data.page >= pages} onClick={() => turnPage(data.page + 1)}>下一页</button>
+          </nav>
         )}
       </section>
 

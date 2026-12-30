@@ -85,7 +85,10 @@
   text-underline-offset: 4px;
   color: var(--folio-mark);
 }
-.tw-folio .tw-text-link:disabled { opacity: .55; cursor: default; }
+.tw-folio :is(.tw-text-link,.tw-filter-result button):disabled { opacity: .55; cursor: default; }
+.tw-papers nav.tw-filter-result { border-top: 1px solid var(--folio-hairline); border-bottom: 0; min-height: 52px; }
+.tw-papers nav.tw-filter-result button { min-height: 44px; }
+.tw-papers .tw-table-wrap { scroll-margin-top: 84px; }
 .tw-folio :is(.tw-text-link,.tw-keyword,.tw-filter-result button,.tw-folio-index button):focus-visible,
 .tw-folio :is(.tw-folio-index,.tw-question-card):focus {
   outline: 1px solid var(--folio-mark);

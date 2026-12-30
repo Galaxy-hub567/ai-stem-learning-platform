@@ -3,7 +3,7 @@ import uuid
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlmodel import Session, select, update
 
 from app.database import get_session
@@ -360,6 +360,11 @@ def list_quizzes(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
+    stmt = _quiz_list_query(user, subject, province_code, status_filter)
+    return [_summary_with_counts(quiz, questions, submissions) for quiz, questions, submissions in session.exec(stmt)]
+
+
+def _quiz_list_query(user: User, subject: str | None, province_code: str | None, status_filter: str | None):
     # Independent indexed counts keep both totals correct even when both child tables have many rows.
     question_count = select(func.count()).where(Question.quiz_id == Quiz.id).correlate(Quiz).scalar_subquery()
     submission_count = select(func.count()).where(Submission.quiz_id == Quiz.id).correlate(Quiz).scalar_subquery()
@@ -378,7 +383,43 @@ def list_quizzes(
         if upper != "ALL":
             stmt = stmt.where(Quiz.province_code.in_([upper, "ALL"]))
 
-    return [_summary_with_counts(quiz, questions, submissions) for quiz, questions, submissions in session.exec(stmt)]
+    return stmt
+
+
+@router.get("/teacher/page", summary="试卷工坊按关键词检索并分页")
+def teacher_quiz_page(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    q: str = Query("", max_length=200),
+    subject: str | None = None,
+    province_code: str | None = None,
+    status_filter: str | None = Query(None, alias="status"),
+    teacher: User = Depends(require_teacher),
+    session: Session = Depends(get_session),
+):
+    stmt = _quiz_list_query(teacher, subject, province_code, status_filter)
+    term = q.strip()
+    if term:
+        # Treat "%" and "_" in imported titles as literal characters.
+        province = select(ProvinceProfile.code).where(ProvinceProfile.name.icontains(term, autoescape=True))
+        stmt = stmt.where(or_(
+            Quiz.title.icontains(term, autoescape=True),
+            Quiz.grade_hint.icontains(term, autoescape=True),
+            Quiz.source_origin.icontains(term, autoescape=True),
+            Quiz.province_code.in_(province),
+            Quiz.province_code == "ALL" if term in "全国通用" else False,
+        ))
+    # Count only matching quizzes, never the rows of the two child tables.
+    ids = stmt.with_only_columns(Quiz.id).order_by(None).subquery()
+    total = session.exec(select(func.count()).select_from(ids)).one()
+    page = min(page, max(1, (total + page_size - 1) // page_size))
+    rows = session.exec(stmt.offset((page - 1) * page_size).limit(page_size))
+    return {
+        "items": [_summary_with_counts(quiz, questions, submissions) for quiz, questions, submissions in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
 
 
 @router.get("/{quiz_id}", summary="获取试卷及题目详情（学生视图自动隐藏答案与解析）")
