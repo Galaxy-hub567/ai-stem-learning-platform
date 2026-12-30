@@ -87,31 +87,30 @@
   --text-caption: 0.8125rem; /* 13px */
   --text-control: 0.875rem; /* 14px */
   --text-body: 0.9375rem; /* 15px */
+  /* Try installed Chinese faces per glyph before fetching a bundled Noto shard. */
+  --font-cjk:
+    'Noto Sans SC',
+    'Noto Sans CJK SC',
+    'Source Han Sans SC',
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei',
+    'Noto Sans SC Variable';
   --font-sans:
     'Inter Variable',
-    'Noto Sans SC Variable',
+    var(--font-cjk),
     -apple-system,
     BlinkMacSystemFont,
-    'PingFang SC',
-    'Hiragino Sans GB',
-    'Microsoft YaHei',
-    sans-serif;
-  --font-serif:
-    'Inter Variable',
-    'Noto Sans SC Variable',
-    -apple-system,
-    BlinkMacSystemFont,
-    'PingFang SC',
-    'Hiragino Sans GB',
-    'Microsoft YaHei',
     sans-serif;
   --font-reading: var(--font-sans);
+  --font-serif: var(--font-reading);
   --font-mono:
     'JetBrains Mono Variable',
     'SFMono-Regular',
     ui-monospace,
     'Cascadia Mono',
     Consolas,
+    var(--font-cjk),
     monospace;
 
   /* --- Motion Curves --- */
@@ -123,18 +122,7 @@
 }
 
 :root[data-font='wenkai'] {
-  --font-serif:
-    'LXGW WenKai Screen',
-    'Inter Variable',
-    'Noto Sans SC Variable',
-    -apple-system,
-    sans-serif;
-  --font-reading:
-    'LXGW WenKai Screen',
-    'Inter Variable',
-    'Noto Sans SC Variable',
-    -apple-system,
-    sans-serif;
+  --font-reading: 'LXGW WenKai Screen', var(--font-sans);
 }
 
 :root[data-font='wenkai'] h1,
