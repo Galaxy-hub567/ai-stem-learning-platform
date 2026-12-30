@@ -15,7 +15,7 @@ namespace OrrerySetup
     {
         internal const string AppName = "Orrery";
         internal const string AppDisplayName = "Orrery — 高中数理化学习助手";
-        internal const string AppVersion = "7.0.0";
+        internal const string AppVersion = "7.0.1";
         internal const string Publisher = "Orrery";
         internal const string PayloadResourceName = "Orrery.payload.zip";
         internal const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Orrery";

@@ -16,9 +16,20 @@ namespace OrreryDesktop
 {
     internal static class Program
     {
-        internal const string AppVersion = "7.0.0";
-        internal const string DefaultCloudUrl = "http://8.153.84.171:3210/";
+        internal const string AppVersion = "7.0.1";
+        internal const string DefaultCloudUrl = "https://orrerylab.vip/";
         private const string MutexName = "Local\\OrreryDesktopClient_v7_SingleInstance";
+
+        private static string MigrateLegacyCloudUrl(string url)
+        {
+            Uri parsed;
+            if (Uri.TryCreate(url, UriKind.Absolute, out parsed) &&
+                parsed.Scheme == Uri.UriSchemeHttp && parsed.Host == "8.153.84.171" &&
+                parsed.Port == 3210 && parsed.PathAndQuery == "/" &&
+                parsed.Fragment.Length == 0 && parsed.UserInfo.Length == 0)
+                return DefaultCloudUrl;
+            return url;
+        }
 
         [DllImport("user32.dll")]
         private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -82,7 +93,7 @@ namespace OrreryDesktop
                     {
                         string candidate = a.Substring(6).Trim();
                         if (Uri.IsWellFormedUriString(candidate, UriKind.Absolute))
-                            return candidate;
+                            return MigrateLegacyCloudUrl(candidate);
                     }
                 }
             }
@@ -98,7 +109,7 @@ namespace OrreryDesktop
                         (raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                          raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
                     {
-                        return raw.EndsWith("/") ? raw : raw + "/";
+                        return MigrateLegacyCloudUrl(raw.EndsWith("/") ? raw : raw + "/");
                     }
                 }
             }
@@ -375,7 +386,11 @@ namespace OrreryDesktop
                             if (m.Success)
                             {
                                 string discovered = m.Groups[1].Value.Trim();
-                                if (Uri.IsWellFormedUriString(discovered, UriKind.Absolute))
+                                Uri canonical;
+                                if (Uri.TryCreate(discovered, UriKind.Absolute, out canonical) &&
+                                    (canonical.Scheme == Uri.UriSchemeHttps ||
+                                     (baseUri.Scheme == Uri.UriSchemeHttp && canonical.Scheme == Uri.UriSchemeHttp)) &&
+                                    canonical.UserInfo.Length == 0)
                                     return discovered.EndsWith("/") ? discovered : discovered + "/";
                             }
                         }
