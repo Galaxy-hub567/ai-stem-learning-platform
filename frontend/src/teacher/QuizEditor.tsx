@@ -12,11 +12,11 @@ import {
 } from '../design'
 import { stripOptionPrefix } from '../option'
 import { Empty, ErrorNotice, Loading, MathText, useLoad, useWorkspace } from '../ui'
-import type { QuizSummaryOut, QuestionCreate, QuestionTeacherOut, RubricStepSchema } from '../types'
+import type { QuizDetailOut, QuizSummaryOut, QuestionCreate, QuestionTeacherOut, RubricStepSchema } from '../types'
 import { Difficulty, Field, levels, Provinces, Status, Subjects, useAction } from './shared'
 
 type Question = Omit<QuestionTeacherOut, 'rubric'> & { rubric: RubricStepSchema[] }
-type Quiz = QuizSummaryOut & { questions: Question[] }
+type Quiz = Omit<QuizDetailOut, 'questions'> & { questions: Question[] }
 type Props = { id: number; close: () => void }
 
 const QUESTION_TYPE_OPTIONS = [
@@ -129,6 +129,7 @@ function readDraft(key: string, quiz: Quiz): Draft | undefined {
 }
 
 interface EditProps {
+  published: boolean
   draft?: QuestionDraft
   change: (draft: QuestionDraft) => void
   quizId: number
@@ -137,7 +138,7 @@ interface EditProps {
   cancel: () => void
 }
 
-function EditQuestion({ quizId, item, finish, cancel, draft, change }: EditProps) {
+function EditQuestion({ quizId, item, finish, cancel, draft, change, published }: EditProps) {
   const fields = draft ?? questionDraft(item)
   const { type, stem, options, choice, response, explanation, knowledge, difficulty, points, rubric } = fields
   function field<K extends keyof QuestionDraft>(name: K) {
@@ -360,6 +361,7 @@ function EditQuestion({ quizId, item, finish, cancel, draft, change }: EditProps
 
       {error && <ErrorNotice error={error} />}
 
+      {published && <p className="tw-callout tw-callout--brass">保存后，正在作答的学生将无法提交旧卷，需打开新版重新作答。</p>}
       <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--line)]">
         <TactileButton variant="ghost" size="sm" onClick={cancel} disabled={busy}>
           取消
@@ -474,9 +476,15 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
     const isLastPublishedQuestion = published && questions.length === 1
     const ok = await confirmAction({
       title: `删除第 ${idx + 1} 题？`,
-      description: isLastPublishedQuestion
-        ? '这是该已发布试卷的最后一道题目。删除后试卷将自动撤回为草稿状态（暂停向学生开放），且学生对该题的作答记录与错题本条目也会一并删除，操作无法恢复。'
-        : '学生对该题的作答记录与错题本条目也会一并删除，操作无法恢复。',
+      description: (
+        <div className="space-y-2">
+          <p>删除会永久清除本题的学生作答和错题本记录，并重新计算已有答卷的得分和满分。此操作无法撤销。</p>
+          {published && <p>{isLastPublishedQuestion
+            ? '这是最后一道题。删除后试卷将自动撤回，正在作答的学生将无法交卷。'
+            : '正在作答的学生将无法提交旧卷，需打开新版重新作答。'}</p>}
+          {published && <p>如果只想停止开放，请取消删除，改用「撤回草稿」。</p>}
+        </div>
+      ),
       confirmLabel: '确认删除',
       cancelLabel: '取消',
       tone: 'danger',
@@ -532,7 +540,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
           <p className="tw-masthead__desc orrery-tabular">
             共 <NumberTicker value={questions.length} /> 道题 · 卷面总分{' '}
             <NumberTicker value={total} /> 分
-            {published ? ' · 已对学生端开放作答，保存改动将即时生效' : ' · 草稿状态下可自由增删校订'}
+            {published ? ' · 已开放作答' : ' · 草稿状态下可自由增删校订'}
           </p>
         </div>
         <div className="tw-masthead__actions">
@@ -556,6 +564,12 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
           </TactileButton>
         </div>
       </header>
+
+      {published && (
+        <p className="tw-callout tw-callout--brass">
+          保存改动会立即更新试卷，正在作答的学生需打开新版重新作答。撤回后学生将无法交卷。
+        </p>
+      )}
 
       {/* Metadata Panel */}
       <section className="tw-panel">
@@ -675,6 +689,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
               {editing === q.id ? (
                 <EditQuestion
                   item={q}
+                  published={published}
                   quizId={quiz.id}
                   finish={finish}
                   draft={fields} change={setFields} cancel={() => void cancelQuestion()}
@@ -698,6 +713,7 @@ function Editor({ quiz, close }: { quiz: Quiz; close: () => void }) {
             </div>
             <div className="tw-question-card__body">
               <EditQuestion
+                published={published}
                 quizId={quiz.id}
                 finish={finish}
                 draft={fields} change={setFields} cancel={() => void cancelQuestion()}

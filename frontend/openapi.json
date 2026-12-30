@@ -5689,7 +5689,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/QuizDetailOut"
+                }
               }
             }
           },
@@ -6509,6 +6511,12 @@
                 "schema": {}
               }
             }
+          },
+          "409": {
+            "description": "该作答编号已交卷，本次答案或模式与原提交不同。"
+          },
+          "412": {
+            "description": "试卷已更新或撤回，本次未交卷。"
           },
           "422": {
             "description": "Validation Error",
@@ -9943,6 +9951,58 @@
         ],
         "title": "QuestionCreate"
       },
+      "QuestionStudentOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "quiz_id": {
+            "type": "integer",
+            "title": "Quiz Id"
+          },
+          "q_type": {
+            "type": "string",
+            "title": "Q Type"
+          },
+          "stem": {
+            "type": "string",
+            "title": "Stem"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "knowledge_point": {
+            "type": "string",
+            "title": "Knowledge Point"
+          },
+          "difficulty": {
+            "type": "integer",
+            "title": "Difficulty"
+          },
+          "max_score": {
+            "type": "number",
+            "title": "Max Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "quiz_id",
+          "q_type",
+          "stem",
+          "options",
+          "knowledge_point",
+          "difficulty",
+          "max_score"
+        ],
+        "title": "QuestionStudentOut",
+        "description": "Student-safe view: intentionally omits answer, rubric, and explanation."
+      },
       "QuestionTeacherOut": {
         "properties": {
           "id": {
@@ -10203,6 +10263,120 @@
         ],
         "title": "QuizCreate"
       },
+      "QuizDetailOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "teacher_id": {
+            "type": "string",
+            "title": "Teacher Id"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          },
+          "chapter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "province_code": {
+            "type": "string",
+            "title": "Province Code"
+          },
+          "grade_hint": {
+            "type": "string",
+            "title": "Grade Hint",
+            "default": "高三"
+          },
+          "source_origin": {
+            "type": "string",
+            "title": "Source Origin",
+            "default": "教师自建试卷"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "question_count": {
+            "type": "integer",
+            "title": "Question Count"
+          },
+          "submission_count": {
+            "type": "integer",
+            "title": "Submission Count",
+            "default": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "quiz_version": {
+            "type": "string",
+            "title": "Quiz Version",
+            "description": "本次打开的试卷版本，交卷时原样回传。"
+          },
+          "questions": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QuestionTeacherOut"
+                },
+                {
+                  "$ref": "#/components/schemas/QuestionStudentOut"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Questions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "teacher_id",
+          "resource_id",
+          "title",
+          "subject",
+          "province_code",
+          "status",
+          "question_count",
+          "created_at",
+          "updated_at",
+          "quiz_version",
+          "questions"
+        ],
+        "title": "QuizDetailOut"
+      },
       "QuizGenerateRequest": {
         "properties": {
           "title": {
@@ -10432,6 +10606,19 @@
               }
             ],
             "title": "Attempt Id"
+          },
+          "quiz_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quiz Version",
+            "description": "原样回传打开试卷时的 quiz_version。旧客户端省略时按当前试卷判分，无法检测期间的改题。"
           },
           "answers": {
             "items": {

@@ -254,6 +254,17 @@ export interface QuestionCreate {
   max_score?: number
 }
 
+export interface QuestionStudentOut {
+  id: number
+  quiz_id: number
+  q_type: string
+  stem: string
+  options: Array<string>
+  knowledge_point: string
+  difficulty: number
+  max_score: number
+}
+
 export interface QuestionTeacherOut {
   id: number
   quiz_id: number
@@ -288,6 +299,25 @@ export interface QuizCreate {
   resource_id?: number | null
   status?: "draft" | "published"
   questions?: Array<QuestionCreate>
+}
+
+export interface QuizDetailOut {
+  id: number
+  teacher_id: string
+  resource_id: number | null
+  chapter_id?: number | null
+  title: string
+  subject: string
+  province_code: string
+  grade_hint?: string
+  source_origin?: string
+  status: string
+  question_count: number
+  submission_count?: number
+  created_at: string
+  updated_at: string
+  quiz_version: string
+  questions: Array<QuestionTeacherOut | QuestionStudentOut>
 }
 
 export interface QuizGenerateRequest {
@@ -325,6 +355,7 @@ export interface QuizImportJsonRequest {
 
 export interface QuizSubmitRequest {
   attempt_id?: string | null
+  quiz_version?: string | null
   answers: Array<AnswerSubmitItem>
   mode?: "exam" | "adaptive" | "remediation"
 }
