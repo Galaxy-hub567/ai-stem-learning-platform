@@ -54,6 +54,7 @@ Thumbs.db
 desktop/dist/
 desktop/build/
 desktop/dist-lite/
+desktop/dist-full/
 deploy/downloads/
 desktop/windows-native/vendor/
 desktop/windows-native/stage/

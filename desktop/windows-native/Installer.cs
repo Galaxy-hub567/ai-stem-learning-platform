@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,19 +14,28 @@ namespace OrrerySetup
 {
     internal static class Program
     {
+#if ORRERY_FULL
+        internal const string AppName = "Orrery 全量版";
+        internal const string AppDisplayName = "Orrery 全量版 — 高中数理化学习助手";
+        internal const string InstallName = "Orrery Full";
+        internal const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OrreryFull";
+        internal const string InstallMarker = "orrery-full.install";
+#else
         internal const string AppName = "Orrery";
         internal const string AppDisplayName = "Orrery — 高中数理化学习助手";
+        internal const string InstallName = "Orrery";
+        internal const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Orrery";
+#endif
         internal const string AppVersion = "7.0.1";
         internal const string Publisher = "Orrery";
         internal const string PayloadResourceName = "Orrery.payload.zip";
-        internal const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Orrery";
 
         internal static string DefaultInstallDir()
         {
             return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Programs",
-                "Orrery");
+                InstallName);
         }
 
         [STAThread]
@@ -91,13 +101,24 @@ namespace OrrerySetup
             if (string.IsNullOrWhiteSpace(targetDir))
                 throw new ArgumentException("安装路径不能为空");
 
+#if ORRERY_FULL
+            targetDir = Path.GetFullPath(targetDir);
+            string marker = Path.Combine(targetDir, Program.InstallMarker);
+            bool ownedInstall = File.Exists(marker) && File.ReadAllText(marker).Trim() == "Orrery Full";
+            if (Directory.Exists(targetDir) && !ownedInstall &&
+                Directory.EnumerateFileSystemEntries(targetDir).Any())
+                throw new InvalidOperationException("请为 Orrery 全量版选择空文件夹。");
+#endif
             Report(reportProgress, 10, "正在检查运行中的 Orrery 进程…");
             StopRunningOrrery(targetDir);
 
             Report(reportProgress, 25, "正在准备安装目录…");
             Directory.CreateDirectory(targetDir);
+#if ORRERY_FULL
+            File.WriteAllText(marker, "Orrery Full\n");
+#endif
 
-            Report(reportProgress, 45, "正在解压 Orrery 桌面端程序与 WebView2 组件…");
+            Report(reportProgress, 45, "正在解压 " + Program.AppName + " 的程序与运行组件…");
             long totalBytes = ExtractEmbeddedPayload(targetDir);
 
             string appExe = Path.Combine(targetDir, "Orrery.exe");
@@ -112,7 +133,7 @@ namespace OrrerySetup
                 Report(reportProgress, 72, "正在创建桌面快捷方式…");
                 string desktopLnk = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                    "Orrery.lnk");
+                    Program.AppName + ".lnk");
                 CreateShortcut(desktopLnk, appExe, targetDir, iconPath, "Orrery — 高中数理化实证交互学习平台");
             }
 
@@ -121,10 +142,10 @@ namespace OrrerySetup
                 Report(reportProgress, 84, "正在创建开始菜单快捷方式…");
                 string startMenuDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-                    "Orrery");
+                    Program.AppName);
                 Directory.CreateDirectory(startMenuDir);
                 CreateShortcut(
-                    Path.Combine(startMenuDir, "Orrery.lnk"),
+                    Path.Combine(startMenuDir, Program.AppName + ".lnk"),
                     appExe,
                     targetDir,
                     iconPath,
@@ -132,12 +153,16 @@ namespace OrrerySetup
                 if (File.Exists(uninstallExe))
                 {
                     CreateShortcut(
-                        Path.Combine(startMenuDir, "卸载 Orrery.lnk"),
+                        Path.Combine(startMenuDir, "卸载 " + Program.AppName + ".lnk"),
                         uninstallExe,
                         targetDir,
                         iconPath,
                         "卸载 Orrery 桌面端");
                 }
+#if ORRERY_FULL
+                CreateShortcut(Path.Combine(startMenuDir, "Orrery 官网.lnk"), appExe, targetDir,
+                    iconPath, "打开 Orrery 官网", "--cloud");
+#endif
             }
 
             if (registerUninstaller)
@@ -151,6 +176,21 @@ namespace OrrerySetup
 
         private static void StopRunningOrrery(string targetDir)
         {
+#if ORRERY_FULL
+            string installedExe = Path.Combine(targetDir, "Orrery.exe");
+            foreach (var process in Process.GetProcessesByName("Orrery"))
+            {
+                using (process)
+                {
+                    string exe = null;
+                    try { exe = process.MainModule.FileName; }
+                    catch (System.ComponentModel.Win32Exception) { }
+                    catch (InvalidOperationException) { }
+                    if (string.Equals(exe, installedExe, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("请先关闭运行中的 Orrery 全量版，然后重试。");
+                }
+            }
+#else
             try
             {
                 foreach (var p in Process.GetProcessesByName("Orrery"))
@@ -169,6 +209,7 @@ namespace OrrerySetup
                 Thread.Sleep(200);
             }
             catch { }
+#endif
         }
 
         private static long ExtractEmbeddedPayload(string targetDir)
@@ -195,7 +236,23 @@ namespace OrrerySetup
                         if (!string.IsNullOrEmpty(parent))
                             Directory.CreateDirectory(parent);
 
+#if ORRERY_FULL
+                        string pendingFile = destPath + "." + Guid.NewGuid().ToString("N") + ".pending";
+                        try
+                        {
+                            entry.ExtractToFile(pendingFile, false);
+                            if (File.Exists(destPath))
+                                File.Replace(pendingFile, destPath, null);
+                            else
+                                File.Move(pendingFile, destPath);
+                        }
+                        finally
+                        {
+                            if (File.Exists(pendingFile)) File.Delete(pendingFile);
+                        }
+#else
                         entry.ExtractToFile(destPath, true);
+#endif
                         totalBytes += entry.Length;
                     }
                 }
@@ -203,13 +260,14 @@ namespace OrrerySetup
             return totalBytes;
         }
 
-        private static void CreateShortcut(string lnkPath, string targetPath, string workDir, string iconPath, string desc)
+        private static void CreateShortcut(string lnkPath, string targetPath, string workDir, string iconPath, string desc, string arguments = "")
         {
             Type shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType == null) return;
             dynamic shell = Activator.CreateInstance(shellType);
             dynamic shortcut = shell.CreateShortcut(lnkPath);
             shortcut.TargetPath = targetPath;
+            shortcut.Arguments = arguments;
             shortcut.WorkingDirectory = workDir;
             shortcut.Description = desc;
             if (File.Exists(iconPath))
@@ -258,7 +316,7 @@ namespace OrrerySetup
 
         public SetupWizardForm(string customDir)
         {
-            Text = "Orrery 桌面端安装向导 v" + Program.AppVersion;
+            Text = Program.AppName + "安装向导 v" + Program.AppVersion;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -302,7 +360,7 @@ namespace OrrerySetup
 
             var headerTitle = new Label
             {
-                Text = "安装 Orrery 桌面端",
+                Text = "安装 " + Program.AppName,
                 Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold),
                 ForeColor = InkColor,
                 AutoSize = true,
@@ -358,8 +416,8 @@ namespace OrrerySetup
                     if (dlg.ShowDialog(this) == DialogResult.OK)
                     {
                         string chosen = dlg.SelectedPath;
-                        if (!chosen.EndsWith("Orrery", StringComparison.OrdinalIgnoreCase))
-                            chosen = Path.Combine(chosen, "Orrery");
+                        if (!string.Equals(Path.GetFileName(chosen.TrimEnd('\\')), Program.InstallName, StringComparison.OrdinalIgnoreCase))
+                            chosen = Path.Combine(chosen, Program.InstallName);
                         _dirBox.Text = chosen;
                     }
                 }

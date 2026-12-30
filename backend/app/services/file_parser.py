@@ -508,10 +508,16 @@ def run_local_rapidocr_on_images(images: list[tuple[str, bytes]]) -> str:
             p.write_bytes(blob)
             paths.append(str(p))
 
+        frozen = getattr(sys, "frozen", False)
+        result_file = tmp / "result.json"
+        argv = (
+            [sys.executable, "--orrery-ocr-worker", str(result_file), *paths]
+            if frozen else [sys.executable, "-m", "app.services.ocr_worker", *paths]
+        )
         try:
             with _ocr_process_lock():
                 proc = subprocess.run(
-                    [sys.executable, "-m", "app.services.ocr_worker", *paths],
+                    argv,
                     cwd=str(backend_root),
                     capture_output=True,
                     text=True,
@@ -522,11 +528,12 @@ def run_local_rapidocr_on_images(images: list[tuple[str, bytes]]) -> str:
         except Exception:
             return ""
 
-        if proc.returncode != 0 or not proc.stdout.strip():
+        if proc.returncode != 0:
             return ""
         try:
             # Take last JSON line in case a library emitted a stdout notice
-            last_line = proc.stdout.strip().splitlines()[-1]
+            output = result_file.read_text(encoding="utf-8") if frozen else proc.stdout
+            last_line = output.strip().splitlines()[-1]
             payload = json.loads(last_line)
         except Exception:
             return ""

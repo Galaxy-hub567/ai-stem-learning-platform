@@ -23,9 +23,13 @@ import webbrowser
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
-BACKEND_DIR = ROOT_DIR / "backend"
+FROZEN = getattr(sys, "frozen", False)
+BACKEND_DIR = ROOT_DIR if FROZEN else ROOT_DIR / "backend"
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
-DEFAULT_DATA_DIR = ROOT_DIR / "OrreryData"
+DEFAULT_DATA_DIR = (
+    Path(os.environ.get("APPDATA") or Path.home()) / "Orrery"
+    if FROZEN else ROOT_DIR / "OrreryData"
+)
 
 
 def _configure_stdio(data_dir: Path) -> None:
@@ -115,7 +119,8 @@ def _find_running_instance(data_dir: Path, preferred: int = 18420) -> str | None
     for port in [preferred, *range(18421, 18430)]:
         url = f"http://127.0.0.1:{port}"
         try:
-            with urllib.request.urlopen(f"{url}/api/health", timeout=0.6) as resp:
+            local_http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with local_http.open(f"{url}/api/health", timeout=0.6) as resp:
                 if resp.status != 200:
                     continue
                 payload = json.loads(resp.read().decode("utf-8"))
@@ -355,4 +360,17 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if FROZEN and sys.argv[1:] == ["--cloud"]:
+        webbrowser.open("https://orrerylab.vip/")
+        raise SystemExit(0)
+    if FROZEN and len(sys.argv) >= 3 and sys.argv[1] == "--orrery-ocr-worker":
+        from app.services.ocr_worker import main as run_ocr_worker
+
+        result_file = Path(sys.argv[2])
+        del sys.argv[1:3]
+        with result_file.open("w", encoding="utf-8") as output:
+            from contextlib import redirect_stdout
+
+            with redirect_stdout(output):
+                raise SystemExit(run_ocr_worker())
     main()

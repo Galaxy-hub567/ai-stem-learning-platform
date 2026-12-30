@@ -10,11 +10,26 @@ namespace OrreryUninstaller
 {
     internal static class Program
     {
+#if ORRERY_FULL
+        private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OrreryFull";
+        private const string MenuName = "Orrery 全量版";
+        private const string InstallMarker = "orrery-full.install";
+#else
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Orrery";
+#endif
 
         [STAThread]
         private static void Main(string[] args)
         {
+#if ORRERY_FULL
+            int parentId;
+            if (args != null && args.Length == 3 && args[0] == "/CLEANUP" &&
+                int.TryParse(args[1], out parentId))
+            {
+                FinishFullUninstall(parentId, args[2]);
+                return;
+            }
+#endif
             bool silent = false;
             bool purgeData = false;
             if (args != null)
@@ -44,6 +59,44 @@ namespace OrreryUninstaller
 
         internal static void PerformUninstall(string installDir, bool purgeUserData)
         {
+#if ORRERY_FULL
+            installDir = Path.GetFullPath(installDir);
+            if (!HasFullInstallMarker(installDir))
+                throw new InvalidOperationException("没有找到 Orrery 全量版的安装记录。");
+            string appExe = Path.Combine(installDir, "Orrery.exe");
+            foreach (var process in Process.GetProcessesByName("Orrery"))
+            {
+                using (process)
+                {
+                    string exe = null;
+                    try { exe = process.MainModule.FileName; }
+                    catch (System.ComponentModel.Win32Exception) { }
+                    catch (InvalidOperationException) { }
+                    if (string.Equals(exe, appExe, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("请先关闭 Orrery 全量版，然后再卸载。");
+                }
+            }
+
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string menu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), MenuName);
+            File.Delete(Path.Combine(desktop, MenuName + ".lnk"));
+            if (Directory.Exists(menu))
+            {
+                foreach (string link in new[] { MenuName + ".lnk", "卸载 " + MenuName + ".lnk", "Orrery 官网.lnk" })
+                    File.Delete(Path.Combine(menu, link));
+                if (Directory.GetFileSystemEntries(menu).Length == 0)
+                    Directory.Delete(menu);
+            }
+            Registry.CurrentUser.DeleteSubKeyTree(UninstallRegPath, false);
+            string helper = Path.Combine(Path.GetTempPath(), "OrreryFullCleanup-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.Copy(Application.ExecutablePath, helper, false);
+            Process.Start(new ProcessStartInfo(helper,
+                "/CLEANUP " + Process.GetCurrentProcess().Id + " \"" + installDir.TrimEnd('\\') + "\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+#else
             // 1. Gracefully stop running Orrery.exe processes installed in this folder
             try
             {
@@ -131,7 +184,32 @@ namespace OrreryUninstaller
                 });
             }
             catch { }
+#endif
         }
+
+#if ORRERY_FULL
+        private static bool HasFullInstallMarker(string installDir)
+        {
+            string marker = Path.Combine(installDir, InstallMarker);
+            return File.Exists(marker) && File.ReadAllText(marker).Trim() == "Orrery Full";
+        }
+
+        private static void FinishFullUninstall(int parentId, string installDir)
+        {
+            try
+            {
+                using (var parent = Process.GetProcessById(parentId))
+                    if (!parent.WaitForExit(60000)) return;
+            }
+            catch (ArgumentException) { }
+
+            if (!HasFullInstallMarker(installDir)) return;
+            foreach (string file in new[] { "Orrery.exe", "Orrery.ico", "Uninstall.exe", InstallMarker })
+                File.Delete(Path.Combine(installDir, file));
+            if (Directory.GetFileSystemEntries(installDir).Length == 0)
+                Directory.Delete(installDir);
+        }
+#endif
     }
 
     internal sealed class UninstallForm : Form
@@ -173,7 +251,11 @@ namespace OrreryUninstaller
 
             var desc = new Label
             {
+#if ORRERY_FULL
+                Text = "卸载将移除全量版程序与快捷方式。本机学习资料与云端账号数据均会保留。",
+#else
                 Text = "卸载仅移除本机桌面客户端与快捷方式，你在云端账号中的学习笔记、错题和资料库均会安全保留。",
+#endif
                 Font = new Font("Microsoft YaHei UI", 9.5f),
                 ForeColor = MutedColor,
                 Size = new Size(388, 46),
@@ -188,6 +270,9 @@ namespace OrreryUninstaller
                 AutoSize = true,
                 Location = new Point(28, 120),
                 Checked = false,
+#if ORRERY_FULL
+                Visible = false,
+#endif
             };
 
             var uninstallBtn = new Button
@@ -205,9 +290,17 @@ namespace OrreryUninstaller
             uninstallBtn.Click += (s, e) =>
             {
                 uninstallBtn.Enabled = false;
-                Program.PerformUninstall(_installDir, _purgeCheck.Checked);
-                MessageBox.Show("Orrery 桌面端已卸载完成。", "Orrery", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                Close();
+                try
+                {
+                    Program.PerformUninstall(_installDir, _purgeCheck.Checked);
+                    MessageBox.Show("Orrery 桌面端已卸载。", "Orrery", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Close();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "卸载 Orrery", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    uninstallBtn.Enabled = true;
+                }
             };
 
             var cancelBtn = new Button
