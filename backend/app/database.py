@@ -182,18 +182,14 @@ def _ensure_additive_columns(target_engine) -> None:
 def create_db_and_tables(target_engine=None) -> None:
     import app.models  # noqa: F401 - register all SQLModel tables
     eng = target_engine or engine
-    if eng.dialect.name == "postgresql":
-        with eng.begin() as conn:
-            conn.execute(text(f"SELECT pg_advisory_xact_lock({_PG_DDL_ADVISORY_LOCK_KEY})"))
-            SQLModel.metadata.create_all(bind=conn)
-            _ensure_additive_columns_on_conn(conn)
-            _ensure_unique_indexes_on_conn(conn)
-        return
-    SQLModel.metadata.create_all(eng)
-    _ensure_additive_columns(eng)
     with eng.begin() as conn:
-        if conn.dialect.name == "sqlite":
+        if conn.dialect.name == "postgresql":
+            conn.execute(text(f"SELECT pg_advisory_xact_lock({_PG_DDL_ADVISORY_LOCK_KEY})"))
+        elif conn.dialect.name == "sqlite":
+            # Serialize the table existence checks as well as DDL when API and worker boot together.
             conn.exec_driver_sql("BEGIN IMMEDIATE")
+        SQLModel.metadata.create_all(bind=conn)
+        _ensure_additive_columns_on_conn(conn)
         _ensure_unique_indexes_on_conn(conn)
 
 
