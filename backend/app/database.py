@@ -55,6 +55,8 @@ engine = _build_engine(settings.database_url)
 _ADDITIVE_MIGRATIONS = [
     ("submissions", "attempt_id", "VARCHAR(80)"),
     ("submissions", "grading_task_id", "VARCHAR(32)"),
+    ("submissions", "quiz_subject", "VARCHAR(32)"),
+    ("submissions", "quiz_chapter_id", "INTEGER"),
     ("answers", "question_snapshot_json", "TEXT"),
     ("province_profiles", "exam_region", "VARCHAR(32) DEFAULT '新课标 I 卷'"),
     ("resources", "chapter_id", "INTEGER"),

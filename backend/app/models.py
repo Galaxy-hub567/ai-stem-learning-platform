@@ -166,6 +166,10 @@ class Submission(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     quiz_id: int = Field(index=True, foreign_key="quizzes.id")
     student_id: str = Field(index=True, foreign_key="users.id", max_length=64)
+    # Only a missing subject denotes a legacy row. A captured chapter may be
+    # intentionally empty, even if the teacher assigns a chapter later.
+    quiz_subject: Optional[str] = Field(default=None, max_length=32)
+    quiz_chapter_id: Optional[int] = None
     mode: str = Field(default="exam", max_length=24)
     attempt_id: Optional[str] = Field(default=None, max_length=80)
     grading_task_id: Optional[str] = Field(default=None, max_length=32)
