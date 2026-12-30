@@ -37,10 +37,11 @@ import {
   SubjectFilter,
   dateLabel,
   levels,
-  subjects,
   useInitialSubject,
 } from './Practice'
 import type { Question } from './Practice'
+import { isSubject } from './learnDraft'
+import { wrongBookTopic } from './learnQuestion'
 
 type Entry = Pick<Question, 'stem' | 'options' | 'q_type' | 'difficulty' | 'knowledge_point'> & {
   wrong_id: number
@@ -122,25 +123,6 @@ function formatIndexPreview(raw: string): string {
     .replace(/\s*\n+\s*/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
-}
-
-function buildLearnHref(item: Entry): string {
-  const kp = plainMathLabel(item.knowledge_point).trim() || item.knowledge_point.trim()
-  const subName = subjects[item.subject] || item.subject
-  const stemText = item.stem.trim().slice(0, 360)
-  const optionsText =
-    item.q_type === 'mcq' && item.options.length > 0
-      ? `选项：${item.options.join('；').slice(0, 220)}`
-      : ''
-  const prompt = [
-    `请帮我彻底理清这道${subName}错题（知识点：${kp}）：`,
-    stemText,
-    optionsText,
-    '请先带我定位最容易踩坑的地方，再一步步引导我推导出正确思路。',
-  ]
-    .filter(Boolean)
-    .join('\n')
-  return `/learn?q=${encodeURIComponent(prompt)}&subject=${encodeURIComponent(item.subject)}`
 }
 
 function pickRelatedResources(item: Entry, resources: ResourceItem[]): ResourceItem[] {
@@ -225,7 +207,24 @@ function WrongBookSkeleton() {
 }
 
 export default function WrongBook({ embedded = false }: { embedded?: boolean }) {
-  const { user, notify, navigate } = useWorkspace()
+  const { user, notify, navigate, study } = useWorkspace()
+  function openReview(item: Entry, redo: RedoState) {
+    if (!study || !isSubject(item.subject)) {
+      notify('暂时无法核对账号或题目学科，请重新加载错题本。', 'error')
+      return
+    }
+    try {
+      // The wrong book has no historical answer ID. Pass exactly the displayed
+      // question and this attempt in memory, never as URL or browser history text.
+      study.wrongReview = {
+        id: item.wrong_id, subject: item.subject,
+        topic: wrongBookTopic(item, item.q_type === 'mcq' ? redo.pick : redo.note),
+      }
+      navigate('/learn?review_wrong=' + item.wrong_id)
+    } catch (e) {
+      notify(errorMessage(e), 'error')
+    }
+  }
   const [searchParams, setSearchParams] = useSearchParams()
   const isDesktop = useIsDesktop()
 
@@ -1427,7 +1426,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                       variant="outline"
                       size="sm"
                       iconLeft={<Compass size={14} />}
-                      onClick={() => navigate(buildLearnHref(activeItem))}
+                      onClick={() => openReview(activeItem, activeRedo)}
                     >
                       带着这道错题追问
                     </TactileButton>

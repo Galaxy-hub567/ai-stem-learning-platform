@@ -13,18 +13,17 @@ import { api, errorMessage } from './api'
 import { SpatialDrawer, SpatialModal } from './design'
 import { isActiveTaskStatus, isModelConfigError } from './taskStatus'
 import type { AsyncTaskOut, UserOut, ProvinceOut } from './types'
+import type { LearnDrafts, LearnSubject } from './student/learnDraft'
 import { MathText, plainMathLabel } from './MathText'
 export { MathText, plainMathLabel }
 
-export interface QuestionDraft {
-  topic: string
-  subject: 'math' | 'physics' | 'chemistry'
-  image: string | null
-  skipProbe: boolean
+export interface StudyWorkspace {
+  drafts: LearnDrafts
+  wrongReview?: { id: number; subject: LearnSubject; topic: string }
 }
 
 export interface Workspace {
-  questionDraft?: { current: QuestionDraft | null }
+  study?: StudyWorkspace
   user: UserOut
   provinces: ProvinceOut[]
   navigate: (path: string) => void

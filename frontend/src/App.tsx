@@ -51,12 +51,14 @@ import {
 } from 'lucide-react'
 import {
   api,
+  canonicalServerKey,
   clearAuthToken,
   errorMessage,
   getActiveBaseUrl,
   getAuthToken,
   selectUser,
   setStoredUserId,
+  tokenStorageKey,
 } from './api'
 import {
   FolioTabs,
@@ -68,7 +70,8 @@ import {
   type CommandPaletteItem,
   type FolioTabItem,
 } from './design'
-import { DashboardSkeleton, ErrorNotice, Empty, Loading, MathText, useLoad, WorkspaceContext, type QuestionDraft } from './ui'
+import { DashboardSkeleton, ErrorNotice, Empty, Loading, MathText, useLoad, WorkspaceContext, type StudyWorkspace } from './ui'
+import { LearnDrafts } from './student/learnDraft'
 import { isActiveTaskStatus, isModelConfigError, taskStatusMeta, taskTypeLabel } from './taskStatus'
 import type { AsyncTaskOut, UserOut } from './types'
 import CopilotDrawer, { askCopilot } from './CopilotDrawer'
@@ -436,8 +439,6 @@ export default function App({
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false)
   const [historySearch, setHistorySearch] = useState('')
   useEffect(()=>{ if (!historyDrawerOpen) setHistorySearch('') },[historyDrawerOpen])
-  // Lives only in this mounted session. Signing out or changing servers discards it.
-  const questionDraft = useRef<QuestionDraft | null>(null)
   const [accountOpen, setAccountOpen] = useState(false)
   const [mobileAccountOpen, setMobileAccountOpen] = useState(false)
   const closeAccounts = useCallback(() => {
@@ -458,6 +459,24 @@ export default function App({
   const offline = health === 'offline'
   const allowDemoAuth = serverHealth ? serverHealth.allow_demo_auth === true : false
   const customServerUrl = getActiveBaseUrl()
+  const study = useMemo<StudyWorkspace>(() => ({
+    drafts: new LearnDrafts(canonicalServerKey(customServerUrl), user.id),
+  }), [customServerUrl, user.id])
+  useEffect(() => {
+    study.drafts.prune()
+    const timer = window.setInterval(() => study.drafts.prune(), 60_000)
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === tokenStorageKey(customServerUrl)) {
+        study.drafts.prune('logout')
+        delete study.wrongReview
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [study, customServerUrl])
   const isSharePage = pathname.startsWith('/share/')
   const isExamFocus = !isTeacher && /^\/exams\/take\/[1-9]\d*$/.test(pathname) && !!provinces.length
   const isActiveStudySession = !isTeacher && /^\/learn\/[1-9]\d*$/.test(pathname)
@@ -941,6 +960,8 @@ export default function App({
           className="orrery-account-pop__item"
           onClick={() => {
             closeAccounts()
+            study.drafts.prune('logout')
+            delete study.wrongReview
             const currentToken = getAuthToken()
             const activeBase = getActiveBaseUrl()
             if (currentToken) {
@@ -1115,7 +1136,9 @@ export default function App({
   )
 
   return (
-    <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline, questionDraft,
+    <WorkspaceContext.Provider value={{ user, provinces, navigate, settings, notify, offline,
+      // Before /auth/me resolves, user can still be the offline demo placeholder.
+      study: offline && !provinces.length ? undefined : study,
       history: { sessions: recentSessions, open: () => setHistoryDrawerOpen(true) } }}>
       {isTeacher ? (
         /* ==================== ISOLATED TEACHER WORKSPACE ==================== */

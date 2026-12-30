@@ -83,6 +83,8 @@ import StemScene, { type StemSceneLiveState, type StemSceneSpec, type StemVerifi
 import { ErrorNotice, Loading, MathText, plainMathLabel, useLoad, useWorkspace } from '../ui'
 import { isUnconfiguredModelTurn } from '../taskStatus'
 import { openingState, openingVaultChoice } from './openingRecovery'
+import { isSubject, type DraftSlot, type LearnDraft, type LearnSubject as Subject } from './learnDraft'
+import { ocrRequest, reviewIds, submissionTopic, TOPIC_LIMIT, type ReviewSubmission } from './learnQuestion'
 import TodayPrescriptionStrip from '../personal/TodayPrescriptionStrip'
 import MemoryCandidateBanner from '../personal/MemoryCandidateBanner'
 import type {
@@ -95,8 +97,6 @@ import type {
   VaultStatsOut,
 } from '../personal/types'
 import './learn.css'
-
-type Subject = 'math' | 'physics' | 'chemistry'
 
 interface PlanNode {
   id: string
@@ -175,6 +175,12 @@ interface OcrExamQuestion {
   title: string
   question_md: string
   formulas: string[]
+}
+
+interface OcrRow extends OcrExamQuestion {
+  request?: ReturnType<typeof ocrRequest>
+  error?: string
+  editing?: boolean
 }
 
 interface UserImageWidget {
@@ -334,10 +340,6 @@ const VAULT_KIND_LABEL: Record<VaultItemKind | 'memory', string> = {
   lesson: '学习记录',
   memory: '学习画像记忆',
   textbook_excerpt: '教材摘录',
-}
-
-function isSubject(val: string | null | undefined): val is Subject {
-  return val === 'math' || val === 'physics' || val === 'chemistry'
 }
 
 function buildVaultLocator(
@@ -863,16 +865,21 @@ function forkIntroduction(turns: LearningTurnOut[]) {
 export default function LearnStudio({ commandsRef }: LessonCommands) {
   const { sessionId } = useParams()
   const { search } = useLocation()
+  const { study } = useWorkspace()
+  const scope = study?.drafts.scope ?? 'offline'
   const id = Number(sessionId)
-  if (id > 0) return <ActiveClassroom key={id} sessionId={id} commandsRef={commandsRef} />
+  if (id > 0) return <ActiveClassroom key={scope + id} sessionId={id} commandsRef={commandsRef} />
   const params = new URLSearchParams(search)
+  if (params.has('review_submission') || params.has('review_answer') || params.has('review_wrong')) {
+    return <ReviewLauncher key={scope + search} search={search} />
+  }
   const subject = params.get('subject')
   return (
     <FocusedLauncher
-      key={search}
+      key={scope + search}
       initialTopic={params.get('q')?.trim() ?? ''}
-      initialSubject={subject === 'math' || subject === 'chemistry' ? subject : 'physics'}
-      hasExplicitSubject={subject === 'math' || subject === 'physics' || subject === 'chemistry'}
+      initialSubject={isSubject(subject) ? subject : 'physics'}
+      hasExplicitSubject={isSubject(subject)}
       scan={params.get('intent') === 'scan'}
       planItemId={params.get('plan_item')?.trim() ?? ''}
       vaultItemId={params.get('vault_item')?.trim() ?? ''}
@@ -881,57 +888,145 @@ export default function LearnStudio({ commandsRef }: LessonCommands) {
   )
 }
 
+function ReviewLauncher({ search }: { search: string }) {
+  const { user, study } = useWorkspace()
+  const [wrong] = useState(() => study?.wrongReview)
+  const params = new URLSearchParams(search)
+  const wrongId = params.get('review_wrong')
+  useEffect(() => {
+    if (wrong && study?.wrongReview === wrong) delete study.wrongReview
+  }, [study, wrong])
+  const { data, error, loading, reload } = useLoad(async () => {
+    if (wrongId !== null) {
+      if (!wrong || String(wrong.id) !== wrongId || params.getAll('review_wrong').length !== 1 ||
+        params.has('review_submission') || params.has('review_answer')) {
+        throw new Error('错题内容已失效，请从错题本重新打开。')
+      }
+      return wrong
+    }
+    const ids = reviewIds(params)
+    const { data } = await api.get<ReviewSubmission>('/api/submissions/' + ids.submission)
+    const topic = submissionTopic(data, ids, user.id)
+    if (!isSubject(data.subject)) throw new Error('无法确认答卷学科，请返回答卷核对。')
+    return { topic, subject: data.subject }
+  }, [search, user.id])
+  if (loading) return <Loading />
+  if (error || !data) return (
+    <div className="mx-auto max-w-lg space-y-4 p-6">
+      <ErrorNotice error={error || '未找到题目'} retry={wrongId === null ? reload : undefined} />
+      <Link className="btn" to={wrongId === null ? '/exams?tab=history' : '/me/review?kind=wrong'}>
+        {wrongId === null ? '返回答卷记录' : '返回错题本'}
+      </Link>
+    </div>
+  )
+  return <FocusedLauncher initialTopic={data.topic} initialSubject={data.subject} hasExplicitSubject />
+}
+
+function useComposerDraft(slot: DraftSlot | null, text = '', subject: Subject = 'physics') {
+  const { study } = useWorkspace()
+  const store = study?.drafts
+  const [draft, setDraft] = useState(() => {
+    const saved = slot !== null && store?.read(slot)
+    return {
+      ...(saved || { text, subject, image: null, missingImage: false, skipProbe: true }),
+      restored: Boolean(saved),
+    }
+  })
+  const previous = useRef(draft)
+  const imageRead = useRef(0)
+  useLayoutEffect(() => {
+    // Mounting (including Strict Mode replay) must not renew the expiry.
+    if (slot !== null && previous.current !== draft) store?.save(slot, draft)
+    previous.current = draft
+  }, [draft, store, slot])
+
+  function change(patch: Partial<LearnDraft>) {
+    setDraft(prev => ({ ...prev, ...patch, restored: false }))
+  }
+  function discard() {
+    imageRead.current++
+    if (slot !== null) store?.remove(slot)
+    change({ text: '', image: null, missingImage: false })
+  }
+  function setImage(image: string | null) {
+    imageRead.current++
+    change({ image, missingImage: false })
+  }
+  async function attach(file: File | null) {
+    if (!file) return
+    const read = ++imageRead.current
+    const url = await readImageFileAsDataUrl(file)
+    if (imageRead.current === read) setImage(url)
+  }
+  return { ...draft, change, discard, setImage, attach }
+}
+
+function DraftNotice({ draft, busy, onDiscard, followUp = false }: {
+  draft: ReturnType<typeof useComposerDraft>
+  busy: boolean
+  onDiscard: () => void
+  followUp?: boolean
+}) {
+  if (!draft.text.trim() && !draft.image && !draft.missingImage) return null
+  return (
+    <div className="atlas-restored learn-draft">
+      <span role="status">
+        {draft.restored && (followUp ? '已恢复未发送的追问 · ' : '已恢复未发送的问题 · ')}
+        {draft.missingImage
+          ? '刷新后图片未保留，请重新附图'
+          : draft.image ? '图片仅留在内存，刷新后需重新附图' : '文字仅在此标签页保留 30 分钟'}
+      </span>
+      <button type="button" disabled={busy} onClick={onDiscard}>清空草稿</button>
+    </div>
+  )
+}
+
 function FocusedLauncher({
   initialTopic,
   initialSubject,
   hasExplicitSubject,
-  scan,
-  planItemId,
-  vaultItemId,
-  vaultChunkId,
+  scan = false,
+  planItemId = '',
+  vaultItemId = '',
+  vaultChunkId = '',
 }: {
   initialTopic: string
   initialSubject: Subject
   hasExplicitSubject: boolean
-  scan: boolean
-  planItemId: string
-  vaultItemId: string
-  vaultChunkId: string
+  scan?: boolean
+  planItemId?: string
+  vaultItemId?: string
+  vaultChunkId?: string
 }) {
   const placeholder = useComposerPlaceholder()
   const navigate = useNavigate()
   const promptRef = useRef<HTMLTextAreaElement>(null)
-  const { notify, history, questionDraft } = useWorkspace()
-  const { search } = useLocation()
-  // A lesson opened from a study plan or vault has its own source and question.
-  const draft = !search ? questionDraft : undefined
-  const [restored, setRestored] = useState(() => draft?.current ?? null)
+  const { notify, history } = useWorkspace()
+  const hasVaultParam = Boolean(vaultChunkId || vaultItemId)
+  const home = !initialTopic && !hasVaultParam && !planItemId && !hasExplicitSubject
+  const draft = useComposerDraft(home ? 'home' : null, initialTopic, initialSubject)
+  const { text: topic, image: pastedImg, subject, skipProbe, setImage: setPastedImg } = draft
+  const setTopic = (text: string) => draft.change({ text })
+  const setSubject = (subject: Subject) => draft.change({ subject })
   const feedback = useTactileFeedback()
   const vault = usePersonalVaultControl()
-  const [subject, setSubject] = useState<Subject>(restored?.subject ?? initialSubject)
-  const [topic, setTopic] = useState(restored?.topic ?? initialTopic)
-  const [pastedImg, setPastedImg] = useState<string | null>(restored?.image ?? null)
-  const hasVaultParam = Boolean(vaultChunkId || vaultItemId)
   const [attachedVaultRef, setAttachedVaultRef] = useState<AttachedVaultRef | null>(null)
   const [vaultRefReady, setVaultRefReady] = useState(!hasVaultParam)
-  const [skipProbe, setSkipProbe] = useState(restored?.skipProbe ?? true)
-  useEffect(() => {
-    if (!draft) return
-    draft.current = topic.trim() || pastedImg ? { topic, subject, image: pastedImg, skipProbe } : null
-    if (restored && (restored.topic !== topic || restored.image !== pastedImg)) setRestored(null)
-  }, [draft, topic, subject, pastedImg, skipProbe, restored])
   const [busy, setBusy] = useState(false)
   const [sketchOpen, setSketchOpen] = useState(false)
   const [ocrBusy, setOcrBusy] = useState(false)
-  const [ocrQuestions, setOcrQuestions] = useState<OcrExamQuestion[]>([])
+  const [ocrQuestions, setOcrQuestions] = useState<OcrRow[]>([])
+  const [openingRow, setOpeningRow] = useState<number | null>(null)
   const [ocrCollapsed, setOcrCollapsed] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const ocrFileRef = useRef<HTMLInputElement>(null)
   const launchRequest = useRef<AbortController | null>(null)
   const autoLaunchedRef = useRef(false)
+  const topicLength = Array.from(topic.trim()).length
+  const tooLong = topicLength > TOPIC_LIMIT
 
   // Unconditional unmount abort cleanup for in-flight launch requests
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       launchRequest.current?.abort()
     }
@@ -1019,7 +1114,7 @@ function FocusedLauncher({
             const cleanTitle = plainMathLabel(refObj.title)
             const loc = refObj.locatorLabel ? `（${refObj.locatorLabel}）` : ''
             const starter = `请结合我引用的个人资料《${cleanTitle}》${loc}，带我梳理核心思路并分步推演`
-            setTopic((prev) => (prev.trim() ? prev : starter))
+            if (!promptRef.current?.value.trim()) setTopic(starter)
           }
         }
       } finally {
@@ -1037,34 +1132,32 @@ function FocusedLauncher({
   }, [hasExplicitSubject, initialTopic, vaultChunkId, vaultItemId])
 
   useEffect(() => {
-    if (initialTopic.length < 2 || !vault.loaded || !vaultRefReady || autoLaunchedRef.current) return
+    if (initialTopic.length < 2 || initialTopic !== topic || tooLong || pastedImg ||
+      !vault.loaded || !vaultRefReady || autoLaunchedRef.current) return
     // Defer one tick so Strict Mode's initial cleanup never creates a second lesson.
     const timer = window.setTimeout(() => {
       if (autoLaunchedRef.current) return
-      autoLaunchedRef.current = true
-      const effectiveSubject = hasExplicitSubject
-        ? initialSubject
-        : (attachedVaultRef?.subject ?? initialSubject)
-      void launch(initialTopic, effectiveSubject, true)
+      void launch('auto')
     }, 0)
     return () => {
       window.clearTimeout(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialTopic, initialSubject, hasExplicitSubject, vault.loaded, vaultRefReady, attachedVaultRef])
+  }, [initialTopic, topic, tooLong, pastedImg, subject, vault.loaded, vaultRefReady, attachedVaultRef])
 
   async function attachFile(file: File | null) {
-    if (!file) return
+    if (!file || busy) return
+    autoLaunchedRef.current = true
     try {
-      const url = await readImageFileAsDataUrl(file)
-      setPastedImg(url)
+      await draft.attach(file)
     } catch (e) {
       notify(errorMessage(e), 'error')
     }
   }
 
   async function runExamOcr(file: File | null) {
-    if (!file || ocrBusy) return
+    if (!file || ocrBusy || busy) return
+    autoLaunchedRef.current = true
     setOcrBusy(true)
     try {
       const fd = new FormData()
@@ -1078,7 +1171,8 @@ function FocusedLauncher({
           timeout: 0,
         },
       )
-      setOcrQuestions(data.questions || [])
+      setOcrQuestions((data.questions || []).map(({ index, subject, title, question_md, formulas }) =>
+        ({ index, subject, title, question_md, formulas })))
       setOcrCollapsed(false)
       notify(`试卷拆题完成：共识别 ${data.questions?.length || 0} 道题目`)
     } catch (e) {
@@ -1088,67 +1182,77 @@ function FocusedLauncher({
     }
   }
 
-  async function launch(customTopic?: string, customSubject?: Subject, fromLink = false) {
-    const refForLaunch = customTopic && !fromLink ? null : attachedVaultRef
-    const rawT = (customTopic ?? topic).trim().slice(0, 2000)
-    const t =
-      rawT.length >= 2
-        ? rawT
-        : refForLaunch
-          ? `结合《${plainMathLabel(refForLaunch.title)}》展开分步推演`.slice(0, 2000)
-          : rawT
-    const img = customTopic ? null : pastedImg
-    if ((t.length < 2 && !img) || launchRequest.current) return
+  function updateRow(row: OcrRow, patch: Partial<OcrRow>) {
+    setOcrQuestions(rows => rows.map(q => q.index === row.index ? { ...q, ...patch } : q))
+  }
+
+  async function launch(source: 'auto' | 'editor' | OcrRow = 'editor') {
+    if (launchRequest.current) return
+    const row = typeof source === 'object' ? source : null
+    const split = row && (row.request ?? ocrRequest(row, skipProbe))
+    const ref = attachedVaultRef
+    const body = split ?? {
+      topic: topicLength < 2 && ref ? `结合《${plainMathLabel(ref.title)}》展开分步推演` : topic.trim(),
+      subject,
+      mode: 'teach',
+      skip_probe: skipProbe,
+      defer_run: true,
+      image_data_url: pastedImg || undefined,
+      use_personal_vault: vault.vaultActive || Boolean(ref),
+      ...(planItemId ? { plan_item_id: planItemId } : {}),
+      ...(ref ? {
+        vault_item_id: ref.itemId,
+        vault_chunk_id: ref.chunkId || undefined,
+        vault_excerpt: ref.excerpt?.slice(0, 600) || undefined,
+      } : {}),
+    }
+    const length = Array.from(body.topic).length
+    if (length > TOPIC_LIMIT || (length < 2 && (row || !pastedImg))) {
+      const error = length > TOPIC_LIMIT
+        ? `题目超过 ${TOPIC_LIMIT} 字，未发送。请精简后再试。`
+        : '题目不足 2 字，请核对内容。'
+      if (row) updateRow(row, { editing: true })
+      else notify(error, 'error')
+      return
+    }
+    autoLaunchedRef.current = true
+    if (row && split) {
+      updateRow(row, { request: split, error: undefined, editing: false })
+      setOpeningRow(row.index)
+    }
     const request = new AbortController()
     launchRequest.current = request
-    if (!fromLink) feedback.click()
+    if (source !== 'auto') feedback.click()
     setBusy(true)
-    const effectiveVaultActive = vault.vaultActive || Boolean(refForLaunch)
     try {
       const { data } = await api.post<SessionDetail>(
-        '/api/harness/sessions',
-        {
-          topic: t,
-          subject: customSubject ?? subject,
-          mode: 'teach',
-          skip_probe: skipProbe,
-          defer_run: true,
-          image_data_url: img || undefined,
-          use_personal_vault: effectiveVaultActive,
-          ...(planItemId ? { plan_item_id: planItemId } : {}),
-          ...(refForLaunch
-            ? {
-                vault_item_id: refForLaunch.itemId,
-                vault_chunk_id: refForLaunch.chunkId || undefined,
-                vault_excerpt: refForLaunch.excerpt
-                  ? refForLaunch.excerpt.slice(0, 600)
-                  : undefined,
-              }
-            : {}),
-        },
+        '/api/harness/sessions', body,
         { timeout: 30000, signal: request.signal },
       )
       if (!request.signal.aborted) {
+        if (!Number.isSafeInteger(data?.id) || data.id <= 0) throw new Error('未收到有效的课堂编号，请重试。')
         const navState: ClassroomNavState = {
-          planItemId: planItemId || undefined,
-          initialVaultActive: effectiveVaultActive,
-          vaultPaused: vault.pausedForTurn,
+          planItemId: row ? undefined : planItemId || undefined,
+          initialVaultActive: body.use_personal_vault,
+          vaultPaused: row ? false : vault.pausedForTurn,
         }
-        if (draft && !customTopic) draft.current = null
+        if (!row) draft.discard()
         navigate('/learn/' + data.id, {
-          replace: fromLink || Boolean(initialTopic),
+          replace: !row && Boolean(initialTopic),
           state: navState,
         })
       }
     } catch (e) {
       if (!request.signal.aborted) {
-        setTopic(t)
-        setSubject(customSubject ?? subject)
-        notify(errorMessage(e), 'error')
+        if (row) updateRow(row, { error: errorMessage(e) })
+        else notify(errorMessage(e), 'error')
       }
     } finally {
       launchRequest.current = null
-      if (!request.signal.aborted) setBusy(false)
+      if (!request.signal.aborted) {
+        setBusy(false)
+        setOpeningRow(null)
+      }
     }
   }
 
@@ -1176,16 +1280,16 @@ function FocusedLauncher({
             void launch()
           }}
         >
-          {restored && (
-            <div className="atlas-restored">
-              <span role="status">已恢复未发送的问题</span>
-              <button type="button" disabled={busy} onClick={() => {
-                setTopic('')
-                setPastedImg(null)
-                setRestored(null)
-                promptRef.current?.focus()
-              }}>清空草稿</button>
-            </div>
+          {home && (
+            <DraftNotice draft={draft} busy={busy} onDiscard={() => {
+              draft.discard()
+              promptRef.current?.focus()
+            }} />
+          )}
+          {tooLong && (
+            <p className="learn-length-warning" role="alert">
+              共 {topicLength} 字，超过开课上限 {TOPIC_LIMIT} 字。内容已完整保留，尚未发送，请精简后再开始推演。
+            </p>
           )}
           {attachedVaultRef && (
             <div className="learn-vault-ref-chip" role="note" aria-label="已引用个人资料">
@@ -1207,6 +1311,7 @@ function FocusedLauncher({
                     type="button"
                     className="learn-vault-ref-chip__close"
                     aria-label="移除个人资料引用"
+                    disabled={busy}
                     onClick={() => setAttachedVaultRef(null)}
                   >
                     <X size={12} />
@@ -1232,6 +1337,7 @@ function FocusedLauncher({
                 <button
                   type="button"
                   onClick={() => setPastedImg(null)}
+                  disabled={busy}
                   aria-label="移除图片"
                   className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[var(--ink)] text-[var(--surface)] grid place-items-center"
                 >
@@ -1246,8 +1352,8 @@ function FocusedLauncher({
             autoFocus={scan && !initialTopic}
             ref={promptRef}
             aria-label="学习问题"
-            rows={2}
-            maxLength={2000}
+            rows={tooLong ? 9 : 2}
+            aria-invalid={tooLong}
             value={topic}
             disabled={busy}
             onChange={(e) => setTopic(e.target.value)}
@@ -1298,7 +1404,7 @@ function FocusedLauncher({
               <FolioTabs
                 items={subjectTabs}
                 value={subject}
-                onChange={setSubject}
+                onChange={value => { if (!busy) setSubject(value) }}
                 variant="pill"
                 size="sm"
                 accent="indigo"
@@ -1345,9 +1451,10 @@ function FocusedLauncher({
                 className="learn-tool-btn"
                 data-active={!skipProbe ? 'true' : undefined}
                 aria-pressed={!skipProbe}
+                disabled={busy}
                 onClick={() => {
                   feedback.toggle(skipProbe)
-                  setSkipProbe((v) => !v)
+                  draft.change({ skipProbe: !skipProbe })
                 }}
                 title="开启后先尝试作答，再看推导"
               >
@@ -1363,7 +1470,7 @@ function FocusedLauncher({
               <motion.button
                 type="submit"
                 className="learn-go-btn"
-                disabled={busy || (topic.trim().length < 2 && !pastedImg && !attachedVaultRef)}
+                disabled={busy || tooLong || (topicLength < 2 && !pastedImg && !attachedVaultRef)}
                 aria-label="开始推演"
                 title="开始推演"
                 whileTap={TAP_PRESS}
@@ -1383,6 +1490,7 @@ function FocusedLauncher({
                 <button
                   type="button"
                   className="bg-transparent border-0 text-[13px] text-[var(--indigo)] font-medium cursor-pointer hover:underline"
+                  disabled={openingRow !== null}
                   onClick={() => setOcrCollapsed((v) => !v)}
                 >
                   {ocrCollapsed ? '展开' : '收起'}
@@ -1390,6 +1498,7 @@ function FocusedLauncher({
                 <button
                   type="button"
                   className="bg-transparent border-0 text-[13px] muted cursor-pointer hover:text-[var(--crimson)]"
+                  disabled={openingRow !== null}
                   onClick={() => {
                     setOcrQuestions([])
                     setOcrCollapsed(false)
@@ -1402,20 +1511,42 @@ function FocusedLauncher({
             {!ocrCollapsed && (
               <div className="space-y-2 max-h-72 overflow-y-auto">
                 {ocrQuestions.map((q) => (
-                  <button
-                    key={q.index}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void launch(q.question_md, q.subject)}
-                    className="learn-ocr-item"
-                  >
-                    <div className="text-[13.5px] font-medium text-[var(--indigo)]">
-                      第 {q.index} 题 · {subCn[q.subject]} · <MathText text={q.title} />
-                    </div>
-                    <div className="text-[14.5px] leading-relaxed text-[var(--ink-2)] line-clamp-3 mt-1">
-                      <MathText text={q.question_md} />
-                    </div>
-                  </button>
+                  q.editing ? (
+                    <OcrCorrection key={q.index} row={q} busy={busy || ocrBusy}
+                      onChange={question_md => updateRow(q, { question_md })}
+                      onOpen={() => void launch(q)} />
+                  ) : <div key={q.index}>
+                    <button
+                      type="button"
+                      disabled={busy || ocrBusy}
+                      onClick={() => void launch(q)}
+                      className="learn-ocr-item"
+                    >
+                      <div className="text-[13.5px] font-medium text-[var(--indigo)]">
+                        第 {q.index} 题 · {subCn[q.subject]} · <MathText text={q.title} />
+                      </div>
+                      <div className="text-[14.5px] leading-relaxed text-[var(--ink-2)] mt-1 line-clamp-3">
+                        <MathText text={q.question_md} />
+                      </div>
+                    </button>
+                    {openingRow === q.index ? (
+                      <div className="learn-row-status">
+                        <span role="status">正在打开这道题…</span>
+                        <button type="button" onClick={() => {
+                          launchRequest.current?.abort()
+                          setBusy(false)
+                          setOpeningRow(null)
+                        }}>取消</button>
+                      </div>
+                    ) : q.error && (
+                      <div className="learn-row-status">
+                        <span role="alert">打开失败 · {q.error}</span>
+                        <button type="button" disabled={busy || ocrBusy} onClick={() => void launch(q)}>
+                          重试这道题
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             )}
@@ -1432,7 +1563,7 @@ function FocusedLauncher({
           const draft = topic.trimEnd()
           const alreadyAdded = draft === text || draft.endsWith('\n' + text)
           const next = alreadyAdded ? draft : draft ? draft + '\n' + text : text
-          if(next.length>2000) {
+          if(Array.from(next).length > TOPIC_LIMIT) {
             notify('加入读数后超过 2000 字，请先精简原问题。','error')
             return
           }
@@ -1477,6 +1608,26 @@ function FocusedLauncher({
   )
 }
 
+function OcrCorrection({ row, busy, onChange, onOpen }: {
+  row: OcrRow; busy: boolean; onChange: (text: string) => void; onOpen: () => void
+}) {
+  const length = Array.from(row.question_md.trim()).length
+  const invalid = length < 2 || length > TOPIC_LIMIT
+  return (
+    <div>
+      <label className="text-[13px]">
+        第 {row.index} 题 · {subCn[row.subject]} · 请在这里修改，不会替换原问题
+        <textarea className="field w-full" rows={5} value={row.question_md} disabled={busy}
+          onChange={e => onChange(e.target.value)} />
+      </label>
+      <div className="learn-row-status">
+        <span role={invalid ? 'alert' : 'status'}>当前 {length} 字，开课需要 2 至 {TOPIC_LIMIT} 字</span>
+        <button type="button" disabled={busy || invalid} onClick={onOpen}>打开这道题</button>
+      </div>
+    </div>
+  )
+}
+
 /** Layer 2 -> 3: Open-Folio Study Session with Resizable Book-Spine Split & Non-Hijacking Scroll */
 function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & LessonCommands) {
   const navigate = useNavigate()
@@ -1507,8 +1658,8 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [sharePopoverOpen, setSharePopoverOpen] = useState(false)
-  const [input, setInput] = useState('')
-  const [chatImg, setChatImg] = useState<string | null>(null)
+  const draft = useComposerDraft(sessionId)
+  const { text: input, image: chatImg, setImage: setChatImg } = draft
   const [chatSketchOpen, setChatSketchOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [extracting, setExtracting] = useState(false)
@@ -1570,10 +1721,9 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
   )
 
   async function attachChatFile(file: File | null) {
-    if (!file) return
+    if (!file || busy) return
     try {
-      const url = await readImageFileAsDataUrl(file)
-      setChatImg(url)
+      await draft.attach(file)
     } catch (e) {
       notify(errorMessage(e), 'error')
     }
@@ -1684,7 +1834,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
     request_video?: boolean
     initial_run?: boolean
     image_data_url?: string
-  }) {
+  }, fromComposer = false) {
     // The controller locks the request immediately, before React renders disabled buttons.
     if (busy || abortRef.current) return
     if (payload.initial_run) autoStartedRef.current = true
@@ -1805,8 +1955,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               if (delta) setStreamDelta((prev) => prev + delta)
             } else if (ev === 'session') {
               if (evData.id !== sessionId || !Array.isArray(evData.turns)) return
-              if (payload.message && payload.message === input.trim()) setInput('')
-              if (payload.image_data_url) setChatImg(null)
+              if (fromComposer) draft.discard()
               const nextSession = evData as unknown as SessionDetail
               if (
                 streamCitationsRef.current.length > 0 &&
@@ -1963,6 +2112,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
   async function removeSession() {
     try {
       await api.delete(`/api/harness/sessions/${sessionId}`)
+      draft.discard()
       navigate('/learn')
     } catch (e) {
       notify(errorMessage(e), 'error')
@@ -2346,6 +2496,10 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
           void attachChatFile(getDroppedImageFile(e))
         }}
       >
+        <DraftNotice draft={draft} busy={busy} followUp onDiscard={() => {
+          draft.discard()
+          questionRef.current?.focus()
+        }} />
         {chatImg && (
           <div className="max-w-[720px] mx-auto mb-2 flex items-center gap-2.5 px-2">
             <div className="relative inline-block">
@@ -2357,6 +2511,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               <button
                 type="button"
                 onClick={() => setChatImg(null)}
+                disabled={busy}
                 aria-label="移除图片"
                 className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[var(--ink)] text-[var(--surface)] grid place-items-center"
               >
@@ -2376,7 +2531,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
               void respond({
                 message: input.trim(),
                 image_data_url: chatImg || undefined,
-              })
+              }, true)
             }
           }}
         >
@@ -2416,7 +2571,7 @@ function ActiveClassroom({ sessionId, commandsRef }: { sessionId: number } & Les
             maxLength={3000}
             value={input}
             disabled={busy}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => draft.change({ text: e.target.value })}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) {
                 e.preventDefault()

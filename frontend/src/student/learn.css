@@ -268,6 +268,41 @@
   cursor: pointer;
 }
 
+.learn-row-status,
+.learn-draft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.learn-composer-wrap .learn-draft {
+  max-width: min(70ch, 720px);
+  margin: 0 auto 6px;
+}
+
+.learn-row-status button,
+.learn-draft button {
+  flex-shrink: 0;
+  padding: 6px 4px;
+  background: transparent;
+  border: 0;
+  color: var(--indigo);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.learn-row-status [role="alert"],
+.learn-length-warning {
+  font-size: 13px;
+  color: var(--vermilion);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .learn-ocr-item:hover:not(:disabled) {
     border-color: var(--indigo);
