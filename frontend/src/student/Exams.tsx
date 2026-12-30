@@ -19,7 +19,7 @@ import {
   Timer,
   X,
 } from 'lucide-react'
-import { api, errorMessage } from '../api'
+import { api, canonicalServerKey, errorMessage, getActiveBaseUrl } from '../api'
 import { askCopilot } from '../CopilotDrawer'
 import {
   confirmAction,
@@ -33,7 +33,7 @@ import {
   type SelectFieldOption,
 } from '../design'
 import { TutorTrigger } from '../TutorPanel'
-import type { ProvinceOut, QuizSummaryOut, QuizSubmitRequest } from '../types'
+import type { ProvinceOut, QuizSummaryOut } from '../types'
 import { Empty, ErrorNotice, Loading, MathText, TaskProgress, useLoad, useWorkspace } from '../ui'
 import {
   ChoiceList,
@@ -46,9 +46,13 @@ import {
   type Question,
 } from './Practice'
 import Scratchpad from './Scratchpad'
+import {
+  draftKey, examOwner, examSubmission, newDraft, questionChanges, readDrafts, saveDraft,
+  type ExamDraft, type ExamMode, type StudentQuiz,
+} from './examDraft'
 import './examFolio.css'
 
-export type StudentQuiz = QuizSummaryOut & { questions: Question[] }
+export type { StudentQuiz } from './examDraft'
 
 type Submission = {
   submission_id: number
@@ -155,39 +159,33 @@ function estimateMinutes(questionCount: number): number {
   return Math.max(10, Math.round((questionCount * 3.5) / 5) * 5)
 }
 
-function buildLearnQuestionUrl(subject: string, answer: Result['answers'][number]): string {
-  const validSubject = subject === 'math' || subject === 'physics' || subject === 'chemistry' ? subject : 'math'
-  const compactStem = answer.stem.replace(/\s+/g, ' ').trim().slice(0, 180)
-  const parts = [
-    `请帮我复盘这道${subjects[validSubject] ?? ''}题（考点：${answer.knowledge_point || '综合'}）：${compactStem}`,
-  ]
-  if (answer.is_correct != null && markState(answer) !== 'full') {
-    parts.push(
-      `我的作答是「${answer.student_answer || '未作答'}」，参考答案是「${answer.correct_answer}」。请指出可能错因并梳理通法。`,
-    )
-  } else {
-    parts.push('请梳理本题的关键思路与常见变式陷阱。')
-  }
-  const qs = new URLSearchParams({
-    q: parts.join(' '),
-    subject: validSubject,
-  })
-  return `/learn?${qs.toString()}`
-}
-
 export default function Exams() {
   const { quizId, submissionId } = useParams()
+  const [params] = useSearchParams()
+  const { user } = useWorkspace()
+  const owner = examOwner(canonicalServerKey(getActiveBaseUrl()), user.id)
+  const mode = params.get('mode') === 'remediation' ? 'remediation' : 'exam'
   const qid = quizId ? Number(quizId) : NaN
   const sid = submissionId ? Number(submissionId) : NaN
-  if (Number.isInteger(qid) && qid > 0) return <TakeExam key={qid} quizId={qid} />
+  if (Number.isInteger(qid) && qid > 0) {
+    return <TakeExam key={owner + qid + mode} quizId={qid} mode={mode} owner={owner} />
+  }
   if (Number.isInteger(sid) && sid > 0) return <Review key={sid} id={sid} />
-  return <Library />
+  return <Library owner={owner} />
 }
 
 type LibraryTab = 'catalog' | 'history'
 
-function Library() {
+function Library({ owner }: { owner: string }) {
   const { provinces, navigate } = useWorkspace()
+  const drafts = useMemo(() => {
+    const links = new Map<string, string>()
+    for (const d of readDrafts(owner)) {
+      const url = '/exams/take/' + d.quizId + (d.mode === 'remediation' ? '?mode=remediation' : '')
+      if (!links.has(url)) links.set(url, d.title + (d.mode === 'remediation' ? '（巩固）' : ''))
+    }
+    return Array.from(links)
+  }, [owner])
   const [params, setParams] = useSearchParams()
   const tab: LibraryTab = params.get('tab') === 'history' ? 'history' : 'catalog'
   const [historySearch, setHistorySearch] = useState('')
@@ -304,6 +302,15 @@ function Library() {
           </p>
         </div>
       </header>
+
+      {tab === 'catalog' && drafts.length > 0 && (
+        <details className="exam-draft-index">
+          <summary>本标签页的作答草稿（{drafts.length}）</summary>
+          {drafts.map(([url, title]) => (
+            <Link key={url} to={url}><MathText text={title} /></Link>
+          ))}
+        </details>
+      )}
 
       {/* Primary Workspace Switcher + Filters */}
       <div className="flex flex-col gap-3.5 md:flex-row md:items-center md:justify-between">
@@ -670,79 +677,93 @@ function Library() {
   )
 }
 
-function TakeExam({ quizId }: { quizId: number }) {
+function TakeExam({ quizId, mode, owner }: { quizId: number; mode: ExamMode; owner: string }) {
   const { navigate } = useWorkspace()
-  const quiz = useLoad(async () => (await api.get<StudentQuiz>('/api/quizzes/' + quizId)).data, [quizId])
-  if (quiz.loading && !quiz.data) return <Loading />
-  if (!quiz.data?.questions.length) {
+  const [saved, setSaved] = useState(() => readDrafts(owner).filter(d => d.quizId === quizId && d.mode === mode))
+  const [selected, setSelected] = useState<string>()
+  const quiz = useLoad(async () => {
+    const { data } = await api.get<StudentQuiz>('/api/quizzes/' + quizId)
+    if (data.id !== quizId || typeof data.quiz_version !== 'string' || !data.quiz_version.trim()) {
+      throw new Error('无法确认试卷版本，请重新加载后再作答。')
+    }
+    if (!data.questions.length) throw new Error('这份试卷暂无题目。')
+    return data
+  }, [quizId])
+  const latest = quiz.loading || quiz.error ? undefined : quiz.data
+  const restored = saved.find(d => d.version === latest?.quiz_version)
+  const initial = useMemo(() => latest && !saved.length ? newDraft(latest, mode) : undefined, [latest, saved, mode])
+  const active = saved.find(d => d.attemptId === selected) ?? restored ?? saved[0] ?? initial
+  if (quiz.loading && !quiz.data && !selected) return <Loading />
+  if (!active) {
     return (
       <div className="stack mx-auto max-w-3xl p-6">
-        <TactileButton
-          variant="outline"
-          size="sm"
-          className="self-start"
-          iconLeft={<ArrowLeft size={15} />}
-          onClick={() => navigate('/exams')}
-        >
+        <TactileButton variant="outline" size="sm" className="self-start"
+          iconLeft={<ArrowLeft size={15} />} onClick={() => navigate('/exams')}>
           返回测验目录
         </TactileButton>
-        {quiz.error ? (
-          <ErrorNotice error={quiz.error} retry={quiz.reload} />
-        ) : (
-          <Empty title="这份试卷暂无题目" />
-        )}
+        <ErrorNotice error={quiz.error} retry={quiz.reload} />
       </div>
     )
   }
-  return <ExamWorkspace quiz={quiz.data} />
-}
 
-function newAttemptId() {
-  return crypto.getRandomValues(new Uint32Array(4)).join('-')
-}
-
-type Draft = {
-  attemptId: string
-  answers: Record<number, string>
-  flagged: number[]
-  index: number
-  started: number
-  minutes: number
-}
-
-function readDraft(key: string, total: number): Draft {
-  try {
-    const saved = sessionStorage.getItem(key)
-    if (saved) {
-      const draft: Draft = JSON.parse(saved)
-      if (draft.answers && Array.isArray(draft.flagged)) {
-        const index = Number.isInteger(draft.index) ? draft.index : 0
-        return { ...draft, attemptId: draft.attemptId || newAttemptId(), index: Math.max(0, Math.min(index, total - 1)) }
-      }
-    }
-  } catch {
-    /* Session storage is optional in privacy mode. */
+  // Keep the outgoing draft in memory as well, so switching views works with storage disabled.
+  function switchDraft(from: ExamDraft, to = from) {
+    setSaved(prev => [to, ...(from === to ? [] : [from]),
+      ...prev.filter(d => d.version !== from.version && d.version !== to.version)])
+    setSelected(to.attemptId)
+    window.scrollTo(0, 0)
   }
-  return { attemptId: newAttemptId(), answers: {}, flagged: [], index: 0, started: Date.now(), minutes: 0 }
+
+  return (
+    <ExamWorkspace key={active.attemptId} owner={owner} initial={active}
+      latest={latest} refreshing={quiz.loading} loadError={quiz.error} reload={quiz.reload}
+      previous={saved.filter(d => d.version !== active.version && d.version !== latest?.quiz_version)}
+      switchDraft={switchDraft} restored={restored} />
+  )
 }
 
-function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
+function DraftQuestions({ questions, draft }: { questions: Question[]; draft?: ExamDraft }) {
+  return questions.map((q, i) => (
+    <article key={q.id} className="space-y-3 border-t border-[var(--line)] py-5">
+      <div className="exam-draft-actions">
+        <strong>第 {i + 1} 题</strong>
+        <span className="muted">{q.q_type === 'mcq' ? '单选题' : '简答题'} · {q.max_score} 分</span>
+        {draft?.flagged.includes(q.id) && <span className="badge">存疑</span>}
+      </div>
+      <MathText className="stem block" text={q.stem} />
+      {q.q_type === 'mcq' && <ChoiceList options={q.options} value={draft?.answers[q.id]} />}
+      {draft && (
+        <div className="exam-draft-answer">
+          <strong>我的作答</strong>
+          <div className="whitespace-pre-wrap">{draft.answers[q.id]?.trim() ? draft.answers[q.id] : '未作答'}</div>
+        </div>
+      )}
+    </article>
+  ))
+}
+
+type WorkspaceProps = {
+  owner: string
+  initial: ExamDraft
+  latest?: StudentQuiz
+  refreshing: boolean
+  loadError: string
+  reload: () => void
+  previous: ExamDraft[]
+  switchDraft: (from: ExamDraft, to?: ExamDraft) => void
+  restored?: ExamDraft
+}
+
+function ExamWorkspace({ owner, initial, latest, refreshing, loadError, reload, previous, switchDraft, restored }: WorkspaceProps) {
   const { user } = useWorkspace()
   const navigate = useNavigate()
-  const [params] = useSearchParams()
-  const mode = params.get('mode') === 'remediation' ? 'remediation' : 'exam'
-  const key = [
-    'exam',
-    user.id,
-    quiz.id,
-    quiz.updated_at,
-    mode,
-    quiz.questions.map((q) => q.id).join('-'),
-  ].join(':')
-  const questions = quiz.questions
-  const total = questions.length
   const [scratch, toggleScratch] = useState(false)
-  const [draft, setDraft] = useState(() => readDraft(key, total))
+  const [draft, setDraft] = useState(initial)
+  const key = draftKey(owner, draft)
+  const questions = draft.questions
+  const total = questions.length
+  const readOnly = !!draft.conflict || draft.version !== latest?.quiz_version
+  const [comparing, setComparing] = useState(false)
   const { answers, flagged, index, started, minutes } = draft
   const [dialogOpen, setDialogOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -780,17 +801,14 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   }, [clearAutoNext])
 
   useEffect(() => {
+    if (readOnly || alreadySubmitted) return
     const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000)
     return () => clearInterval(id)
-  }, [started])
+  }, [started, readOnly, alreadySubmitted])
 
   useEffect(() => {
-    try {
-      if (!alreadySubmitted) sessionStorage.setItem(key, JSON.stringify(draft))
-    } catch {
-      setCanSave(false)
-    }
-  }, [key, draft, alreadySubmitted])
+    if (!alreadySubmitted) setCanSave(saveDraft(owner, draft))
+  }, [owner, draft, alreadySubmitted])
 
   const q = questions[index]
   const answered = questions.filter((item) => answers[item.id]?.trim()).length
@@ -852,7 +870,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
   )
 
   useEffect(() => {
-    if (dialogOpen || busy) return
+    if (dialogOpen || busy || readOnly || alreadySubmitted) return
     function onKeyDown(event: KeyboardEvent) {
       const target = event.target
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey)
@@ -880,22 +898,19 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [busy, dialogOpen, index, jump, q, setAnswer, toggleFlag])
+  }, [busy, dialogOpen, index, jump, q, setAnswer, toggleFlag, readOnly, alreadySubmitted])
 
-  async function submit() {
-    if (busy) return
+  async function submit(replay = false) {
+    if (busy || draft.conflict || (readOnly && !replay)) return
+    clearAutoNext()
     setBusy(true)
     setError('')
-    const body: QuizSubmitRequest = {
-      attempt_id: draft.attemptId,
-      mode,
-      answers: questions.map((item) => ({
-        question_id: item.id,
-        student_answer: answers[item.id]?.trim() || '',
-      })),
-    }
+    const body = examSubmission(draft, replay)
+    // A refresh can interrupt the request even after the server has committed it.
+    const sending = { ...draft, pending: body.answers }
+    setCanSave(saveDraft(owner, sending))
     try {
-      const { data } = await api.post<Result>('/api/quizzes/' + quiz.id + '/submit', body)
+      const { data } = await api.post<Result>('/api/quizzes/' + draft.quizId + '/submit', body)
       try {
         sessionStorage.removeItem(key)
         if (data.grading_task_id) {
@@ -909,16 +924,24 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
         state: { task: data.grading_task_id, user: user.id },
       })
     } catch (e) {
-      if (isAxiosError(e) && e.response?.status === 409) {
-        // The server already accepted this attempt. Never resubmit edits as a new attempt silently.
-        try {
-          sessionStorage.removeItem(key)
-        } catch {
-          /* Storage is optional. */
+      const status = isAxiosError(e) ? e.response?.status : undefined
+      if (status === 412) {
+        const blocked = { ...draft, conflict: errorMessage(e), pending: undefined }
+        setCanSave(saveDraft(owner, blocked))
+        setDraft(blocked)
+        switchDraft(blocked)
+        setComparing(false)
+        reload()
+      } else {
+        if (status === 409) {
+          // This attempt was already accepted with different answers.
+          try { sessionStorage.removeItem(key) } catch { /* Storage is optional. */ }
+          setAlreadySubmitted(true)
+        } else {
+          setDraft(!status || status >= 500 || status === 408 ? sending : { ...draft, pending: undefined })
         }
-        setAlreadySubmitted(true)
+        setError(errorMessage(e))
       }
-      setError(errorMessage(e))
       setBusy(false)
     }
   }
@@ -931,10 +954,10 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
       const accepted = await confirmAction({
         title: '退出当前测验？',
         description: canSave
-          ? '答案已暂存在当前浏览器标签页，重新打开这份试卷可继续作答。'
+          ? '已填写的答案暂存在当前标签页，可从测验目录的作答草稿中找回。'
           : '当前浏览器未启用暂存，退出后会丢失已填写的答案。',
         confirmLabel: '退出测验',
-        cancelLabel: '继续作答',
+        cancelLabel: readOnly ? '返回草稿' : '继续作答',
         tone: canSave ? 'default' : 'danger',
       })
       if (accepted) navigate('/exams')
@@ -980,7 +1003,94 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
     return (
       <div className="space-y-3">
         <ErrorNotice error={error} />
+        <Link className="link" to="/exams?tab=history" replace>查看历史答卷</Link>
         <button type="button" className="link" onClick={() => navigate('/exams', { replace: true })}>返回测验中心</button>
+      </div>
+    )
+  }
+
+  const pendingNotice = draft.pending && !draft.conflict && (
+    <div className="exam-draft-note" role="status">
+      <strong>上次交卷结果尚未确认</strong>
+      <p>重试会原样发送上次确认的答案，不含之后的修改。</p>
+      <div className="exam-draft-actions">
+        <TactileButton variant="outline" size="sm" loading={busy} onClick={() => void submit(true)}>
+          重试原交卷
+        </TactileButton>
+        <Link className="link" to="/exams?tab=history">查看历史答卷</Link>
+      </div>
+    </div>
+  )
+  const previousLinks = previous.length > 0 && (
+    <div className="exam-draft-actions">
+      {previous.map(d => (
+        <button key={d.attemptId} type="button" className="link" disabled={busy || refreshing}
+          onClick={() => switchDraft(draft, d)}>
+          查看旧版草稿{previous.length > 1 && ' · ' + dateLabel(new Date(d.started).toISOString())}
+        </button>
+      ))}
+    </div>
+  )
+
+  if (readOnly) {
+    const newer = latest && latest.quiz_version !== draft.version ? latest : undefined
+    const changes = comparing && newer ? questionChanges(questions, newer.questions) : []
+    const recheck = () => {
+      switchDraft(draft)
+      setComparing(true)
+      if (!newer) reload()
+    }
+    return (
+      <div className="exam-workspace">
+        <div className="exam-draft-view mx-auto max-w-3xl space-y-5 px-4 py-6 sm:px-6">
+          <TactileButton variant="outline" size="sm" disabled={busy} iconLeft={<ArrowLeft size={15} />}
+            onClick={() => void requestLeave()}>返回测验目录</TactileButton>
+          <div className="exam-draft-note" role="alert">
+            <strong>{newer ? '试卷已更新' : '当前版本暂不可交卷'}，答案已保留</strong>
+            {draft.conflict && !newer && <p>{draft.conflict}</p>}
+            <p>{canSave ? '草稿仅保留在当前标签页。' : '浏览器无法暂存，请在离开或刷新前复制答案。'}
+              {newer && '旧版答案不会自动填入新版。'}</p>
+          </div>
+          {error && <ErrorNotice error={error} />}
+          {pendingNotice}
+          {loadError && <ErrorNotice error={loadError} />}
+          {comparing && !refreshing && !newer && !loadError && <p role="status">暂时没有可打开的新版，请稍后再检查。</p>}
+          <div className="exam-draft-actions">
+            {comparing && (
+              <TactileButton variant="outline" size="sm" onClick={() => setComparing(false)}>
+                返回草稿
+              </TactileButton>
+            )}
+            {(!comparing || !newer) && (
+              <TactileButton variant="outline" size="sm" disabled={busy} loading={refreshing}
+                onClick={recheck}>{loadError || comparing ? '重新检查试卷' : '查看变化'}</TactileButton>
+            )}
+            {newer && (
+              <TactileButton variant="primary" size="sm" disabled={busy}
+                onClick={() => switchDraft(draft, restored ?? newDraft(newer, draft.mode))}>
+                {restored ? '返回新版作答' : '开始新版作答'}
+              </TactileButton>
+            )}
+          </div>
+          {previousLinks}
+          {comparing && newer ? (
+            <section aria-label="试卷变化">
+              <h1 className="text-lg">新版 · <MathText text={newer.title} /></h1>
+              {changes.length ? (
+                <ul className="list-disc pl-5">{changes.map(change => <li key={change}>{change}</li>)}</ul>
+              ) : (
+                <p>学生可见的题目没有变化，评分标准或试卷信息可能已调整。请重新核对后作答。</p>
+              )}
+              <DraftQuestions questions={newer.questions} />
+            </section>
+          ) : (
+            <section aria-label="只读作答草稿">
+              <h1 className="text-lg">作答草稿（只读） · <MathText text={draft.title} /></h1>
+              <p className="muted">已答 {answered}/{total} 题 · {dateLabel(new Date(started).toISOString())} 开始</p>
+              <DraftQuestions questions={questions} draft={draft} />
+            </section>
+          )}
+        </div>
       </div>
     )
   }
@@ -1002,7 +1112,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
             className="m-0 min-w-0 flex-1 text-[15.5px] font-semibold text-[var(--ink)]"
             style={{ fontFamily: 'var(--font-serif)' }}
           >
-            <MathText text={quiz.title} />
+            <MathText text={draft.title} />
           </h1>
           <div className="exam-actions">
             <TactileButton
@@ -1023,6 +1133,7 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
               <Timer size={16} className="text-[var(--muted)]" aria-hidden="true" />
               <SelectField
                 value={String(minutes)}
+                disabled={busy}
                 onChange={(v) => setDraft((d) => ({ ...d, minutes: Number(v) }))}
                 options={TIMER_OPTIONS}
                 ariaLabel="计时模式"
@@ -1104,6 +1215,8 @@ function ExamWorkspace({ quiz }: { quiz: StudentQuiz }) {
         </aside>
 
         <div className="min-w-0 max-w-3xl space-y-4">
+          {previousLinks}
+          {pendingNotice}
           {expired && (
             <div
               className="flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--brass)]/40 bg-[var(--brass-soft)] px-4 py-3 text-[13.5px] text-[var(--ink)]"
@@ -1630,7 +1743,7 @@ function Review({ id }: { id: number }) {
                       variant={isMissed ? 'vermilion' : 'outline'}
                       size="sm"
                       iconRight={<ArrowUpRight size={14} />}
-                      onClick={() => navigate(buildLearnQuestionUrl(data.subject, a))}
+                      onClick={() => navigate(`/learn?review_submission=${data.submission_id}&review_answer=${a.answer_id}`)}
                     >
                       带本题去讲堂追问
                     </TactileButton>
