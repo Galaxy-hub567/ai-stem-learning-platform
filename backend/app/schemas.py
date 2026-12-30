@@ -312,6 +312,11 @@ class QuizSummaryOut(BaseModel):
     updated_at: datetime
 
 
+class QuizDetailOut(QuizSummaryOut):
+    quiz_version: str = Field(description="本次打开的试卷版本，交卷时原样回传。")
+    questions: list[QuestionTeacherOut | QuestionStudentOut]
+
+
 # ---------- Submissions & Grading ----------
 class AnswerSubmitItem(BaseModel):
     question_id: int
@@ -321,6 +326,10 @@ class AnswerSubmitItem(BaseModel):
 class QuizSubmitRequest(BaseModel):
     attempt_id: Optional[str] = Field(
         default=None, min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._:-]+$"
+    )
+    quiz_version: Optional[str] = Field(
+        default=None, max_length=128,
+        description="原样回传打开试卷时的 quiz_version。旧客户端省略时按当前试卷判分，无法检测期间的改题。",
     )
     answers: list[AnswerSubmitItem] = Field(min_length=1)
     mode: Literal["exam", "adaptive", "remediation"] = "exam"

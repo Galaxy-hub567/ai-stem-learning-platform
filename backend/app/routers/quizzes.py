@@ -24,7 +24,6 @@ from app.models import (
     TutorMessage,
     User,
     WrongQuestion,
-    utc_now,
 )
 from app.schemas import (
     QuestionCreate,
@@ -32,6 +31,7 @@ from app.schemas import (
     QuestionTeacherOut,
     QuestionUpdate,
     QuizCreate,
+    QuizDetailOut,
     QuizGenerateRequest,
     QuizImportBulkRequest,
     QuizImportJsonRequest,
@@ -39,6 +39,7 @@ from app.schemas import (
     QuizUpdate,
 )
 from app.services.importers import CSV_TEMPLATE, MARKDOWN_TEMPLATE, parse_bulk_csv, parse_bulk_markdown
+from app.services.quiz_version import advance_quiz_version, lock_quiz, quiz_version
 
 router = APIRouter(prefix="/api/quizzes", tags=["Quizzes"])
 
@@ -381,21 +382,32 @@ def list_quizzes(
     return [_summary_with_counts(quiz, questions, submissions) for quiz, questions, submissions in session.exec(stmt)]
 
 
-@router.get("/{quiz_id}", summary="获取试卷及题目详情（学生视图自动隐藏答案与解析）")
+@router.get("/{quiz_id}", response_model=QuizDetailOut, summary="获取试卷及题目详情（学生视图自动隐藏答案与解析）")
 def get_quiz_detail(
     quiz_id: int,
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
-    qz = session.get(Quiz, quiz_id)
-    if not qz:
+    # One statement keeps the version and visible questions on the same
+    # snapshot even if an edit commits while this response is being built.
+    rows = session.exec(
+        select(Quiz, Question)
+        .outerjoin(Question, Question.quiz_id == Quiz.id)
+        .where(Quiz.id == quiz_id)
+        .order_by(Question.id)
+        .execution_options(populate_existing=True)
+    ).all()
+    if not rows:
         raise HTTPException(status_code=404, detail="试卷不存在")
+    qz = rows[0][0]
     if qz.status != "published":
         if user.role != "teacher" or qz.teacher_id != user.id:
             raise HTTPException(status_code=403, detail="该试卷尚未发布，无权查看")
 
-    qs = session.exec(select(Question).where(Question.quiz_id == quiz_id).order_by(Question.id)).all()
-    summary = _quiz_to_summary(session, qz).model_dump()
+    qs = [q for _, q in rows if q is not None]
+    sub_count = session.exec(select(func.count()).where(Submission.quiz_id == quiz_id)).one()
+    summary = _summary_with_counts(qz, len(qs), sub_count).model_dump()
+    summary["quiz_version"] = quiz_version(qz)
     if user.role == "teacher":
         summary["questions"] = [_q_to_teacher(q).model_dump() for q in qs]
     else:
@@ -410,7 +422,7 @@ def update_quiz(
     teacher: User = Depends(require_teacher),
     session: Session = Depends(get_session),
 ):
-    qz = session.get(Quiz, quiz_id)
+    qz = lock_quiz(session, quiz_id)
     if not qz:
         raise HTTPException(status_code=404, detail="试卷不存在")
     if qz.teacher_id != teacher.id:
@@ -429,7 +441,7 @@ def update_quiz(
                 raise HTTPException(status_code=400, detail="空试卷无法发布，请至少保留 1 道题目")
         qz.status = body.status
 
-    qz.updated_at = utc_now()
+    advance_quiz_version(qz)
     session.add(qz)
     session.commit()
     session.refresh(qz)
@@ -442,7 +454,7 @@ def withdraw_quiz(
     teacher: User = Depends(require_teacher),
     session: Session = Depends(get_session),
 ):
-    qz = session.get(Quiz, quiz_id)
+    qz = lock_quiz(session, quiz_id)
     if not qz:
         raise HTTPException(status_code=404, detail="试卷不存在")
     if qz.teacher_id != teacher.id:
@@ -450,7 +462,7 @@ def withdraw_quiz(
     if qz.status != "published":
         return _quiz_to_summary(session, qz)
     qz.status = "draft"
-    qz.updated_at = utc_now()
+    advance_quiz_version(qz)
     session.add(qz)
     session.commit()
     session.refresh(qz)
@@ -463,7 +475,7 @@ def delete_quiz(
     teacher: User = Depends(require_teacher),
     session: Session = Depends(get_session),
 ):
-    qz = session.get(Quiz, quiz_id)
+    qz = lock_quiz(session, quiz_id)
     if not qz:
         raise HTTPException(status_code=404, detail="试卷不存在")
     if qz.teacher_id != teacher.id:
@@ -505,7 +517,7 @@ def add_question(
     teacher: User = Depends(require_teacher),
     session: Session = Depends(get_session),
 ):
-    qz = session.get(Quiz, quiz_id)
+    qz = lock_quiz(session, quiz_id)
     if not qz or qz.teacher_id != teacher.id:
         raise HTTPException(status_code=404, detail="试卷不存在或无权编辑")
     q = Question(
@@ -520,7 +532,7 @@ def add_question(
         difficulty=body.difficulty,
         max_score=body.max_score,
     )
-    qz.updated_at = utc_now()
+    advance_quiz_version(qz)
     session.add(q)
     session.add(qz)
     session.commit()
@@ -536,10 +548,10 @@ def edit_question(
     teacher: User = Depends(require_teacher),
     session: Session = Depends(get_session),
 ):
-    qz = session.get(Quiz, quiz_id)
+    qz = lock_quiz(session, quiz_id)
     if not qz or qz.teacher_id != teacher.id:
         raise HTTPException(status_code=404, detail="试卷不存在或无权编辑")
-    q = session.get(Question, question_id)
+    q = session.get(Question, question_id, populate_existing=True)
     if not q or q.quiz_id != quiz_id:
         raise HTTPException(status_code=404, detail="题目不存在")
 
@@ -568,7 +580,7 @@ def edit_question(
     if body.max_score is not None:
         q.max_score = body.max_score
 
-    qz.updated_at = utc_now()
+    advance_quiz_version(qz)
     session.add(q)
     session.add(qz)
     session.commit()
@@ -583,10 +595,10 @@ def delete_question(
     teacher: User = Depends(require_teacher),
     session: Session = Depends(get_session),
 ):
-    qz = session.get(Quiz, quiz_id)
+    qz = lock_quiz(session, quiz_id)
     if not qz or qz.teacher_id != teacher.id:
         raise HTTPException(status_code=404, detail="试卷不存在或无权编辑")
-    q = session.get(Question, question_id)
+    q = session.get(Question, question_id, populate_existing=True)
     if not q or q.quiz_id != quiz_id:
         raise HTTPException(status_code=404, detail="题目不存在")
 
@@ -611,7 +623,7 @@ def delete_question(
     remaining = session.exec(select(Question.id).where(Question.quiz_id == quiz_id).limit(1)).first()
     if remaining is None and qz.status == "published":
         qz.status = "draft"
-    qz.updated_at = utc_now()
+    advance_quiz_version(qz)
     session.add(qz)
     session.commit()
     return {"deleted": True, "question_id": question_id, "quiz_status": qz.status}
