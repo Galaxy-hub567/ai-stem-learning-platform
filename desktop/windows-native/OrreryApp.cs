@@ -16,7 +16,7 @@ namespace OrreryDesktop
 {
     internal static class Program
     {
-        internal const string AppVersion = "7.0.1";
+        internal const string AppVersion = "7.0.2";
         internal const string DefaultCloudUrl = "https://orrerylab.vip/";
         private const string MutexName = "Local\\OrreryDesktopClient_v7_SingleInstance";
 

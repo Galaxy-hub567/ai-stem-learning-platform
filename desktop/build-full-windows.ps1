@@ -37,7 +37,7 @@ try {
     $package = Join-Path $build "Orrery.payload.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($payload, $package, [IO.Compression.CompressionLevel]::Fastest, $false)
 
-    $installer = Join-Path $build "Orrery-Full-Setup-7.0.1-win-x64.exe"
+    $installer = Join-Path $build "Orrery-Full-Setup-7.0.2-win-x64.exe"
     $packageArgs = @("/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
         "/r:Microsoft.CSharp.dll", "/resource:$package,Orrery.payload.zip", "/out:$installer")
     & $compiler @common @packageArgs (Join-Path $native "Installer.cs")

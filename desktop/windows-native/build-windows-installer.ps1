@@ -55,7 +55,7 @@ Copy-Item $LoaderDll (Join-Path $StageDir "WebView2Loader.dll") -Force
 
 Write-Host "==> [3/4] Packing portable ZIP and embedded installer payload..." -ForegroundColor Cyan
 $PayloadZip = Join-Path $NativeDir "payload.zip"
-$PortableZip = Join-Path $DistDir "Orrery-7.0.1-win-x64-portable.zip"
+$PortableZip = Join-Path $DistDir "Orrery-7.0.2-win-x64-portable.zip"
 if (Test-Path $PayloadZip) { Remove-Item -Force $PayloadZip }
 if (Test-Path $PortableZip) { Remove-Item -Force $PortableZip }
 
@@ -69,7 +69,7 @@ $PortableSub = Join-Path $PortableStage "Orrery"
 New-Item -ItemType Directory -Force -Path $PortableSub | Out-Null
 Copy-Item (Join-Path $StageDir "*") $PortableSub -Force
 @"
-Orrery 桌面端（Windows 64位绿色便携版 v7.0.1）
+Orrery 桌面端（Windows 64位绿色便携版 v7.0.2）
 ================================================
 1. 解压后直接双击 Orrery.exe 即可使用，无需安装 Python 或其他运行环境。
 2. 默认连接云端正式服务（https://orrerylab.vip/），支持多账号独立保存笔记、错题与个人资料库。
@@ -78,8 +78,8 @@ Orrery 桌面端（Windows 64位绿色便携版 v7.0.1）
 [System.IO.Compression.ZipFile]::CreateFromDirectory($PortableStage, $PortableZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 Remove-Item -Recurse -Force $PortableStage
 
-Write-Host "==> [4/4] Compiling single-file GUI Installer Orrery-Setup-7.0.1-win-x64.exe..." -ForegroundColor Cyan
-$SetupExe = Join-Path $DistDir "Orrery-Setup-7.0.1-win-x64.exe"
+Write-Host "==> [4/4] Compiling single-file GUI Installer Orrery-Setup-7.0.2-win-x64.exe..." -ForegroundColor Cyan
+$SetupExe = Join-Path $DistDir "Orrery-Setup-7.0.2-win-x64.exe"
 if (Test-Path $SetupExe) { Remove-Item -Force $SetupExe }
 & $Csc /nologo /target:winexe /platform:x64 /optimize+ /utf8output `
     /win32icon:"$IconPath" /win32manifest:"$Manifest" `

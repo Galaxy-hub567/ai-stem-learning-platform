@@ -75,6 +75,7 @@ EXCLUDED_EXACT_REL_PATHS = {
     "选题F-技术架构与两人分工方案.docx",
     "选题F-技术架构与分工方案_正式版.docx",
     "选题F-方案与分工.pdf",
+    "docs/community-launch-kit.md",
 }
 
 FORBIDDEN_EXTENSIONS = {

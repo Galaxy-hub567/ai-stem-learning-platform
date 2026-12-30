@@ -380,24 +380,28 @@ def _extract_pptx_text(raw: bytes | Path) -> str:
         ) from exc
 
 
-def _extract_pdf_text_pymupdf(raw: bytes | Path) -> str:
-    """Fallback native PDF text extraction via PyMuPDF (recovers CMap/CID Chinese fonts)."""
+def _extract_pdf_text_pdfium(raw: bytes | Path) -> str:
+    """Fallback native PDF text extraction via PDFium (recovers CMap/CID Chinese fonts)."""
     try:
-        import pymupdf
+        import pypdfium2 as pdfium
     except Exception:
         return ""
     try:
-        doc = (
-            pymupdf.open(str(raw))
-            if isinstance(raw, Path)
-            else pymupdf.open(stream=raw, filetype="pdf")
-        )
+        doc = pdfium.PdfDocument(str(raw) if isinstance(raw, Path) else raw)
         try:
             pages: list[str] = []
-            for idx, page in enumerate(doc, start=1):
-                body = (page.get_text("text") or "").strip()
+            for idx in range(len(doc)):
+                page = doc[idx]
+                try:
+                    textpage = page.get_textpage()
+                    try:
+                        body = (textpage.get_text_bounded() or "").strip()
+                    finally:
+                        textpage.close()
+                finally:
+                    page.close()
                 if body:
-                    pages.append(f"[第 {idx} 页]\n{body}")
+                    pages.append(f"[第 {idx + 1} 页]\n{body}")
             return "\n\n".join(pages).strip()
         finally:
             doc.close()
@@ -411,29 +415,34 @@ def _render_pdf_pages_to_jpeg(
     max_pages: int = _MAX_OCR_PAGES,
     dpi: int = 150,
 ) -> list[tuple[str, bytes]]:
-    """Render PDF pages to compact JPEG bytes via PyMuPDF for OCR / Vision fallback."""
+    """Render PDF pages to compact JPEG bytes via PDFium (BSD/Apache-2.0) for OCR / Vision fallback."""
     try:
-        import pymupdf
+        import pypdfium2 as pdfium
     except Exception:
         return []
     images: list[tuple[str, bytes]] = []
     try:
-        doc = (
-            pymupdf.open(str(raw))
-            if isinstance(raw, Path)
-            else pymupdf.open(stream=raw, filetype="pdf")
-        )
+        doc = pdfium.PdfDocument(str(raw) if isinstance(raw, Path) else raw)
         try:
             total = min(len(doc), max_pages)
             for idx in range(total):
                 page = doc[idx]
-                # Strictly cap longest pixel edge to 1800px so oversized PDFs never OOM 2GiB servers
-                rect = page.rect
-                longest_pt = max(rect.width, rect.height, 1.0)
-                scale = min(dpi / 72.0, 1800.0 / longest_pt)
-                scale = max(scale, 1.0 / longest_pt)
-                pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-                images.append((".jpg", pix.tobytes("jpeg", jpg_quality=84)))
+                try:
+                    # Strictly cap longest pixel edge to 1800px so oversized PDFs never OOM 2GiB servers
+                    w_pt, h_pt = page.get_size()
+                    longest_pt = max(w_pt, h_pt, 1.0)
+                    scale = min(dpi / 72.0, 1800.0 / longest_pt)
+                    scale = max(scale, 1.0 / longest_pt)
+                    bitmap = page.render(scale=scale)
+                    try:
+                        pil_img = bitmap.to_pil().convert("RGB")
+                    finally:
+                        bitmap.close()
+                finally:
+                    page.close()
+                buf = io.BytesIO()
+                pil_img.save(buf, format="JPEG", quality=84)
+                images.append((".jpg", buf.getvalue()))
         finally:
             doc.close()
     except Exception:
@@ -459,10 +468,10 @@ def _extract_pdf_text(raw: bytes | Path) -> str:
     if pypdf_raw_len >= 20:
         return pypdf_text
 
-    # Fallback to PyMuPDF native text layer (recovers broken CIDFont/ToUnicode Chinese PDFs)
-    mupdf_text = _extract_pdf_text_pymupdf(raw)
-    if _raw_text_len(mupdf_text) >= pypdf_raw_len:
-        return mupdf_text
+    # Fallback to PDFium native text layer (recovers broken CIDFont/ToUnicode Chinese PDFs)
+    pdfium_text = _extract_pdf_text_pdfium(raw)
+    if _raw_text_len(pdfium_text) >= pypdf_raw_len:
+        return pdfium_text
 
     if pypdf_err is not None and not pypdf_text:
         raise HTTPException(

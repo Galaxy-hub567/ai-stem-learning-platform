@@ -9,7 +9,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 class Settings(BaseSettings):
     app_name: str = "高中数理化分省个性化学习 AI 平台"
-    app_version: str = "7.0.0"
+    app_version: str = "7.0.2"
     app_mode: str = "local"
     allow_demo_auth: bool = False
     allow_guest_login: bool | None = None

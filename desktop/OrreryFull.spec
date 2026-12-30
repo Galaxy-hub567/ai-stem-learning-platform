@@ -14,17 +14,19 @@ analysis = Analysis(
         (str(frontend), "frontend/dist"),
         (str(root / "backend" / "skills"), "skills"),
         (str(root / "sample_data"), "sample_data"),
+        *collect_data_files("pypdfium2"),
+        *collect_data_files("pypdfium2_raw"),
         *collect_data_files("rapidocr_onnxruntime", includes=["config.yaml", "models/*"]),
     ],
     hiddenimports=[
         "uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto",
         "uvicorn.protocols.websockets.auto", "uvicorn.lifespan.on",
-        "sqlalchemy.dialects.sqlite.pysqlite", "tzdata",
+        "sqlalchemy.dialects.sqlite.pysqlite", "tzdata", "pypdfium2", "pypdfium2_raw",
     ],
-    excludes=["pytest", "_pytest", "tkinter", "matplotlib", "pandas", "pymupdf.layout", "pymupdf_layout"],
+    excludes=["pytest", "_pytest", "tkinter", "matplotlib", "pandas", "pymupdf"],
 )
 
-# Retain RapidOCR's ONNX models. PyMuPDF's optional layout package is not used.
+# Retain RapidOCR's ONNX models and PDFium native rasterizer (Apache-2.0 / BSD-3-Clause).
 archive = PYZ(analysis.pure)
 exe = EXE(
     archive, analysis.scripts, analysis.binaries, analysis.datas, [],

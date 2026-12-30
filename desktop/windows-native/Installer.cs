@@ -26,7 +26,7 @@ namespace OrrerySetup
         internal const string InstallName = "Orrery";
         internal const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Orrery";
 #endif
-        internal const string AppVersion = "7.0.1";
+        internal const string AppVersion = "7.0.2";
         internal const string Publisher = "Orrery";
         internal const string PayloadResourceName = "Orrery.payload.zip";
 

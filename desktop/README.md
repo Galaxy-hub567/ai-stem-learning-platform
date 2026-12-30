@@ -2,7 +2,7 @@
 
 ## Windows 64 位全量安装包
 
-`desktop/build-full-windows.ps1` 生成 `desktop/dist-full/Orrery-Full-Setup-7.0.1-win-x64.exe`。构建需要 Node.js、已安装项目依赖和 PyInstaller 的 `backend/.venv`，以及 Windows 的 x64 .NET Framework C# 编译器。运行安装包无需另外安装 Python 或 Node.js。它包含网页界面、Python 后端、SQLite、后台任务和 RapidOCR 中文识别模型。
+`desktop/build-full-windows.ps1` 生成 `desktop/dist-full/Orrery-Full-Setup-7.0.2-win-x64.exe`。构建需要 Node.js、已安装项目依赖和 PyInstaller 的 `backend/.venv`，以及 Windows 的 x64 .NET Framework C# 编译器。运行安装包无需另外安装 Python 或 Node.js。它包含网页界面、Python 后端、SQLite、后台任务、PDFium 渲染器与 RapidOCR 中文识别模型（全栈遵循 MIT / Apache-2.0 / BSD 宽松开源协议）。
 
 全量版默认在本机启动，使用系统的 Edge、Chrome 或默认浏览器。数据保存在 `%APPDATA%\Orrery`，升级和卸载保留学习资料。开始菜单里的「Orrery 官网」打开在线版，本机学习数据与在线账号独立保存。外部模型和联网查询需要网络及相应账号或模型配置。
 

@@ -1221,11 +1221,9 @@ def test_docx_tables_textboxes_and_pptx_extraction():
 
 
 def test_scanned_image_pdf_auto_ocr_extracts_chinese_and_c_code():
-    """A pure image-only scanned PDF (zero text layer) must be automatically OCR-extracted via PyMuPDF + RapidOCR."""
-    import io
+    """A pure image-only scanned PDF (zero text layer) must be automatically OCR-extracted via PDFium + RapidOCR."""
     from pathlib import Path
     import tempfile
-    import pymupdf
     from PIL import Image, ImageDraw, ImageFont
     from app.services.file_parser import extract_file_text_sync
 
@@ -1246,17 +1244,9 @@ def test_scanned_image_pdf_auto_ocr_extracts_chinese_and_c_code():
     draw.text((30, 160), "int *p = a; // 指针指向数组首地址", fill=(15, 15, 15), font=font)
     draw.text((30, 225), "核心结论：*(p + i) 等价于 a[i]", fill=(15, 15, 15), font=font)
 
-    img_buf = io.BytesIO()
-    img.save(img_buf, format="PNG")
-    img_bytes = img_buf.getvalue()
-
     with tempfile.TemporaryDirectory() as td:
         pdf_path = Path(td) / "scanned_c_note.pdf"
-        doc = pymupdf.open()
-        page = doc.new_page(width=595, height=220)
-        page.insert_image(page.rect, stream=img_bytes)
-        doc.save(str(pdf_path))
-        doc.close()
+        img.save(pdf_path, format="PDF", resolution=150.0)
 
         extracted = extract_file_text_sync(pdf_path, ".pdf", original_name="c语言第三次课笔记.pdf")
         assert len(extracted) >= 20, f"Expected OCR text >= 20 chars, got: {extracted!r}"

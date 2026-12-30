@@ -19,13 +19,12 @@ a = Analysis(
     excludes=[
         'pytest', '_pytest', 'py', 'paramiko', 'playwright',
         'tkinter', 'matplotlib', 'scipy', 'pandas', 'IPython', 'setuptools',
-        'pip', 'wheel', 'pymupdf.layout', 'pymupdf_layout', 'onnxruntime',
+        'pip', 'wheel', 'pymupdf', 'onnxruntime',
     ],
     noarchive=False,
     optimize=0,
 )
 
-# Strip unused pymupdf ONNX layout models (~34 MB) collected by hook-pymupdf.py
 a.datas = [
     entry for entry in a.datas
     if not entry[0].lower().endswith('.onnx')

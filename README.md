@@ -1,6 +1,34 @@
-# Orrery（知序学堂）— 高中数理化分省个性化学习与在线测验 AI 平台（选题 F）
+<div align="center">
 
-《人工智能基础 A》综合大作业全栈软件系统（**选题 F：AI 个性化学习与测验系统**）。系统采用 **React + Vite 前端图形界面**、**FastAPI + Pydantic 独立 HTTP 后端**、**独立进程异步任务队列（`worker.py`）**、**SQLModel + SQLite（WAL 模式）持久化存储**，接入**真实大语言模型（OpenAI 兼容多模型 API / 本地 Ollama）**与**本地离线中文 OCR 深度学习模型（RapidOCR ONNX）**，完整覆盖选题 F 全部 **8 项必做功能**与 **5 项选做功能**，并面向高中数学、物理、化学三大学科拓展了动态仿真实验室、符号/数值科学验算引擎与整本教材流式精讲能力。
+# Orrery（知序学堂）
+### 高中数理化交互动态仿真与分省个性化 AI 学习测验平台
+
+[![在线体验](https://img.shields.io/badge/🌐_在线直接体验-orrerylab.vip-0f766e?style=for-the-badge)](https://orrerylab.vip)
+[![Windows 安装包](https://img.shields.io/badge/💻_Windows_免环境安装包-GitHub_Releases-1d4ed8?style=for-the-badge)](https://github.com/Galaxy-hub567/ai-stem-learning-platform/releases/latest)
+[![MIT License](https://img.shields.io/badge/License-MIT-d97706?style=for-the-badge)](LICENSE)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI_+_SQLModel-059669?style=for-the-badge)](backend/requirements.txt)
+[![React + TypeScript](https://img.shields.io/badge/Frontend-React_18_+_Vite_6-4f46e5?style=for-the-badge)](frontend/package.json)
+
+**把高中数学、物理、化学压轴题变成「可拖拽图像 + 符号/数值科学验算 + 流式 AI 伴学」的开源全栈软件**
+在线体验：[**https://orrerylab.vip**](https://orrerylab.vip) ｜ Windows 离线全量安装包：[**Releases 下载**](https://github.com/Galaxy-hub567/ai-stem-learning-platform/releases/latest) ｜ 开源协议：[**MIT License**](LICENSE)
+
+</div>
+
+---
+
+## 核心交互与 AI 讲题实机预览
+
+| **数学 · 含参导数动态切线与 SymPy 极值/零点核验** | **物理 · 组合场洛伦兹力 RK4 轨迹与 $10^{-14}$ 守恒核验** |
+| :---: | :---: |
+| ![数学导数动态切线与含参极值演算](docs/previews/math-derivative-lab.gif) | ![物理匀强电磁场洛伦兹力轨迹仿真](docs/previews/physics-lorentz-sim.gif) |
+| **化学 · 3D 分子自由旋转与三维键长/键角实测** | **AI 精讲 · 整本课本分章与实时流式 LaTeX 推导讲题** |
+| ![化学3D分子旋转与键角测量](docs/previews/chem-3d-molecule.gif) | ![课本章节实时流式AI推导讲题](docs/previews/ai-streaming-lecture.gif) |
+
+---
+
+## 项目简介（《人工智能基础 A》综合大作业 · 选题 F）
+
+本项目面向**选题 F：AI 个性化学习与测验系统**，采用 **React + Vite 前端图形界面**、**FastAPI + Pydantic 独立 HTTP 后端**、**独立进程异步任务队列（`worker.py`）**、**SQLModel + SQLite（WAL 模式）持久化存储**，接入**真实大语言模型（OpenAI 兼容多模型 API / 本地 Ollama）**与**本地离线中文 OCR 深度学习模型（PDFium + RapidOCR ONNX）**，完整覆盖选题 F 全部 **8 项必做功能**与 **5 项选做功能**，并面向高中数理化三大学科构建了动态仿真实验室与确定性科学验算闭环。全栈基于宽松商业友好的 **MIT License** 开源（零 AGPL 传染依赖）。
 
 ---
 
@@ -53,9 +81,10 @@ ai-course-project-F/
 ├── eval/                    # 选题 F 模型生成题目人工评估脚本（run_eval.py）、评分标准与评估 CSV 数据
 ├── sample_data/             # 不含隐私的高中数理化示例讲义（TXT/MD，供上传出题与评估复现）
 ├── scripts/                 # 干净源码交付打包与体积/敏感信息自检脚本（package_submission.py）
-├── desktop/                 # 可选桌面端启动器与 Windows 打包脚本（构建产物不纳入源码提交包）
-├── docs/                    # 系统分层架构图与多轮工程评审记录
+├── desktop/                 # 桌面端启动器与 Windows 打包脚本（构建产物发布于 GitHub Releases）
+├── docs/                    # 系统分层架构图、实机 GIF 预览图（docs/previews/）与工程评审记录
 ├── launch_orrery.py         # 单机一体化桌面窗口启动器（内嵌 FastAPI + 后台 Worker 线程）
+├── LICENSE                  # MIT 开源许可证
 ├── .env.example             # 本地开发与课程验收环境变量模板（严禁提交真实 .env）
 └── README.md
 ```
@@ -63,7 +92,7 @@ ai-course-project-F/
 ### 双模式身份鉴别与多用户隔离说明
 
 - **真实账号鉴权**：支持教师与学生注册/登录（PBKDF2-HMAC-SHA256 密码哈希 + 签名 `Authorization: Bearer <token>`），教师可创建班级并生成 6 位邀请码（演示环境内置示范班 `ZX2026`）。
-- **课程验收演示用户快速切换**：当 `.env` 中设置 `ALLOW_DEMO_AUTH=true` 且 `SEED_DEMO_DATA=true`（`.env.example` 默认开启）时，`init_db.py` 会预置 4 个演示账号（`teacher_1` / `student_a` / `student_b` / `student_c`，默认登录密码 `123456`），同时允许自动化压测与演示界面通过 `X-User-Id` 请求头切换测试身份。指导书说明：测试用户标识仅用于演示多用户数据隔离，正式部署环境（`.env.production.example`）默认关闭 `ALLOW_DEMO_AUTH`。
+- **课程验收演示用户快速切换**：当 `.env` 中设置 `ALLOW_DEMO_AUTH=true` 且 `SEED_DEMO_DATA=true`（`.env.example` 默认开启）时，`init_db.py` 会预置 4 个演示账号（`teacher_1` / `student_a` / `student_b` / `student_c`，默认登录密码 `123456`），同时允许自动化压测与演示界面通过 `X-User-Id` 请求头切换测试身份。正式生产部署（`.env.production.example`）默认关闭 `ALLOW_DEMO_AUTH`。
 
 ---
 
@@ -81,15 +110,22 @@ ai-course-project-F/
    | **本地 Ollama（纯离线免费）** | `qwen2.5:7b` | `http://127.0.0.1:11434/v1` | 本机安装 [Ollama](https://ollama.com/) 后执行 `ollama pull qwen2.5:7b`，无需外网与 API 费用（约需 6GB+ 内存/显存） |
 
 2. **本地离线中文 OCR 深度学习模型**：
-   - 扫描版 PDF 与图片文字识别使用 `rapidocr-onnxruntime`（基于 PP-OCR ONNX 推理权重），在执行 `pip install -r backend/requirements.txt` 时自动随包安装至本地虚拟环境，**离线运行、无需额外下载权重或配置密钥**。
+   - 扫描版 PDF 与图片文字识别使用 `pypdfium2`（PDFium 页面渲染）+ `rapidocr-onnxruntime`（PP-OCR ONNX 推理权重），在执行 `pip install -r backend/requirements.txt` 时自动随包安装至本地虚拟环境，**离线运行、无需额外下载权重或配置密钥**。
 
 ---
 
-## 四、 环境准备与复现启动指南（Windows PowerShell）
+## 四、 快速体验与源码复现启动指南
+
+### 方式 A：在线体验或下载免环境 Windows 安装包（零依赖即开即用）
+
+- **在线直接体验**：浏览器打开 [**https://orrerylab.vip**](https://orrerylab.vip)
+- **Windows 64 位安装包**：前往 [**GitHub Releases**](https://github.com/Galaxy-hub567/ai-stem-learning-platform/releases/latest) 下载：
+  - `Orrery-Full-Setup-*-win-x64.exe`（全量离线版：内置本机 Python 后端、SQLite 数据库、异步 Worker 与离线中文 OCR，无需安装 Python 或 Node.js）；
+  - `Orrery-Setup-*-win-x64.exe`（轻量云端桌面客户端，约 1 MB，默认直连在线服务，亦支持自定义切换服务器）。
+
+### 方式 B：标准三终端源码启动（课程验收、Swagger `/docs` 与并发测试推荐）
 
 - **运行环境要求**：Windows 10/11（或 macOS/Linux）、**Python 3.11 / 3.12**、**Node.js 20+**。
-
-### 方式 A：标准三终端源码启动（课程验收、Swagger `/docs` 与并发测试推荐）
 
 ```powershell
 # 0. 在仓库根目录复制环境变量模板，并按需编辑 .env 中的 LLM_API_KEY
@@ -117,7 +153,7 @@ npm.cmd run dev
 
 > **macOS / Linux 命令差异**：将 `.\backend\.venv\Scripts\python.exe` 替换为 `./backend/.venv/bin/python`，`Copy-Item` 替换为 `cp`，`npm.cmd` 替换为 `npm`。
 
-### 方式 B：本机一体化桌面窗口启动（可选）
+### 方式 C：本机一体化桌面窗口源码启动（可选）
 
 构建前端静态产物（`npm.cmd --prefix frontend run build`）后，直接运行 `.\backend\.venv\Scripts\python.exe launch_orrery.py`（或双击 `Orrery.bat`）即可在单机拉起无黑框独立应用窗口与内嵌后台 Worker。注意：`launch_orrery.py` 面向个人纯净使用默认设置 `ALLOW_DEMO_AUTH=false` 与 `SEED_DEMO_DATA=false`（数据独立存储于 `OrreryData/`）；若需在一体化窗口中启用 4 个课程演示账号，可在启动前设置 `$env:ALLOW_DEMO_AUTH="true"; $env:SEED_DEMO_DATA="true"`。
 
@@ -139,7 +175,7 @@ $env:PYTHONPATH="backend"; .\backend\.venv\Scripts\python.exe -m evals.gaokao_15
 # 4. 针对运行中的后端（需开启 ALLOW_DEMO_AUTH=true 与 SEED_DEMO_DATA=true）执行 3 学生并发交卷、越权拦截与非法输入验证
 .\backend\.venv\Scripts\python.exe tests\concurrency_stress.py --base-url http://127.0.0.1:8000 --rounds 2
 
-# 5. 选题 F 模型出题评估：调用真实 LLM 批量生成 45 道数理化试题（高于指导书 ≥30 题要求）并导出人工核验 CSV
+# 5. 选题 F 模型出题评估：调用真实 LLM 批量生成数理化试题（高于指导书 ≥30 题要求）并导出人工核验 CSV
 .\backend\.venv\Scripts\python.exe eval\run_eval.py generate --prompt-version v2 --mcq 12 --short 3
 # 人工按 eval/rubric_guide.md 填写 CSV 最后 6 列后，一键统计无效题比例（分子/分母/无法判定数）与分科报表：
 .\backend\.venv\Scripts\python.exe eval\run_eval.py summarize eval\manual_rubric_v2.csv --out-md eval\eval_summary.md
@@ -150,15 +186,15 @@ $env:PYTHONPATH="backend"; .\backend\.venv\Scripts\python.exe -m evals.gaokao_15
 
 ---
 
-## 六、 开源组件许可证登记与自行开发范围声明
+## 六、 开源许可证声明与自行开发范围
 
-遵循课程指导书「开源项目使用规则」，本项目仅组合使用成熟开源基础框架、科学计算库与推理组件，**未下载或套壳任何现成开源题库/在线测验完整项目**。
+本项目自身源代码采用 [**MIT License**](LICENSE) 开源；所引用的全部第三方开源库均为 **MIT / Apache-2.0 / BSD / ISC / SIL OFL** 宽松开源协议，无任何 AGPL 传染性依赖。遵循课程指导书「开源项目使用规则」，本项目未下载或套壳任何现成开源题库/在线测验完整项目。
 
 ### 1. 本组独立设计与自行完成的核心内容
 
 1. **业务需求分析与系统数据模型（`backend/app/models.py`）**：面向选题 F 独立设计用户、班级、教材、学习资料、试卷（含乐观锁版本号）、题目（含结构化采分点 JSON）、答卷、逐题作答快照、个人错题本、自适应会话、FSRS 闪卡及异步任务队列表等完整关系模型。
 2. **多源大模型结构化出题、变式巩固与简答批改引擎（`backend/app/llm/`、`backend/app/worker_handlers.py`）**：自行设计分省考情注入 Prompt（V1/V2）、JSON Schema 解析与自动纠错重试、独立 `worker.py` 状态机（`queued → running → succeeded / failed`）及进程重启遗留任务恢复逻辑。
-3. **数理化确定性验算与扫描资料处理流水线（`backend/app/services/`）**：自行编写基于 SymPy/NumPy 的导数零点极值验算器、RK4 电磁场与力学能量守恒校验器、化学平衡校验器、防 SSRF 网页正文提取及 PDF 文本/离线 OCR 多级解析器。
+3. **数理化确定性验算与扫描资料处理流水线（`backend/app/services/`）**：自行编写基于 SymPy/NumPy 的导数零点极值验算器、RK4 电磁场与力学能量守恒校验器、化学平衡与三维键角校验器、防 SSRF 网页正文提取及 PDF 文本/离线 OCR 多级解析器。
 4. **教师端与学生端全套前端交互界面（`frontend/src/`）**：独立开发教师出题工坊、题库分页编辑器、简答人工复核台、班级学情面板，以及学生在线测验（含草稿恢复与版本冲突保护）、错题本变式训练、自适应难度刷题、三科动态仿真实验室、交互知识图谱与报告导出页面。
 5. **测试、并发验收与人工评估工具链（`tests/`、`backend/tests/`、`eval/`）**：独立编写 3 用户并发提交与越权隔离压测脚本、400+ 项自动化回归测试及 30+ 题人工 Rubric 评估统计工具。
 
@@ -173,7 +209,7 @@ $env:PYTHONPATH="backend"; .\backend\.venv\Scripts\python.exe -m evals.gaokao_15
 | OpenAI Python SDK | https://github.com/openai/openai-python | Apache-2.0 | 作为统一客户端调用 DeepSeek / 通义千问 / 智谱 / OpenAI / Gemini / Ollama 兼容接口 |
 | httpx | https://github.com/encode/httpx | BSD-3-Clause | HTTP 客户端、流式请求与带防 SSRF 校验的公开教学网页抓取 |
 | pypdf | https://github.com/py-pdf/pypdf | BSD-3-Clause | 常规文本型 PDF 讲义与教材的页面文本提取 |
-| PyMuPDF (`fitz`) | https://github.com/pymupdf/PyMuPDF | AGPL-3.0 / Commercial | 扫描版 PDF 页面光栅化渲染为图像，供本地 OCR 识别（课程开源学术研究合规使用） |
+| pypdfium2 (`PDFium`) | https://github.com/pypdfium2-team/pypdfium2 | Apache-2.0 / BSD-3-Clause | 扫描版 PDF 页面光栅化渲染与 CMap 文本回退解析（替代 AGPL 组件，保持全栈宽松协议） |
 | RapidOCR (`rapidocr-onnxruntime`) | https://github.com/RapidAI/RapidOCR | Apache-2.0 | 本地离线中文深度学习 OCR 模型推理（提取扫描讲义与试卷图片文字） |
 | Pillow | https://github.com/python-pillow/Pillow | MIT-CMU | 上传题目截图与 OCR 图像预处理 |
 | SymPy / NumPy | https://github.com/sympy/sympy / https://github.com/numpy/numpy | BSD-3-Clause | 高中数学符号求导/极值验算与物理常微分方程数值积分校验 |

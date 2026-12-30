@@ -23,7 +23,8 @@ import zipfile
 from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 from PIL import Image
-import pymupdf
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 import pytest
 from sqlmodel import Session, select
 
@@ -436,12 +437,11 @@ def test_stream_chatgpt_oauth_events_completion_incomplete_and_eof(monkeypatch):
 def test_oversized_pdf_page_strictly_obeys_1800px_cap():
     with tempfile.TemporaryDirectory() as td:
         pdf_path = Path(td) / "giant_poster.pdf"
-        doc = pymupdf.open()
+        writer = PdfWriter()
         # 14400 x 14400 pt (200 x 200 inches!) — previously 96 DPI floor allocated a 1.1 GiB raster!
-        page = doc.new_page(width=14400, height=14400)
-        page.insert_text((200, 200), "Oversized page", fontsize=72)
-        doc.save(str(pdf_path))
-        doc.close()
+        writer.add_blank_page(width=14400, height=14400)
+        with pdf_path.open("wb") as f:
+            writer.write(f)
 
         imgs = file_parser._render_pdf_pages_to_jpeg(pdf_path, max_pages=1, dpi=150)
         assert len(imgs) == 1
@@ -452,12 +452,24 @@ def test_oversized_pdf_page_strictly_obeys_1800px_cap():
 def test_scanned_pdf_with_bare_page_numbers_triggers_ocr(monkeypatch):
     with tempfile.TemporaryDirectory() as td:
         pdf_path = Path(td) / "bare_page_nums.pdf"
-        doc = pymupdf.open()
+        writer = PdfWriter()
         for i in range(1, 6):
-            p = doc.new_page(width=595, height=842)
-            p.insert_text((290, 800), str(i), fontsize=12)
-        doc.save(str(pdf_path))
-        doc.close()
+            p = writer.add_blank_page(width=595, height=842)
+            font = DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject("/Font"),
+                    NameObject("/Subtype"): NameObject("/Type1"),
+                    NameObject("/BaseFont"): NameObject("/Helvetica"),
+                }
+            )
+            p[NameObject("/Resources")] = DictionaryObject(
+                {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})}
+            )
+            stream = DecodedStreamObject()
+            stream.set_data(f"BT /F1 12 Tf 290 800 Td ({i}) Tj ET".encode("ascii"))
+            p[NameObject("/Contents")] = writer._add_object(stream)
+        with pdf_path.open("wb") as f:
+            writer.write(f)
 
         # Verify raw extracted PDF text has synthetic headers (>50 total chars) but raw len == 5 (< 20)
         raw_extracted = file_parser._extract_pdf_text(pdf_path)
