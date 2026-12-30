@@ -16,6 +16,7 @@ from app.services.grading import (
     recalculate_submission_total,
     record_wrong_or_master,
 )
+from app.services.quiz_version import lock_quiz, quiz_version
 
 router = APIRouter(prefix="/api", tags=["Submissions & Grading"])
 
@@ -99,7 +100,7 @@ def _format_submission_detail(session: Session, sub: Submission) -> dict:
         "submission_id": sub.id,
         "quiz_id": sub.quiz_id,
         "quiz_title": qz.title if qz else "",
-        "subject": qz.subject if qz else "",
+        "subject": sub.quiz_subject or (qz.subject if qz else ""),
         "province_code": qz.province_code if qz else "",
         "student_id": sub.student_id,
         "student_name": stu.display_name if stu else sub.student_id,
@@ -113,7 +114,15 @@ def _format_submission_detail(session: Session, sub: Submission) -> dict:
     }
 
 
-@router.post("/quizzes/{quiz_id}/submit", status_code=status.HTTP_201_CREATED, summary="学生提交测验并自动判分")
+@router.post(
+    "/quizzes/{quiz_id}/submit",
+    status_code=status.HTTP_201_CREATED,
+    summary="学生提交测验并自动判分",
+    responses={
+        409: {"description": "该作答编号已交卷，本次答案或模式与原提交不同。"},
+        412: {"description": "试卷已更新或撤回，本次未交卷。"},
+    },
+)
 def submit_quiz(
     quiz_id: int,
     body: QuizSubmitRequest,
@@ -149,15 +158,23 @@ def submit_quiz(
         detail["grading_task_id"] = prior.grading_task_id
         return detail
 
-    # A successful request can lose its response just before the teacher withdraws the quiz.
+    # Take the same lock as every editor before looking for a committed attempt.
+    # A retry waiting behind a submit and a withdrawal must still see the receipt.
+    qz = lock_quiz(session, quiz_id, submitting=True)
     prior = replay_attempt()
     if prior is not None:
         return prior
-    qz = session.get(Quiz, quiz_id)
     if not qz or qz.status != "published":
+        if body.quiz_version is not None:
+            raise HTTPException(status_code=412, detail="试卷已撤回或已不可用，无法提交。")
         raise HTTPException(status_code=404, detail="试卷不存在或尚未发布")
+    if body.quiz_version is not None and body.quiz_version != quiz_version(qz):
+        raise HTTPException(status_code=412, detail="试卷已更新，请重新打开试卷，核对答案后再提交。")
 
-    questions = session.exec(select(Question).where(Question.quiz_id == quiz_id).order_by(Question.id)).all()
+    questions = session.exec(
+        select(Question).where(Question.quiz_id == quiz_id).order_by(Question.id)
+        .execution_options(populate_existing=True)
+    ).all()
     if not questions:
         raise HTTPException(status_code=400, detail="该试卷没有可作答的题目")
 
@@ -169,6 +186,8 @@ def submit_quiz(
     has_short = any(q.q_type == "short" for q in questions)
     sub = Submission(
         quiz_id=quiz_id,
+        quiz_subject=qz.subject,
+        quiz_chapter_id=qz.chapter_id,
         student_id=student.id,
         mode=body.mode,
         attempt_id=body.attempt_id,
@@ -233,10 +252,13 @@ def submit_quiz(
             )
         )
 
-    session.commit()
+    # Build the receipt under the lock so a subsequent edit cannot change it
+    # between commit and a second read. Only return after the commit succeeds.
+    session.flush()
     session.refresh(sub)
     detail = _format_submission_detail(session, sub)
     detail["grading_task_id"] = grading_task_id
+    session.commit()
     return detail
 
 
@@ -256,7 +278,7 @@ def list_my_submissions(
             "submission_id": sub.id,
             "quiz_id": qz.id,
             "quiz_title": qz.title,
-            "subject": qz.subject,
+            "subject": sub.quiz_subject or qz.subject,
             "province_code": qz.province_code,
             "mode": sub.mode,
             "total_score": sub.total_score,
