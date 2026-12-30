@@ -28,11 +28,37 @@ const plan = {
   plan: { nodes: [{ id: 'force', title: '分析受力' }, { id: 'motion', title: '确定加速度' }] },
   check_card: { question: '合力方向与加速度方向一致吗？', options: ['一致', '不一致'], correct_id: 'a' },
 }
-const questions = stems.map((stem, i) => ({
+export const questions = stems.map((stem, i) => ({
   q_type: 'short', stem, max_score: 5, knowledge_point: quiz.knowledge_focus, difficulty: 3,
   rubric: [{ step: '写出公式', points: 2 }, { step: '代入求解', points: 3 }],
   answer: i ? '9 米' : '6 米每秒', explanation: i ? '位移为加速度乘时间平方的一半。' : '速度为加速度乘时间。',
 }))
+
+const probe = {
+  intro_md: '先判断小车的运动。',
+  probe: { question: '合力向右时加速度指向哪里？', correct_id: 'a',
+    options: [{ id: 'a', label: '水平向右' }, { id: 'b', label: '水平向左' }, { id: 'c', label: '竖直向下' }] },
+}
+
+// Hold the first lesson after a diagnostic answer open. A lost cancel signal
+// yields a valid late lesson, so we can detect both wasted work and late writes.
+function slowLesson(res, trace) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  const chunk = content => res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content } }] }) + '\n\n')
+  chunk('{')
+  trace.started = Date.now()
+  const heartbeat = setInterval(() => chunk(' '), 100)
+  const finish = setTimeout(() => {
+    trace.completed = true
+    chunk(JSON.stringify(plan).slice(1))
+    res.end('data: [DONE]\n\n')
+  }, 4000)
+  res.on('close', () => {
+    clearInterval(heartbeat)
+    clearTimeout(finish)
+    trace.closed = Date.now()
+  })
+}
 
 function fakeModel(state) {
   return createServer(async (req, res) => {
@@ -45,14 +71,19 @@ function fakeModel(state) {
     if (model !== 'synthetic') return fail()
     if (stream) {
       state.openings.push(messages.at(-1).content)
+      if (state.slowLesson) return slowLesson(res, state.slowLesson)
       if (!state.retryLesson) return fail()
       await pause(300) // Double click while generation is in flight.
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      const delta = { content: JSON.stringify(plan) }
+      const delta = { content: JSON.stringify(body.includes('intro_md') ? probe : plan) }
       res.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\n\ndata: [DONE]\n\n')
       return
     }
     const grading = body.includes('total_score')
+    if (grading && state.failGrade) {
+      state.gradeFailures++
+      return fail()
+    }
     if (grading) state.grades++
     else if (!state.retryQuiz) {
       state.quizFailures++
@@ -63,14 +94,40 @@ function fakeModel(state) {
   })
 }
 
+// Only intercept the split-paper case. All other API calls use the real server.
+function splitFaults(state) {
+  return {
+    name: 'synthetic-split-outage',
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const fault = state.split
+        if (!fault || req.method !== 'POST') return next()
+        const json = (status, body) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
+        if (req.url === '/api/harness/ocr-exam') {
+          req.resume()
+          return json(200, { questions: [fault.row], engine: 'synthetic' })
+        }
+        if (req.url !== '/api/harness/sessions' || fault.allowOriginal) return next()
+        req.resume()
+        if (fault.hold) {
+          res.on('close', () => { fault.cancelled = true })
+          return
+        }
+        fault.failures++
+        json(503, { detail: '合成开课故障' })
+      })
+    },
+  }
+}
+
 async function listen(server, port) {
   server.listen(port, '127.0.0.1')
   await once(server, 'listening')
 }
 
-export async function request(path, { token, body, status = 200 } = {}) {
+export async function request(path, { token, body, status = 200, method = body ? 'POST' : 'GET' } = {}) {
   const response = await fetch(apiUrl + path, {
-    method: body ? 'POST' : 'GET',
+    method,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     body: body && JSON.stringify(body), signal: AbortSignal.timeout(5000),
   })
@@ -89,10 +146,10 @@ export async function runSuite(test) {
   for (const key of ['SystemRoot', 'WINDIR', 'COMSPEC', 'PATH', 'PATHEXT', 'LANG', 'SystemDrive']) {
     if (process.env[key]) env[key] = process.env[key]
   }
-  const state = { openings: [], quizFailures: 0, quizSuccesses: 0, grades: 0 }
+  const state = { openings: [], quizFailures: 0, quizSuccesses: 0, grades: 0, gradeFailures: 0 }
   const model = fakeModel(state)
   const children = new Set()
-  let web, browser, db, api
+  let web, browser, db, api, worker
 
   function start(role, guests = false) {
     const proc = spawn(python, ['-I', '-B', '-X', 'utf8', join(root, 'tests/e2e/backend.py'), role, temp, String(guests)], {
@@ -116,6 +173,14 @@ export async function runSuite(test) {
       clearTimeout(timeout)
     }
     children.delete(proc)
+  }
+
+  async function startWorker() {
+    worker = start('worker')
+    await until('real Worker', () => {
+      if (worker.failed || worker.exitCode !== null) throw new Error('Worker failed to start')
+      return worker.imported && worker.ready
+    }, 30000)
   }
 
   async function startApi(guests) {
@@ -150,20 +215,16 @@ export async function runSuite(test) {
     const config = { root: frontend, envFile: false, logLevel: 'error', build: { outDir: join(temp, 'dist') } }
     await vite.build(config)
     const proxy = { target: apiUrl, changeOrigin: true }
-    web = await vite.preview({ ...config, preview: {
+    web = await vite.preview({ ...config, plugins: [splitFaults(state)], preview: {
       host: '127.0.0.1', port: 15527, strictPort: true, open: false,
       proxy: { '/api': proxy, '/downloads/': { target: apiUrl } },
     } })
     await startApi(false)
     db = new DatabaseSync(join(temp, 'acceptance.sqlite'), { readOnly: true })
-    const rows = sql => db.prepare(sql).all()
-    const worker = start('worker')
-    await until('real Worker', () => {
-      if (worker.failed || worker.exitCode !== null) throw new Error('Worker failed to start')
-      return worker.imported && worker.ready
-    }, 30000)
+    const rows = (sql, ...values) => db.prepare(sql).all(...values)
+    await startWorker()
     browser = await openChrome(chrome, temp, env)
-    await test({ state, rows, browser, startApi, dist: config.build.outDir })
+    await test({ state, rows, browser, startApi, startWorker, stopWorker: () => stop(worker), dist: config.build.outDir })
   } finally {
     const cleanup = await Promise.allSettled([
       browser?.close(), ...[...children].map(stop), web?.close(),
