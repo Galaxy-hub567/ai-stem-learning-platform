@@ -6,24 +6,29 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
 import { until } from './chrome.mjs'
 import { lesson, quiz, request, runSuite, stems } from './fixture.mjs'
+import { runIntegration } from './integration.mjs'
 
 const topic = '请给我一条学习路线，结合图中小车举例，' + '从受力分析推导牛顿第二定律的应用。'.repeat(13) + '保留这个结尾。'
 const answers = ['速度等于加速度乘时间，得到六米每秒。', '位移等于加速度乘时间平方的一半。']
 const feedback = '复核时已补计代入步骤。'
+let passed = 0, failed = 0
 async function check(name, test) {
   try {
     const evidence = await test()
+    passed++
     console.log('PASS', name, JSON.stringify(evidence))
     return true
   } catch (error) {
-    console.error('FAIL', name, error.message)
+    failed++
+    const frame = error.stack?.split('\n').find(line => /\/e2e\/[^/]+\.mjs:\d+/.test(line))
+    console.error('FAIL', name, error.message, frame?.split('/e2e/').pop()?.replace(')', '') ?? '')
     process.exitCode = 1
     return false
   }
 }
 
-async function login(browser, role) {
-  const username = 'e2e_' + role
+async function login(browser, role, suffix = '') {
+  const username = 'e2e_' + role + suffix
   const password = randomBytes(16).toString('hex')
   const { access_token: token } = await request('/api/auth/register', {
     body: { username, password, role, display_name: role === 'teacher' ? '合成教师' : '合成学生' }, status: 201,
@@ -41,18 +46,7 @@ async function login(browser, role) {
 
 async function opening({ state, rows }, student) {
   await student.fill('[aria-label="学习问题"]', topic)
-  // Use a small synthetic PNG, supplied through the normal attachment change event.
-  await student.js(`(() => {
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 64
-    canvas.getContext('2d').fillRect(10, 20, 36, 14)
-    const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0))
-    const files = new DataTransfer()
-    files.items.add(new File([bytes], 'cart.png', {type:'image/png'}))
-    const field = document.querySelector('input[accept="image/*"]')
-    field.files = files.files
-    field.dispatchEvent(new Event('change', {bubbles:true}))
-  })()`)
+  await student.attachPng()
   await student.text('已附上题目图片')
   await student.click('开始推演')
   await student.text('原题和图片已保留')
@@ -221,6 +215,7 @@ async function resubmit({ rows, state }, student) {
   assert.equal(await student.js('location.pathname'), '/exams/review/' + first.id)
   await until('grading complete', () => rows("SELECT id FROM async_tasks WHERE task_type='grade_short' AND status='succeeded'").length)
   assert.deepEqual(student.submitStatuses, [201, 201])
+  await student.call('Fetch.disable')
   assert.equal(student.attempts.length, 2)
   assert.deepEqual(student.attempts[0], student.attempts[1])
   assert.ok(student.attempts[1].attempt_id === first.attempt_id)
@@ -289,7 +284,19 @@ async function welcome({ browser, dist, rows }, guests) {
   assert.equal(scripts.length, 1)
   assert.ok(html.includes(scripts[0]) && /\/index-.*\.js$/.test(scripts[0]))
   const bytes = readFileSync(join(dist, scripts[0]))
-  const result = { guest: guests, coldScripts: scripts, rawBytes: bytes.length, gzipBytes: gzipSync(bytes).length }
+  const resources = await page.js(`document.fonts.ready.then(() => {
+    const entries = performance.getEntriesByType('resource')
+    const measure = pattern => {
+      const files = entries.filter(e => pattern.test(new URL(e.name).pathname))
+      return { count: files.length, encodedBytes: files.reduce((sum, e) => sum + e.encodedBodySize, 0) }
+    }
+    return {
+      fonts: measure(/\\.(woff2?|ttf|otf)$/i), styles: measure(/\\.css$/i), scripts: measure(/^\\/assets\\/.*\\.js$/i),
+      fcpMs: Math.round(performance.getEntriesByName('first-contentful-paint')[0]?.startTime || 0),
+    }
+  })`)
+  assert.ok(resources.scripts.encodedBytes > 0 && resources.styles.encodedBytes > 0)
+  const result = { guest: guests, coldScripts: scripts, rawBytes: bytes.length, gzipBytes: gzipSync(bytes).length, resources }
   assert.equal(page.errors, 0)
   if (!guests) {
     await request('/api/auth/guest', { body: {}, status: 403 })
@@ -469,7 +476,8 @@ await runSuite(async fixture => {
   await check('sciencePlate', () => sciencePlate(student.page))
   await check('atlas', () => atlas(student.page))
   await check('opening', () => opening(fixture, student.page))
-  const { page: teacher } = await login(fixture.browser, 'teacher')
+  const instructor = await login(fixture.browser, 'teacher')
+  const { page: teacher } = instructor
   if (await check('quizRecovery', () => generate(fixture, teacher)) &&
       await check('returnToStudio', () => backToStudio(fixture, teacher)) &&
       await check('resubmit', () => resubmit(fixture, student.page))) {
@@ -479,6 +487,8 @@ await runSuite(async fixture => {
   } else console.error('SKIP remaining dependent quiz checks')
   await check('gallery', () => gallery(student.page))
   await check('folio', () => folio(student))
+  await runIntegration(fixture, check, login, instructor, student)
   await fixture.startApi(true)
   await check('welcomeOn', () => welcome(fixture, true))
 })
+console.log('Summary', JSON.stringify({ passed, failed }))

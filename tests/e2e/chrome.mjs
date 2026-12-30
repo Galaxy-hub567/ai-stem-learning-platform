@@ -108,6 +108,9 @@ class Page {
     this.call = call
     this.posts = []
     this.attempts = []
+    this.submitResponses = []
+    this.lessonRequests = []
+    this.studioSearches = []
     this.routes = []
     this.scripts = new Set()
     this.errors = 0
@@ -124,12 +127,22 @@ class Page {
       reply.catch(() => { this.errors++ })
     }
     if (method === 'Runtime.exceptionThrown') this.errors++
+    if (method === 'Network.responseReceived') {
+      const { url, status } = params.response
+      if (/^\/api\/quizzes\/\d+\/submit$/.test(new URL(url).pathname)) this.submitResponses.push(status)
+    }
     if (method === 'Page.navigatedWithinDocument') this.routes.push(params.url)
     if (method === 'Network.requestWillBeSent') {
       const { request, type } = params
       const path = new URL(request.url).pathname
       if (type === 'Script' && path.startsWith('/assets/')) this.scripts.add(path)
       if (request.method === 'POST') this.posts.push(path)
+      if (path === '/api/harness/sessions' && request.method === 'POST') {
+        this.lessonRequests.push(JSON.parse(request.postData))
+      }
+      if (path === '/api/quizzes/teacher/page') {
+        this.studioSearches.push(new URL(request.url).searchParams)
+      }
       if (request.method === 'POST' && /^\/api\/quizzes\/\d+\/submit$/.test(path)) {
         this.attempts.push(JSON.parse(request.postData))
       }
@@ -143,6 +156,21 @@ class Page {
     await this.call('Fetch.enable', { patterns: [
       { urlPattern: '*/api/quizzes/*/submit', requestStage: 'Response' },
     ] })
+  }
+
+  async attachPng(accept = 'image/*') {
+    // No file picker or disk access. Use the page's attachment change handler.
+    await this.js(`(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 64
+      canvas.getContext('2d').fillRect(10, 20, 36, 14)
+      const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), c => c.charCodeAt(0))
+      const files = new DataTransfer()
+      files.items.add(new File([bytes], 'cart.png', {type:'image/png'}))
+      const field = document.querySelector('input[accept="' + ${quote(accept)} + '"]')
+      field.files = files.files
+      field.dispatchEvent(new Event('change', {bubbles:true}))
+    })()`)
   }
 
   async js(expression) {
