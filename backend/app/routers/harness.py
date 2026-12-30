@@ -123,9 +123,10 @@ def list_sessions(
     rows = db.exec(
         select(LearningSession)
         .where(LearningSession.user_id == user.id)
-        .order_by(LearningSession.updated_at.desc())
+        .order_by(LearningSession.updated_at.desc(), LearningSession.id.desc())
+        .limit(40)
     ).all()
-    return [serialize_session(db, r, include_evidence=False) for r in rows[:40]]
+    return [serialize_session(db, r, include_evidence=False) for r in rows]
 
 
 @router.post("/sessions", status_code=status.HTTP_201_CREATED, summary="开启一堂递进式 AI 课（POE-T 摸底 -> 路线图 -> 原生实验与精讲）")
@@ -323,6 +324,9 @@ async def stream_session_response(
     user_id = user.id
     prov_code = user.province_code
     session_bind = db.get_bind()
+    # The dependency lives until the last SSE byte. Capture only plain values
+    # above and release its authentication/ownership read transaction now.
+    db.rollback()
 
     def _sse(event: str, data: dict) -> str:
         return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -462,6 +466,7 @@ async def ocr_exam_file(
     from app.services.exam_ocr import ocr_exam_upload
 
     cfg = get_effective_llm_config(db, user.id)
+    db.rollback()
     return await ocr_exam_upload(file, cfg, subject_hint=subject.strip().lower() or None)
 
 
@@ -475,24 +480,33 @@ def extract_session_to_graph(
     if not ls or ls.user_id != user.id:
         raise HTTPException(status_code=404, detail="学习会话不存在")
     turns = db.exec(
-        select(LearningTurn)
+        select(LearningTurn.content_md)
         .where(LearningTurn.session_id == session_id, LearningTurn.role == "assistant")
         .order_by(LearningTurn.id.asc())
     ).all()
-    prose = "\n\n".join(t.content_md for t in turns if t.content_md.strip()) or ls.title
-    cfg = get_effective_llm_config(db, user.id)
+    prose = "\n\n".join(text for text in turns if text.strip()) or ls.title
+    uid, subject, title = user.id, ls.subject, ls.title
+    cfg = get_effective_llm_config(db, uid)
+    db.rollback()
     res = run_extraction_pipeline(
         db,
         cfg,
-        user_id=user.id,
-        subject=ls.subject,
-        cluster_label=ls.title,
+        user_id=uid,
+        subject=subject,
+        cluster_label=title,
         source_type="session",
         source_ref=f"session:{session_id}",
         prose_text=prose,
+        commit=False,
     )
     from app.models import utc_now
 
+    # Publish the nodes and their lesson marker together. The lesson may
+    # have been deleted during generation.
+    ls = db.get(LearningSession, session_id, populate_existing=True, with_for_update=True)
+    if not ls or ls.user_id != uid:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="学习会话不存在")
     ls.extracted_at = utc_now()
     db.add(ls)
     db.commit()
@@ -510,14 +524,16 @@ async def extract_file_to_graph(
     sub = subject.strip().lower()
     if sub not in {"math", "physics", "chemistry"}:
         sub = "physics"
-    cfg = get_effective_llm_config(db, user.id)
+    uid = user.id
+    cfg = get_effective_llm_config(db, uid)
+    db.rollback()
     rel_path, orig_name, extracted_text = await save_and_extract_upload(file, cfg=cfg)
     try:
         cluster_title = title.strip() or orig_name.rsplit(".", 1)[0]
         return run_extraction_pipeline(
             db,
             cfg,
-            user_id=user.id,
+            user_id=uid,
             subject=sub,
             cluster_label=cluster_title,
             source_type="file",
@@ -537,11 +553,13 @@ def extract_text_to_graph(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
-    cfg = get_effective_llm_config(db, user.id)
+    uid = user.id
+    cfg = get_effective_llm_config(db, uid)
+    db.rollback()
     return run_extraction_pipeline(
         db,
         cfg,
-        user_id=user.id,
+        user_id=uid,
         subject=body.subject,
         cluster_label=body.title.strip(),
         source_type="file",

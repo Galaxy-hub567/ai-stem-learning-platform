@@ -16,7 +16,6 @@ import json
 import random
 import re
 import threading
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
@@ -30,6 +29,7 @@ from app.models import (
     LearningEvidence,
     LearningSession,
     LearningTurn,
+    OpeningLease,
     ProvinceProfile,
     Textbook,
     TurnCitation,
@@ -49,6 +49,7 @@ from app.services.harness_engine import (
     run_extraction_pipeline,
     wants_structured_plan_or_quiz,
 )
+from app.services.harness_opening import begin_session_write, opening_attempt
 from app.services.learning_evidence import (
     TurnStreamBus,
     UsageTracker,
@@ -471,19 +472,18 @@ def _build_transfer_quiz(
     }
 
 
-def _fetch_turns(db: Session, session_id: int) -> list[LearningTurn]:
+def _fetch_turns(db: Session, session_id: int, *, limit: int | None = None) -> list[LearningTurn]:
     return list(
         db.exec(
             select(LearningTurn)
             .where(LearningTurn.session_id == session_id)
             .order_by(LearningTurn.id.asc())
+            .limit(limit)
         ).all()
     )
 
 
 _OPENING_FAILURES = {"unconfigured", "llm_error"}
-_opening_lock = threading.Lock()
-_openings: dict[tuple[Any, int], threading.Event] = {}
 
 
 def _next_session_version(prev: datetime) -> datetime:
@@ -494,37 +494,6 @@ def _next_session_version(prev: datetime) -> datetime:
     if now <= prev:
         now = prev + timedelta(microseconds=1)
     return now
-
-
-def _begin_opening_publish(db: Session) -> None:
-    """Start a fresh short write transaction serialized across processes."""
-    db.rollback()
-    if db.get_bind().dialect.name == "sqlite":
-        conn = db.connection()
-        if not conn.connection.driver_connection.in_transaction:
-            conn.exec_driver_sql("BEGIN IMMEDIATE")
-
-
-@contextmanager
-def _opening_attempt(db: Session, session_id: int, cancel_event: Optional[threading.Event]):
-    """Coalesce overlapping /respond and /stream calls without holding a DB write lock over the model."""
-    key = (db.get_bind(), session_id)
-    done = threading.Event()
-    with _opening_lock:
-        active = _openings.setdefault(key, done)
-    if active is not done:
-        db.rollback()  # release the connection while the other request generates
-        while not active.wait(0.25):
-            if cancel_event is not None and cancel_event.is_set():
-                break
-        yield False
-        return
-    try:
-        yield True
-    finally:
-        with _opening_lock:
-            _openings.pop(key)
-            done.set()
 
 
 def _can_generate_opening(db: Session, ls: LearningSession, turns: list[LearningTurn]) -> bool:
@@ -540,7 +509,7 @@ def _can_generate_opening(db: Session, ls: LearningSession, turns: list[Learning
         reply = turns[1]
         if reply.role != "assistant" or reply.mode not in _OPENING_FAILURES or reply.widget_json:
             return False
-    return db.exec(select(LearningEvidence.id).where(LearningEvidence.session_id == ls.id)).first() is None
+    return db.exec(select(LearningEvidence.id).where(LearningEvidence.session_id == ls.id).limit(1)).first() is None
 
 
 def execute_harness_turn(
@@ -568,7 +537,6 @@ def execute_harness_turn(
     SINGLE AUTHORITATIVE TURN RUNTIME used by BOTH `/respond` and `/stream`.
     Returns `(serialized_session, usage_snapshot)`.
     """
-    active_bus = bus or TurnStreamBus()
     usage = UsageTracker(
         provider=cfg.provider if cfg.source != "unconfigured" else "demo_engine",
         model_name=cfg.model_name or "",
@@ -579,20 +547,57 @@ def execute_harness_turn(
             usage.add_thinking(str(payload["delta"]))
         elif ev_type == "delta" and payload.get("delta"):
             usage.add_completion(str(payload["delta"]))
-        active_bus.emit(ev_type, payload)
+        if bus is not None:
+            bus.emit(ev_type, payload)
 
     def _cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
 
-    def _finish_opening():
+    def _finish():
         current = db.get(LearningSession, session_id, populate_existing=True)
         if not current or current.user_id != user_id:
             raise ValueError("学习会话不存在")
         snap = usage.snapshot()
-        emit("usage", snap)
         out = serialize_session(db, current, _fetch_turns(db, session_id))
+        db.rollback()
+        emit("usage", snap)
         emit("session", out)
         return out, snap
+
+    def _latest_turn_id() -> int | None:
+        return db.exec(select(LearningTurn.id).where(
+            LearningTurn.session_id == session_id,
+        ).order_by(LearningTurn.id.desc()).limit(1)).first()
+
+    def _claim_reply(version: datetime, *, owner: str | None = None,
+                     last_turn_id: int | None = None) -> LearningSession | None:
+        """Fence a late model result before publishing progress or any dependent writes."""
+        db.rollback()
+        if _cancelled():
+            return None
+        begin_session_write(db)
+        claimed = db.execute(
+            update(LearningSession).where(
+                LearningSession.id == session_id,
+                LearningSession.user_id == user_id,
+                LearningSession.updated_at == version,
+            ).values(updated_at=_next_session_version(version)).execution_options(synchronize_session=False)
+        )
+        if claimed.rowcount != 1:
+            db.rollback()
+            return None
+        # The parent row is locked until commit, also serializing lease takeovers.
+        if owner:
+            token = db.exec(select(OpeningLease.token).where(
+                OpeningLease.session_id == session_id, OpeningLease.version == version,
+            )).first()
+            if token != owner:
+                db.rollback()
+                return None
+        elif _latest_turn_id() != last_turn_id:
+            db.rollback()
+            return None
+        return db.get(LearningSession, session_id, populate_existing=True)
 
     def _commit_generated() -> bool:
         # Each delivered stage survives a disconnect. Discard only the unfinished stage.
@@ -602,26 +607,59 @@ def execute_harness_turn(
         db.commit()
         return True
 
+    published_version: datetime | None = None
+    published_reply_id: int | None = None
+    superseded = False
+
     def _commit_reply(candidate=None, personal_ctx=None):
+        nonlocal published_version, published_reply_id
+        if _cancelled():
+            db.rollback()
+            return False
         reply = next(t for t in db.new if isinstance(t, LearningTurn) and t.role == "assistant")
         db.flush()
         if personal_ctx is not None and reply.mode not in _OPENING_FAILURES:
             persist_citations(db, user_id, reply, personal_ctx)
+        published_version, published_reply_id = ls.updated_at, reply.id
         if not _commit_generated():
             return False
-        refs = citations_for(db, user_id, [reply.id]).get(reply.id, [])
-        if refs:
-            emit("citations", {"turn_id": reply.id, "citations": refs})
-        if candidate:
+        if bus is not None and personal_ctx and personal_ctx.sources:
+            refs = citations_for(db, user_id, [published_reply_id]).get(published_reply_id, [])
+            if refs:
+                emit("citations", {"turn_id": published_reply_id, "citations": refs})
+        if bus is not None and candidate:
             emit("memory_candidates", {"candidates": [json.loads(json.dumps(memory_out(candidate), default=str))]})
         return True
 
+    def _commit_extra() -> None:
+        # A slow demo, video or graph extraction belongs to its own reply.
+        # Never append it after the learner has moved on in another window.
+        nonlocal superseded
+        if _cancelled():
+            db.rollback()
+            return
+        with db.no_autoflush:
+            begin_session_write(db)
+            version = db.exec(select(LearningSession.updated_at).where(
+                LearningSession.id == session_id, LearningSession.user_id == user_id,
+            ).with_for_update()).first()
+            if version != published_version or db.exec(select(LearningTurn.id).where(
+                LearningTurn.session_id == session_id, LearningTurn.role == "user",
+                LearningTurn.id > published_reply_id,
+            ).limit(1)).first() is not None:
+                superseded = True
+                db.rollback()
+                return
+        _commit_generated()
+
     def _emit_session_now(target_session: LearningSession) -> None:
-        emit("session", serialize_session(db, target_session, _fetch_turns(db, session_id)))
+        if bus is not None:
+            snapshot = serialize_session(db, target_session, _fetch_turns(db, session_id))
+            db.rollback()
+            emit("session", snapshot)
 
     def _attach_demo_or_native(
         *,
-        target_session: LearningSession,
         fallback_node_title: str,
         title: str,
         brief: str,
@@ -632,9 +670,9 @@ def execute_harness_turn(
         if _cancelled():
             return
         use_native_math = should_use_native_mafs(
-            target_session.subject,
-            f"{target_session.title} {title} {brief}",
-            explicit_native=request_native_lab and target_session.subject == "math",
+            ls_subject,
+            f"{ls_title} {title} {brief}",
+            explicit_native=request_native_lab and ls_subject == "math",
         )
         if use_native_math:
             emit("status", {
@@ -643,8 +681,8 @@ def execute_harness_turn(
                 "detail": title,
             })
             scene_w = materialize_native_math_scene(
-                topic=target_session.title,
-                brief=brief or target_session.title,
+                topic=ls_title,
+                brief=brief or ls_title,
                 node_title=title or fallback_node_title,
                 usage=usage,
             )
@@ -661,13 +699,13 @@ def execute_harness_turn(
                     mode="native_mafs",
                 )
             )
-            _commit_generated()
+            _commit_extra()
             return
 
         use_native_phys = should_use_native_physics(
-            target_session.subject,
-            f"{target_session.title} {title} {brief}",
-            explicit_native=request_native_lab and target_session.subject == "physics",
+            ls_subject,
+            f"{ls_title} {title} {brief}",
+            explicit_native=request_native_lab and ls_subject == "physics",
         )
         if use_native_phys:
             emit("status", {
@@ -676,8 +714,8 @@ def execute_harness_turn(
                 "detail": title,
             })
             phys_w = materialize_native_physics_scene(
-                topic=target_session.title,
-                brief=brief or target_session.title,
+                topic=ls_title,
+                brief=brief or ls_title,
                 node_title=title or fallback_node_title,
                 usage=usage,
             )
@@ -694,13 +732,13 @@ def execute_harness_turn(
                     mode="native_rk4",
                 )
             )
-            _commit_generated()
+            _commit_extra()
             return
 
         use_native_chem = should_use_native_chemistry(
-            target_session.subject,
-            f"{target_session.title} {title} {brief}",
-            explicit_native=request_native_lab and target_session.subject == "chemistry",
+            ls_subject,
+            f"{ls_title} {title} {brief}",
+            explicit_native=request_native_lab and ls_subject == "chemistry",
         )
         if use_native_chem:
             emit("status", {
@@ -709,8 +747,8 @@ def execute_harness_turn(
                 "detail": title,
             })
             chem_w = materialize_native_chemistry_scene(
-                topic=target_session.title,
-                brief=brief or target_session.title,
+                topic=ls_title,
+                brief=brief or ls_title,
                 node_title=title or fallback_node_title,
                 usage=usage,
             )
@@ -727,7 +765,7 @@ def execute_harness_turn(
                     mode="native_chemistry",
                 )
             )
-            _commit_generated()
+            _commit_extra()
             return
 
         if cfg.source == "unconfigured" and not allow_offline_fallback:
@@ -736,14 +774,14 @@ def execute_harness_turn(
         emit("status", {
             "stage": "demo",
             "label": "正在准备交互演示…",
-            "detail": title or target_session.title,
+            "detail": title or ls_title,
         })
         try:
             demo_w = materialize_demo_widget(
                 cfg,
-                subject=target_session.subject,
-                title=title or target_session.title,
-                brief=brief or target_session.title,
+                subject=ls_subject,
+                title=title or ls_title,
+                brief=brief or ls_title,
                 explanation_md=explanation_md,
                 allow_offline_fallback=allow_offline_fallback,
                 image_data_url=img_url,
@@ -770,7 +808,7 @@ def execute_harness_turn(
                     mode="skill_notice",
                 )
             )
-        _commit_generated()
+        _commit_extra()
 
     ls = db.get(LearningSession, session_id, populate_existing=initial_run)
     if not ls or ls.user_id != user_id:
@@ -778,20 +816,25 @@ def execute_harness_turn(
 
     # ── CASE A: Deferred opening or explicit recovery of the same opening ──
     if initial_run:
-        opening_turns = _fetch_turns(db, session_id)
+        # Three rows already disqualify a replay. Only final snapshots need the full history.
+        opening_turns = _fetch_turns(db, session_id, limit=3)
         if _cancelled() or not _can_generate_opening(db, ls, opening_turns):
-            return _finish_opening()
-        with _opening_attempt(db, session_id, cancel_event) as leader:
-            if not leader or _cancelled():
-                return _finish_opening()
+            return _finish()
+        opening_version = ls.updated_at
+
+        def waiting_for_opening() -> None:
+            emit("status", {"stage": "waiting", "label": "这堂课正在生成，请稍候…"})
+
+        with opening_attempt(db, session_id, user_id, opening_version, cancel_event, waiting_for_opening) as owner:
+            if not owner or _cancelled():
+                return _finish()
             ls = db.get(LearningSession, session_id, populate_existing=True)
             if not ls or ls.user_id != user_id:
                 raise ValueError("学习会话不存在")
-            opening_turns = _fetch_turns(db, session_id)
-            if _cancelled() or not _can_generate_opening(db, ls, opening_turns):
-                return _finish_opening()
+            opening_turns = _fetch_turns(db, session_id, limit=3)
+            if _cancelled() or ls.updated_at != opening_version or not _can_generate_opening(db, ls, opening_turns):
+                return _finish()
 
-            opening_version = ls.updated_at
             opening_ids = [t.id for t in opening_turns]
             opening = opening_turns[0]
             if len(opening_turns) == 2:
@@ -848,7 +891,7 @@ def execute_harness_turn(
 
             if _cancelled():
                 db.rollback()
-                return _finish_opening()
+                return _finish()
             # Release any read transaction/connection before the potentially long model call.
             db.rollback()
 
@@ -890,31 +933,17 @@ def execute_harness_turn(
 
             if _cancelled():
                 db.rollback()
-                return _finish_opening()
+                return _finish()
 
             # Short, serialized conditional write guarantees a single publisher across processes.
             try:
-                _begin_opening_publish(db)
-                claimed = db.execute(
-                    update(LearningSession).where(
-                        LearningSession.id == session_id,
-                        LearningSession.user_id == user_id,
-                        LearningSession.updated_at == opening_version,
-                    ).values(updated_at=_next_session_version(opening_version)).execution_options(
-                        synchronize_session=False
-                    )
-                )
-                if claimed.rowcount != 1:
-                    db.rollback()
-                    return _finish_opening()
-                ls = db.get(LearningSession, session_id, populate_existing=True)
-                if not ls or ls.user_id != user_id:
-                    db.rollback()
-                    raise ValueError("学习会话不存在")
-                current = _fetch_turns(db, session_id)
+                ls = _claim_reply(opening_version, owner=owner)
+                if ls is None:
+                    return _finish()
+                current = _fetch_turns(db, session_id, limit=3)
                 if [t.id for t in current] != opening_ids or not _can_generate_opening(db, ls, current):
                     db.rollback()
-                    return _finish_opening()
+                    return _finish()
 
                 # Replace a notice only in the transaction that publishes the reply,
                 # plan, citations and inline artifact. Cancellation restores the notice atomically.
@@ -951,7 +980,7 @@ def execute_harness_turn(
                         usage_json=json.dumps(usage.snapshot(), ensure_ascii=False), mode="inline_artifact",
                     ))
                 if not _commit_reply(personal_ctx=personal):
-                    return _finish_opening()
+                    return _finish()
             except Exception:
                 db.rollback()
                 raise
@@ -961,26 +990,24 @@ def execute_harness_turn(
                 and not probing and not casual and mode not in _OPENING_FAILURES and inline_widget is None
                 and (
                     demo_brief
-                    or should_use_native_mafs(ls.subject, opening_text)
-                    or should_use_native_physics(ls.subject, opening_text)
-                    or should_use_native_chemistry(ls.subject, opening_text)
+                    or should_use_native_mafs(ls_subject, opening_text)
+                    or should_use_native_physics(ls_subject, opening_text)
+                    or should_use_native_chemistry(ls_subject, opening_text)
                 )
             ):
                 _emit_session_now(ls)
                 _attach_demo_or_native(
-                    target_session=ls,
-                    fallback_node_title=current_node.get("title") or ls.title,
-                    title=(demo_brief or {}).get("title") or ls.title,
+                    fallback_node_title=current_node.get("title") or ls_title,
+                    title=(demo_brief or {}).get("title") or ls_title,
                     brief=(demo_brief or {}).get("brief") or opening_text,
                     explanation_md=lesson_md,
                     img_url=opening_img,
                     phase_name="teaching",
                 )
-            return _finish_opening()
+            return _finish()
 
-    if vault_pin:
-        ls.pinned_vault_item_id, ls.pinned_vault_chunk_id = vault_pin
-
+    turn_version = ls.updated_at
+    ls_title, ls_subject, ls_phase = ls.title, ls.subject, ls.phase
     prov = db.get(ProvinceProfile, province_code)
     prov_name = prov.name if prov else province_code
 
@@ -1235,37 +1262,41 @@ def execute_harness_turn(
                         learner_summary = f"我的口述解释：{txt}"
 
     if duplicate_answer_ignored and not learner_summary and not obs_clean and not request_demo and not request_native_lab and not request_video and not image_data_url:
-        final_turns = _fetch_turns(db, session_id)
-        snap = usage.snapshot()
-        emit("usage", snap)
-        out = serialize_session(db, ls, final_turns)
-        emit("session", out)
-        return out, snap
+        return _finish()
 
     if not learner_summary and not request_demo and not request_native_lab and not request_video and not image_data_url:
         raise ValueError("请输入回复、作答交互卡片，或粘贴一张题目/草稿图片")
 
     if learner_summary or image_data_url:
-        db.add(
-            LearningTurn(
-                session_id=session_id,
-                role="user",
-                phase=ls.phase,
-                content_md=learner_summary or "（上传了一张图片，请识图并解答/点评）",
-                widget_json=(
-                    json.dumps({"kind": "user_image", "image_data_url": image_data_url}, ensure_ascii=False)
-                    if image_data_url
-                    else ""
-                ),
-                mode="user",
-            )
+        if vault_pin:
+            ls.pinned_vault_item_id, ls.pinned_vault_chunk_id = vault_pin
+        submitted = LearningTurn(
+            session_id=session_id,
+            role="user",
+            phase=ls_phase,
+            content_md=learner_summary or "（上传了一张图片，请识图并解答/点评）",
+            widget_json=(
+                json.dumps({"kind": "user_image", "image_data_url": image_data_url}, ensure_ascii=False)
+                if image_data_url
+                else ""
+            ),
+            mode="user",
         )
+        db.add(submitted)
+        db.flush()
+        last_turn_id = submitted.id
+        # A disconnect may discard the generated reply, never the student's input.
         db.commit()
         _emit_session_now(ls)
+    else:
+        last_turn_id = _latest_turn_id()
 
     usage.add_prompt(learner_summary + excerpt)
+    if _cancelled():
+        return _finish()
 
-    if ls.phase == "probing":
+    if ls_phase == "probing":
+        db.rollback()
         emit("status", {
             "stage": "plan",
             "label": "正在根据你的回答安排学习步骤…",
@@ -1273,8 +1304,8 @@ def execute_harness_turn(
         })
         new_plan, lesson_md, widget, demo_brief, mode = generate_plan_and_first_lesson(
             cfg,
-            topic=ls.title,
-            subject=ls.subject,
+            topic=ls_title,
+            subject=ls_subject,
             prov_name=prov_name,
             probe_summary=learner_summary,
             source_excerpt=excerpt,
@@ -1282,11 +1313,15 @@ def execute_harness_turn(
             image_data_url=image_data_url,
             allow_offline_fallback=allow_offline_fallback,
             on_event=emit,
+            cancel_event=cancel_event,
         )
+        ls = _claim_reply(turn_version, last_turn_id=last_turn_id)
+        if ls is None:
+            return _finish()
+        if vault_pin and not (learner_summary or image_data_url):
+            ls.pinned_vault_item_id, ls.pinned_vault_chunk_id = vault_pin
         usage.add_completion(lesson_md)
         if mode in {"unconfigured", "llm_error"} or not new_plan.get("nodes"):
-            ls.updated_at = utc_now()
-            db.add(ls)
             db.add(
                 LearningTurn(
                     session_id=session_id,
@@ -1298,7 +1333,8 @@ def execute_harness_turn(
                     mode=mode,
                 )
             )
-            _commit_reply(personal_ctx=personal)
+            if not _commit_reply(personal_ctx=personal):
+                return _finish()
             _emit_session_now(ls)
         else:
             ls.phase = "teaching"
@@ -1311,8 +1347,6 @@ def execute_harness_turn(
                 node_title=first_node.get("title") or ls.title,
                 shuffle_options=(mode == "demo_engine"),
             )
-            ls.updated_at = utc_now()
-            db.add(ls)
             db.add(
                 LearningTurn(
                     session_id=session_id,
@@ -1324,26 +1358,33 @@ def execute_harness_turn(
                     mode=mode,
                 )
             )
-            _commit_reply(personal_ctx=personal)
+            if not _commit_reply(personal_ctx=personal):
+                return _finish()
             _emit_session_now(ls)
 
-            if demo_brief or request_demo or request_native_lab or should_use_native_mafs(ls.subject, ls.title) or should_use_native_physics(ls.subject, ls.title) or should_use_native_chemistry(ls.subject, ls.title):
+            if (demo_brief or request_demo or request_native_lab
+                    or should_use_native_mafs(ls_subject, ls_title)
+                    or should_use_native_physics(ls_subject, ls_title)
+                    or should_use_native_chemistry(ls_subject, ls_title)):
                 _attach_demo_or_native(
-                    target_session=ls,
                     fallback_node_title=current_node["title"],
-                    title=(demo_brief or {}).get("title") or ls.title,
-                    brief=(demo_brief or {}).get("brief") or ls.title,
+                    title=(demo_brief or {}).get("title") or ls_title,
+                    brief=(demo_brief or {}).get("brief") or ls_title,
                     explanation_md=lesson_md,
                     img_url=image_data_url,
                     phase_name="teaching",
                 )
     else:
-        prior_turns = _fetch_turns(db, session_id)
+        prior_turns = db.exec(
+            select(LearningTurn.id, LearningTurn.role, LearningTurn.content_md, LearningTurn.widget_json)
+            .where(LearningTurn.session_id == session_id)
+            .order_by(LearningTurn.id.desc()).limit(10)
+        ).all()
         recent_hist: list[dict] = []
         private_turns = set(db.exec(select(TurnCitation.turn_id).where(
-            TurnCitation.user_id == user_id, TurnCitation.turn_id.in_([t.id for t in prior_turns[-10:]]),
+            TurnCitation.user_id == user_id, TurnCitation.turn_id.in_([t.id for t in prior_turns]),
         )))
-        for t in prior_turns[-10:]:
+        for t in reversed(prior_turns):
             if t.id in private_turns:
                 continue
             if t.role == "demo_artifact":
@@ -1359,6 +1400,16 @@ def execute_harness_turn(
                 recent_hist.append(
                     {"role": t.role if t.role in {"user", "assistant"} else "assistant", "content": t.content_md}
                 )
+        current_node_id = str(current_node.get("id") or "n1")
+        transfer_for_current = transfer_verified_this_turn and (answered_node_id == current_node_id)
+        has_transfer_pass = transfer_for_current or db.exec(select(LearningEvidence.id).where(
+            LearningEvidence.session_id == session_id,
+            LearningEvidence.node_id == current_node_id,
+            LearningEvidence.stage == "transfer",
+            LearningEvidence.is_verified.is_(True),
+        ).limit(1)).first() is not None
+        # The history, prompt and evidence check above contain only plain values.
+        db.rollback()
         has_structured = answer is not None or bool(obs_clean)
         emit("status", {
             "stage": "thinking",
@@ -1367,8 +1418,8 @@ def execute_harness_turn(
         })
         reply_md, next_widget, demo_brief, advance, mode = generate_teacher_next_step(
             cfg,
-            topic=ls.title,
-            subject=ls.subject,
+            topic=ls_title,
+            subject=ls_subject,
             prov_name=prov_name,
             plan=plan,
             current_node=current_node,
@@ -1385,7 +1436,7 @@ def execute_harness_turn(
             cancel_event=cancel_event,
         )
         if _cancelled():
-            return serialize_session(db, ls, _fetch_turns(db, session_id)), usage.snapshot()
+            return _finish()
         inline_widget = (
             demo_brief.get("_inline_widget")
             if isinstance(demo_brief, dict) and "_inline_widget" in demo_brief
@@ -1395,28 +1446,13 @@ def execute_harness_turn(
             demo_brief = None
         usage.add_completion(reply_md)
 
-        # Guardrail: after student observes/explains, gate mastery promotion behind a `transfer` check
-        current_node_id = str(current_node.get("id") or "n1")
-        ev_summary = summarize_session_evidence(db, session_id)
-        cur_node_ev = next((n for n in ev_summary["nodes"] if n["node_id"] == current_node_id), None)
-        transfer_for_current = transfer_verified_this_turn and (answered_node_id == current_node_id)
-        has_transfer_pass = bool(cur_node_ev and cur_node_ev.get("transfer_verified")) or transfer_for_current
-
-        # If a previously unanswered transfer quiz for an EARLIER node was just passed,
-        # promote ONLY that bound node on the plan (never contaminate current_node).
-        if transfer_verified_this_turn and answered_node_id and answered_node_id != current_node_id and nodes:
-            bound_idx = next((i for i, n in enumerate(nodes) if n.get("id") == answered_node_id), None)
-            if bound_idx is not None:
-                nodes[bound_idx]["status"] = "mastered"
-                plan["nodes"] = nodes
-                ls.plan_json = json.dumps(plan, ensure_ascii=False)
-
+        # Guardrail: after student observes/explains, gate mastery promotion behind a transfer check.
         if answered_role == "explain" and not has_transfer_pass:
             # Inject an independent transfer quiz before certifying mastery
             next_widget = _build_transfer_quiz(
                 current_node["title"],
-                ls.subject,
-                ls.title,
+                ls_subject,
+                ls_title,
                 cfg=cfg,
                 context_md=f"{reply_md}\n\n{excerpt[:1000]}".strip(),
                 node_id=current_node_id,
@@ -1427,10 +1463,25 @@ def execute_harness_turn(
             next_widget = {
                 "kind": "explain",
                 "node_id": current_node_id,
-                "node_title": current_node.get("title") or ls.title,
+                "node_title": current_node.get("title") or ls_title,
                 "prompt": f"对照你的实验读数（{obs_clean[:80]}），用自己的话说说：这与你的初始预测一致还是相反？背后是哪一条数学/物理规律主导的？",
             }
             advance = False
+
+        ls = _claim_reply(turn_version, last_turn_id=last_turn_id)
+        if ls is None:
+            return _finish()
+        if vault_pin and not (learner_summary or image_data_url):
+            ls.pinned_vault_item_id, ls.pinned_vault_chunk_id = vault_pin
+
+        # If a previously unanswered transfer quiz for an EARLIER node was just passed,
+        # promote ONLY that bound node on the plan (never contaminate current_node).
+        if transfer_verified_this_turn and answered_node_id and answered_node_id != current_node_id and nodes:
+            bound_idx = next((i for i, n in enumerate(nodes) if n.get("id") == answered_node_id), None)
+            if bound_idx is not None:
+                nodes[bound_idx]["status"] = "mastered"
+                plan["nodes"] = nodes
+                ls.plan_json = json.dumps(plan, ensure_ascii=False)
 
         if (advance or transfer_for_current) and nodes:
             nodes[cur_idx]["status"] = "mastered" if has_transfer_pass else "current"
@@ -1487,8 +1538,6 @@ def execute_harness_turn(
                     dict(kind="turn", id=str(answered_turn_id), label="迁移检验"),
                 ] if answered_turn_id else [dict(kind="session", id=str(session_id), label=ls.title)],
             )
-        ls.updated_at = utc_now()
-        db.add(ls)
         db.add(
             LearningTurn(
                 session_id=session_id,
@@ -1513,32 +1562,33 @@ def execute_harness_turn(
                     mode="inline_artifact",
                 )
             )
-        _commit_reply(candidate, personal_ctx=personal)
+        reply_phase = ls.phase
+        should_extract = (has_transfer_pass or reply_phase == "completed") and ls.extracted_at is None
+        if not _commit_reply(candidate, personal_ctx=personal):
+            return _finish()
         _emit_session_now(ls)
-
         if inline_widget is None and (demo_brief or request_demo or request_native_lab):
             _attach_demo_or_native(
-                target_session=ls,
                 fallback_node_title=current_node["title"],
                 title=(demo_brief or {}).get("title") or current_node["title"],
-                brief=(demo_brief or {}).get("brief") or f"{ls.title} {learner_summary}",
+                brief=(demo_brief or {}).get("brief") or f"{ls_title} {learner_summary}",
                 explanation_md=reply_md,
                 img_url=image_data_url,
-                phase_name=ls.phase,
+                phase_name=reply_phase,
             )
 
-        if request_video and not _cancelled():
+        if request_video and not superseded and not _cancelled():
             usage.record_tool("explainer-video-director")
             emit("status", {
                 "stage": "video",
                 "label": "正在准备视频讲解…",
-                "detail": ls.title,
+                "detail": ls_title,
             })
             try:
                 vid_w = materialize_video_widget(
                     cfg,
-                    subject=ls.subject,
-                    problem_text=f"{ls.title}\n{learner_summary}".strip(),
+                    subject=ls_subject,
+                    problem_text=f"{ls_title}\n{learner_summary}".strip(),
                     solution_md=reply_md,
                     allow_offline_fallback=allow_offline_fallback,
                     image_data_url=image_data_url,
@@ -1547,7 +1597,7 @@ def execute_harness_turn(
                     LearningTurn(
                         session_id=session_id,
                         role="demo_artifact",
-                        phase=ls.phase,
+                        phase=reply_phase,
                         content_md=f"讲解视频已就绪：**{vid_w['title']}**",
                         widget_json=json.dumps(vid_w, ensure_ascii=False),
                         usage_json=json.dumps(usage.snapshot(), ensure_ascii=False),
@@ -1559,32 +1609,36 @@ def execute_harness_turn(
                     LearningTurn(
                         session_id=session_id,
                         role="assistant",
-                        phase=ls.phase,
+                        phase=reply_phase,
                         content_md=f"分镜讲解视频未生成：{exc}",
                         mode="skill_notice",
                     )
                 )
-            _commit_generated()
+            _commit_extra()
 
-        teacher_turns = [t for t in prior_turns if t.role == "assistant" and t.phase == "teaching"]
         if (
             not _cancelled()
+            and not superseded
             and mode not in {"unconfigured", "llm_error"}
-            and (has_transfer_pass or ls.phase == "completed")
-            and ls.extracted_at is None
+            and should_extract
         ):
             usage.record_tool("knowledge-chain-extractor")
             emit("status", {
                 "stage": "extract",
                 "label": "已通过迁移练习，正在更新你的知识星图…",
             })
-            prose = "\n\n".join([*(t.content_md for t in teacher_turns), reply_md])
+            teacher_text = db.exec(select(LearningTurn.content_md).where(
+                LearningTurn.session_id == session_id, LearningTurn.role == "assistant",
+                LearningTurn.phase == "teaching", LearningTurn.id < published_reply_id,
+            ).order_by(LearningTurn.id)).all()
+            prose = "\n\n".join([*teacher_text, reply_md])
+            db.rollback()
             ext_res = run_extraction_pipeline(
                 db,
                 cfg,
                 user_id=user_id,
-                subject=ls.subject,
-                cluster_label=ls.title,
+                subject=ls_subject,
+                cluster_label=ls_title,
                 source_type="session",
                 source_ref=f"session:{session_id}",
                 prose_text=prose,
@@ -1597,7 +1651,7 @@ def execute_harness_turn(
                     LearningTurn(
                         session_id=session_id,
                         role="assistant",
-                        phase=ls.phase,
+                        phase=reply_phase,
                         content_md=(
                             f"你的知识星图新增了 **{ext_res['added_nodes']} 个概念** "
                             f"和 **{ext_res['added_edges']} 条推理关系**。"
@@ -1606,11 +1660,6 @@ def execute_harness_turn(
                         mode="knowledge-chain-extractor",
                     )
                 )
-            _commit_generated()
+            _commit_extra()
 
-    final_turns = _fetch_turns(db, session_id)
-    snap = usage.snapshot()
-    emit("usage", snap)
-    out = serialize_session(db, ls, final_turns)
-    emit("session", out)
-    return out, snap
+    return _finish()
