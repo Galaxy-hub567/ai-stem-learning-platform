@@ -8,8 +8,9 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
-from app.models import Answer, CurriculumChapter, Question, Quiz, Resource, Submission, User
+from app.models import CurriculumChapter, Question, Quiz, Resource, User
 from app.schemas import QuestionStudentOut, QuestionTeacherOut
+from app.services.assessment_stats import mastery, student_results
 
 router = APIRouter(prefix="/api", tags=["Knowledge Bank"])
 
@@ -169,17 +170,7 @@ def get_knowledge_graph(
         if q.quiz_id in quiz_by_id:
             qs_by_quiz[q.quiz_id].append(q)
 
-    ans_by_qid: dict[int, list[tuple[float, float]]] = defaultdict(list)
-    if user.role == "student":
-        ans_rows = session.exec(
-            select(Answer)
-            .join(Submission, Answer.submission_id == Submission.id)
-            .where(Submission.student_id == user.id)
-            .order_by(Submission.submitted_at.asc(), Answer.id.asc())
-        ).all()
-        for ans in ans_rows:
-            eff = ans.teacher_override_score if ans.teacher_override_score is not None else ans.score
-            ans_by_qid[ans.question_id].append((float(eff), float(ans.max_score)))
+    results = student_results(session, user, subject.strip().lower() if subject else None)
 
     subject_labels = {"math": "高中数学", "physics": "高中物理", "chemistry": "高中化学"}
     nodes: list[dict] = []
@@ -247,14 +238,7 @@ def get_knowledge_graph(
         if matched_qids and res_count > 0:
             covered_chapters += 1
 
-        earned = 0.0
-        possible = 0.0
-        for qid in matched_qids:
-            recs = ans_by_qid.get(qid)
-            if recs:
-                earned += recs[-1][0]
-                possible += recs[-1][1]
-        mastery_pct = round((earned / possible) * 100, 1) if possible > 0 else None
+        answered_count, mastery_pct = mastery(results, sub, kps_low, ch.id)
         if mastery_pct is not None and mastery_pct >= 80:
             mastered_chapters += 1
 
@@ -278,6 +262,7 @@ def get_knowledge_graph(
                 "quiz_id": linked_quiz_id,
                 "quiz_title": linked_quiz_title,
                 "handbook_resource_id": handbook_id,
+                "answered_count": answered_count,
                 "mastery_pct": mastery_pct,
                 "symbolSize": 34 if ch.gaokao_weight == "核心高频" else 28,
             }
@@ -286,6 +271,7 @@ def get_knowledge_graph(
 
         for idx, kp in enumerate(kps[:3]):
             kp_id = f"kp:{ch.id}:{idx}"
+            kp_count, kp_mastery = mastery(results, sub, [str(kp).lower()])
             nodes.append(
                 {
                     "id": kp_id,
@@ -298,7 +284,8 @@ def get_knowledge_graph(
                     "chapter_title": ch.title,
                     "quiz_id": linked_quiz_id,
                     "handbook_resource_id": handbook_id,
-                    "mastery_pct": mastery_pct,
+                    "answered_count": kp_count,
+                    "mastery_pct": kp_mastery,
                     "symbolSize": 18,
                 }
             )

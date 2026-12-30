@@ -20,6 +20,7 @@ import {
   Settings2,
 } from 'lucide-react'
 import { api, canonicalServerKey, errorMessage, getActiveBaseUrl } from '../api'
+import { averageLabel, snapshotNote, submissionSummary, type AssessmentStats, type SubmissionCounts } from '../assessmentStats'
 import { loadQuizRecovery } from './quizRecovery'
 import { BarChart } from '../Charts'
 import { NumberTicker, SegmentedControl, SpatialModal, TactileButton } from '../design'
@@ -33,20 +34,21 @@ import { DashboardSkeleton, Empty, ErrorNotice, MathText, useLoad, useWorkspace 
 import type { AsyncTaskOut, ClassroomOut } from '../types'
 import { compactDate, ExportScores, Status, SubjectTag } from './shared'
 
-type TeacherStats = {
+type TeacherStats = AssessmentStats & {
   total_quizzes: number
   published_quizzes: number
   pending_short_review_count: number
   high_error_knowledge_points: { subject?: string; knowledge_point: string; error_rate: number; wrong: number; total: number }[]
-  quiz_summaries: {
+  quiz_summaries: Array<SubmissionCounts & {
     quiz_id: number
     title: string
     subject: string
     province_code: string
     status: string
     submission_count: number
-    avg_accuracy_pct: number
-  }[]
+    submission_subjects: string[]
+    avg_accuracy_pct: number | null
+  }>
 }
 
 type QueueTab = 'all' | 'review' | 'drafts' | 'tasks'
@@ -86,7 +88,7 @@ export default function Dashboard() {
   const quizzes = data?.quiz_summaries ?? []
   const draftQuizzes = useMemo(() => quizzes.filter((q) => q.status !== 'published'), [quizzes])
   const reviewableQuizzes = useMemo(
-    () => quizzes.filter((q) => q.submission_count > 0),
+    () => quizzes.filter((q) => q.pending_submissions > 0 || q.failed_submissions > 0),
     [quizzes],
   )
   const recentTasks = useMemo(() => (aux.data?.tasks ?? []).slice(0, 8), [aux.data?.tasks])
@@ -148,7 +150,7 @@ export default function Dashboard() {
   }
 
   const queueCounts = {
-    review: pendingShort > 0 ? pendingShort : reviewableQuizzes.length,
+    review: data ? data.pending_submissions + data.failed_submissions : 0,
     drafts: draftQuizzes.length,
     tasks: activeTasks.length || recentTasks.length,
   }
@@ -204,13 +206,13 @@ export default function Dashboard() {
                 <span className="tw-metric-cell__top">
                   <span className="tw-metric-cell__label">
                     <NotebookPen size={14} style={{ color: pendingShort > 0 ? 'var(--vermilion)' : 'var(--muted)' }} />
-                    待复核简答题
+                    未评分简答题
                   </span>
                   <ArrowUpRight size={14} className="tw-metric-cell__arrow" />
                 </span>
                 <span className="tw-metric-cell__value-row">
                   <NumberTicker value={pendingShort} />
-                  <span className="tw-metric-cell__sub">{pendingShort > 0 ? '需人工核分' : '暂无待核分答卷'}</span>
+                  <span className="tw-metric-cell__sub">{data.failed_submissions > 0 ? `批改失败 ${data.failed_submissions} 份` : pendingShort > 0 ? '等待批改' : '暂无待批题目'}</span>
                 </span>
               </button>
 
@@ -279,7 +281,7 @@ export default function Dashboard() {
                 description={draftQuizzes.length ? `${draftQuizzes.length} 份草稿待编辑或发布` : '导入试卷，或用自己的讲义出题。'}
                 onClick={() => navigate('/teacher/studio')} />
               <AtlasCard instrument="lens" caption="fig. 03 · 批改" action="核分" title="答卷复核"
-                description={pendingShort ? `还有 ${pendingShort} 道简答题待复核` : '核对学生作答，逐题评分和点评。'}
+                description={pendingShort ? `还有 ${pendingShort} 道简答题未评分` : '核对学生作答，逐题评分和点评。'}
                 onClick={() => navigate('/teacher/review')} />
             </section>
             <nav aria-label="备课资料" className="atlas-secondary">
@@ -322,7 +324,7 @@ export default function Dashboard() {
                       </span>
                       <span className="tw-queue-row__main">
                         <span className="tw-queue-row__title">
-                          {pendingShort} 道学生简答题待人工复核
+                          {pendingShort} 道简答题未评分
                         </span>
                         <span className="tw-queue-row__meta">
                           <span>核定采分点后自动重算班级总分并同步学生端</span>
@@ -338,7 +340,7 @@ export default function Dashboard() {
                     </button>
                   )}
 
-                  {/* Published quizzes with submissions ready to inspect/grade */}
+                  {/* Only papers still awaiting a grade belong in the action queue. */}
                   {(queueTab === 'all' || queueTab === 'review') &&
                     reviewableQuizzes
                       .slice(0, queueTab === 'all' ? 3 : 10)
@@ -360,9 +362,9 @@ export default function Dashboard() {
                               <SubjectTag subject={q.subject} />
                               <span>{provinceName(q.province_code)}</span>
                               <span>·</span>
-                              <span>{q.submission_count} 份答卷</span>
+                              <span>待批 {q.pending_submissions} 份 · 失败 {q.failed_submissions} 份</span>
                               <span>·</span>
-                              <span>均分 {q.avg_accuracy_pct}%</span>
+                              <span>{averageLabel(q.avg_accuracy_pct)}</span>
                             </span>
                           </span>
                           <span className="tw-queue-row__end">
@@ -561,11 +563,11 @@ export default function Dashboard() {
                     {!errors.length ? (
                       <Empty
                         title="暂无知识点错误率统计"
-                        description="学生提交答卷后，将按错误率从高到低汇总薄弱点。"
+                        description="单题评分后，将按已评分题次计算错误率。"
                       />
                     ) : errorView === 'chart' ? (
                       <BarChart
-                        labels={errors.map((e) => e.knowledge_point)}
+                        labels={errors.map((e) => `${e.knowledge_point} · 已批 ${e.total} 题次`)}
                         values={errors.map((e) => e.error_rate)}
                       />
                     ) : (
@@ -587,14 +589,14 @@ export default function Dashboard() {
                                   <MathText text={item.knowledge_point} />
                                 </div>
                                 <div className="text-caption muted orrery-tabular">
-                                  {item.subject && <SubjectTag subject={item.subject} />} 错 {item.wrong} / 共 {item.total} 题次
+                                  {item.subject && <SubjectTag subject={item.subject} />} 错 {item.wrong} / 已批 {item.total} 题次
                                 </div>
                               </div>
                               <div className="tw-meter shrink-0">
                                 <span className="tw-meter__track">
                                   <span
                                     className={`tw-meter__fill tw-meter__fill--${tone}`}
-                                    style={{ width: `${Math.min(100, Math.max(4, item.error_rate))}%` }}
+                                    style={{ width: `${Math.min(100, item.error_rate)}%` }}
                                   />
                                 </span>
                                 <span className="font-mono text-caption font-medium text-[var(--ink)] w-11 text-right">
@@ -648,6 +650,10 @@ export default function Dashboard() {
                 </div>
               </div>
 
+              <div className="px-4 py-3 text-caption muted orrery-tabular">
+                <p>全部试卷 · {submissionSummary(data)}</p>
+                {snapshotNote(data) && <p>{snapshotNote(data)}</p>}
+              </div>
               {!filteredSummaries.length ? (
                 <div className="p-4">
                   <Empty title="当前筛选下暂无试卷" description="可在试卷工坊创建或发布试卷。" />
@@ -660,7 +666,7 @@ export default function Dashboard() {
                         <th>试卷名称</th>
                         <th>学科 · 考区</th>
                         <th>状态</th>
-                        <th>提交份数</th>
+                        <th>交卷与批改</th>
                         <th>平均得分率</th>
                         <th>操作</th>
                       </tr>
@@ -668,7 +674,7 @@ export default function Dashboard() {
                     <tbody>
                       {filteredSummaries.map((q) => {
                         const rateTone =
-                          q.avg_accuracy_pct >= 75
+                          q.avg_accuracy_pct == null || q.avg_accuracy_pct >= 75
                             ? 'emerald'
                             : q.avg_accuracy_pct >= 55
                               ? 'brass'
@@ -695,16 +701,24 @@ export default function Dashboard() {
                                 <SubjectTag subject={q.subject} />
                                 <span className="text-caption muted">{provinceName(q.province_code)}</span>
                               </div>
+                              {q.submission_subjects?.some((s) => s !== q.subject) && (
+                                <div className="text-caption muted">
+                                  交卷时学科 {q.submission_subjects.map((s) => <SubjectTag key={s} subject={s} />)}
+                                </div>
+                              )}
                             </td>
                             <td>
                               <Status status={q.status} />
                             </td>
                             <td className="font-mono text-[13px] text-[var(--ink)]">
-                              {q.submission_count}
-                              <span className="muted text-caption ml-1">份</span>
+                              <div>已交 {q.submission_count} 份 · 已出分 {q.graded_submissions} 份</div>
+                              <div className="muted text-caption">
+                                待批 {q.pending_submissions} 份 · 批改失败 {q.failed_submissions} 份
+                                {q.unscored_submissions > 0 && ` · 未计分 ${q.unscored_submissions} 份`}
+                              </div>
                             </td>
                             <td>
-                              {q.submission_count > 0 ? (
+                              {q.avg_accuracy_pct != null ? (
                                 <span className="tw-meter">
                                   <span className="tw-meter__track">
                                     <span
@@ -717,7 +731,7 @@ export default function Dashboard() {
                                   </span>
                                 </span>
                               ) : (
-                                <span className="muted text-caption">—</span>
+                                <span className="muted text-caption">暂无已出分答卷</span>
                               )}
                             </td>
                             <td>

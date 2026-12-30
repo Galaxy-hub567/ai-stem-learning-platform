@@ -25,13 +25,11 @@ from app.models import (
     PersonalMemory,
     PersonalVaultItem as Item,
     ProvinceProfile,
-    Question,
-    Quiz,
     User,
-    WrongQuestion,
     utc_now,
 )
 from app.services import personal_vault_service as vault
+from app.services.assessment_stats import wrong_history
 from app.services.fsrs_service import utc
 from app.services.personal_service import profile_for
 from app.services.web_research import (
@@ -193,25 +191,15 @@ def _collect_personalized_topics(
 
     # 2. Unmastered WrongQuestions (ordered by wrong_count desc, recency desc)
     if len(topics) < max_topics:
-        wrong_rows = db.exec(
-            select(WrongQuestion, Question, Quiz)
-            .join(Question, Question.id == WrongQuestion.question_id)
-            .join(Quiz, Quiz.id == Question.quiz_id)
-            .where(
-                WrongQuestion.student_id == user.id,
-                WrongQuestion.mastered.is_(False),
-            )
-            .order_by(WrongQuestion.wrong_count.desc(), WrongQuestion.last_wrong_at.desc())
-            .limit(15)
-        ).all()
-        for wq, q, quiz in wrong_rows:
+        wrong_rows = wrong_history(db, user.id, subject=norm_filter, unmastered_only=True, limit=15)
+        for wq, q, sub in wrong_rows:
             if len(topics) >= max_topics:
                 break
             kp = _clean_topic_label(q.knowledge_point)
             if not kp:
                 continue
             count_note = f"（累计错 {wq.wrong_count} 次）" if wq.wrong_count >= 2 else ""
-            _add_topic(quiz.subject, kp, f"来自你近期错题：{kp}{count_note}", "wrong_question")
+            _add_topic(sub, kp, f"来自你近期错题：{kp}{count_note}", "wrong_question")
 
     # 3. Lowest-mastery ExtractedConceptNodes (`new` before `learning`)
     if len(topics) < max_topics:

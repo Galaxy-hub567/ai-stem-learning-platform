@@ -26,6 +26,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { api, download, errorMessage } from '../api'
+import { snapshotNote, submissionSummary, type AssessmentStats } from '../assessmentStats'
 import { RadarChart, ScoreChart, type ScorePoint } from '../Charts'
 import { DashboardSkeleton, Empty, ErrorNotice, MathText, Modal, useLoad, useWorkspace } from '../ui'
 import { ResourceList } from '../ResourcePreview'
@@ -35,13 +36,12 @@ import './dashboard.css'
 import { Geometry } from './Geometry'
 import { DiagnosisReport } from './DiagnosisReport'
 
-interface Stats {
-  total_submissions: number
+interface Stats extends AssessmentStats {
   total_questions_answered: number
-  average_accuracy_pct: number
+  average_accuracy_pct: number | null
   unmastered_wrong_questions: number
   score_trend: Array<ScorePoint & { submitted_at: string }>
-  knowledge_radar: Array<{ knowledge_point: string; mastery_rate: number }>
+  knowledge_radar: Array<{ subject: string; knowledge_point: string; mastery_rate: number; total_questions: number }>
   recommended_resources: Pick<
     ResourceSummaryOut,
     | 'id'
@@ -204,8 +204,8 @@ function NoScores({ radar = false, unavailable }: { radar?: boolean; unavailable
   return (
     <div className="no-scores">
       <Icon size={34} />
-      <strong>{radar ? '暂无知识点数据' : '暂无测验记录'}</strong>
-      <p>{radar ? '完成作答后，查看各知识点的掌握情况' : '完成一次测验后，这里将展示得分变化'}</p>
+      <strong>{radar ? '暂无已评分题目' : '暂无已出分答卷'}</strong>
+      <p>{radar ? '单题评分后，这里会显示对应知识点的掌握率' : '整卷批改完成后，成绩会计入平均得分率和趋势'}</p>
     </div>
   )
 }
@@ -242,7 +242,7 @@ export default function Dashboard({ offline }: { offline: boolean }) {
   const scoreLabels =
     new Set(dates).size === dates.length
       ? dates
-      : dates.map((_, i) => '第 ' + ((data?.total_submissions ?? 0) - dates.length + i + 1) + ' 次')
+      : dates.map((_, i) => '第 ' + ((data?.score_trend.length ?? 0) - dates.length + i + 1) + ' 次')
   const unavailable = offline || !!error
   const points = data?.knowledge_radar ?? []
   const query = subject ? '?subject=' + subject : ''
@@ -403,15 +403,15 @@ export default function Dashboard({ offline }: { offline: boolean }) {
         <>
           <section className="metrics" aria-busy={loading}>
             <Metric
-              title="累计测验"
+              title="累计交卷"
               value={data?.total_submissions}
               icon={ClipboardCheck}
-              unit="次"
+              unit="份"
               tone="sky"
             />
             <Metric
               title="平均得分率"
-              value={data?.total_submissions ? data.average_accuracy_pct : undefined}
+              value={data?.average_accuracy_pct ?? undefined}
               icon={TrendingUp}
               unit="%"
               tone="green"
@@ -431,6 +431,12 @@ export default function Dashboard({ offline }: { offline: boolean }) {
               tone="red"
             />
           </section>
+          {data && (
+            <div className="muted text-caption tabular-nums">
+              <p>{submissionSummary(data)}</p>
+              {snapshotNote(data) && <p>{snapshotNote(data)}</p>}
+            </div>
+          )}
           <section className="data-grid">
             <div className="card">
               <div className="row justify-between plot-title">
@@ -455,11 +461,14 @@ export default function Dashboard({ offline }: { offline: boolean }) {
             <div className="card">
               <div className="row justify-between plot-title">
                 <h3 className="section-title">知识点掌握率</h3>
-                {points.length > 0 && <span className="muted text-caption">{points.length} 个知识点</span>}
+                {points.length > 0 && <span className="muted text-caption">已评分 {data?.graded_questions} 题 · {points.length} 个知识点</span>}
               </div>
               {points.length ? (
                 <RadarChart
-                  labels={points.map((k) => k.knowledge_point)}
+                  labels={points.map((k) => {
+                    const name = choices.find(([id]) => id === k.subject)?.[1]
+                    return (!subject && name ? name + ' · ' : '') + k.knowledge_point
+                  })}
                   values={points.map((k) => k.mastery_rate)}
                 />
               ) : (
