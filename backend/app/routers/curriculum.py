@@ -3,21 +3,21 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import get_current_user
 from app.models import (
-    Answer,
     CurriculumChapter,
     ProvinceProfile,
     Question,
     Quiz,
     Resource,
-    Submission,
     User,
     WrongQuestion,
 )
+from app.services.assessment_stats import mastery, student_results, wrong_history
 
 router = APIRouter(prefix="/api/curriculum", tags=["Curriculum & Study Cockpit"])
 
@@ -81,14 +81,19 @@ def get_curriculum_overview(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
+    subject = subject.strip().lower() if subject else None
     ch_stmt = select(CurriculumChapter).order_by(CurriculumChapter.subject, CurriculumChapter.chapter_no)
+    quiz_stmt = select(Quiz).where(Quiz.status == "published")
+    resource_stmt = select(Resource)
     if subject:
-        ch_stmt = ch_stmt.where(CurriculumChapter.subject == subject.strip().lower())
+        ch_stmt = ch_stmt.where(CurriculumChapter.subject == subject)
+        quiz_stmt = quiz_stmt.where(Quiz.subject == subject)
+        resource_stmt = resource_stmt.where(Resource.subject == subject)
     chapters = session.exec(ch_stmt).all()
 
-    quizzes = session.exec(select(Quiz).where(Quiz.status == "published")).all()
+    quizzes = session.exec(quiz_stmt).all()
     questions = session.exec(select(Question)).all()
-    resources = session.exec(select(Resource)).all()
+    resources = session.exec(resource_stmt).all()
 
     quiz_by_id = {qz.id: qz for qz in quizzes}
     questions_by_quiz: dict[int, list[Question]] = {}
@@ -96,23 +101,17 @@ def get_curriculum_overview(
         if q.quiz_id in quiz_by_id:
             questions_by_quiz.setdefault(q.quiz_id, []).append(q)
 
-    # Compute per-question student performance if student
-    ans_by_qid: dict[int, list[tuple[float, float]]] = {}
+    # Current published inventory and historical performance have separate lifetimes.
+    results = student_results(session, user, subject)
     unmastered_wrongs = 0
-    if user.role == "student":
-        sub_ids = session.exec(select(Submission.id).where(Submission.student_id == user.id)).all()
-        if sub_ids:
-            for ans in session.exec(select(Answer).where(Answer.submission_id.in_(sub_ids))).all():
-                eff = ans.teacher_override_score if ans.teacher_override_score is not None else ans.score
-                ans_by_qid.setdefault(ans.question_id, []).append((float(eff), float(ans.max_score)))
-        unmastered_wrongs = len(
-            session.exec(
-                select(WrongQuestion.id).where(
-                    WrongQuestion.student_id == user.id,
-                    WrongQuestion.mastered == False,  # noqa: E712
-                )
-            ).all()
-        )
+    if user.role == "student" and subject:
+        unmastered_wrongs = len(wrong_history(session, user.id, subject=subject, unmastered_only=True))
+    elif user.role == "student":
+        unmastered_wrongs = session.exec(
+            select(func.count(WrongQuestion.id)).where(
+                WrongQuestion.student_id == user.id, WrongQuestion.mastered.is_(False),
+            )
+        ).one()
 
     chapter_cards = []
     for ch in chapters:
@@ -151,18 +150,7 @@ def get_curriculum_overview(
                 elif r.chapter_id == ch.id and r.extracted_text:
                     handbook_resource_id = r.id
 
-        answered_count = 0
-        earned = 0.0
-        possible = 0.0
-        for qid in matched_qids:
-            recs = ans_by_qid.get(qid)
-            if recs:
-                answered_count += 1
-                last_earned, last_max = recs[-1]
-                earned += last_earned
-                possible += last_max
-
-        mastery_pct = round((earned / possible) * 100, 1) if possible > 0 else None
+        answered_count, mastery_pct = mastery(results, ch.subject, kps_low, ch.id)
 
         chapter_cards.append(
             {
@@ -192,9 +180,10 @@ def get_curriculum_overview(
         (qz for qz in quizzes if qz.province_code == user.province_code),
         quizzes[0] if quizzes else None,
     )
-    weakest_chapter = next(
-        (c for c in sorted(chapter_cards, key=lambda x: (999 if x["mastery_pct"] is None else x["mastery_pct"], -x["question_count"])) if c["question_count"] > 0),
-        None,
+    weakest_chapter = min(
+        (c for c in chapter_cards if c["mastery_pct"] is not None and c["mastery_pct"] < 80),
+        key=lambda c: (c["mastery_pct"], -c["question_count"]),
+        default=None,
     )
 
     daily_plan = [

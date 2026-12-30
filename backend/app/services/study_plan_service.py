@@ -9,9 +9,10 @@ from sqlmodel import select
 
 from app.models import (
     ExtractedConceptNode as Node, Flashcard, LearningEvent, LearningSession, LearningTurn,
-    PersonalVaultItem as Item, ProvinceProfile, Question, Quiz, StudyPlan, StudyPlanItem, WrongQuestion, utc_now,
+    PersonalVaultItem as Item, ProvinceProfile, StudyPlan, StudyPlanItem, WrongQuestion, utc_now,
 )
 from app.services import fsrs_service as fsrs
+from app.services.assessment_stats import wrong_history
 from app.services.personal_service import profile_for, user_timezone
 from app.services.personal_vault_service import deep_link, items_for, lock_user, sync_sources
 
@@ -23,11 +24,8 @@ def _facts(db, user):
     province = db.get(ProvinceProfile, p.target_province_code or user.province_code)
     topics = json.loads(province.high_freq_topics_json)
     cards = db.exec(select(Flashcard).where(Flashcard.user_id == user.id).order_by(Flashcard.due_at)).all()
-    wrongs = db.exec(select(WrongQuestion, Question, Quiz).join(
-        Question, Question.id == WrongQuestion.question_id,
-    ).join(Quiz, Quiz.id == Question.quiz_id).where(
-        WrongQuestion.student_id == user.id, WrongQuestion.mastered.is_(False),
-    ).order_by(WrongQuestion.last_wrong_at.desc())).all()
+    wrongs = wrong_history(db, user.id, unmastered_only=True)
+    wrongs.sort(key=lambda row: row[0].last_wrong_at, reverse=True)
     nodes = db.exec(select(Node).where(Node.user_id == user.id).order_by(Node.created_at.desc())).all()
     return p, province, topics, cards, wrongs, nodes
 
@@ -66,7 +64,7 @@ def _candidates(db, uid, now, province, topics, cards, wrongs, nodes, materials)
                    1 + (1 - r if r is not None else 0), evidence, f"/me/review?kind=cards&card={c.id}",
                    "复习", {"card_id": c.id, "node_slug": c.source_node_slug}, r,
                    fsrs.build_retention_sparkline(c.fsrs_stability, days) if r is not None else [])
-    for w, q, quiz in wrongs:
+    for w, q, subject in wrongs:
         recent = attempts[w.id][:10]
         mistakes = recent.count(False)
         detail = f"累计错 {w.wrong_count} 次"
@@ -74,7 +72,7 @@ def _candidates(db, uid, now, province, topics, cards, wrongs, nodes, materials)
             detail += f"，最近 {len(recent)} 次独立重做中错 {mistakes} 次"
         evidence = dict(kind="wrong", label="尚未掌握", detail=detail, wrong_count=w.wrong_count)
         score = 0.85 + min(w.wrong_count, 5) * 0.05 + (mistakes / len(recent) * 0.5 if recent else 0)
-        yield task("wrong_redo", w.id, quiz.subject, q.knowledge_point, 8, score, evidence,
+        yield task("wrong_redo", w.id, subject, q.knowledge_point, 8, score, evidence,
                    f"/me/review?kind=wrong&wrong={w.id}", "重做", {"wrong_id": w.id, "question_id": q.id})
     for n in nodes:
         if n.mastery == "mastered":
@@ -165,7 +163,7 @@ def path(db, user):
     for subject, label in SUBJECTS.items():
         for topic in topics.get(subject, []):
             ns = [n for n in nodes if n.subject == subject and _matches(topic, n.title)]
-            ws = [w for w, q, quiz in wrongs if quiz.subject == subject and _matches(topic, q.knowledge_point)]
+            ws = [w for w, q, sub in wrongs if sub == subject and _matches(topic, q.knowledge_point)]
             cs = [c for c in cards if c.subject == subject and (
                 c.source_node_slug in {n.slug for n in ns} or _matches(topic, c.front_md.splitlines()[0].strip("* "))
             )]

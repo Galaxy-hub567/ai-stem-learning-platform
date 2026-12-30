@@ -14,12 +14,10 @@ from app.models import (
     AsyncTask,
     CurriculumChapter,
     ProvinceProfile,
-    Question,
     Quiz,
     Resource,
     Textbook,
     User,
-    WrongQuestion,
 )
 from app.schemas import (
     ResourceAIGuideRequest,
@@ -31,6 +29,7 @@ from app.schemas import (
     ResourceUpdate,
 )
 from app.seed_open_directory import OPEN_RESOURCE_DIRECTORY
+from app.services.assessment_stats import wrong_history
 from app.services.file_parser import save_and_extract_upload
 from app.services.importers import fetch_url_article
 
@@ -195,19 +194,9 @@ def get_dynamic_resource_feed(
     prov_profile = session.get(ProvinceProfile, prov)
     prov_name = prov_profile.name if prov_profile else prov
 
-    weak_kps: list[str] = []
-    if user.role == "student":
-        w_rows = session.exec(
-            select(WrongQuestion, Question, Quiz)
-            .join(Question, WrongQuestion.question_id == Question.id)
-            .join(Quiz, Question.quiz_id == Quiz.id)
-            .where(WrongQuestion.student_id == user.id, WrongQuestion.mastered == False)  # noqa: E712
-        ).all()
-        for _w, q, qz in w_rows:
-            if sub and qz.subject != sub:
-                continue
-            if q.knowledge_point not in weak_kps:
-                weak_kps.append(q.knowledge_point)
+    wrongs = wrong_history(session, user.id, subject=sub, unmastered_only=True) if user.role == "student" else []
+    weak_topics = list(dict.fromkeys((s, q.knowledge_point) for _, q, s in wrongs))
+    weak_kps = list(dict.fromkeys(kp for _, kp in weak_topics))
 
     r_stmt = select(Resource).order_by(Resource.created_at.desc())
     if sub:
@@ -218,7 +207,7 @@ def get_dynamic_resource_feed(
         tags_low = (r.knowledge_tags or "").lower()
         reason = "课标同步精讲"
         score = 1
-        if any(kp.lower() in tags_low for kp in weak_kps):
+        if any(s == r.subject and kp.lower() in tags_low for s, kp in weak_topics):
             reason = "薄弱考点靶向推送"
             score = 4
         elif r.province_code == prov and prov != "ALL":
