@@ -20,6 +20,7 @@ Examples:
 import argparse
 import csv
 import json
+import os
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -34,14 +35,14 @@ if str(BACKEND_DIR) not in sys.path:
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from sqlmodel import Session
+from sqlmodel import Session, create_engine, select
 
 from app.config import settings
 from app.database import engine
 from app.llm.prompts import build_quiz_generation_prompts
-from app.llm.providers import ResolvedLLMConfig, resolve_base_url
+from app.llm.providers import ResolvedLLMConfig, mask_api_key, resolve_base_url
 from app.llm.service import generate_questions_with_llm
-from app.models import ProvinceProfile
+from app.models import ProvinceProfile, UserLLMConfig
 from init_db import seed_all
 
 
@@ -75,6 +76,47 @@ CSV_COLUMNS = [
 ]
 
 
+def _resolve_saved_local_byok() -> Optional[tuple[str, str, str, str]]:
+    """Fallback to a locally saved Orrery BYOK config (UI settings) when .env has no LLM_API_KEY."""
+    candidates = [
+        PROJECT_ROOT / "app.db",
+        PROJECT_ROOT / "OrreryData" / "orrery.db",
+        Path(os.environ.get("APPDATA") or Path.home()) / "Orrery" / "orrery.db",
+    ]
+    for db_file in candidates:
+        if not db_file.is_file():
+            continue
+        try:
+            eng = create_engine(f"sqlite:///{db_file.as_posix()}")
+            with Session(eng) as s:
+                for row in s.exec(select(UserLLMConfig)).all():
+                    key = (row.api_key or "").strip()
+                    if row.provider in {"ollama", "codex_cli"} or (key and key != "your_api_key_here"):
+                        model = row.model_name
+                        if row.provider == "deepseek" and model == "deepseek-reasoner":
+                            model = "deepseek-chat"
+                        return row.provider, row.base_url, model, key
+        except Exception:
+            continue
+    return None
+
+
+def _csv_has_manual_scores(csv_path: Path) -> bool:
+    if not csv_path.is_file():
+        return False
+    try:
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                if any(
+                    (row.get(col) or "").strip()
+                    for col in ("stem_clear_1_0", "options_valid_1_0", "answer_correct_1_0", "is_valid_1_0_U")
+                ):
+                    return True
+    except Exception:
+        return False
+    return False
+
+
 def cmd_generate(args) -> None:
     seed_all()
     provider = args.provider or settings.llm_provider
@@ -82,9 +124,21 @@ def cmd_generate(args) -> None:
     api_key = args.api_key or settings.llm_api_key
     model_name = args.model or settings.llm_model
 
-    if provider != "ollama" and (not api_key or api_key == "your_api_key_here"):
-        print("ERROR: 请先在 .env 中配置 LLM_API_KEY，或通过 --api-key 参数传入。", file=sys.stderr)
-        sys.exit(1)
+    if provider not in {"ollama", "codex_cli"} and (not api_key or api_key == "your_api_key_here"):
+        saved = _resolve_saved_local_byok()
+        if saved:
+            s_prov, s_url, s_model, s_key = saved
+            provider = args.provider or s_prov
+            base_url = resolve_base_url(provider, args.base_url or s_url)
+            model_name = args.model or s_model
+            api_key = s_key
+            print(
+                f"[eval] Using saved local Orrery BYOK config: provider={provider}, "
+                f"model={model_name}, key={mask_api_key(api_key)}"
+            )
+        else:
+            print("ERROR: 请先在 .env 中配置 LLM_API_KEY、在软件模型设置页保存密钥，或通过 --api-key 参数传入。", file=sys.stderr)
+            sys.exit(1)
 
     cfg = ResolvedLLMConfig(
         source="eval_cli",
@@ -98,8 +152,14 @@ def cmd_generate(args) -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     tag = f"{args.prompt_version}_{datetime.now().strftime('%Y%m%d_%H%M')}"
-    json_out = out_dir / f"generated_{tag}.json"
-    csv_out = out_dir / f"manual_rubric_{tag}.csv"
+    canonical_csv = Path(args.out_csv) if args.out_csv else (out_dir / f"manual_rubric_{args.prompt_version}.csv")
+    if not args.out_csv and _csv_has_manual_scores(canonical_csv):
+        csv_out = out_dir / f"manual_rubric_{tag}.csv"
+        json_out = out_dir / f"generated_{tag}.json"
+        print(f"[eval] 检测到 {canonical_csv.name} 已含人工标注，新草稿将另存为 {csv_out.name}")
+    else:
+        csv_out = canonical_csv
+        json_out = out_dir / f"generated_{args.prompt_version}.json"
 
     all_rows = []
     idx = 1
@@ -336,6 +396,7 @@ def main():
     p_gen.add_argument("--short", type=int, default=3, help="Short answers per subject (default 3 x 3 = 9)")
     p_gen.add_argument("--temperature", type=float, default=0.3)
     p_gen.add_argument("--out-dir", default=str(PROJECT_ROOT / "eval"))
+    p_gen.add_argument("--out-csv", default=None, help="Optional explicit output CSV path")
     p_gen.set_defaults(func=cmd_generate)
 
     p_sum = sub.add_parser("summarize", help="Summarize manually graded CSV and compute invalid ratio")

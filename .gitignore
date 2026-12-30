@@ -60,3 +60,7 @@ desktop/windows-native/vendor/
 desktop/windows-native/stage/
 desktop/windows-native/portable_stage/
 desktop/windows-native/payload.zip
+
+# Generated course submission archives
+submission/
+*-submission.zip
