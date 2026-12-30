@@ -5,6 +5,7 @@ import json
 from statistics import quantiles
 import threading
 from time import perf_counter
+from types import SimpleNamespace
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ from sqlalchemy import event
 from sqlmodel import Session, create_engine, select
 
 from app.database import create_db_and_tables, get_session
+from app.llm import service
 from app.llm.providers import ResolvedLLMConfig
 from app.models import ExtractedConceptNode, LearningSession, LearningTurn, ProvinceProfile, User, utc_now
 from app.routers import harness
@@ -26,6 +28,41 @@ CFG = ResolvedLLMConfig(source="user_byok", provider="openai", model_name="synth
 PLAN = {"lesson_md": "从方向开始。", "plan": {"nodes": [
     {"id": "one", "title": "方向"}, {"id": "two", "title": "合成"},
 ]}}
+
+
+@pytest.mark.parametrize("stop", ["before", "between", "close", "complete"])
+def test_provider_stream_releases_http_response(monkeypatch, stop):
+    cancel = threading.Event()
+    calls = []
+
+    class Response:
+        def __iter__(self):
+            for text in ("first", "second"):
+                yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text))])
+
+        def close(self):
+            calls.append("closed")
+
+    def start(*args):
+        calls.append("started")
+        return Response()
+
+    monkeypatch.setattr(service, "create_openai_client", lambda cfg: object())
+    monkeypatch.setattr(service, "create_chat_completion_compat", start)
+    stream = service.stream_events_with_llm(CFG, "test", "question", cancel_event=cancel)
+    if stop == "before":
+        cancel.set()
+        assert list(stream) == [] and not calls
+        return
+    assert next(stream) == ("text", "first")
+    if stop == "between":
+        cancel.set()
+        assert list(stream) == []
+    elif stop == "close":
+        stream.close()
+    else:
+        assert list(stream) == [("text", "second")]
+    assert calls == ["started", "closed"]
 
 
 @pytest.fixture

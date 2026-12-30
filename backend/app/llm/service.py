@@ -346,6 +346,8 @@ def stream_events_with_llm(
       - chatgpt_oauth (OpenAI Responses API streaming)
       - OpenAI / DeepSeek (`reasoning_content`) / Gemini / Qwen / Ollama / Custom API
     """
+    if cancel_event is not None and cancel_event.is_set():
+        return
     if cfg.provider == "chatgpt_oauth":
         yield from stream_chatgpt_oauth_events(
             user_id=cfg.user_id,
@@ -407,16 +409,24 @@ def stream_events_with_llm(
             "stream": True,
         },
     )
-    for chunk in stream:
-        if not chunk.choices:
-            continue
-        delta = chunk.choices[0].delta
-        rc = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
-        if isinstance(rc, str) and rc:
-            yield ("thinking", rc)
-        txt = getattr(delta, "content", None)
-        if isinstance(txt, str) and txt:
-            yield ("text", txt)
+    try:
+        for chunk in stream:
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            rc = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
+            if isinstance(rc, str) and rc:
+                yield ("thinking", rc)
+            txt = getattr(delta, "content", None)
+            if isinstance(txt, str) and txt:
+                yield ("text", txt)
+    finally:
+        # Closing the generator alone can leave the SDK's HTTP response open.
+        close = getattr(stream, "close", None)
+        if close is not None:
+            close()
 
 
 def generate_markdown_with_llm(
