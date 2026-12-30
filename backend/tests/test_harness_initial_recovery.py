@@ -1,6 +1,6 @@
 """A failed opening can be retried explicitly, without replaying a live lesson."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -18,8 +18,11 @@ from sqlmodel import Session, select
 from app.database import _build_engine, create_db_and_tables, engine
 from app.llm.providers import get_effective_llm_config
 from app.main import app
-from app.models import LearningEvidence, LearningSession, LearningTurn, ProvinceProfile, User, UserLLMConfig
+from app.models import (
+    LearningEvidence, LearningSession, LearningTurn, OpeningLease, ProvinceProfile, User, UserLLMConfig, utc_now,
+)
 from app.services import harness_engine, harness_runtime
+from app.services.learning_evidence import TurnStreamBus
 
 
 SESSIONS = "/api/harness/sessions"
@@ -323,8 +326,81 @@ def test_cancel_at_commit_boundary_rolls_back_atomically(learner, monkeypatch):
     assert [n["id"] for n in recovered["plan"]["nodes"]] == ["dir", "sum"]
 
 
+def test_timed_out_owner_cannot_publish_or_release_successor(learner, monkeypatch):
+    route, original = create(learner)
+    configure(learner)
+    sid = original["id"]
+    entered, replaced, finish = threading.Event(), threading.Event(), threading.Event()
+
+    def stalled(_):
+        entered.set()
+        assert replaced.wait(8)
+        return {**PLAN, "lesson_md": "过时结果"}
+
+    def takeover(_):
+        replaced.set()
+        assert finish.wait(8)
+        return PLAN
+
+    calls = model(monkeypatch, stalled, takeover)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        old = pool.submit(initial, learner, route)
+        assert entered.wait(5)
+        with Session(engine) as db:
+            lease = db.get(OpeningLease, sid)
+            old_token = lease.token
+            lease.expires_at = utc_now() - timedelta(seconds=1)
+            db.commit()
+        new = pool.submit(initial, learner, route)
+        try:
+            assert replaced.wait(5)
+            assert old.result(timeout=5) == original
+            with Session(engine) as db:
+                assert db.get(OpeningLease, sid).token != old_token
+        finally:
+            finish.set()
+        assert new.result(timeout=5)["turns"][1]["content_md"] == PLAN["lesson_md"]
+    assert len(calls) == 2
+    with Session(engine) as db:
+        assert db.get(OpeningLease, sid) is None
+
+
+def test_cancel_waiter_leaves_owner_running(learner, monkeypatch):
+    route, original = create(learner)
+    configure(learner)
+    entered, finish, stop = threading.Event(), threading.Event(), threading.Event()
+
+    def generate(_):
+        entered.set()
+        assert finish.wait(8)
+        return PLAN
+
+    def observe(env):
+        if env["type"] == "status" and env["data"]["stage"] == "waiting":
+            stop.set()
+
+    calls = model(monkeypatch, generate)
+    uid = learner.headers["X-User-Id"]
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        owner = pool.submit(initial, learner, route)
+        try:
+            assert entered.wait(5)
+            with Session(engine) as db:
+                out, _ = harness_runtime.execute_harness_turn(
+                    db, session_id=original["id"], user_id=uid, province_code="GD",
+                    cfg=get_effective_llm_config(db, uid), initial_run=True, cancel_event=stop,
+                    bus=TurnStreamBus(sink=observe),
+                )
+                assert out == original and stop.is_set() and not db.in_transaction()
+                assert db.get(OpeningLease, original["id"]) is not None
+        finally:
+            finish.set()
+        assert owner.result(timeout=5)["turns"][1]["content_md"] == PLAN["lesson_md"]
+    assert len(calls) == 1
+
+
 def test_cross_engine_concurrent_retries_commit_once_with_frozen_clock(tmp_path, monkeypatch):
-    """Two independent DB engines (bypassing in-process lock) racing with an identical clock commit exactly once."""
+    """Independent engines must share even a slow generation with an identical clock."""
     db_file = tmp_path / "mp_frozen_clock.db"
     db_url = f"sqlite:///{db_file.as_posix()}"
     e1 = _build_engine(db_url)
@@ -356,17 +432,17 @@ def test_cross_engine_concurrent_retries_commit_once_with_frozen_clock(tmp_path,
         db.commit()
         sid = ls.id
 
-    barrier = threading.Barrier(2)
-    plan_a = {**PLAN, "lesson_md": "进程A生成的首步精讲"}
-    plan_b = {**PLAN, "lesson_md": "进程B生成的首步精讲"}
-    responses = iter([plan_a, plan_b])
-    resp_lock = threading.Lock()
+    waiting = threading.Event()
+    calls = []
 
     def concurrent_stream(cfg, system, prompt, image_data_url=None, cancel_event=None):
-        with resp_lock:
-            payload = next(responses)
-        barrier.wait(timeout=5)
-        yield "text", json.dumps(payload, ensure_ascii=False)
+        calls.append(prompt)
+        assert waiting.wait(timeout=5)
+        yield "text", json.dumps(PLAN, ensure_ascii=False)
+
+    def observe(env):
+        if env["type"] == "status" and env["data"]["stage"] == "waiting":
+            waiting.set()
 
     monkeypatch.setattr(harness_engine, "stream_events_with_llm", concurrent_stream)
 
@@ -375,6 +451,7 @@ def test_cross_engine_concurrent_retries_commit_once_with_frozen_clock(tmp_path,
             cfg = get_effective_llm_config(db, uid)
             out, _ = harness_runtime.execute_harness_turn(
                 db, session_id=sid, user_id=uid, province_code="GD", cfg=cfg, initial_run=True,
+                bus=TurnStreamBus(sink=observe),
             )
             return out
 
@@ -388,16 +465,18 @@ def test_cross_engine_concurrent_retries_commit_once_with_frozen_clock(tmp_path,
         assert r1 == r2
         assert len(r1["turns"]) == 2
         assert r1["turns"][1]["mode"] == "live_llm"
-        assert r1["turns"][1]["content_md"] in {plan_a["lesson_md"], plan_b["lesson_md"]}
+        assert r1["turns"][1]["content_md"] == PLAN["lesson_md"]
+        assert waiting.is_set() and len(calls) == 1
         assert r1["current_node_id"] == "dir"
         assert [n["id"] for n in r1["plan"]["nodes"]] == ["dir", "sum"]
-        assert r1["updated_at"] != frozen_ts.replace(tzinfo=None).isoformat()
+        assert datetime.fromisoformat(r1["updated_at"]).replace(tzinfo=timezone.utc) == frozen_ts + timedelta(microseconds=1)
     finally:
         e1.dispose()
         e2.dispose()
 
 
-def test_real_multiprocess_concurrent_retries_commit_uniquely(tmp_path):
+@pytest.mark.parametrize("scenario", ["success", "cancel", "publish_failure"])
+def test_real_multiprocess_concurrent_retries_commit_uniquely(tmp_path, scenario):
     """Two separate OS Python processes racing to retry the same failed opening commit exactly once."""
     db_file = tmp_path / "real_mp.db"
     db_url = f"sqlite:///{db_file.as_posix()}"
@@ -405,7 +484,7 @@ def test_real_multiprocess_concurrent_retries_commit_uniquely(tmp_path):
     create_db_and_tables(eng)
 
     uid = "mp_proc_" + uuid4().hex
-    barrier = threading.Barrier(2)
+    waiting = threading.Event()
     req_counter = {"count": 0}
     counter_lock = threading.Lock()
 
@@ -413,16 +492,23 @@ def test_real_multiprocess_concurrent_retries_commit_uniquely(tmp_path):
         def log_message(self, format, *args):
             return
 
+        def do_GET(self):
+            assert self.path == "/waiting"
+            waiting.set()
+            self.send_response(204)
+            self.end_headers()
+
         def do_POST(self):
             length = int(self.headers.get("Content-Length") or 0)
             _ = self.rfile.read(length)
             with counter_lock:
                 req_counter["count"] += 1
                 idx = req_counter["count"]
-            try:
-                barrier.wait(timeout=8)
-            except threading.BrokenBarrierError:
-                pass
+            # Hold the model until the other process observes the live lease.
+            # Sequential calls cannot give a false pass.
+            if not waiting.wait(timeout=10):
+                self.send_error(500)
+                return
             payload = {**PLAN, "lesson_md": f"独立进程#{idx}生成的首步讲解"}
             chunk = {
                 "id": f"chatcmpl-{idx}",
@@ -467,27 +553,43 @@ def test_real_multiprocess_concurrent_retries_commit_uniquely(tmp_path):
             sid = ls.id
 
         worker_code = (
-            "import json, sys\n"
+            "import json, sys, threading, urllib.request\n"
+            "from app.services.learning_evidence import TurnStreamBus\n"
             "from sqlmodel import Session\n"
             "from app.database import engine\n"
             "from app.llm.providers import get_effective_llm_config\n"
-            "from app.services.harness_runtime import execute_harness_turn\n"
+            "from app.services import harness_runtime\n"
             "sid, uid = int(sys.argv[1]), sys.argv[2]\n"
-            "with Session(engine) as db:\n"
-            "    cfg = get_effective_llm_config(db, uid)\n"
-            "    out, _ = execute_harness_turn(db, session_id=sid, user_id=uid, province_code='GD', cfg=cfg, initial_run=True)\n"
+            "stop = threading.Event()\n"
+            "def observe(env):\n"
+            "    if env['type'] == 'status' and env['data']['stage'] == 'waiting':\n"
+            "        urllib.request.urlopen(sys.argv[3], timeout=5).close()\n"
+            "    if env['type'] == 'delta' and '#1' in env['data']['delta']:\n"
+            "        if sys.argv[4] == 'cancel': stop.set()\n"
+            "        if sys.argv[4] == 'publish_failure': harness_runtime.persist_citations = fail_publish\n"
+            "def fail_publish(*args):\n"
+            "    raise RuntimeError('simulated publish failure')\n"
+            "try:\n"
+            "    with Session(engine) as db:\n"
+            "        cfg = get_effective_llm_config(db, uid)\n"
+            "        out, _ = harness_runtime.execute_harness_turn(db, session_id=sid, user_id=uid, province_code='GD', cfg=cfg, "
+            "initial_run=True, cancel_event=stop, bus=TurnStreamBus(sink=observe))\n"
+            "except RuntimeError as exc:\n"
+            "    if str(exc) != 'simulated publish failure': raise\n"
+            "    out = {'failure': str(exc)}\n"
             "print(json.dumps(out, ensure_ascii=False))\n"
         )
         backend_dir = str(Path(__file__).resolve().parents[1])
         # A parent launched with -X utf8 does not pass that flag to children on Windows.
         env = {**os.environ, "PYTHONPATH": backend_dir, "DATABASE_URL": db_url, "LLM_API_KEY": "",
-               "PYTHONIOENCODING": "utf-8"}
+               "PYTHONIOENCODING": "utf-8", "NO_PROXY": "127.0.0.1,localhost"}
+        args = [sys.executable, "-c", worker_code, str(sid), uid, f"http://127.0.0.1:{port}/waiting", scenario]
         p1 = subprocess.Popen(
-            [sys.executable, "-c", worker_code, str(sid), uid],
+            args,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", env=env,
         )
         p2 = subprocess.Popen(
-            [sys.executable, "-c", worker_code, str(sid), uid],
+            args,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", env=env,
         )
         out1, err1 = p1.communicate(timeout=20)
@@ -497,7 +599,18 @@ def test_real_multiprocess_concurrent_retries_commit_uniquely(tmp_path):
 
         r1 = json.loads(out1)
         r2 = json.loads(out2)
-        assert r1 == r2
+        assert waiting.is_set()
+        assert req_counter["count"] == (1 if scenario == "success" else 2)
+        if scenario != "success":
+            if not r1.get("current_node_id"):
+                r1, r2 = r2, r1
+            if scenario == "cancel":
+                failed(r2, "llm_error")
+            else:
+                assert r2 == {"failure": "simulated publish failure"}
+            assert "#2" in r1["turns"][1]["content_md"]
+        else:
+            assert r1 == r2
         assert len(r1["turns"]) == 2
         assert r1["turns"][0]["role"] == "user" and r1["turns"][0]["content_md"] == TOPIC
         assert r1["turns"][1]["role"] == "assistant" and r1["turns"][1]["mode"] == "live_llm"
@@ -508,6 +621,7 @@ def test_real_multiprocess_concurrent_retries_commit_uniquely(tmp_path):
             db_turns = db.exec(select(LearningTurn).where(LearningTurn.session_id == sid)).all()
             assert len(db_turns) == 2
             assert db.exec(select(LearningSession.id).where(LearningSession.user_id == uid)).all() == [sid]
+            assert db.get(OpeningLease, sid) is None
     finally:
         server.shutdown()
         server.server_close()

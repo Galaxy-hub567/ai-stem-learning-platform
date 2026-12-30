@@ -342,6 +342,16 @@ class LearningSession(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class OpeningLease(SQLModel, table=True):
+    """One short-lived generation claim per lesson, independent of learner progress."""
+    __tablename__ = "opening_leases"
+
+    session_id: int = Field(primary_key=True, foreign_key="learning_sessions.id", ondelete="CASCADE")
+    version: datetime
+    token: str = Field(max_length=32)
+    expires_at: datetime
+
+
 class LearningTurn(SQLModel, table=True):
     """One turn inside a LearningSession, carrying prose and optional structured interactive widget."""
     __tablename__ = "learning_turns"

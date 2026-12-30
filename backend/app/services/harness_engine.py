@@ -281,6 +281,10 @@ def _llm_json_with_raw(
                         if extractor.field_finished and not announced_card:
                             announced_card = True
                             on_event("status", {"stage": "card", "label": "正文输出完毕 · 正在装配交互卡片与路线图…"})
+                    # A disconnect while delivering this chunk must not start
+                    # another (potentially blocking) read from the provider.
+                    if cancel_event is not None and cancel_event.is_set():
+                        return None, "", None
             finally:
                 if cancel_event is not None and cancel_event.is_set() and hasattr(stream, "close"):
                     stream.close()
@@ -303,12 +307,15 @@ def _llm_json_with_raw(
     return None, (raw or "").strip(), None
 
 
-def _stream_demo_text(text: str, on_event: Optional[Callable[[str, dict], None]]) -> None:
+def _stream_demo_text(text: str, on_event: Optional[Callable[[str, dict], None]],
+                      cancel_event: Optional[threading.Event] = None) -> None:
     if not on_event or not text:
         return
     on_event("status", {"stage": "writing", "label": "正在生成引导讲解内容…"})
     step = 10
     for i in range(0, len(text), step):
+        if cancel_event is not None and cancel_event.is_set():
+            return
         on_event("delta", {"delta": text[i : i + step]})
         time.sleep(0.012)
 
@@ -422,21 +429,21 @@ def generate_direct_agent_reply(
                 "你好！我是 **Orrery** 学习与交互可视化助手。"
                 "你直接问我问题、粘贴题目截图，或者让我画一张交互示意图/地图/动态仿真都可以——问什么我答什么。"
             )
-            _stream_demo_text(reply, on_event)
+            _stream_demo_text(reply, on_event, cancel_event)
             return reply, "demo_engine", None
         if allow_offline_fallback:
             reply = (
                 f"已收到你的问题：**「{clean_msg[:120]}」**（{prov_name} · {sub_cn}）。\n\n"
                 "当前处于离线测试模式；若需实时深度推导与交互画板绘图，请在「模型设置」中连接你的 ChatGPT 订阅或 API 模型。"
             )
-            _stream_demo_text(reply, on_event)
+            _stream_demo_text(reply, on_event, cancel_event)
             return reply, "offline_fallback", None
         honest = (
             "### 尚未连接大模型\n\n"
             "当前未配置可用模型，我不会用预设话术假装回答你的问题。"
             "请先点击「模型设置」接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再发送。"
         )
-        _stream_demo_text(honest, on_event)
+        _stream_demo_text(honest, on_event, cancel_event)
         return honest, "unconfigured", None
 
     model_identity = f"{cfg.provider} / {cfg.model_name}"
@@ -507,6 +514,8 @@ def generate_direct_agent_reply(
                             on_event("delta", {"delta": prose_delta})
                         if art_status:
                             on_event("status", {"stage": "artifact", "label": art_status})
+                    if cancel_event is not None and cancel_event.is_set():
+                        return "", "llm_error", None
             finally:
                 if cancel_event is not None and cancel_event.is_set() and hasattr(stream_iter, "close"):
                     stream_iter.close()
@@ -646,7 +655,7 @@ def generate_prober_opening(
             "当前未配置可用模型，系统不会用固定模板假装生成摸底诊断题。"
             "请先点击「模型设置」接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再开始。"
         )
-        _stream_demo_text(honest, on_event)
+        _stream_demo_text(honest, on_event, cancel_event)
         return honest, None, "unconfigured"
 
     sub_cn = SUB_CN.get(subject, "高中数理化")
@@ -694,11 +703,11 @@ def generate_prober_opening(
     if not allow_offline_fallback:
         reason = err or "模型返回的结构化诊断题不完整，请重试或切换其他模型。"
         err_md = f"### 摸底诊断题生成失败\n\n{reason}\n\n请检查「模型设置」中的模型状态后重试。"
-        _stream_demo_text(err_md, on_event)
+        _stream_demo_text(err_md, on_event, cancel_event)
         return err_md, None, "llm_error"
 
     intro, widget = _default_probe_for(topic, subject, prov_name)
-    _stream_demo_text(intro, on_event)
+    _stream_demo_text(intro, on_event, cancel_event)
     return intro, widget, "demo_engine"
 
 
@@ -749,7 +758,7 @@ def generate_plan_and_first_lesson(
             "当前未配置可用模型，系统不会用预设模板假装规划学习路线。"
             "请先点击「模型设置」接入 **ChatGPT 订阅** 或 **DeepSeek / OpenAI / Gemini API** 后再试。"
         )
-        _stream_demo_text(honest, on_event)
+        _stream_demo_text(honest, on_event, cancel_event)
         return {"nodes": [], "edges": []}, honest, None, None, "unconfigured"
 
     sub_cn = SUB_CN.get(subject, "高中数理化")
@@ -827,7 +836,7 @@ def generate_plan_and_first_lesson(
     if not allow_offline_fallback:
         reason = err or "模型未能生成完整的学习路线与首步讲解，请重试或切换其他模型。"
         err_md = f"### 学习路线生成失败\n\n{reason}\n\n系统已拒绝回退到固定预设课程，请检查「模型设置」中的模型状态后重试。"
-        _stream_demo_text(err_md, on_event)
+        _stream_demo_text(err_md, on_event, cancel_event)
         return {"nodes": [], "edges": []}, err_md, None, None, "llm_error"
 
     # Structured local engine fallback (ONLY when allow_offline_fallback=True)
@@ -848,7 +857,7 @@ def generate_plan_and_first_lesson(
         "committed_answer": "最容易忽略定义域/初始状态/受力突变边界（如进入磁场边界、摩擦力突变、平衡体系恒温恒容前提），必须先界定阶段再列方程。",
     }
     demo_brief = {"title": f"{topic} · 交互过程仿真", "brief": topic} if _should_auto_demo(topic, subject) else None
-    _stream_demo_text(lesson_md, on_event)
+    _stream_demo_text(lesson_md, on_event, cancel_event)
     return plan, lesson_md, widget, demo_brief, "demo_engine"
 
 
@@ -913,13 +922,13 @@ def generate_teacher_next_step(
                 f"好的，已将 **「{cur_title}」** 标记为 **已跳过**（暂不计入已掌握，后续可随时回看并通过迁移检验）。\n\n"
                 f"我们现在进入下一节点：**「{nxt_title}」**。你可以直接提出具体疑问，或让我为你拆解本节核心思路。"
             )
-            _stream_demo_text(reply_md, on_event)
+            _stream_demo_text(reply_md, on_event, cancel_event)
             return reply_md, None, None, True, "offline_fallback"
         honest_md = (
             f"已将 **「{cur_title}」** 标记为 **已跳过**，并为你切换到 **「{nxt_title}」**。\n\n"
             "当前尚未连接大模型，连接模型后即可实时精讲下一节点内容。"
         )
-        _stream_demo_text(honest_md, on_event)
+        _stream_demo_text(honest_md, on_event, cancel_event)
         return honest_md, None, None, True, "unconfigured"
 
     if not has_structured_answer and not wants_structured_plan_or_quiz(learner_input):
@@ -981,7 +990,8 @@ def generate_teacher_next_step(
         usr_p += "\n参考教材：" + source_excerpt[:1800]
     sys_p, usr_p = _ground_personal(sys_p, usr_p, personal_context)
     parsed, raw_text, err = _llm_json_with_raw(
-        cfg, sys_prompt=sys_p, user_prompt=usr_p, image_data_url=image_data_url, on_event=on_event
+        cfg, sys_prompt=sys_p, user_prompt=usr_p, image_data_url=image_data_url, on_event=on_event,
+        cancel_event=cancel_event,
     )
 
     if cfg.source != "unconfigured":
@@ -1087,12 +1097,6 @@ def run_extraction_pipeline(
       2) Auditor: matches against user's existing nodes (deduplicating / linking equivalences).
       3) Merger: deterministically upserts `ExtractedConceptNode` & `ExtractedConceptEdge`.
     """
-    existing_nodes = db.exec(
-        select(ExtractedConceptNode).where(ExtractedConceptNode.user_id == user_id)
-    ).all()
-    existing_by_slug = {n.slug: n for n in existing_nodes}
-    existing_by_title = {n.title.strip().lower(): n for n in existing_nodes}
-
     skill_spec = skill_registry.get("knowledge-chain-extractor")
     skill_rules = skill_spec.instructions if skill_spec else ""
     sys_p = (
@@ -1142,6 +1146,11 @@ def run_extraction_pipeline(
             raw_edges.append({"from": raw_nodes[i]["slug"], "to": raw_nodes[i + 1]["slug"]})
 
     # Stage 2 & 3: Auditor (dedupe/link by title or slug) + Deterministic Merger
+    existing_nodes = db.exec(
+        select(ExtractedConceptNode).where(ExtractedConceptNode.user_id == user_id)
+    ).all()
+    existing_by_slug = {n.slug: n for n in existing_nodes}
+    existing_by_title = {n.title.strip().lower(): n for n in existing_nodes}
     slug_map: dict[str, str] = {}
     added_nodes = 0
     for item in raw_nodes:
