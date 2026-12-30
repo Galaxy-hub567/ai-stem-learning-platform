@@ -202,6 +202,7 @@ export async function runSuite(test) {
     writeFileSync(join(temp, '.e2e'), '')
     const baseline = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
     console.log('Baseline', baseline)
+    console.log('START local model and port checks')
     await listen(model, 18528)
     for (const port of [18527, 15527]) {
       const probe = createServer()
@@ -211,10 +212,12 @@ export async function runSuite(test) {
     process.chdir(frontend)
     process.env.CI = 'true' // A closed stdin must not stop Vite preview or skip the cleanup below.
     for (const key of Object.keys(process.env)) if (key.startsWith('VITE_')) delete process.env[key]
+    console.log('START frontend build')
     const vite = await import('../../frontend/node_modules/vite/dist/node/index.js')
     const config = { root: frontend, envFile: false, logLevel: 'error', build: { outDir: join(temp, 'dist') } }
     await vite.build(config)
     const proxy = { target: apiUrl, changeOrigin: true }
+    console.log('START preview and isolated API')
     web = await vite.preview({ ...config, plugins: [splitFaults(state)], preview: {
       host: '127.0.0.1', port: 15527, strictPort: true, open: false,
       proxy: { '/api': proxy, '/downloads/': { target: apiUrl } },
@@ -222,7 +225,9 @@ export async function runSuite(test) {
     await startApi(false)
     db = new DatabaseSync(join(temp, 'acceptance.sqlite'), { readOnly: true })
     const rows = (sql, ...values) => db.prepare(sql).all(...values)
+    console.log('START background worker')
     await startWorker()
+    console.log('START Chromium')
     browser = await openChrome(chrome, temp, env)
     await test({ state, rows, browser, startApi, startWorker, stopWorker: () => stop(worker), dist: config.build.outDir })
   } finally {

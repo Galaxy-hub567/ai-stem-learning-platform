@@ -469,6 +469,12 @@ async function welcomeDesign({ browser }) {
   return { width: 390, themePersisted: true, interactiveSubjects: 3, registrationOpened: true }
 }
 
+// A tool may call process.exit(0) during startup. Never report an incomplete run as green.
+function incompleteRun(code) {
+  console.error('INCOMPLETE', JSON.stringify({ passed, failed, code }))
+  if (code === 0) process.exitCode = 1
+}
+process.once('exit', incompleteRun)
 await runSuite(async fixture => {
   await check('welcomeOff', () => welcome(fixture, false))
   await check('welcomeDesign', () => welcomeDesign(fixture))
@@ -492,3 +498,5 @@ await runSuite(async fixture => {
   await check('welcomeOn', () => welcome(fixture, true))
 })
 console.log('Summary', JSON.stringify({ passed, failed }))
+process.off('exit', incompleteRun)
+if (passed !== 21 || failed !== 0) process.exitCode = 1
