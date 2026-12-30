@@ -331,7 +331,8 @@ function Session(props: SessionProps) {
 
   useEffect(() => {
     if (welcome) {
-      document.title = 'Orrery · 高中数理化学习助手'
+      const site = document.querySelector<HTMLMetaElement>('meta[name="orrery-site"]')?.content
+      document.title = site ? `${site} · Orrery` : 'Orrery · 高中数理化学习助手'
       window.scrollTo(0, 0)
     }
   }, [welcome, pathname])

@@ -115,7 +115,12 @@
 .edition-guide { margin-top: clamp(55px,6vw,94px); border-top: 1px solid var(--line); padding: 40px 0 72px; }
 .edition-guide h3 { font-size: 19px; font-weight: 500; }
 .edition-guide p { max-width: 26em; margin-top: 10px; color: var(--muted); }
-.edition-footer { padding: 24px 0; border-top: 1px solid var(--line); }
+.edition-footer { padding: 24px 0; border-top: 1px solid var(--line); flex-wrap: wrap; gap: 12px; }
+.edition-filing { color: var(--muted); font-size: 13px; min-height: 32px; text-underline-offset: 4px; }
+.edition-filing:is(:hover, :focus-visible) { color: var(--ink); text-decoration: underline; }
+@media (max-width: 680px) {
+  .edition-filing { flex-basis: 100%; order: 1; justify-content: center; }
+}
 .edition-footer span { font-size: 20px; font-weight: 550; letter-spacing: -.055em; gap: 7px; }
 .edition-footer button { font-size: 13px; gap: 7px; color: var(--muted); }
 [data-theme='night-lamp'] .edition-nav { background: var(--bg); border-color: var(--line); }

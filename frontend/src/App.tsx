@@ -500,7 +500,10 @@ export default function App({
 
   // Sync page title & close transient menus on navigation
   useEffect(() => {
-    document.title = needsLogin && !isSharePage ? 'Orrery · 高中数理化学习助手' : `${pageTitle} · Orrery`
+    const site = document.querySelector<HTMLMetaElement>('meta[name="orrery-site"]')?.content
+    document.title = needsLogin && !isSharePage
+      ? (site ? `${site} · Orrery` : 'Orrery · 高中数理化学习助手')
+      : `${pageTitle} · Orrery`
     // Each retained study page restores its own reading position.
     if (!studyPaths.has(pathname.replace(/\/+$/, ''))) window.scrollTo(0, 0)
     setTeacherMobileNav(false)

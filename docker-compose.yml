@@ -97,6 +97,9 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      args:
+        ICP_NUMBER: ${ICP_NUMBER:-}
+        FILING_SITE_NAME: ${FILING_SITE_NAME:-}
     restart: unless-stopped
     healthcheck:
       test:

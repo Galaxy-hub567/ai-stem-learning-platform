@@ -112,6 +112,14 @@ async function sample(browser, build, run, width, height, theme) {
     await page.call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observe + ')(' + JSON.stringify(theme) + ')' })
     await navigate(page, '/')
     await page.text('开始使用')
+    const filing = await page.js(`(() => {
+      const number = document.querySelector('meta[name="orrery-icp"]')?.content
+      const a = document.querySelector('.edition-footer .edition-filing')
+      const r = a?.getBoundingClientRect()
+      return number ? a?.textContent === number && a.href === 'https://beian.miit.gov.cn/'
+        && r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth : !a
+    })()`)
+    assert.equal(filing, true, 'filing number, official link and footer layout')
     const m = await page.js('(' + measure + ')()')
     await page.call('DOM.enable')
     await page.call('CSS.enable')

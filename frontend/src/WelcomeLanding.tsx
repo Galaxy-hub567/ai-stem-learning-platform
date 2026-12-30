@@ -274,6 +274,8 @@ export default function WelcomeLanding({
   const activeRemoteUrl = getActiveBaseUrl()
   const isCloudProd = serverHealth?.mode === 'production' || serverHealth?.database === 'postgresql'
   const isRemoteOrCloud = Boolean(isCloudProd || activeRemoteUrl)
+  const icpNumber = typeof document !== 'undefined' && document.querySelector<HTMLMetaElement>('meta[name="orrery-icp"]')?.content
+  const siteName = icpNumber && document.querySelector<HTMLMetaElement>('meta[name="orrery-site"]')?.content
 
   function openRegister() {
     feedback.click()
@@ -485,7 +487,12 @@ export default function WelcomeLanding({
           </div>
         </section>
         <footer className="edition-footer">
-          <span><BrandMark size={20} />Orrery</span>
+          <span><BrandMark size={20} />{siteName || 'Orrery'}</span>
+          {icpNumber && (
+            <a className="edition-filing" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
+              {icpNumber}
+            </a>
+          )}
           <button type="button" onClick={onOpenServerSettings}>
             {isRemoteOrCloud ? <Cloud size={15} /> : <HardDrive size={15} />}
             {isRemoteOrCloud ? '班级云端' : '本机离线版'} <ArrowUpRight size={14} />
