@@ -87,10 +87,11 @@ export function submissionTopic(data: ReviewSubmission, ids: ReturnType<typeof r
   ].filter(Boolean).join('\n')
 }
 
-export function wrongBookTopic(item: Question & { answer: string }, redo: string) {
+export function wrongBookTopic(item: Question & { answer: string; original_answer?: string | null }, redo: string) {
   return [
     '请带我复盘这道错题，找出容易出错的地方，再一步步推导。',
     ...questionLines(item),
+    item.original_answer != null && `上次错答：${item.original_answer || '未作答'}`,
     redo.trim() && `我这次重做的答案：${redo}`,
     item.answer && `参考答案：${item.answer}`,
     item.explanation && `题目解析：${item.explanation}`,

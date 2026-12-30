@@ -15,7 +15,7 @@ from app.database import _build_engine, get_session
 from app.models import (
     Answer, AsyncTask, CurriculumChapter, ProvinceProfile, Question, Quiz, Submission, User, WrongQuestion,
 )
-from app.routers import quizzes, submissions
+from app.routers import quizzes, submissions, wrong_questions
 from app.services import quiz_version
 
 TEACHER = {"X-User-Id": "teacher"}
@@ -38,6 +38,7 @@ def quiz_api(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(quizzes.router)
     app.include_router(submissions.router)
+    app.include_router(wrong_questions.router)
     app.dependency_overrides[get_session] = sessions
     try:
         SQLModel.metadata.create_all(engine)
@@ -220,6 +221,77 @@ def test_subject_and_chapter_are_frozen_at_submit_with_fallback_for_legacy_rows(
         sub.quiz_subject = sub.quiz_chapter_id = None
         db.commit()
     check_history("physics")
+
+
+def test_wrong_book_uses_same_revision_as_stats_redo_and_practice(quiz_api, monkeypatch):
+    import json
+
+    from app import worker_handlers
+    from app.services.assessment_stats import student_results
+    from app.services.stats_report import build_student_stats
+
+    client, engine = quiz_api
+    client.put(MCQ, headers=TEACHER, json={"knowledge_point": "加法"}).raise_for_status()
+    body = payload(open_quiz(client)["quiz_version"])
+    body["answers"][0]["student_answer"] = "C"
+    client.post(SUBMIT, headers=STUDENT, json=body).raise_for_status()
+    client.put(MCQ, headers=TEACHER, json={
+        "stem": "另一道题", "answer": "B", "knowledge_point": "速度",
+        "options": ["新甲", "新乙", "新丙", "新丁"],
+    }).raise_for_status()
+    client.put(QUIZ, headers=TEACHER, json={"subject": "physics"}).raise_for_status()
+
+    def book(headers=STUDENT, query=""):
+        return client.get("/api/wrong-questions/my" + query, headers=headers).raise_for_status().json()["items"]
+
+    assert not book(OTHER) and not book(query="?subject=physics")
+    item, = book(query="?subject=math&knowledge_point=加法&mastered=false")
+    assert (item["stem"], item["answer"], item["original_answer"]) == ("1 + 1 = ?", "A", "C")
+    assert item["options"] == ["2", "3", "4", "5"]
+    url = f"/api/wrong-questions/{item['wrong_id']}/attempts"
+    redo = {"selected_answer": "A", "is_correct": False, "client_request_id": "redo1",
+            "source_answer_id": item["source_answer_id"]}
+    assert client.post(url, headers=OTHER, json=redo).status_code == 404
+    receipt = client.post(url, headers=STUDENT, json=redo).raise_for_status().json()
+    assert receipt["is_correct"]
+    job = client.post("/api/wrong-questions/remediate", headers=STUDENT, json={
+        "wrong_question_ids": [item["wrong_id"], item["wrong_id"]],
+    }).raise_for_status().json()
+
+    with Session(engine) as db:
+        student = db.get(User, "student")
+        sample, = student_results(db, student, "math")
+        assert (sample.chapter_id, sample.knowledge_point, sample.score) == (42, "加法", 0)
+        assert not student_results(db, student, "physics")
+        assert build_student_stats(db, student)["knowledge_radar"][0]["knowledge_point"] == "加法"
+
+        class PromptCaptured(Exception):
+            pass
+
+        def capture(cfg, system, prompt, **kwargs):
+            assert "高中数学" in system and "加法" in prompt and "1 + 1 = ?" in prompt
+            assert "原选项" in prompt and "新乙" not in prompt and "另一道题" not in prompt
+            raise PromptCaptured
+
+        monkeypatch.setattr(worker_handlers, "get_effective_llm_config", lambda *args: None)
+        monkeypatch.setattr(worker_handlers, "generate_questions_with_llm", capture)
+        task = db.get(AsyncTask, job["task_id"])
+        queued = json.loads(task.payload_json)
+        assert queued["wrong_question_ids"] == [item["wrong_id"]]
+        with pytest.raises(PromptCaptured):
+            worker_handlers._handle_remediate_wrong(db, task, queued)
+
+    # A later mistake on the edited question must invalidate stale tabs, but not prior receipts.
+    body.update(attempt_id="second", quiz_version=open_quiz(client)["quiz_version"])
+    client.post(SUBMIT, headers=STUDENT, json=body).raise_for_status()
+    latest, = book()
+    assert latest["subject"] == "physics" and latest["answer"] == "B"
+    assert latest["source_answer_id"] != item["source_answer_id"]
+    assert client.post(url, headers=STUDENT, json=redo).json()["event_id"] == receipt["event_id"]
+    assert client.post(url, headers=STUDENT, json={**redo, "client_request_id": "stale"}).status_code == 409
+    assert book()[0]["wrong_count"] == latest["wrong_count"]
+    with Session(engine) as db, pytest.raises(ValueError, match="排队期间"):
+        worker_handlers._handle_remediate_wrong(db, db.get(AsyncTask, job["task_id"]), queued)
 
 
 @pytest.mark.parametrize("edit_first", [True, False], ids=["edit-first", "submit-first"])

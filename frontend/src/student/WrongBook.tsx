@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isAxiosError } from 'axios'
 import { useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -45,6 +46,8 @@ import { wrongBookTopic } from './learnQuestion'
 
 type Entry = Pick<Question, 'stem' | 'options' | 'q_type' | 'difficulty' | 'knowledge_point'> & {
   wrong_id: number
+  source_answer_id?: number | null
+  original_answer?: string | null
   question_id: number
   wrong_count: number
   subject: string
@@ -214,8 +217,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       return
     }
     try {
-      // The wrong book has no historical answer ID. Pass exactly the displayed
-      // question and this attempt in memory, never as URL or browser history text.
+      // Keep both the original answer and the current redo out of the URL.
       study.wrongReview = {
         id: item.wrong_id, subject: item.subject,
         topic: wrongBookTopic(item, item.q_type === 'mcq' ? redo.pick : redo.note),
@@ -255,6 +257,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
   const lastIndexRef = useRef(0)
   const remSeqRef = useRef(0)
   const attemptStartedAtRef = useRef<Map<number, number>>(new Map())
+  const answerSources = useRef(new Map<number, number | null>())
   const handledDeepLinkRef = useRef<number | null>(null)
   const autoClearedDeepLinkRef = useRef<number | null>(null)
 
@@ -306,6 +309,24 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
 
   useEffect(() => {
     setReconciledById({})
+    const changed = new Set<number>()
+    for (const item of data?.items ?? []) {
+      const id = item.wrong_id
+      const source = item.source_answer_id ?? null
+      if (answerSources.current.has(id) && answerSources.current.get(id) !== source) {
+        changed.add(id)
+        attemptStartedAtRef.current.delete(id)
+      }
+      answerSources.current.set(id, source)
+    }
+    if (changed.size) {
+      setRedoById(prev => {
+        const next = { ...prev }
+        for (const id of changed) delete next[id]
+        return next
+      })
+      setSelected(prev => prev.filter(id => !changed.has(id)))
+    }
   }, [data])
 
   const items = useMemo(
@@ -461,8 +482,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
       if (rem.pending) return
       const entry = items.find(item => item.wrong_id === wrongId)
       if (!entry) return
-      // The assignment worker uses the first question's subject for the whole quiz.
-      if (selected.length && batchSubject !== entry.subject) {
+      if (selected.length && !selected.includes(wrongId) && batchSubject !== entry.subject) {
         notify('一份巩固卷只能选同一学科。请先生成或清空已选题目。', 'error')
         return
       }
@@ -499,6 +519,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
         ? Math.max(1, Math.min(3600, Math.round((Date.now() - startedAt) / 1000)))
         : 1
       const payload: WrongAttemptRequest = {
+        source_answer_id: item.source_answer_id,
         selected_answer: current.pick,
         is_correct: isCorrect,
         elapsed_seconds: elapsedSeconds,
@@ -517,6 +538,7 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
           `/api/wrong-questions/${item.wrong_id}/attempts`,
           payload,
         )
+        if (answerSources.current.get(item.wrong_id) !== (item.source_answer_id ?? null)) return
         updateRedo(item.wrong_id, {
           submitting: false,
           attemptResult: res,
@@ -536,7 +558,17 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
           reload()
         }
       } catch (e) {
-        updateRedo(item.wrong_id, { submitting: false })
+        if (answerSources.current.get(item.wrong_id) !== (item.source_answer_id ?? null)) return
+        if (isAxiosError(e) && e.response?.status === 409) {
+          setRedoById(prev => {
+            const next = { ...prev }
+            delete next[item.wrong_id]
+            return next
+          })
+          reload()
+        } else {
+          updateRedo(item.wrong_id, { submitting: false })
+        }
         notify(errorMessage(e), 'error')
       }
     },
@@ -1397,6 +1429,11 @@ export default function WrongBook({ embedded = false }: { embedded?: boolean }) 
                         transition={SPRING_MORPH}
                         className="wrong-folio__reveal"
                       >
+                        {activeItem.original_answer != null && (
+                          <div className="text-caption break-words">
+                            上次错答 · <MathText text={activeItem.original_answer || '未作答'} />
+                          </div>
+                        )}
                         <Explanation
                           answer={activeItem.answer}
                           explanation={activeItem.explanation}

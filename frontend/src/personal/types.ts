@@ -260,6 +260,7 @@ export interface StudyPlanPathOut {
 }
 
 export interface WrongAttemptRequest {
+  source_answer_id?: number | null
   selected_answer: string
   is_correct: boolean
   elapsed_seconds?: number

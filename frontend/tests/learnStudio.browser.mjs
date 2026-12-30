@@ -24,6 +24,7 @@ const lesson = id => ({
   plan: { nodes: [], edges: [] }, turns: [], extracted_at: null,
 })
 const posts = [], streams = []
+let staleAttempt
 let create = 'fail', failStream = true
 async function mock(req, res) {
   const path = req.url.split('?')[0]
@@ -67,8 +68,14 @@ async function mock(req, res) {
     answers: [{ ...item, answer_id: 1, question_id: 8, stem: '不是这题' }, item,
       { ...item, answer_id: 9, stem: '长'.repeat(2200) }],
   })
+  if (path === '/wrong-questions/15/attempts') {
+    staleAttempt = JSON.parse(body)
+    return json({ detail: '错答已更新，请重新核对。' }, 409)
+  }
   if (path === '/wrong-questions/my') return json({ total: 1, recommended_resources: [], items: [{
     ...item, answer: 'A', subject: 'math', wrong_id: 15, difficulty: 1, wrong_count: 2,
+    stem: staleAttempt ? '更新后的题干末尾' : item.stem,
+    original_answer: staleAttempt ? 'D' : 'B', source_answer_id: staleAttempt ? 9 : 8,
     last_wrong_at: '2026-12-01T00:00:00Z', mastered: false,
   }] })
   return json([])
@@ -175,9 +182,19 @@ async function check(page) {
   await page.text('模拟故障')
   assert.equal(posts[5].topic, '精简后的问题')
   await go('/me/review?kind=wrong')
+  await page.click('丙', '.wrong-folio__redo button', true)
+  await page.click('核对答案')
+  await page.text('更新后的题干末尾')
+  assert.equal(staleAttempt.source_answer_id, 8)
+  assert.equal(staleAttempt.selected_answer, 'C')
+  assert.equal(await page.js('[...document.querySelectorAll("button")].find(b=>b.innerText.includes("核对答案"))?.disabled'), true)
+  await page.click('直接看解析')
+  await page.text('上次错答')
   await page.click('带着这道错题追问')
   await page.text('模拟故障')
   assert.match(posts[6].topic, /题干末尾[\s\S]*末尾选项/)
+  assert.match(posts[6].topic, /上次错答：D/)
+  assert.doesNotMatch(posts[6].topic, /我这次重做的答案/)
   assert.equal(await page.js('location.search'), '?review_wrong=15')
   await go('/learn')
   await page.text('已恢复未发送的问题')

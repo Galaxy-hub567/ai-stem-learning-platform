@@ -29,9 +29,9 @@ from app.models import (
     Resource,
     Submission,
     User,
-    WrongQuestion,
     utc_now,
 )
+from app.services.assessment_stats import wrong_entries
 from app.services.grading import (
     compute_submission_status, question_at_submission, recalculate_submission_total, record_wrong_or_master,
 )
@@ -379,17 +379,19 @@ def _handle_remediate_wrong(session: Session, task: AsyncTask, payload: dict) ->
     province_code = payload.get("province_code", "ALL").upper()
     material_excerpt = ""
 
+    by_id = {r.wrong.id: r for r in wrong_entries(session, task.user_id, wrong_ids=wrong_ids)}
+    sources = payload.get("source_answer_ids")
     for wid in wrong_ids:
-        wq = session.get(WrongQuestion, wid)
-        if not wq or wq.student_id != task.user_id:
+        row = by_id.get(wid)
+        if sources is not None and (not row or sources.get(str(wid)) != (row.answer.id if row.answer else None)):
+            raise ValueError("排队期间错题记录有变，请重新选择错题生成巩固卷")
+        if not row:
             continue
-        q = session.get(Question, wq.question_id)
-        if not q:
-            continue
-        qz = session.get(Quiz, q.quiz_id)
-        if not subject and qz:
-            subject = qz.subject
-        if qz and qz.resource_id and not material_excerpt:
+        wq, q, qz = row.wrong, row.question, row.quiz
+        if subject and subject != row.subject:
+            raise ValueError("请选择同一学科的错题生成巩固卷")
+        subject = row.subject
+        if qz.subject == subject and qz.resource_id and not material_excerpt:
             res_row = session.get(Resource, qz.resource_id)
             if res_row and res_row.extracted_text:
                 material_excerpt = res_row.extracted_text[:2500]
@@ -397,6 +399,7 @@ def _handle_remediate_wrong(session: Session, task: AsyncTask, payload: dict) ->
             {
                 "wrong_id": wq.id,
                 "stem": q.stem,
+                "options": json.loads(q.options_json or "[]"),
                 "answer": q.answer,
                 "knowledge_point": q.knowledge_point,
                 "difficulty": q.difficulty,

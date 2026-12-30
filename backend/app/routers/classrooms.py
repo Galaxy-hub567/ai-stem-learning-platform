@@ -22,14 +22,13 @@ from app.models import (
     LearningSession,
     LearningTurn,
     ProvinceProfile,
-    Question,
     Quiz,
     SharedArtifact,
     Submission,
     User,
-    WrongQuestion,
 )
 from app.schemas import ClassroomCreateRequest, ClassroomJoinRequest, ClassroomOut
+from app.services.assessment_stats import classroom_mistakes
 
 router = APIRouter(prefix="/api/classrooms", tags=["Classrooms & Cohort Management"])
 
@@ -194,28 +193,22 @@ def get_classroom_detail(
         select(User.id, User.username, User.display_name, User.province_code, User.grade)
         .where(User.id.in_(visible_ids))
     )}
-    wrong_query = (
-        select(WrongQuestion.student_id, Question.knowledge_point, Quiz.subject, func.count())
-        .select_from(WrongQuestion)
-        .join(Question, WrongQuestion.question_id == Question.id)
-        .join(Quiz, Question.quiz_id == Quiz.id)
-        .where(WrongQuestion.student_id.in_(ids), WrongQuestion.mastered == False)  # noqa: E712
-        .group_by(WrongQuestion.student_id, Question.knowledge_point, Quiz.subject)
-    )
     scores_query = (
         select(Submission.student_id, func.count(), _graded_average())
         .where(Submission.student_id.in_(visible_ids))
         .group_by(Submission.student_id)
     )
     if cls.subject and cls.subject != "all":
-        wrong_query = wrong_query.where(Quiz.subject == cls.subject)
         scores_query = scores_query.outerjoin(Quiz, Quiz.id == Submission.quiz_id).where(
             _submission_subject() == cls.subject
         )
     wrong_counts: dict[str, int] = defaultdict(int)
-    for sid, kp, subject, count in session.exec(wrong_query):
-        kp_wrong_counts[(kp, subject)] += 1
-        wrong_counts[sid] += count
+    seen_topics = set()
+    for sid, _, kp, subject in classroom_mistakes(session, ids, cls.subject, pending_only=True):
+        if (sid, kp, subject) not in seen_topics:
+            kp_wrong_counts[(kp, subject)] += 1
+            seen_topics.add((sid, kp, subject))
+        wrong_counts[sid] += 1
     scores = {sid: (count, avg) for sid, count, avg in session.exec(scores_query)}
     for m in members:
         stu = students.get(m.student_id)
@@ -396,25 +389,16 @@ def get_classroom_heatmap(
     stu_transfer_pass: dict[tuple[str, str], int] = defaultdict(int)
 
     if student_ids:
-        wrong_query = (
-            select(WrongQuestion.student_id, WrongQuestion.mastered, Question.knowledge_point, Quiz.subject)
-            .select_from(WrongQuestion)
-            .join(Question, WrongQuestion.question_id == Question.id)
-            .join(Quiz, Question.quiz_id == Quiz.id)
-            .where(WrongQuestion.student_id.in_(student_ids))
-        )
-        if cls.subject and cls.subject != "all":
-            wrong_query = wrong_query.where(Quiz.subject == cls.subject)
-        for w in session.exec(wrong_query):
-            kp = (w.knowledge_point or "").strip()
+        for sid, mastered, topic, subject in classroom_mistakes(session, student_ids, cls.subject):
+            kp = (topic or "").strip()
             if not kp:
                 continue
-            concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": w.subject or cls.subject or "physics"})
+            concept_meta.setdefault(kp, {"key": kp, "label": kp, "subject": subject or cls.subject or "physics"})
             visible_labels.add(kp)
-            if not w.mastered:
-                stu_wrong_map[(w.student_id, kp)] += 1
-            elif (w.student_id, kp) not in stu_mastery_map:
-                stu_mastery_map[(w.student_id, kp)] = "mastered"
+            if not mastered:
+                stu_wrong_map[(sid, kp)] += 1
+            elif (sid, kp) not in stu_mastery_map:
+                stu_mastery_map[(sid, kp)] = "mastered"
 
         junk_tokens = (
             "离线测试模式",

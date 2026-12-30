@@ -141,9 +141,12 @@ def build_remediation_prompts(
 
     wrong_desc_lines = []
     for idx, item in enumerate(wrong_items, 1):
+        choices = "  ".join(f"{chr(65 + i)}. {text}" for i, text in enumerate(item.get("options") or []))
+        options_line = f"   原选项：{choices}\n" if choices else ""
         wrong_desc_lines.append(
             f"{idx}. 知识点：{item['knowledge_point']}（原难度 Level {item['difficulty']}）\n"
             f"   原题干：{item['stem']}\n"
+            f"{options_line}"
             f"   标准答案：{item['answer']}；学生曾错答：{item.get('student_answer') or '未记录'}"
         )
     wrong_block = "\n".join(wrong_desc_lines)

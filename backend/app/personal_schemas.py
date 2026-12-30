@@ -251,6 +251,7 @@ class StudyPlanPathOut(BaseModel):
 
 
 class WrongAttemptRequest(BaseModel):
+    source_answer_id: int | None = Field(None, gt=0)
     selected_answer: str = Field(min_length=1, max_length=4000)
     is_correct: bool
     elapsed_seconds: int | None = Field(None, ge=0, le=86400)

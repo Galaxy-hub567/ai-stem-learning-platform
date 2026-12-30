@@ -103,52 +103,105 @@ def mastery(
     return len(latest), round(earned / possible * 100, 1)
 
 
-def wrong_history(
-    session: Session, student_id: str, *, subject: str | None = None,
-    unmastered_only: bool = False, limit: int | None = None,
-) -> list[tuple[WrongQuestion, Question, str]]:
-    """Resolve each book entry to the student's latest graded mistake.
+@dataclass(frozen=True)
+class WrongEntry:
+    wrong: WrongQuestion
+    question: Question
+    subject: str
+    quiz: Quiz
+    answer: Answer | None
 
-    WrongQuestion is keyed by question, not answer. Adaptive practice can
-    create a book entry without a submission, so keep a current-question fallback.
-    """
+
+def _latest_mistakes(student_ids: list[str], wrong_ids: list[int] | None = None):
+    """Keep different students' versions of the same question separate."""
     mistakes = (
         select(
             Answer.id.label("answer_id"),
             Answer.question_id,
+            Submission.student_id,
             func.row_number().over(
-                partition_by=Answer.question_id,
+                partition_by=(Submission.student_id, Answer.question_id),
                 order_by=(Submission.submitted_at.desc(), Submission.id.desc(), Answer.id.desc()),
             ).label("position"),
         )
         .join(Submission, Submission.id == Answer.submission_id)
         .where(
-            Submission.student_id == student_id,
+            Submission.student_id.in_(student_ids),
             or_(
                 Answer.teacher_override_score < Answer.max_score * 0.6,
                 and_(Answer.teacher_override_score.is_(None), Answer.is_correct.is_(False)),
             ),
         )
-        .subquery()
     )
-    stmt = (
-        select(WrongQuestion, Question, Answer, historical_subject())
+    if wrong_ids is not None:
+        ids = select(WrongQuestion.question_id).where(
+            WrongQuestion.student_id.in_(student_ids), WrongQuestion.id.in_(wrong_ids)
+        )
+        mistakes = mistakes.where(Answer.question_id.in_(ids))
+    return mistakes.subquery()
+
+
+def _with_history(stmt, student_ids: list[str], wrong_ids: list[int] | None = None):
+    mistakes = _latest_mistakes(student_ids, wrong_ids)
+    return (
+        stmt
         .select_from(WrongQuestion)
         .join(Question, Question.id == WrongQuestion.question_id)
         .join(Quiz, Quiz.id == Question.quiz_id)
-        .outerjoin(mistakes, and_(mistakes.c.question_id == Question.id, mistakes.c.position == 1))
+        .outerjoin(mistakes, and_(mistakes.c.student_id == WrongQuestion.student_id,
+                                  mistakes.c.question_id == Question.id, mistakes.c.position == 1))
         .outerjoin(Answer, Answer.id == mistakes.c.answer_id)
         .outerjoin(Submission, Submission.id == Answer.submission_id)
-        .where(WrongQuestion.student_id == student_id)
-        .order_by(WrongQuestion.wrong_count.desc(), WrongQuestion.last_wrong_at.desc(), WrongQuestion.id)
+        .where(WrongQuestion.student_id.in_(student_ids))
     )
+
+
+def classroom_mistakes(session: Session, student_ids: list[str], subject: str | None, *, pending_only=False):
+    """One query for the cohort. Never retrieve student answer text for a class summary."""
+    stmt = _with_history(select(
+        WrongQuestion.student_id, WrongQuestion.mastered, Question.knowledge_point,
+        Answer.question_snapshot_json, historical_subject(),
+    ), student_ids)
+    if subject and subject != "all":
+        stmt = stmt.where(historical_subject() == subject)
+    if pending_only:
+        stmt = stmt.where(WrongQuestion.mastered.is_(False))
+    for sid, mastered, kp, snapshot, sub in session.exec(stmt.execution_options(yield_per=500)):
+        yield sid, mastered, Question.model_validate_json(snapshot).knowledge_point if snapshot else kp, sub
+
+
+def wrong_entries(
+    session: Session, student_id: str, *, subject: str | None = None,
+    mastered: bool | None = None, limit: int | None = None,
+    wrong_ids: list[int] | None = None, pending_first: bool = False,
+) -> list[WrongEntry]:
+    """Adaptive practice without a recorded submission falls back to the current question."""
+    stmt = (
+        _with_history(select(WrongQuestion, Question, Answer, historical_subject(), Quiz), [student_id], wrong_ids)
+        .options(load_only(Quiz.title, Quiz.province_code, Quiz.subject, Quiz.resource_id),
+                 load_only(Answer.question_snapshot_json, Answer.student_answer, Answer.submission_id))
+    )
+    if wrong_ids is not None:
+        stmt = stmt.where(WrongQuestion.id.in_(wrong_ids))
+    if pending_first:
+        stmt = stmt.order_by(WrongQuestion.mastered)
+    stmt = stmt.order_by(WrongQuestion.wrong_count.desc(), WrongQuestion.last_wrong_at.desc(), WrongQuestion.id)
     if subject:
         stmt = stmt.where(historical_subject() == subject)
-    if unmastered_only:
-        stmt = stmt.where(WrongQuestion.mastered.is_(False))
+    if mastered is not None:
+        stmt = stmt.where(WrongQuestion.mastered == mastered)
     if limit is not None:
         stmt = stmt.limit(limit)
     return [
-        (wrong, question_at_submission(answer, current) if answer else current, sub)
-        for wrong, current, answer, sub in session.exec(stmt)
+        WrongEntry(wrong, question_at_submission(answer, current) if answer else current, sub, quiz, answer)
+        for wrong, current, answer, sub, quiz in session.exec(stmt)
     ]
+
+
+def wrong_history(
+    session: Session, student_id: str, *, subject: str | None = None,
+    unmastered_only: bool = False, limit: int | None = None,
+) -> list[tuple[WrongQuestion, Question, str]]:
+    return [(row.wrong, row.question, row.subject) for row in wrong_entries(
+        session, student_id, subject=subject, mastered=False if unmastered_only else None, limit=limit,
+    )]

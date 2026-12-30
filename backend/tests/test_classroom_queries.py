@@ -21,7 +21,7 @@ from sqlalchemy import event
 from sqlmodel import SQLModel, Session, create_engine
 
 from app.models import (
-    Classroom, ClassroomAssignment, ClassroomMember, LearningEvidence, LearningSession,
+    Answer, Classroom, ClassroomAssignment, ClassroomMember, LearningEvidence, LearningSession,
     LearningTurn, Question, Quiz, SharedArtifact,
     Submission, User, WrongQuestion,
 )
@@ -135,6 +135,28 @@ def test_repeated_tasks_do_not_issue_per_artifact_queries(db):
     assert len(statements) <= 8 and len(tasks) == 30
     assert all(t["forked_students"] == (10 if t["id"] == 1 else 0) for t in tasks)
     assert all(t["ever_forked_students"] == 10 for t in tasks if t["share_slug"] == "lab-1")
+
+
+def test_class_mistakes_keep_separate_student_revisions_in_one_batch(db):
+    _seed(db, 2)
+    for i, topic in enumerate(("极限", "切线"), 1):
+        submission = Submission(quiz_id=1, student_id=f"s{i}", quiz_subject="math", max_score=5)
+        db.add(submission)
+        db.flush()
+        original = Question(id=1, quiz_id=1, stem="原题", answer="A", knowledge_point=topic)
+        db.add(Answer(submission_id=submission.id, question_id=1, is_correct=False,
+                      question_snapshot_json=original.model_dump_json()))
+    db.get(Quiz, 1).subject = "physics"
+    db.commit()
+    teacher = db.get(User, "t")
+    with count_sql(db) as statements:
+        detail = get_classroom_detail(1, teacher, db)
+        heatmap = get_classroom_heatmap(1, teacher, db)
+    assert len(statements) <= 14
+    assert {row["knowledge_point"]: row["student_wrong_count"] for row in detail["class_weak_points"]} == {
+        "极限": 1, "切线": 1,
+    }
+    assert {row["key"] for row in heatmap["concepts"] if row["total_wrongs"]} == {"极限", "切线"}
 
 
 def test_snapshot_subject_and_legacy_fallback_across_class_scopes(db):

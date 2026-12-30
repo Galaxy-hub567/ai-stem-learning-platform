@@ -7,7 +7,8 @@ from sqlmodel import Session, select
 
 from app.database import get_session
 from app.deps import require_student
-from app.models import AsyncTask, LearningEvent, Question, Quiz, User, WrongQuestion, utc_now
+from app.models import AsyncTask, LearningEvent, User, WrongQuestion, utc_now
+from app.services.assessment_stats import wrong_entries
 from app.personal_schemas import WrongAttemptRequest, WrongAttemptOut
 from app.services.personal_service import memory_out, propose
 from app.services.personal_vault_service import lock_user
@@ -33,26 +34,18 @@ def list_my_wrong_questions(
     student: User = Depends(require_student),
     session: Session = Depends(get_session),
 ):
-    stmt = (
-        select(WrongQuestion, Question, Quiz)
-        .join(Question, WrongQuestion.question_id == Question.id)
-        .join(Quiz, Question.quiz_id == Quiz.id)
-        .where(WrongQuestion.student_id == student.id)
-        .order_by(WrongQuestion.mastered.asc(), WrongQuestion.wrong_count.desc(), WrongQuestion.last_wrong_at.desc())
+    subject = subject.strip().lower() if subject else None
+    rows = wrong_entries(
+        session, student.id, subject=subject, mastered=mastered, pending_first=True,
     )
-    if subject:
-        stmt = stmt.where(Quiz.subject == subject.strip().lower())
-    if mastered is not None:
-        stmt = stmt.where(WrongQuestion.mastered == mastered)
-
-    rows = session.exec(stmt).all()
-    if knowledge_point and knowledge_point.strip():
-        kw = knowledge_point.strip().lower()
-        rows = [(w, q, qz) for (w, q, qz) in rows if kw in q.knowledge_point.lower()]
+    kw = (knowledge_point or "").strip().lower()
 
     items = []
     weak_kps: list[str] = []
-    for w, q, qz in rows:
+    for row in rows:
+        w, q, qz = row.wrong, row.question, row.quiz
+        if kw and kw not in q.knowledge_point.lower():
+            continue
         if not w.mastered and q.knowledge_point not in weak_kps:
             weak_kps.append(q.knowledge_point)
         items.append(
@@ -61,7 +54,9 @@ def list_my_wrong_questions(
                 "question_id": q.id,
                 "quiz_id": qz.id,
                 "quiz_title": qz.title,
-                "subject": qz.subject,
+                "subject": row.subject,
+                "source_answer_id": row.answer.id if row.answer else None,
+                "original_answer": row.answer.student_answer if row.answer else None,
                 "province_code": qz.province_code,
                 "q_type": q.q_type,
                 "stem": q.stem,
@@ -115,17 +110,18 @@ def remediate_wrong_questions(
     student: User = Depends(require_student),
     session: Session = Depends(get_session),
 ):
-    valid_ids = []
-    for wid in body.wrong_question_ids:
-        wq = session.get(WrongQuestion, wid)
-        if wq and wq.student_id == student.id:
-            valid_ids.append(wid)
+    rows = wrong_entries(session, student.id, wrong_ids=body.wrong_question_ids)
+    sources = {str(row.wrong.id): row.answer.id if row.answer else None for row in rows}
+    valid_ids = [wid for wid in dict.fromkeys(body.wrong_question_ids) if str(wid) in sources]
     if not valid_ids:
         raise HTTPException(status_code=400, detail="未找到属于当前学生的有效错题 ID")
+    if len({row.subject for row in rows}) > 1:
+        raise HTTPException(status_code=400, detail="请选择同一学科的错题生成巩固卷")
 
     task_id = uuid.uuid4().hex
     payload = {
         "wrong_question_ids": valid_ids,
+        "source_answer_ids": sources,
         "province_code": (body.province_code or student.province_code).upper(),
     }
     session.add(
@@ -150,14 +146,11 @@ def attempt(wrong_id: int, body: WrongAttemptRequest, student: User = Depends(re
             session: Session = Depends(get_session)):
     uid = student.id
     lock_user(session, uid)
-    row = session.exec(select(WrongQuestion, Question, Quiz).join(
-        Question, Question.id == WrongQuestion.question_id,
-    ).join(Quiz, Quiz.id == Question.quiz_id).where(
-        WrongQuestion.id == wrong_id, WrongQuestion.student_id == uid,
-    )).first()
-    if not row:
+    rows = wrong_entries(session, uid, wrong_ids=[wrong_id])
+    if not rows:
         raise HTTPException(404, "错题记录不存在")
-    wrong, q, quiz = row
+    row = rows[0]
+    wrong, q = row.wrong, row.question
     if not body.selected_answer.strip() and not body.revealed_before_submit:
         raise HTTPException(422, "请先提交答案")
     source_key = f"{wrong_id}:{body.client_request_id or uuid.uuid4().hex}"
@@ -168,6 +161,10 @@ def attempt(wrong_id: int, body: WrongAttemptRequest, student: User = Depends(re
     event = session.exec(stmt.where(LearningEvent.source_key == source_key)).first()
     candidate = None
     if not event:
+        if "source_answer_id" in body.model_fields_set and body.source_answer_id != (
+            row.answer.id if row.answer else None
+        ):
+            raise HTTPException(409, "这道题有了新的错答记录，已暂停本次计分。请重新核对题目。")
         verified = q.q_type == "mcq" and bool(q.answer.strip())
         mark = body.is_correct
         if verified:
@@ -176,7 +173,7 @@ def attempt(wrong_id: int, body: WrongAttemptRequest, student: User = Depends(re
             mark = normalize(body.selected_answer) == normalize(q.answer)
         event = LearningEvent(
             user_id=uid, event_type="wrong_attempt", source_type="wrong_redo", source_key=source_key,
-            subject=quiz.subject, concept_key=q.knowledge_point, wrong_id=wrong_id, question_id=q.id,
+            subject=row.subject, concept_key=q.knowledge_point, wrong_id=wrong_id, question_id=q.id,
             is_correct=None if body.revealed_before_submit else mark, duration_seconds=body.elapsed_seconds,
             verification_kind="revealed" if body.revealed_before_submit else ("objective" if verified else "self_report"),
             payload_json=body.model_dump_json(),
@@ -187,7 +184,7 @@ def attempt(wrong_id: int, body: WrongAttemptRequest, student: User = Depends(re
             wrong.wrong_count += 1
             wrong.last_wrong_at = utc_now()
             candidate = propose(
-                session, uid, key=f"wrong:{quiz.subject}:{q.knowledge_point}", subject=quiz.subject,
+                session, uid, key=f"wrong:{row.subject}:{q.knowledge_point}", subject=row.subject,
                 concept=q.knowledge_point, kind="misconception",
                 content=f"重做「{q.knowledge_point}」时再次出错。下次先检查题设条件，再独立作答。",
                 refs=[dict(kind="wrong", id=str(wrong_id), label=q.knowledge_point),
