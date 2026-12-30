@@ -31,6 +31,7 @@ import {
   useWorkspace,
 } from '../ui'
 import type { ClassroomOut } from '../types'
+import { assignmentLabel, assignmentSource, previewState } from './assignment'
 import {
   CLASSROOM_API,
   buildLearnFocusUrl,
@@ -41,8 +42,8 @@ import {
   subjectFolioLabel,
   subjectName,
   type ClassroomDetail,
-  type HeatmapAssignment,
   type HeatmapPayload,
+  type StudentAssignment,
   type StudentSessionSummary,
   type StudentSubmissionSummary,
 } from './types'
@@ -94,7 +95,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
   const [joinError, setJoinError] = useState('')
   const [leaving, setLeaving] = useState(false)
   const [unopenedOnly, setUnopenedOnly] = useState(false)
-  const [openingSlug, setOpeningSlug] = useState('')
+  const [openingId, setOpeningId] = useState<number | null>(null)
 
   const list = useLoad(
     async () => (await api.get<ClassroomOut[]>(CLASSROOM_API)).data,
@@ -116,7 +117,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
     async () =>
       selected
         ? (
-            await api.get<HeatmapPayload>(
+            await api.get<HeatmapPayload<StudentAssignment>>(
               `${CLASSROOM_API}/${selected.id}/heatmap`,
             )
           ).data
@@ -215,37 +216,24 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
     }
   }
 
-  // Map assignment share_slug -> student's most recent forked session (100% real data)
-  const forkedSessionBySlug = useMemo(() => {
-    const map = new Map<string, StudentSessionSummary>()
-    const sessions = myActivity.data?.sessions ?? []
-    for (const s of sessions) {
-      const slug = s.plan?.share_source?.slug
-      if (slug && !map.has(slug)) {
-        map.set(slug, s)
-      }
-    }
-    return map
-  }, [myActivity.data?.sessions])
-
-  async function openAssignment(a: HeatmapAssignment) {
-    if (openingSlug) return
-    const existing = forkedSessionBySlug.get(a.share_slug)
-    if (existing) {
-      navigate(`/learn/${existing.id}`)
+  async function openAssignment(a: StudentAssignment) {
+    if (openingId !== null) return
+    if (a.my_progress) {
+      navigate(`/learn/${a.my_progress.session_id}`)
       return
     }
-    setOpeningSlug(a.share_slug)
+    setOpeningId(a.id)
     try {
       const { data } = await api.post<{ session_id: number }>(
         `/api/shares/${a.share_slug}/fork`,
+        assignmentSource(a),
       )
       notify(`已开启「${plainMathLabel(a.title)}」，进入讲堂实操…`)
       navigate(`/learn/${data.session_id}`)
     } catch (err) {
       notify(errorMessage(err), 'error')
     } finally {
-      setOpeningSlug('')
+      setOpeningId(null)
     }
   }
 
@@ -354,13 +342,15 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
   const recentRecords = useMemo<TimelineRecord[]>(() => {
     if (!room) return []
     const records: TimelineRecord[] = []
-    const assignmentSlugs = new Set(assignments.map((a) => a.share_slug))
+    const labs = new Map<number, StudentAssignment>()
+    for (const a of assignments) {
+      if (a.my_progress) labs.set(a.my_progress.session_id, a)
+    }
     const filterBySubject = room.subject && room.subject !== 'all'
 
     for (const s of myActivity.data?.sessions ?? []) {
-      const forkSlug = s.plan?.share_source?.slug
-      const isClassLab = Boolean(forkSlug && assignmentSlugs.has(forkSlug))
-      if (!isClassLab && filterBySubject && s.subject !== room.subject) {
+      const lab = labs.get(s.id)
+      if (!lab && filterBySubject && s.subject !== room.subject) {
         continue
       }
       const ts = s.updated_at || s.created_at
@@ -368,11 +358,11 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
         id: `session-${s.id}`,
         timestamp: ts,
         sortKey: parseIsoMs(ts),
-        kind: isClassLab ? 'lab' : 'session',
-        tag: isClassLab ? '班级实验' : '学习记录',
+        kind: lab ? 'lab' : 'session',
+        tag: lab ? '班级实验' : '学习记录',
         title: s.title,
         subject: s.subject,
-        meta: sessionPhaseLabel(s),
+        meta: lab ? assignmentLabel(lab) : sessionPhaseLabel(s),
         href: `/learn/${s.id}`,
       })
     }
@@ -647,7 +637,7 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
               {assignments.length > 0 && (
                 <span className="text-caption text-[var(--muted)] orrery-tabular">
                   <button className="link mr-3" aria-pressed={unopenedOnly} onClick={()=>setUnopenedOnly(v=>!v)}>
-                    {unopenedOnly ? '查看全部' : '只看未加入'}
+                    {unopenedOnly ? '查看全部' : '只看未打开'}
                   </button>
                   共 {assignments.length} 项
                 </span>
@@ -662,13 +652,12 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
               </div>
             ) : (
               <div className="folio-tasks">
-                {unopenedOnly && assignments.every(a=>forkedSessionBySlug.has(a.share_slug)) &&
-                  <p className="folio-status bg-[var(--bg)] px-3">全部实验都已加入学习记录。<button onClick={()=>setUnopenedOnly(false)}>查看全部</button></p>}
-                {assignments.filter(a=>!unopenedOnly || !forkedSessionBySlug.has(a.share_slug)).map((a) => {
+                {unopenedOnly && assignments.every(a => a.my_progress) &&
+                  <p className="folio-status bg-[var(--bg)] px-3">所有任务都已打开。<button onClick={() => setUnopenedOnly(false)}>查看全部</button></p>}
+                {assignments.filter(a => !unopenedOnly || !a.my_progress).map((a) => {
                   const subjTone = subjectBadgeTone(a.subject)
-                  const existingSession = forkedSessionBySlug.get(a.share_slug)
-                  const isOpening = openingSlug === a.share_slug
-                  const publishedLabel = formatShortDate(a.created_at)
+                  const isOpening = openingId === a.id
+                  const publishedLabel = formatDateTime(a.created_at)
 
                   return (
                     <article
@@ -694,14 +683,12 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                                 教研认证
                               </span>
                             )}
-                            {existingSession && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--emerald-soft)] px-2 py-0.5 text-caption font-medium text-[var(--emerald)]">
-                                已加入学习记录
-                              </span>
-                            )}
+                            <span className="text-caption font-medium text-[var(--ink-2)]">
+                              {assignmentLabel(a)}
+                            </span>
                             {publishedLabel && (
                               <span className="text-caption text-[var(--muted)] orrery-tabular">
-                                {publishedLabel} 发布
+                                任务 #{a.id} · {publishedLabel} 发布
                               </span>
                             )}
                           </div>
@@ -728,16 +715,16 @@ export default function StudentClassroom({ embedded = false }: { embedded?: bool
                             variant="primary"
                             size="sm"
                             loading={isOpening}
-                            disabled={Boolean(openingSlug) && !isOpening}
+                            disabled={openingId !== null && !isOpening}
                             iconRight={<ArrowUpRight size={14} />}
                             onClick={() => void openAssignment(a)}
                           >
-                            {isOpening ? '正在打开…' : existingSession ? '继续实验' : '打开实验'}
+                            {isOpening ? '正在打开…' : a.my_progress ? '继续实验' : '打开实验'}
                           </TactileButton>
                           <button
                             type="button"
                             className="link px-1.5 py-1 text-caption text-[var(--muted)] hover:text-[var(--ink)]"
-                            onClick={() => navigate(`/share/${a.share_slug}`)}
+                            onClick={() => navigate(a.share_url, { state: previewState(a) })}
                           >
                             <ExternalLink size={12} />
                             独立预览

@@ -185,7 +185,7 @@ def test_classroom_private_rows_and_anonymous_totals():
         assert task.status_code == 201
         fork = client.post(
             f"/api/shares/{created_slug}/fork", headers=_headers("student_b"),
-            json={"title_override": private_title},
+            json={"title_override": private_title, "assignment_id": task.json()["id"]},
         )
         assert fork.status_code == 201
         forked_sid = fork.json()["session_id"]
@@ -210,9 +210,17 @@ def test_classroom_private_rows_and_anonymous_totals():
                 if suffix:
                     assert view["summary"] == cohort["summary"]
                     assert view["summary"]["student_count"] == 2
-                    assert view["assignments"] == cohort["assignments"]
-                    assert view["assignments"][0]["id"] == task.json()["id"]
-                    assert view["assignments"][0]["forked_students"] == 1
+                    assert len(view["assignments"]) == len(cohort["assignments"]) == 1
+                    assigned = view["assignments"][0]
+                    assert assigned["id"] == task.json()["id"]
+                    full_task = cohort["assignments"][0]
+                    assert full_task["forked_students"] == 1 and "my_progress" not in full_task
+                    assert "forked_students" not in assigned
+                    assert assigned["ever_forked"] is (sid == "student_b")
+                    if sid == "student_b":
+                        assert assigned["my_progress"]["session_id"] == forked_sid
+                    else:
+                        assert assigned["my_progress"] is None and "session_id" not in response.text
                     assert [cell["concept_key"] for cell in view["matrix"][0]["cells"]] == [
                         item["key"] for item in view["concepts"]
                     ]

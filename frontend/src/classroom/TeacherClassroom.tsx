@@ -48,7 +48,7 @@ import {
   SUBJECT_SELECT_OPTIONS,
   buildGalleryComboboxOptions,
   buildProvinceComboboxOptions,
-  formatShortDate,
+  formatDateTime,
   heatmapCellTone,
   pct,
   sanitizeClassCopy,
@@ -96,7 +96,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
   const [assignSlug, setAssignSlug] = useState('')
   const [assignNote, setAssignNote] = useState('')
   const [busy, setBusy] = useState(false)
-  const [forkingSlug, setForkingSlug] = useState('')
+  const [forkingId, setForkingId] = useState<number | null>(null)
   const [copiedCode, setCopiedCode] = useState('')
   const [error, setError] = useState('')
   const [selectedCell, setSelectedCell] = useState<SelectedCellEvidence | null>(
@@ -326,8 +326,8 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
   }
 
   async function forkAssignment(a: HeatmapAssignment) {
-    if (forkingSlug) return
-    setForkingSlug(a.share_slug)
+    if (forkingId !== null) return
+    setForkingId(a.id)
     try {
       const { data } = await api.post<{ session_id: number }>(
         `/api/shares/${a.share_slug}/fork`,
@@ -337,7 +337,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
     } catch (err) {
       notify(errorMessage(err), 'error')
     } finally {
-      setForkingSlug('')
+      setForkingId(null)
     }
   }
 
@@ -1222,7 +1222,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                         </h3>
                       </div>
                       <p className="mt-1 text-caption text-[var(--muted)]">
-                        实时追踪全班实操复刻覆盖率；学生点击「打开实验」后自动计入实操进度。
+                        打开实验仅表示已创建本次课堂。作答、提交观察和迁移通过按课堂记录分别统计，打开不代表完成作业。
                       </p>
                     </div>
                     <TactileButton
@@ -1241,7 +1241,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                   ) : (
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                       {mapData.assignments.map((a) => {
-                        const pctDone =
+                        const pctOpened =
                           a.total_students > 0
                             ? Math.min(
                                 100,
@@ -1277,7 +1277,7 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                     </span>
                                   )}
                                   <span className="text-caption text-[var(--muted)] orrery-tabular">
-                                    {formatShortDate(a.created_at)}
+                                    任务 #{a.id} · {formatDateTime(a.created_at)}
                                   </span>
                                 </div>
 
@@ -1308,21 +1308,29 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
 
                             <div className="space-y-2 border-t border-[var(--line)] pt-2.5">
                               <div className="flex items-center justify-between text-caption text-[var(--muted)] orrery-tabular">
-                                <span>班级复刻实操进度</span>
+                                <span>本次已打开</span>
                                 <span>
                                   {a.forked_students} / {a.total_students} 人（
-                                  {pctDone}%）
+                                  {pctOpened}%）
                                 </span>
                               </div>
                               <div className="h-1.5 overflow-hidden rounded-full bg-[var(--line)]">
                                 <div
                                   className="h-full rounded-full transition-all"
                                   style={{
-                                    width: `${pctDone}%`,
-                                    background: 'var(--emerald)',
+                                    width: `${pctOpened}%`,
+                                    background: 'var(--indigo)',
                                   }}
                                 />
                               </div>
+                              <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption text-[var(--ink-2)] orrery-tabular">
+                                <span>有作答或观察 {a.interacted_students} 人</span>
+                                <span>已提交观察 {a.observed_students} 人</span>
+                                <span>迁移通过 {a.transfer_passed_students} 人</span>
+                              </div>
+                              <p className="m-0 text-caption text-[var(--muted)]">
+                                全班曾复刻此实验 {a.ever_forked_students} 人（含本次）
+                              </p>
                               <div className="flex gap-2 pt-1">
                                 <TactileButton
                                   variant="outline"
@@ -1339,15 +1347,15 @@ export default function TeacherClassroom({ embedded = false }: { embedded?: bool
                                   variant="primary"
                                   size="xs"
                                   className="flex-1 justify-center"
-                                  loading={forkingSlug === a.share_slug}
+                                  loading={forkingId === a.id}
                                   disabled={
-                                    Boolean(forkingSlug) &&
-                                    forkingSlug !== a.share_slug
+                                    forkingId !== null &&
+                                    forkingId !== a.id
                                   }
                                   iconLeft={<FilePenLine size={12} />}
                                   onClick={() => void forkAssignment(a)}
                                 >
-                                  {forkingSlug === a.share_slug
+                                  {forkingId === a.id
                                     ? '复刻中…'
                                     : '课堂演示'}
                                 </TactileButton>
